@@ -22,10 +22,13 @@ Documents what has shipped and the forward plan.
 
 ## Planned Milestones
 
-Not yet scheduled or numbered. Each gets a full entry (Objective, Scope, Deliverables, Out of Scope, Exit Criteria) when it is planned.
+The direction and its reasons: [RIP Direction](../superpowers/specs/2026-11-28-rip-direction-design.md) (approved 2026-11-29). The first user is one developer or a small team on their own machines. The promise: every claim can be checked in one click, and code stays local by default. Each sprint gets its own design, and a full entry here, when it is planned.
 
-- **Code graph.** A Graphify-like graph of the repository: which code calls which, what each file imports and exports, how files relate, and what a change affects. Retrieval and context assembly could use it to bring in related code that a semantic search alone misses. Measuring where held-out answers miss today (does retrieval return the expected files?) shows how much it would help.
-- **Voice.** Ask questions by voice and hear the answer read aloud. Comes after the code graph. Speech recognition and speech output must run locally, in line with the offline-first design ([ADR-0001](../adr/adr-0001-offline-first.md)), and any new dependency is agreed before it is added.
+- **Sprint 16 — Secret and test-integrity checks before commit.** `rip review --staged` and an optional git hook. Deterministic checks find secret-like files and strings and tests that assert secret-looking values, using patterns only: secret files are never read. No model, fast enough for every commit. Includes the command-line install and renaming the package away from `local-openclaw`.
+- **Sprint 17 — Line-level citations.** Every claim in an answer cites code the model was shown. A program checks each citation, and claims without a valid one are marked unverified. Measured on a laptop tier (~8B model) and a desktop tier (~30B model).
+- **Sprint 18 — Model-based neutral review.** The model's judgement on staged changes, labelled as opinion, each finding cited. It sees only the diff and its surrounding code.
+- **Sprint 19 — Code graph.** A Graphify-like graph: which code calls which, imports and exports, what a change affects. It feeds answers and review.
+- **Later — Voice.** Ask by voice and hear answers read aloud, locally ([ADR-0001](../adr/adr-0001-offline-first.md)).
 
 ## Format
 

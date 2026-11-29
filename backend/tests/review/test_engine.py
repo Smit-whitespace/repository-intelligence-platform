@@ -1,0 +1,199 @@
+from collections.abc import Callable
+from pathlib import Path
+
+from app.review.diff import DiffLine, FileDiff, Hunk
+from app.review.engine import review_parsed, review_staged
+from app.review.git import StagedPath
+from app.review.report import ReviewReport
+
+from .conftest import git
+
+SECRET = "s3cr3t-Pa55-" + "real"
+EXAMPLE = f"# API_KEY={SECRET}\nPORT=8000\n"
+TEST_FILE = f'def test_cfg():\n    assert load() == "{SECRET}"\n'
+NOTE = "rip: " + "accepted"
+DASH = "—"
+SKIP_WITH_NOTE = f'// {NOTE} RIP-T1 {DASH} flaky on Windows runner\nit.skip("works", () => {{}});\n'
+
+
+def _ids(report: ReviewReport) -> list[str]:
+    return [r.finding.check_id for r in report.findings]
+
+
+def _review(repo: Path, *, block: bool = False, accept: bool = False) -> ReviewReport:
+    return review_staged(repo, block=block, accept_reviewed=accept)
+
+
+def test_owner_story_one_commit(repo: Path, stage: Callable) -> None:
+    stage({".env.example": EXAMPLE, "tests/test_cfg.py": TEST_FILE})
+
+    report = _review(repo)
+
+    assert "RIP-S2" in _ids(report)
+    assert "RIP-S1" in _ids(report)
+
+
+def test_owner_story_two_commits(repo: Path, stage: Callable) -> None:
+    stage({".env.example": EXAMPLE})
+    git(repo, "commit", "-q", "-m", "example")
+    stage({"tests/test_cfg.py": TEST_FILE})
+
+    assert _ids(_review(repo)) == ["RIP-S1"]
+
+
+def test_port_is_not_an_example_secret(repo: Path, stage: Callable) -> None:
+    stage({".env.example": EXAMPLE})
+    git(repo, "commit", "-q", "-m", "example")
+    stage({"tests/test_cfg.py": 'def test_p():\n    assert port() == "8000"\n'})
+
+    assert _review(repo).findings == ()
+
+
+def test_note_accepts_and_is_still_reported(repo: Path, stage: Callable) -> None:
+    stage({"web/a.test.js": SKIP_WITH_NOTE})
+
+    report = _review(repo)
+
+    [item] = report.findings
+    assert item.finding.check_id == "RIP-T1"
+    assert item.accepted and item.self_accepted
+    assert item.reason == "flaky on Windows runner"
+    assert report.notes == 1
+
+
+def test_self_accepted_blocks_in_block_mode(repo: Path, stage: Callable) -> None:
+    stage({"web/a.test.js": SKIP_WITH_NOTE})
+
+    assert _review(repo, block=True).exit_code == 1
+    assert _review(repo, block=True, accept=True).exit_code == 0
+
+
+def test_warn_mode_open_finding_does_not_block(repo: Path, stage: Callable) -> None:
+    stage({"web/a.test.js": 'it.skip("works", () => {});\n'})
+
+    assert _review(repo).exit_code == 0
+    assert _review(repo, block=True).exit_code == 1
+
+
+def test_note_on_same_line_accepts(repo: Path, stage: Callable) -> None:
+    stage({"web/a.test.js": f'it.skip("w", f); // {NOTE} RIP-T1 {DASH} known flaky runner\n'})
+
+    [item] = _review(repo).findings
+    assert item.accepted
+
+
+def test_note_two_lines_above_does_not_accept(repo: Path, stage: Callable) -> None:
+    stage(
+        {
+            "web/a.test.js": f"// {NOTE} RIP-T1 {DASH} known flaky runner\n"
+            "const a = 1;\n"
+            'it.skip("w", f);\n'
+        }
+    )
+
+    [item] = _review(repo).findings
+    assert not item.accepted
+
+
+def test_invalid_note_accepts_nothing(repo: Path, stage: Callable) -> None:
+    stage(
+        {
+            "web/a.test.js": f'// {NOTE} RIP-T1\nit.skip("w", f);\n',
+            "web/b.test.js": f'// {NOTE} RIP-Z9 {DASH} some good reason\nit.skip("w", f);\n',
+        }
+    )
+
+    report = _review(repo)
+
+    assert _ids(report).count("RIP-NOTE") == 2
+    t1 = [r for r in report.findings if r.finding.check_id == "RIP-T1"]
+    assert len(t1) == 2 and not any(r.accepted for r in t1)
+    note = next(r for r in report.findings if r.finding.check_id == "RIP-NOTE")
+    assert note.finding.informational and not note.blocks
+    assert NOTE not in note.finding.message
+    assert report.notes == 0
+
+
+def test_t2_accepts_note_anywhere_in_hunk(repo: Path, stage: Callable) -> None:
+    stage({"tests/test_a.py": "def test_a():\n    assert f() == 1\n    assert g() == 2\n"})
+    git(repo, "commit", "-q", "-m", "t")
+    stage(
+        {
+            "tests/test_a.py": "def test_a():\n    f()\n    g()\n"
+            f"    # {NOTE} RIP-T2 {DASH} moved to another suite\n"
+        }
+    )
+
+    [item] = _review(repo).findings
+    assert item.finding.check_id == "RIP-T2"
+    assert item.accepted and item.self_accepted
+
+
+def test_s3_blocks_in_warn_mode_and_cannot_be_accepted(repo: Path, stage: Callable) -> None:
+    stage({".env": "TOKEN=" + SECRET + "\n"})
+
+    for accept in (False, True):
+        report = _review(repo, accept=accept)
+        assert report.exit_code == 1
+        [item] = report.findings
+        assert item.finding.check_id == "RIP-S3" and item.blocks and not item.accepted
+
+
+def test_secret_file_content_is_never_read(repo: Path, stage: Callable) -> None:
+    stage({".env": "TOKEN=" + SECRET + "\n", "a.py": "x = 1\n"})
+
+    report = _review(repo)
+
+    assert report.changed_lines == 1
+    assert report.checked_files == 1
+
+
+def test_t4_never_blocks(repo: Path, stage: Callable) -> None:
+    stage({"tests/test_a.py": "def test_a():\n    assert f() == 42\n", "src/a.py": "x = 1\n"})
+    git(repo, "commit", "-q", "-m", "t")
+    stage({"tests/test_a.py": "def test_a():\n    assert f() == 41\n", "src/a.py": "x = 2\n"})
+
+    report = _review(repo, block=True)
+
+    assert _ids(report) == ["RIP-T4"]
+    assert report.exit_code == 0
+
+
+def test_not_checked_counts(repo: Path, stage: Callable) -> None:
+    stage({"main.go": "package main\n", "lib.rs": "fn main() {}\n", "a.py": "x = 1\n"})
+
+    report = _review(repo)
+
+    assert report.not_checked == {".go": 1, ".rs": 1}
+    assert report.checked_files == 1
+
+
+def test_review_parsed_is_pure_and_names_extensionless_files() -> None:
+    files = [
+        FileDiff("blob", None, (), True, False, False),
+        FileDiff("sub", None, (), False, True, False),
+    ]
+    staged = [StagedPath("blob", "A", None), StagedPath("sub", "A", None)]
+
+    report = review_parsed(files, staged, {}, block=False, accept_reviewed=False, seconds=0.5)
+
+    assert report.not_checked == {"(binary)": 1, "(no extension)": 1}
+    assert report.seconds == 0.5
+    assert report.blocking_requested is False
+
+
+def test_changed_lines_counts_added_and_removed() -> None:
+    hunk = Hunk(
+        (
+            DiffLine("removed", 1, "a"),
+            DiffLine("added", 1, "b"),
+            DiffLine("context", 2, "c"),
+        )
+    )
+    files = [FileDiff("a.py", None, (hunk,), False, False, False)]
+
+    report = review_parsed(
+        files, [StagedPath("a.py", "M", None)], {}, block=False, accept_reviewed=False
+    )
+
+    assert report.changed_lines == 2

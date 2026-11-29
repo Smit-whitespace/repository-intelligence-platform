@@ -10,6 +10,7 @@ without a directory it is reported as not collected. Offline.
 
 import argparse
 import json
+import sys
 from pathlib import Path
 
 from eval.review.history import (
@@ -30,7 +31,7 @@ def _print_planted(result: PlantedResult) -> None:
     print(f"  failed: {', '.join(result.failures) if result.failures else 'none'}")
 
 
-def _print_history(result: HistoryResult) -> float | None:
+def _print_history(result: HistoryResult) -> tuple[float | None, int]:
     labels = load_labels()
     print("History (example_values is empty, so RIP-S1 case (b) cannot fire)")
     print(f"  commits measured: {result.commit_count} (limit {result.limit})")
@@ -44,8 +45,10 @@ def _print_history(result: HistoryResult) -> float | None:
     else:
         print(f"  false alarms per commit (hand-labelled): {rate:.3f}")
     print(f"  unlabelled findings: {len(missing)}")
+    for sha, finding in missing:
+        print(f"    unlabelled: {sha} {finding.key}")
     print(f"  seconds per commit: median {result.median_seconds:.4f}, slowest {result.max_seconds:.4f}")
-    return rate
+    return rate, len(missing)
 
 
 def main() -> None:
@@ -68,9 +71,10 @@ def main() -> None:
         }
     }
 
+    unlabelled_count = 0
     if args.history_repo is not None:
         history = run_history(args.history_repo, args.limit)
-        rate = _print_history(history)
+        rate, unlabelled_count = _print_history(history)
         labels = load_labels()
         output["history"] = {
             "commits": history.commit_count,
@@ -109,6 +113,10 @@ def main() -> None:
     if args.json_path is not None:
         args.json_path.parent.mkdir(parents=True, exist_ok=True)
         args.json_path.write_text(json.dumps(output, indent=2), encoding="utf-8")
+
+    if unlabelled_count:
+        print(f"FAILED: {unlabelled_count} history findings have no label in history_labels.json")
+        sys.exit(1)
 
 
 if __name__ == "__main__":

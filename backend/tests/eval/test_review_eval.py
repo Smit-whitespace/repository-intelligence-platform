@@ -3,12 +3,18 @@
 import json
 from pathlib import Path
 
-from app.review.git import StagedPath
+import pytest
+
+from app.review.git import StagedPath, run_git
+from eval.review import history
 from eval.review.history import (
+    CommitResult,
+    HistoryFinding,
     HistoryResult,
     exclusion_pathspecs,
     false_alarms_per_commit,
     run_history,
+    unlabelled,
 )
 from eval.review.planted import PLANTED, run_planted
 
@@ -61,12 +67,87 @@ def test_planted_recall_is_complete() -> None:
     assert result.cases == len(PLANTED)
 
 
-def test_history_runs_on_this_repository() -> None:
-    result = run_history(REPO_ROOT, limit=5)
+_IDENT = ["-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "core.autocrlf=false"]
+
+
+def _commit(repo: Path, message: str) -> str:
+    run_git(repo, ["add", "-A"])
+    run_git(repo, [*_IDENT, "commit", "-q", "-m", message])
+    return run_git(repo, ["rev-parse", "HEAD"]).strip()[:12]
+
+
+def _write(repo: Path, name: str, text: str) -> None:
+    (repo / name).parent.mkdir(parents=True, exist_ok=True)
+    (repo / name).write_text(text, encoding="utf-8", newline="\n")
+
+
+def test_history_runs_on_a_temporary_repository(tmp_path: Path) -> None:
+    run_git(tmp_path, ["init", "-q"])
+    for number in range(6):
+        _write(tmp_path, f"backend/app/m{number}.py", f"VALUE = {number}\n")
+        _commit(tmp_path, f"commit {number}")
+
+    result = run_history(tmp_path, limit=5)
+
     assert result.commit_count == 5
     assert len(result.commits) == 5
     assert all(commit.seconds >= 0 for commit in result.commits)
     assert result.max_seconds >= result.median_seconds >= 0
+
+
+CANARY = "canary-" + "Qw7Zk2Lm9Xv4Bn8R"
+
+
+def test_history_never_requests_secret_path_content(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    run_git(tmp_path, ["init", "-q"])
+    _write(tmp_path, ".env", f"TOKEN_VALUE={CANARY}\n")
+    _write(tmp_path, "backend/app/a.py", "A = 1\n")
+    root = _commit(tmp_path, "root adds .env")
+    run_git(tmp_path, ["mv", ".env", "notes.txt"])
+    renamed = _commit(tmp_path, "rename .env")
+    _write(tmp_path, ".env", f"TOKEN_VALUE={CANARY}\nMORE=1\n")
+    readded = _commit(tmp_path, "add .env again")
+    _write(tmp_path, ".env", f"TOKEN_VALUE={CANARY}\nMORE=2\n")
+    _write(tmp_path, "other.txt", f"TOKEN_VALUE={CANARY}\nMORE=1\n")
+    copied = _commit(tmp_path, "modify .env and copy it")
+
+    calls: list[tuple[list[str], str]] = []
+
+    def spy(repo: Path, args: list[str]) -> str:
+        output = run_git(repo, args)
+        calls.append((args, output))
+        return output
+
+    monkeypatch.setattr(history, "run_git", spy)
+
+    result = run_history(tmp_path)
+
+    assert result.commit_count == 4
+    assert all(CANARY not in output for _, output in calls)
+    assert all(CANARY not in finding.message for _, finding in result.findings)
+
+    expected = {
+        root: {".env"},
+        renamed: {".env", "notes.txt"},
+        readded: {".env"},
+        copied: {".env"},
+    }
+    for sha, required in expected.items():
+        content_calls = [
+            args
+            for args, _ in calls
+            if "-p" in args and args[2 if args[0] == "diff" else 4].startswith(sha)
+        ]
+        assert len(content_calls) == 1, sha
+        excluded = {
+            part.removeprefix(":(exclude,literal)")
+            for part in content_calls[0]
+            if part.startswith(":(exclude,literal)")
+        }
+        assert required <= excluded, (sha, excluded)
+        assert "--" in content_calls[0]
 
 
 def test_history_excludes_secret_paths_including_rename_sources() -> None:
@@ -98,7 +179,6 @@ def test_false_alarms_use_hand_labels() -> None:
 
 
 def test_history_reads_the_root_commit_and_skips_secret_files(tmp_path: Path) -> None:
-    from app.review.git import run_git
     from eval.review.planted import SK
 
     run_git(tmp_path, ["init", "-q"])
@@ -116,3 +196,22 @@ def test_history_reads_the_root_commit_and_skips_secret_files(tmp_path: Path) ->
     assert result.commit_count == 1
     assert result.counts_by_check == {"RIP-S1": 1, "RIP-S3": 1}
     assert all(SK not in f.message for _, f in result.findings)
+
+
+def test_unlabelled_findings_are_detected() -> None:
+    def finding(key: str) -> HistoryFinding:
+        return HistoryFinding(key, "RIP-T1", "backend/tests/test_a.py", 3, "added", "m")
+
+    result = HistoryResult(
+        commits=(
+            CommitResult("aaa", 0.0, (finding("k1"), finding("k2"))),
+            CommitResult("bbb", 0.0, (finding("k1"),)),
+        ),
+        limit=2,
+    )
+    labels = {"aaa": {"k1": "real"}, "stale": {"k9": "false"}}
+
+    missing = [(sha, f.key) for sha, f in unlabelled(result, labels)]
+
+    assert missing == [("aaa", "k2"), ("bbb", "k1")]
+    assert unlabelled(result, {"aaa": {"k1": "real", "k2": "false"}, "bbb": {"k1": "real"}}) == []

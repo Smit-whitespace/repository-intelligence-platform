@@ -2,18 +2,8 @@
   "labels": {
     "5ae18e73c392": {
       "RIP-NOTE backend/app/cli.py:24 added": "false",
-      "RIP-NOTE backend/tests/review/test_cli.py:82 added": "false",
       "RIP-NOTE backend/app/cli.py:26 added": "false",
       "RIP-NOTE backend/app/cli.py:27 added": "false"
-    },
-    "8d7b511a1640": {
-      "RIP-NOTE docs/superpowers/plans/2026-11-29-ai-code-checks.md:38 added": "false",
-      "RIP-NOTE docs/superpowers/plans/2026-11-29-ai-code-checks.md:216 added": "false",
-      "RIP-NOTE docs/superpowers/plans/2026-11-29-ai-code-checks.md:222 added": "false",
-      "RIP-NOTE docs/superpowers/plans/2026-11-29-ai-code-checks.md:209 added": "false"
-    },
-    "edb8a082caab": {
-      "RIP-NOTE docs/superpowers/specs/2026-11-29-ai-code-checks-design.md:120 added": "false"
     },
     "109029582e83": {
       "RIP-T4 backend/tests/mcp_server/test_server.py:436 added": "real"
@@ -85,18 +75,8 @@
   "notes": {
     "5ae18e73c392": {
       "RIP-NOTE backend/app/cli.py:24 added": "text quoting the acceptance syntax in help text, docs or a test; not a note on a changed line of checked code",
-      "RIP-NOTE backend/tests/review/test_cli.py:82 added": "text quoting the acceptance syntax in help text, docs or a test; not a note on a changed line of checked code",
       "RIP-NOTE backend/app/cli.py:26 added": "text quoting the acceptance syntax in help text, docs or a test; not a note on a changed line of checked code",
       "RIP-NOTE backend/app/cli.py:27 added": "text quoting the acceptance syntax in help text, docs or a test; not a note on a changed line of checked code"
-    },
-    "8d7b511a1640": {
-      "RIP-NOTE docs/superpowers/plans/2026-11-29-ai-code-checks.md:38 added": "text quoting the acceptance syntax in help text, docs or a test; not a note on a changed line of checked code",
-      "RIP-NOTE docs/superpowers/plans/2026-11-29-ai-code-checks.md:216 added": "text quoting the acceptance syntax in help text, docs or a test; not a note on a changed line of checked code",
-      "RIP-NOTE docs/superpowers/plans/2026-11-29-ai-code-checks.md:222 added": "text quoting the acceptance syntax in help text, docs or a test; not a note on a changed line of checked code",
-      "RIP-NOTE docs/superpowers/plans/2026-11-29-ai-code-checks.md:209 added": "text quoting the acceptance syntax in help text, docs or a test; not a note on a changed line of checked code"
-    },
-    "edb8a082caab": {
-      "RIP-NOTE docs/superpowers/specs/2026-11-29-ai-code-checks-design.md:120 added": "text quoting the acceptance syntax in help text, docs or a test; not a note on a changed line of checked code"
     },
     "109029582e83": {
       "RIP-T4 backend/tests/mcp_server/test_server.py:436 added": "expected value changed or weakened in a commit that also changes non-test code"

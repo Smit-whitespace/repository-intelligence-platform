@@ -150,7 +150,14 @@ def read_staged_file(
     Refuses secret-like paths: their content is never requested.
     """
 
-    if is_secret_like_name(PurePosixPath(path).name):
+    posix = PurePosixPath(path)
+
+    if ":" in path or posix.is_absolute() or ".." in posix.parts:
+        # ``:`` would let ``0:.env`` or ``HEAD:.env`` through as git
+        # revision syntax, and ``..`` hides the real file name.
+        raise GitError(f"{path} is not a plain repository-relative path")
+
+    if is_secret_like_name(posix.name):
         raise GitError(f"{path} looks like a secret file and is never read")
 
     return run_git(repo, ["show", f":{path}"])

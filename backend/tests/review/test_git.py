@@ -77,8 +77,18 @@ def test_secret_content_never_requested(
     assert all(b"RIP_CANARY_9f3b7c" not in out for out in seen)
 
 
-@pytest.mark.parametrize("path", [".env", "keys/server.pem"])
-def test_read_staged_file_refuses_secret_paths(git_repo: Path, path: str) -> None:
+@pytest.mark.parametrize(
+    "path",
+    [".env", "keys/server.pem", "0:.env", "1:.env", "2:.env", "/x", "sub/../.env"],
+)
+def test_read_staged_file_refuses_secret_paths(
+    git_repo: Path, monkeypatch: pytest.MonkeyPatch, path: str
+) -> None:
+    def forbidden(*args: Any, **kwargs: Any) -> Any:
+        raise AssertionError("git must not be called")
+
+    monkeypatch.setattr(review_git.subprocess, "run", forbidden)
+
     with pytest.raises(GitError):
         read_staged_file(git_repo, path)
 

@@ -1,0 +1,1056 @@
+diff --git a/apps/kustomization.yaml b/apps/kustomization.yaml
+index 9556308..86019e0 100644
+--- a/apps/kustomization.yaml
++++ b/apps/kustomization.yaml
+@@ -8,6 +8,8 @@ resources:
+   - ./sample-http3/sample-http3.ks.yaml
+   - ./webapp-django-vite/webapp-django-vite.namespace.yaml
+   - ./webapp-django-vite/webapp-django-vite.ks.yaml
++  - ./llm-serving/llm-serving.namespace.yaml
++  - ./llm-serving/llm-serving.ks.yaml
+ patches:
+   - target:
+       version: v1
+diff --git a/apps/llm-serving/kustomization.yaml b/apps/llm-serving/kustomization.yaml
+new file mode 100644
+index 0000000..122b286
+--- /dev/null
++++ b/apps/llm-serving/kustomization.yaml
+@@ -0,0 +1,10 @@
++---
++apiVersion: kustomize.config.k8s.io/v1beta1
++kind: Kustomization
++namespace: llm-serving
++resources:
++  - llm-serving.networkpolicy.yaml
++  - ollama.persistentvolumeclaim.yaml
++  - ollama.deployment.yaml
++  - ollama.service.yaml
++  - ollama-pull-model.job.yaml
+diff --git a/apps/llm-serving/llm-serving.ks.yaml b/apps/llm-serving/llm-serving.ks.yaml
+new file mode 100644
+index 0000000..7427661
+--- /dev/null
++++ b/apps/llm-serving/llm-serving.ks.yaml
+@@ -0,0 +1,17 @@
++---
++apiVersion: kustomize.toolkit.fluxcd.io/v1
++kind: Kustomization
++metadata:
++  name: llm-serving
++  namespace: llm-serving
++spec:
++  interval: 1h
++  retryInterval: 1m
++  timeout: 10m
++  path: ./apps/llm-serving
++  prune: true
++  wait: true
++  sourceRef:
++    kind: GitRepository
++    name: homelab-infrastructure
++    namespace: flux-system
+diff --git a/apps/llm-serving/llm-serving.namespace.yaml b/apps/llm-serving/llm-serving.namespace.yaml
+new file mode 100644
+index 0000000..c2cd58c
+--- /dev/null
++++ b/apps/llm-serving/llm-serving.namespace.yaml
+@@ -0,0 +1,5 @@
++---
++apiVersion: v1
++kind: Namespace
++metadata:
++  name: llm-serving
+diff --git a/apps/llm-serving/llm-serving.networkpolicy.yaml b/apps/llm-serving/llm-serving.networkpolicy.yaml
+new file mode 100644
+index 0000000..09617d1
+--- /dev/null
++++ b/apps/llm-serving/llm-serving.networkpolicy.yaml
+@@ -0,0 +1,21 @@
++---
++apiVersion: networking.k8s.io/v1
++kind: NetworkPolicy
++metadata:
++  name: application-ingress
++spec:
++  podSelector: {}
++  policyTypes:
++    - Ingress
++  ingress:
++    - from:
++        - podSelector: {}
++        - namespaceSelector:
++            matchLabels:
++              kubernetes.io/metadata.name: gateway
++        - namespaceSelector:
++            matchLabels:
++              kubernetes.io/metadata.name: monitoring
++        - namespaceSelector:
++            matchLabels:
++              kubernetes.io/metadata.name: agentgateway
+diff --git a/apps/llm-serving/ollama-pull-model.job.yaml b/apps/llm-serving/ollama-pull-model.job.yaml
+new file mode 100644
+index 0000000..4803805
+--- /dev/null
++++ b/apps/llm-serving/ollama-pull-model.job.yaml
+@@ -0,0 +1,36 @@
++---
++apiVersion: batch/v1
++kind: Job
++metadata:
++  name: ollama-pull-model
++spec:
++  backoffLimit: 6
++  template:
++    metadata:
++      annotations:
++        linkerd.io/inject: disabled
++    spec:
++      restartPolicy: OnFailure
++      securityContext:
++        runAsNonRoot: true
++        runAsUser: 10001
++        runAsGroup: 10001
++        seccompProfile:
++          type: RuntimeDefault
++      containers:
++        - name: pull
++          image: docker.io/ollama/ollama:0.12.9
++          env:
++            - name: OLLAMA_HOST
++              value: http://ollama:11434
++            - name: HOME
++              value: /tmp
++          command: ["ollama", "pull", "qwen2.5:0.5b"]
++          resources:
++            requests:
++              cpu: 50m
++              memory: 128Mi
++          securityContext:
++            allowPrivilegeEscalation: false
++            capabilities:
++              drop: ["ALL"]
+diff --git a/apps/llm-serving/ollama.deployment.yaml b/apps/llm-serving/ollama.deployment.yaml
+new file mode 100644
+index 0000000..4ee46fd
+--- /dev/null
++++ b/apps/llm-serving/ollama.deployment.yaml
+@@ -0,0 +1,73 @@
++---
++apiVersion: apps/v1
++kind: Deployment
++metadata:
++  name: ollama
++spec:
++  replicas: 1
++  strategy:
++    type: Recreate
++  selector:
++    matchLabels:
++      app: ollama
++  template:
++    metadata:
++      labels:
++        app: ollama
++      annotations:
++        linkerd.io/inject: disabled
++    spec:
++      securityContext:
++        runAsNonRoot: true
++        runAsUser: 10001
++        runAsGroup: 10001
++        fsGroup: 10001
++        seccompProfile:
++          type: RuntimeDefault
++      containers:
++        - name: ollama
++          image: docker.io/ollama/ollama:0.12.9
++          env:
++            - name: OLLAMA_HOST
++              value: 0.0.0.0:11434
++            - name: HOME
++              value: /data
++            - name: OLLAMA_MODELS
++              value: /data/models
++            - name: OLLAMA_KEEP_ALIVE
++              value: 10m
++          ports:
++            - name: http
++              containerPort: 11434
++          startupProbe:
++            httpGet:
++              path: /api/version
++              port: http
++            periodSeconds: 5
++            failureThreshold: 60
++          readinessProbe:
++            httpGet:
++              path: /api/version
++              port: http
++          livenessProbe:
++            httpGet:
++              path: /api/version
++              port: http
++            periodSeconds: 20
++          resources:
++            requests:
++              cpu: 500m
++              memory: 2Gi
++            limits:
++              memory: 6Gi
++          securityContext:
++            allowPrivilegeEscalation: false
++            capabilities:
++              drop: ["ALL"]
++          volumeMounts:
++            - name: data
++              mountPath: /data
++      volumes:
++        - name: data
++          persistentVolumeClaim:
++            claimName: ollama-models
+diff --git a/apps/llm-serving/ollama.persistentvolumeclaim.yaml b/apps/llm-serving/ollama.persistentvolumeclaim.yaml
+new file mode 100644
+index 0000000..0861268
+--- /dev/null
++++ b/apps/llm-serving/ollama.persistentvolumeclaim.yaml
+@@ -0,0 +1,11 @@
++---
++apiVersion: v1
++kind: PersistentVolumeClaim
++metadata:
++  name: ollama-models
++spec:
++  accessModes:
++    - ReadWriteOnce
++  resources:
++    requests:
++      storage: 10Gi
+diff --git a/apps/llm-serving/ollama.service.yaml b/apps/llm-serving/ollama.service.yaml
+new file mode 100644
+index 0000000..67032c2
+--- /dev/null
++++ b/apps/llm-serving/ollama.service.yaml
+@@ -0,0 +1,12 @@
++---
++apiVersion: v1
++kind: Service
++metadata:
++  name: ollama
++spec:
++  selector:
++    app: ollama
++  ports:
++    - name: http
++      port: 11434
++      targetPort: http
+diff --git a/clusters/dev/init-manifests/secrets/kustomization.yaml b/clusters/dev/init-manifests/secrets/kustomization.yaml
+index 850e0d0..707a1c1 100644
+--- a/clusters/dev/init-manifests/secrets/kustomization.yaml
++++ b/clusters/dev/init-manifests/secrets/kustomization.yaml
+@@ -8,3 +8,4 @@ resources:
+   - copilot-token.secret.yaml
+   - agentgateway-client-keys.secret.yaml
+   - webapp-django-vite.secret.yaml
++  - langfuse.secret.yaml
+diff --git a/clusters/dev/init-manifests/secrets/langfuse.secret.yaml b/clusters/dev/init-manifests/secrets/langfuse.secret.yaml
+new file mode 100644
+index 0000000..559523a
+--- /dev/null
++++ b/clusters/dev/init-manifests/secrets/langfuse.secret.yaml
+@@ -0,0 +1,34 @@
++apiVersion: v1
++kind: Secret
++metadata:
++    name: langfuse
++    annotations:
++        reflector.v1.k8s.emberstack.com/reflection-allowed: "true"
++        reflector.v1.k8s.emberstack.com/reflection-allowed-namespaces: langfuse
++        reflector.v1.k8s.emberstack.com/reflection-auto-enabled: "true"
++        reflector.v1.k8s.emberstack.com/reflection-auto-namespaces: langfuse
++type: Opaque
++stringData:
++    salt: ENC[AES256_GCM,data:EYhSukb4omvvG6k6KWRMv85nRbEAIfnd2VWSf+wOIrJmLrUSyP/Fyu9Qh38wblHmj3Mnhh6eNL2K7FFs+kfi0w==,iv:Kp8MiHF5LI/5m2/27RlRY2nnu9oTthae4WFdK8SrkLM=,tag:yvflyYp5kPwTq5ooEsH4KQ==,type:str]
++    encryption-key: ENC[AES256_GCM,data:O0c7fi3I3VjlXQ5FGUKGVrzoN9K6meuhNzoNFjgBcbkUB9EG27xrre/wENAZBAkQyZhGhvMY90Bjop92Cw+3jg==,iv:ncSHEv6HIngKxv+0iYmpoaLL8rA4TIQPSuH7Vz9U82c=,tag:WvAuzwOkhl8FTd8BYGAyYw==,type:str]
++    nextauth-secret: ENC[AES256_GCM,data:KzVoertxQUBY381d81SatlI+5DEMIwh/FTD2/JbxB0DbRjoA0T/ICFENAcmlEFt4BIJn2bigRg7uH7X8/xxPjQ==,iv:h6Pi9YTW3Z4YYd40DS47oOOYXmlDUSqmHXkYg1KBV/0=,tag:VhYdWZrk2QoINa4yqIwnlw==,type:str]
++    clickhouse-password: ENC[AES256_GCM,data:m+sDnki5yh3l4W4UTleaVCZapo/W9QMDVXsbWQFrpK8=,iv:8Le/EHTvg8eUX30jN1FsZz0ReRFnYbblSujApktQIVs=,tag:g5H9fDtw3klBTILmDiaoZA==,type:str]
++    init-public-key: ENC[AES256_GCM,data:E/gCupoyyrYyz5C5CATAnxnn7gm1TL+tWb4Jx9KsqhKQ+yeY18o=,iv:K8F/9u2icRiDwBdfhcFARtFTuaQA9z/IdPxuZEmYVwk=,tag:nGCsEsou2p7R3wgjN+9YeQ==,type:str]
++    init-secret-key: ENC[AES256_GCM,data:hTx3Dhq8KLbkpPbGu+/W3DJeGZ5rIDZjN/kT1SEMdO9U7Q+pxuw=,iv:ZQCrhFuBUA3RoHdfH+XKZ21OjxqhTJqMNZycsDqhHG4=,tag:OJbsTVAhjv8eDoIngqPc1g==,type:str]
++    init-user-password: ENC[AES256_GCM,data:BRxTV82GWrTbK4OTQ2u6QsCgFfVJoP/r,iv:cX62k76q4oOF6PZHojRqroqEFRVVU7Yf+nISejfA4bg=,tag:H5sas8yotO1R3lHXVbRKKg==,type:str]
++    otel-authorization: ENC[AES256_GCM,data:v6rQNHlQpdHrYqJXSmac+apM79ymZQ5BSg4Om5CzIWKiJEWuM4baqwRhBDD9OW31QyiEt+zue8pz7P52NL78ToX6JPKagdslIHJSJsDON2H4LlWUPnbt7Dq/5R4Uuc0MiQcGaC0p0cTY5LOD4OM=,iv:wH+xFrzdxd6eAcDNe8jzhtJLjk8mKUEpYmcTLrUBeMw=,tag:X4GoQc2wUEQmuXPt344Mvg==,type:str]
++sops:
++    age:
++        - enc: |
++            -----BEGIN AGE ENCRYPTED FILE-----
++            YWdlLWVuY3J5cHRpb24ub3JnL3YxCi0+IFgyNTUxOSAwbzNQTWJUYUJSeTVaWmIx
++            VVFGRFdETjJ2Vi9mUUI2NzduZnpDY0pncHp3Cmx5VVFPZTBLYTFCZ3kwVmpGYi9k
++            NTdOenhzRnplY2lsWHhGZDZMbHpOQWcKLS0tIHp3OTE3YXpyUkJGL1NJZmsxSVVW
++            SWN6REJHczk3bEs5cHkvaVZ3KzBhMUkK4w8ZAbsHcf/C2fIvNqPFHGYLkJlkD+Yh
++            cfnSkf4KUBZKNh2//oCegBizKW+c3OcD2dtzHglwd904A8MniAEPlw==
++            -----END AGE ENCRYPTED FILE-----
++          recipient: age1x4zvv324m49ca3xwmv7ukknrnxkcthzf780nu8hkuykfdn0h4upqger5a3
++    encrypted_regex: ^(data|stringData)$
++    lastmodified: "2026-10-31T20:58:23Z"
++    mac: ENC[AES256_GCM,data:ZZVIJ4UO4UHtwW9gQ+w0MKz8sGEnsKINX1TzL1WwCiyZ2t7WVcRDAHgKUueHwWQKNa+pf2BIbjQ6kTxODOK8+22ZlXAeOTCCj0838vzblCAEjZhaUL06MWqy4iWzUjhNEpIxFLW24z19dpHpqokRnpJKTtwuSBYqNz7BShQ9qwU=,iv:K8xLYtPqckV/QGlanhSZB7CebIufD6sylvEmik6RZR8=,tag:6cI2SoCgpQlG1A23YAJlzQ==,type:str]
++    version: 3.13.3
+diff --git a/docs/README.md b/docs/README.md
+index f4804bb..6bef33d 100644
+--- a/docs/README.md
++++ b/docs/README.md
+@@ -21,8 +21,10 @@ Paths in the guides are relative to the repository root unless stated otherwise.
+ ## Applications and components
+ 
+ - [Campfire (Django + Vite)](apps/webapp-django-vite.md).
++- [LLM serving (Ollama)](apps/llm-serving.md).
+ - [Campfire source-code map](apps/webapp-django-vite-source.md).
+ - [Agentgateway](components/agentgateway.md).
++- [Langfuse (LLM observability)](components/langfuse.md).
+ - [Linkerd](components/linkerd.md).
+ - [KEDA autoscaling and high availability](components/keda.md).
+ - [Monitoring](components/monitoring.md).
+diff --git a/docs/apps/llm-serving.md b/docs/apps/llm-serving.md
+new file mode 100644
+index 0000000..f2b525b
+--- /dev/null
++++ b/docs/apps/llm-serving.md
+@@ -0,0 +1,19 @@
++# LLM serving (Ollama)
++
++Self-hosted LLM inference, the on-prem counterpart of managed model APIs.
++`apps/llm-serving/` runs [Ollama](https://ollama.com) (CPU, no GPU required)
++with a 10Gi PVC for model weights, and a Job that pulls `qwen2.5:0.5b`.
++
++- Endpoint: `http://ollama.llm-serving.svc:11434` (OpenAI-compatible at `/v1`).
++- Ingress allowed from the same namespace, `gateway`, `monitoring` and `agentgateway`.
++- Try it:
++  `kubectl -n llm-serving port-forward svc/ollama 11434` then
++  `curl localhost:11434/v1/chat/completions -d '{"model":"qwen2.5:0.5b","messages":[{"role":"user","content":"hi"}]}'`
++- The pull Job needs internet egress; change the model in
++  `ollama-pull-model.job.yaml` (larger models need a higher memory limit).
++- Through the gateway: send `POST /v1/chat/completions` to
++  `https://agentgateway.localhost/v1` with the `x-llm-backend: ollama` header and
++  a client API key (see [Agentgateway](../components/agentgateway.md)). Requests are
++  traced to [Langfuse](../components/langfuse.md).
++- Natural next steps: point the RAG app at it and track models with MLflow
++  (branch `curly-spork`).
+diff --git a/docs/components/agentgateway.md b/docs/components/agentgateway.md
+index 88c7c81..ba77d54 100644
+--- a/docs/components/agentgateway.md
++++ b/docs/components/agentgateway.md
+@@ -247,6 +247,28 @@ entitled model; local configuration validation alone cannot verify the license.
+ 
+ See the upstream [Kubernetes Copilot example](https://github.com/agentgateway/agentgateway/tree/v1.7.0/examples/llm-copilot).
+ 
++## Local models (Ollama)
++
++Add the header `x-llm-backend: ollama` to a `POST /v1/chat/completions` request
++to route it to the in-cluster [Ollama](../apps/llm-serving.md) backend
++(`ollama.llm-serving.svc:11434`) instead of Copilot. The same client key,
++authorization, rate limits and guardrails apply, and `forum-app` may request
++`qwen2.5:0.5b` in addition to `gpt-6-luna`. Include `max_completion_tokens`, as
++for Copilot. Without the header, requests continue to use Copilot.
++
++## Observability
++
++- **Metrics:** `monitoring.enabled` in the Helm values creates a controller
++  ServiceMonitor, a proxy PodMonitor and the agentgateway Grafana dashboard
++  (`agentgateway_*` metrics, including LLM token usage) for the Prometheus stack
++  in `monitoring`. The `agentgateway` Flux Kustomization waits for `monitoring`
++  because these resources need its CRDs.
++- **Traces:** `agentgateway-tracing.policy.yaml` samples every request and exports
++  OTLP/gRPC to `langfuse-otel-collector.langfuse`, which forwards to
++  [Langfuse](langfuse.md). A `ReferenceGrant` in `langfuse` permits the
++  cross-namespace reference. Spans carry `gen_ai.*` model and token attributes;
++  prompt and completion bodies are not captured.
++
+ ## forum-app policies
+ 
+ The existing client key is preserved; only the Secret entry name and its format
+diff --git a/docs/components/langfuse.md b/docs/components/langfuse.md
+new file mode 100644
+index 0000000..9a48d5e
+--- /dev/null
++++ b/docs/components/langfuse.md
+@@ -0,0 +1,41 @@
++# Langfuse
++
++[Langfuse](https://langfuse.com) is an open-source LLM observability platform
++(traces, token usage and cost, prompt management, evaluations).
++`infrastructure/components/langfuse/` deploys it with the upstream Helm chart
++(Postgres, Valkey and SeaweedFS S3 bundled), plus:
++
++- a single-node ClickHouse StatefulSet (`clickhouse.statefulset.yaml`) instead of
++  the chart's operator-based ClickHouse, which would need another operator;
++- an OpenTelemetry Collector that receives OTLP/gRPC from agentgateway and
++  forwards to Langfuse's OTLP/HTTP endpoint with Basic authentication;
++- a `ReferenceGrant` allowing the agentgateway tracing policy to reach the
++  collector, and an HTTPRoute for the UI.
++
++UI: `https://langfuse.localhost` (include the gateway HTTPS port if needed).
++Sign-up is disabled; headless initialisation creates the `admin@homelab.local`
++user, the `homelab` organisation and the `llm-gateway` project.
++
++## Secret
++
++`clusters/dev/init-manifests/secrets/langfuse.secret.yaml` (SOPS, reflected into
++`langfuse`) holds the salt, encryption and NextAuth keys, the ClickHouse password,
++the project API key pair, the admin password and the collector's
++`otel-authorization` header (`Basic base64(public:secret)`). Retrieve the admin
++password with `sops decrypt`; keep it out of logs. If you rotate the project
++keys, update `otel-authorization` to match. Postgres, Valkey and S3 credentials
++are generated by the chart and retained by Helm.
++
++## Usage
++
++Requests through agentgateway appear as traces with model, provider, token usage
++and latency. Try it with the Ollama route described in
++[Agentgateway](agentgateway.md#local-models-ollama).
++
++## Notes
++
++- Sizing is small (ClickHouse 10Gi, Postgres 5Gi); adjust the HelmRelease values
++  and StatefulSet for real use. Not validated on the `homelab` cluster, where
++  shared infrastructure is suspended.
++- Chart and ClickHouse versions are Renovate-managed; the ClickHouse tag follows
++  the chart default and should be kept aligned on upgrades.
+diff --git a/infrastructure/components/agentgateway-config/agentgateway-client-auth.policy.yaml b/infrastructure/components/agentgateway-config/agentgateway-client-auth.policy.yaml
+index af2a832..e17cce5 100644
+--- a/infrastructure/components/agentgateway-config/agentgateway-client-auth.policy.yaml
++++ b/infrastructure/components/agentgateway-config/agentgateway-client-auth.policy.yaml
+@@ -25,7 +25,8 @@ spec:
+       action: Require
+       policy:
+         matchExpressions:
+-          # forum-app may POST only gpt-6-luna to these explicitly allowed endpoints.
++          # forum-app may POST only gpt-6-luna (Copilot) or qwen2.5:0.5b (Ollama, selected
++          # by the x-llm-backend header) to these explicitly allowed endpoints.
+           # The current Copilot provider supports only /v1/responses.
+           # Disable streaming so response guards inspect the full result before release.
+           # Allow one completion and require the endpoint's output cap (1..2048).
+@@ -33,7 +34,7 @@ spec:
+           - >-
+             apiKey.client_id == "forum-app" &&
+             request.method == "POST" &&
+-            json(request.body).model == "gpt-6-luna" &&
++            json(request.body).model in ["gpt-6-luna", "qwen2.5:0.5b"] &&
+             (!has(json(request.body).stream) || json(request.body).stream == false) &&
+             (!has(json(request.body).n) || json(request.body).n == 1) &&
+             ["max_tokens", "max_completion_tokens", "max_output_tokens"].all(field,
+diff --git a/infrastructure/components/agentgateway-config/agentgateway-tracing.policy.yaml b/infrastructure/components/agentgateway-config/agentgateway-tracing.policy.yaml
+new file mode 100644
+index 0000000..f338970
+--- /dev/null
++++ b/infrastructure/components/agentgateway-config/agentgateway-tracing.policy.yaml
+@@ -0,0 +1,20 @@
++---
++apiVersion: agentgateway.dev/v1alpha1
++kind: AgentgatewayPolicy
++metadata:
++  name: agentgateway-tracing
++spec:
++  targetRefs:
++    - group: gateway.networking.k8s.io
++      kind: Gateway
++      name: agentgateway-proxy
++  frontend:
++    tracing:
++      # The collector adds Langfuse credentials and forwards over OTLP/HTTP.
++      backendRef:
++        kind: Service
++        name: langfuse-otel-collector
++        namespace: langfuse
++        port: 4317
++      protocol: GRPC
++      randomSampling: "true"
+diff --git a/infrastructure/components/agentgateway-config/kustomization.yaml b/infrastructure/components/agentgateway-config/kustomization.yaml
+index a3775e2..4abc797 100644
+--- a/infrastructure/components/agentgateway-config/kustomization.yaml
++++ b/infrastructure/components/agentgateway-config/kustomization.yaml
+@@ -7,5 +7,8 @@ resources:
+   - ./agentgateway-proxy.gateway.yaml
+   - ./copilot.backend.yaml
+   - ./copilot.httproute.yaml
++  - ./ollama.backend.yaml
++  - ./ollama.httproute.yaml
++  - ./agentgateway-tracing.policy.yaml
+   - ./agentgateway-client-auth.policy.yaml
+   - ./agentgateway.httproute.yaml
+diff --git a/infrastructure/components/agentgateway-config/ollama.backend.yaml b/infrastructure/components/agentgateway-config/ollama.backend.yaml
+new file mode 100644
+index 0000000..9e39d5c
+--- /dev/null
++++ b/infrastructure/components/agentgateway-config/ollama.backend.yaml
+@@ -0,0 +1,12 @@
++---
++apiVersion: agentgateway.dev/v1alpha1
++kind: AgentgatewayBackend
++metadata:
++  name: ollama
++spec:
++  ai:
++    provider:
++      # Ollama serves the OpenAI-compatible API; the model name comes from the request.
++      openai: {}
++      host: ollama.llm-serving.svc.cluster.local
++      port: 11434
+diff --git a/infrastructure/components/agentgateway-config/ollama.httproute.yaml b/infrastructure/components/agentgateway-config/ollama.httproute.yaml
+new file mode 100644
+index 0000000..e51ac65
+--- /dev/null
++++ b/infrastructure/components/agentgateway-config/ollama.httproute.yaml
+@@ -0,0 +1,26 @@
++---
++# Selected by the x-llm-backend: ollama request header. Requests without it keep
++# using the Copilot route on the same paths because header matches take precedence.
++apiVersion: gateway.networking.k8s.io/v1
++kind: HTTPRoute
++metadata:
++  name: ollama
++spec:
++  parentRefs:
++    - name: agentgateway-proxy
++      sectionName: http
++  rules:
++    - matches:
++        - path:
++            type: Exact
++            value: /v1/chat/completions
++          headers:
++            - name: x-llm-backend
++              value: ollama
++      timeouts:
++        request: 300s
++        backendRequest: 300s
++      backendRefs:
++        - group: agentgateway.dev
++          kind: AgentgatewayBackend
++          name: ollama
+diff --git a/infrastructure/components/agentgateway/agentgateway.helmrelease.yaml b/infrastructure/components/agentgateway/agentgateway.helmrelease.yaml
+index 52ef546..1f30cdb 100644
+--- a/infrastructure/components/agentgateway/agentgateway.helmrelease.yaml
++++ b/infrastructure/components/agentgateway/agentgateway.helmrelease.yaml
+@@ -28,3 +28,6 @@ spec:
+         memory: 256Mi
+     istio:
+       enabled: false
++    # Creates the controller ServiceMonitor, proxy PodMonitor and Grafana dashboard.
++    monitoring:
++      enabled: true
+diff --git a/infrastructure/components/agentgateway/agentgateway.ks.yaml b/infrastructure/components/agentgateway/agentgateway.ks.yaml
+index 7caff7e..dc61ff0 100644
+--- a/infrastructure/components/agentgateway/agentgateway.ks.yaml
++++ b/infrastructure/components/agentgateway/agentgateway.ks.yaml
+@@ -10,6 +10,8 @@ spec:
+       namespace: keda
+     - name: gateway
+       namespace: gateway
++    - name: monitoring
++      namespace: monitoring
+   interval: 1h
+   retryInterval: 1m
+   timeout: 10m
+diff --git a/infrastructure/components/kustomization.yaml b/infrastructure/components/kustomization.yaml
+index 1753e01..8fd3609 100644
+--- a/infrastructure/components/kustomization.yaml
++++ b/infrastructure/components/kustomization.yaml
+@@ -30,6 +30,8 @@ resources:
+   - ./agentgateway/agentgateway.ks.yaml
+   - ./agentgateway-ratelimit/agentgateway-ratelimit.ks.yaml
+   - ./agentgateway-config/agentgateway-config.ks.yaml
++  - ./langfuse/langfuse.namespace.yaml
++  - ./langfuse/langfuse.ks.yaml
+   - ./postgres-operator/postgres-operator.namespace.yaml
+   - ./postgres-operator/cloudnative-pg.kustomization.yaml
+   - ./redis-operator/redis-operator.namespace.yaml
+diff --git a/infrastructure/components/langfuse/agentgateway-tracing.referencegrant.yaml b/infrastructure/components/langfuse/agentgateway-tracing.referencegrant.yaml
+new file mode 100644
+index 0000000..0c4a96f
+--- /dev/null
++++ b/infrastructure/components/langfuse/agentgateway-tracing.referencegrant.yaml
+@@ -0,0 +1,14 @@
++---
++apiVersion: gateway.networking.k8s.io/v1beta1
++kind: ReferenceGrant
++metadata:
++  name: agentgateway-tracing
++spec:
++  from:
++    - group: agentgateway.dev
++      kind: AgentgatewayPolicy
++      namespace: agentgateway
++  to:
++    - group: ""
++      kind: Service
++      name: langfuse-otel-collector
+diff --git a/infrastructure/components/langfuse/clickhouse.service.yaml b/infrastructure/components/langfuse/clickhouse.service.yaml
+new file mode 100644
+index 0000000..2fabcd6
+--- /dev/null
++++ b/infrastructure/components/langfuse/clickhouse.service.yaml
+@@ -0,0 +1,15 @@
++---
++apiVersion: v1
++kind: Service
++metadata:
++  name: langfuse-clickhouse
++spec:
++  selector:
++    app: langfuse-clickhouse
++  ports:
++    - name: http
++      port: 8123
++      targetPort: http
++    - name: native
++      port: 9000
++      targetPort: native
+diff --git a/infrastructure/components/langfuse/clickhouse.statefulset.yaml b/infrastructure/components/langfuse/clickhouse.statefulset.yaml
+new file mode 100644
+index 0000000..12c8ae7
+--- /dev/null
++++ b/infrastructure/components/langfuse/clickhouse.statefulset.yaml
+@@ -0,0 +1,78 @@
++---
++apiVersion: apps/v1
++kind: StatefulSet
++metadata:
++  name: langfuse-clickhouse
++spec:
++  serviceName: langfuse-clickhouse
++  replicas: 1
++  selector:
++    matchLabels:
++      app: langfuse-clickhouse
++  template:
++    metadata:
++      labels:
++        app: langfuse-clickhouse
++    spec:
++      securityContext:
++        runAsNonRoot: true
++        runAsUser: 101
++        runAsGroup: 101
++        fsGroup: 101
++        seccompProfile:
++          type: RuntimeDefault
++      containers:
++        - name: clickhouse
++          image: docker.io/clickhouse/clickhouse-server:26.8.36.3-lts
++          env:
++            - name: CLICKHOUSE_DB
++              value: default
++            - name: CLICKHOUSE_USER
++              value: default
++            - name: CLICKHOUSE_PASSWORD
++              valueFrom:
++                secretKeyRef:
++                  name: langfuse
++                  key: clickhouse-password
++          ports:
++            - name: http
++              containerPort: 8123
++            - name: native
++              containerPort: 9000
++          startupProbe:
++            httpGet:
++              path: /ping
++              port: http
++            periodSeconds: 5
++            failureThreshold: 60
++          readinessProbe:
++            httpGet:
++              path: /ping
++              port: http
++          livenessProbe:
++            httpGet:
++              path: /ping
++              port: http
++            periodSeconds: 20
++          resources:
++            requests:
++              cpu: 250m
++              memory: 1Gi
++            limits:
++              memory: 3Gi
++          securityContext:
++            allowPrivilegeEscalation: false
++            capabilities:
++              drop: ["ALL"]
++          volumeMounts:
++            - name: data
++              mountPath: /var/lib/clickhouse
++  volumeClaimTemplates:
++    - metadata:
++        name: data
++      spec:
++        accessModes:
++          - ReadWriteOnce
++        resources:
++          requests:
++            storage: 10Gi
+diff --git a/infrastructure/components/langfuse/kustomization.yaml b/infrastructure/components/langfuse/kustomization.yaml
+new file mode 100644
+index 0000000..69ec190
+--- /dev/null
++++ b/infrastructure/components/langfuse/kustomization.yaml
+@@ -0,0 +1,15 @@
++---
++apiVersion: kustomize.config.k8s.io/v1beta1
++kind: Kustomization
++namespace: langfuse
++resources:
++  - ./langfuse.ocirepository.yaml
++  - ./langfuse.helmrelease.yaml
++  - ./clickhouse.service.yaml
++  - ./clickhouse.statefulset.yaml
++  - ./otel-collector.configmap.yaml
++  - ./otel-collector.deployment.yaml
++  - ./otel-collector.service.yaml
++  - ./langfuse.httproute.yaml
++  - ./langfuse.networkpolicy.yaml
++  - ./agentgateway-tracing.referencegrant.yaml
+diff --git a/infrastructure/components/langfuse/langfuse.helmrelease.yaml b/infrastructure/components/langfuse/langfuse.helmrelease.yaml
+new file mode 100644
+index 0000000..4e3574b
+--- /dev/null
++++ b/infrastructure/components/langfuse/langfuse.helmrelease.yaml
+@@ -0,0 +1,111 @@
++---
++apiVersion: helm.toolkit.fluxcd.io/v2
++kind: HelmRelease
++metadata:
++  name: langfuse
++spec:
++  interval: 30m
++  timeout: 15m
++  chartRef:
++    kind: OCIRepository
++    name: langfuse
++  install:
++    remediation:
++      retries: 3
++  upgrade:
++    remediation:
++      retries: 3
++  values:
++    langfuse:
++      salt:
++        secretKeyRef:
++          name: langfuse
++          key: salt
++      encryptionKey:
++        secretKeyRef:
++          name: langfuse
++          key: encryption-key
++      nextauth:
++        url: https://langfuse.localhost:8443
++        secret:
++          secretKeyRef:
++            name: langfuse
++            key: nextauth-secret
++      features:
++        telemetryEnabled: false
++        signUpDisabled: true
++      # Headless initialisation creates the organisation, project, API keys and admin user.
++      additionalEnv:
++        - name: LANGFUSE_INIT_ORG_ID
++          value: homelab
++        - name: LANGFUSE_INIT_ORG_NAME
++          value: Homelab
++        - name: LANGFUSE_INIT_PROJECT_ID
++          value: llm-gateway
++        - name: LANGFUSE_INIT_PROJECT_NAME
++          value: LLM gateway
++        - name: LANGFUSE_INIT_PROJECT_PUBLIC_KEY
++          valueFrom:
++            secretKeyRef:
++              name: langfuse
++              key: init-public-key
++        - name: LANGFUSE_INIT_PROJECT_SECRET_KEY
++          valueFrom:
++            secretKeyRef:
++              name: langfuse
++              key: init-secret-key
++        - name: LANGFUSE_INIT_USER_EMAIL
++          value: admin@homelab.local
++        - name: LANGFUSE_INIT_USER_NAME
++          value: admin
++        - name: LANGFUSE_INIT_USER_PASSWORD
++          valueFrom:
++            secretKeyRef:
++              name: langfuse
++              key: init-user-password
++      web:
++        resources:
++          requests:
++            cpu: 100m
++            memory: 512Mi
++          limits:
++            memory: 1536Mi
++        pdb:
++          create: false
++      worker:
++        resources:
++          requests:
++            cpu: 100m
++            memory: 512Mi
++          limits:
++            memory: 1536Mi
++        pdb:
++          create: false
++    # ClickHouse is deployed by clickhouse.statefulset.yaml, not the operator-based chart path.
++    clickhouse:
++      deploy: false
++      host: langfuse-clickhouse
++      crdCheck: false
++      cluster:
++        enabled: false
++      auth:
++        existingSecret: langfuse
++        existingSecretKey: clickhouse-password
++    postgresql:
++      storage:
++        requestedSize: 5Gi
++      resources:
++        requests:
++          cpu: 50m
++          memory: 256Mi
++        limits:
++          memory: 1Gi
++    redis:
++      dataStorage:
++        requestedSize: 1Gi
++      resources:
++        requests:
++          cpu: 50m
++          memory: 64Mi
++        limits:
++          memory: 256Mi
+diff --git a/infrastructure/components/langfuse/langfuse.httproute.yaml b/infrastructure/components/langfuse/langfuse.httproute.yaml
+new file mode 100644
+index 0000000..2c4815a
+--- /dev/null
++++ b/infrastructure/components/langfuse/langfuse.httproute.yaml
+@@ -0,0 +1,16 @@
++---
++apiVersion: gateway.networking.k8s.io/v1
++kind: HTTPRoute
++metadata:
++  name: langfuse
++spec:
++  parentRefs:
++    - name: external
++      namespace: gateway
++      sectionName: https-wildcard
++  hostnames:
++    - langfuse.localhost
++  rules:
++    - backendRefs:
++        - name: langfuse-web
++          port: 3000
+diff --git a/infrastructure/components/langfuse/langfuse.ks.yaml b/infrastructure/components/langfuse/langfuse.ks.yaml
+new file mode 100644
+index 0000000..38877a2
+--- /dev/null
++++ b/infrastructure/components/langfuse/langfuse.ks.yaml
+@@ -0,0 +1,24 @@
++---
++apiVersion: kustomize.toolkit.fluxcd.io/v1
++kind: Kustomization
++metadata:
++  name: langfuse
++  namespace: langfuse
++spec:
++  dependsOn:
++    - name: gateway
++      namespace: gateway
++    - name: secrets
++      namespace: flux-system
++    - name: reflector
++      namespace: reflector
++  interval: 1h
++  retryInterval: 1m
++  timeout: 20m
++  path: ./infrastructure/components/langfuse
++  prune: true
++  wait: true
++  sourceRef:
++    kind: GitRepository
++    name: homelab-infrastructure
++    namespace: flux-system
+diff --git a/infrastructure/components/langfuse/langfuse.namespace.yaml b/infrastructure/components/langfuse/langfuse.namespace.yaml
+new file mode 100644
+index 0000000..49c5fb1
+--- /dev/null
++++ b/infrastructure/components/langfuse/langfuse.namespace.yaml
+@@ -0,0 +1,5 @@
++---
++apiVersion: v1
++kind: Namespace
++metadata:
++  name: langfuse
+diff --git a/infrastructure/components/langfuse/langfuse.networkpolicy.yaml b/infrastructure/components/langfuse/langfuse.networkpolicy.yaml
+new file mode 100644
+index 0000000..b28c41f
+--- /dev/null
++++ b/infrastructure/components/langfuse/langfuse.networkpolicy.yaml
+@@ -0,0 +1,11 @@
++---
++apiVersion: networking.k8s.io/v1
++kind: NetworkPolicy
++metadata:
++  name: cluster-ingress
++spec:
++  podSelector: {}
++  policyTypes: [Ingress]
++  ingress:
++    - from:
++        - namespaceSelector: {}
+diff --git a/infrastructure/components/langfuse/langfuse.ocirepository.yaml b/infrastructure/components/langfuse/langfuse.ocirepository.yaml
+new file mode 100644
+index 0000000..c23b4a5
+--- /dev/null
++++ b/infrastructure/components/langfuse/langfuse.ocirepository.yaml
+@@ -0,0 +1,10 @@
++---
++apiVersion: source.toolkit.fluxcd.io/v1
++kind: OCIRepository
++metadata:
++  name: langfuse
++spec:
++  interval: 1h
++  url: oci://ghcr.io/langfuse/langfuse-k8s/charts/langfuse
++  ref:
++    tag: 2.2.0
+diff --git a/infrastructure/components/langfuse/otel-collector.configmap.yaml b/infrastructure/components/langfuse/otel-collector.configmap.yaml
+new file mode 100644
+index 0000000..5eacbd2
+--- /dev/null
++++ b/infrastructure/components/langfuse/otel-collector.configmap.yaml
+@@ -0,0 +1,33 @@
++---
++apiVersion: v1
++kind: ConfigMap
++metadata:
++  name: langfuse-otel-collector
++data:
++  # Agentgateway exports OTLP/gRPC; Langfuse ingests only OTLP/HTTP with Basic auth.
++  config.yaml: |
++    receivers:
++      otlp:
++        protocols:
++          grpc:
++            endpoint: 0.0.0.0:4317
++    processors:
++      batch:
++        timeout: 5s
++    exporters:
++      otlphttp/langfuse:
++        endpoint: http://langfuse-web:3000/api/public/otel
++        headers:
++          Authorization: ${env:LANGFUSE_OTEL_AUTHORIZATION}
++        retry_on_failure:
++          enabled: true
++          max_elapsed_time: 300s
++    service:
++      telemetry:
++        metrics:
++          level: none
++      pipelines:
++        traces:
++          receivers: [otlp]
++          processors: [batch]
++          exporters: [otlphttp/langfuse]
+diff --git a/infrastructure/components/langfuse/otel-collector.deployment.yaml b/infrastructure/components/langfuse/otel-collector.deployment.yaml
+new file mode 100644
+index 0000000..f21f6c3
+--- /dev/null
++++ b/infrastructure/components/langfuse/otel-collector.deployment.yaml
+@@ -0,0 +1,58 @@
++---
++apiVersion: apps/v1
++kind: Deployment
++metadata:
++  name: langfuse-otel-collector
++  annotations:
++    reloader.stakater.com/auto: "true"
++spec:
++  replicas: 1
++  selector:
++    matchLabels:
++      app: langfuse-otel-collector
++  template:
++    metadata:
++      labels:
++        app: langfuse-otel-collector
++    spec:
++      securityContext:
++        runAsNonRoot: true
++        runAsUser: 10001
++        runAsGroup: 10001
++        seccompProfile:
++          type: RuntimeDefault
++      containers:
++        - name: collector
++          image: docker.io/otel/opentelemetry-collector-contrib:0.132.1
++          args:
++            - --config=/conf/config.yaml
++          env:
++            - name: LANGFUSE_OTEL_AUTHORIZATION
++              valueFrom:
++                secretKeyRef:
++                  name: langfuse
++                  key: otel-authorization
++          ports:
++            - name: otlp-grpc
++              containerPort: 4317
++          readinessProbe:
++            tcpSocket:
++              port: otlp-grpc
++          resources:
++            requests:
++              cpu: 50m
++              memory: 64Mi
++            limits:
++              memory: 256Mi
++          securityContext:
++            allowPrivilegeEscalation: false
++            readOnlyRootFilesystem: true
++            capabilities:
++              drop: ["ALL"]
++          volumeMounts:
++            - name: config
++              mountPath: /conf
++      volumes:
++        - name: config
++          configMap:
++            name: langfuse-otel-collector
+diff --git a/infrastructure/components/langfuse/otel-collector.service.yaml b/infrastructure/components/langfuse/otel-collector.service.yaml
+new file mode 100644
+index 0000000..f1c40aa
+--- /dev/null
++++ b/infrastructure/components/langfuse/otel-collector.service.yaml
+@@ -0,0 +1,12 @@
++---
++apiVersion: v1
++kind: Service
++metadata:
++  name: langfuse-otel-collector
++spec:
++  selector:
++    app: langfuse-otel-collector
++  ports:
++    - name: otlp-grpc
++      port: 4317
++      targetPort: otlp-grpc
+diff --git a/infrastructure/test_networkpolicies.rb b/infrastructure/test_networkpolicies.rb
+index 14c1c05..4bafec6 100644
+--- a/infrastructure/test_networkpolicies.rb
++++ b/infrastructure/test_networkpolicies.rb
+@@ -57,6 +57,7 @@ def assert(condition, message)
+   allowed_names = peers.filter_map { |peer| peer.dig("namespaceSelector", "matchLabels", "kubernetes.io/metadata.name") }
+   expected = %w[gateway monitoring]
+   expected << "postgres-operator" if namespace == "webapp-django-vite"
++  expected << "agentgateway" if namespace == "llm-serving"
+   assert(peers.include?({ "podSelector" => {} }) && allowed_names.sort == expected.sort && peers.size == expected.size + 1,
+          "Unexpected ingress peers for #{namespace}")
+ end

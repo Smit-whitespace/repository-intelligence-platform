@@ -1,0 +1,753 @@
+diff --git a/src/hooks/persisted/useNovel/__tests__/persistence.test.ts b/src/hooks/persisted/useNovel/__tests__/persistence.test.ts
+index 90b0cece4d..b70090f222 100644
+--- a/src/hooks/persisted/useNovel/__tests__/persistence.test.ts
++++ b/src/hooks/persisted/useNovel/__tests__/persistence.test.ts
+@@ -72,6 +72,26 @@ describe('novelPersistence bridge', () => {
+     novelPath: 'api/novels/xyz-123',
+   };
+ 
++  it('persists chapter text filters only for their novel and allows removing them', () => {
++    const bridge = createNovelPersistenceBridge(createStorage());
++    const settings = {
++      ...defaultNovelSettings,
++      chapterTextFilters: ['Read more at Example'],
++    };
++    bridge.writeSettings(input, settings);
++    expect(bridge.readSettings(input)).toEqual(settings);
++    expect(
++      bridge.readSettings({ ...input, novelPath: 'another-novel' })
++        .chapterTextFilters,
++    ).toBeUndefined();
++    expect(
++      bridge.readSettings({ ...input, pluginId: 'another-source' })
++        .chapterTextFilters,
++    ).toBeUndefined();
++    bridge.writeSettings(input, { ...settings, chapterTextFilters: [] });
++    expect(bridge.readSettings(input).chapterTextFilters).toEqual([]);
++  });
++
+   it('reads legacy continuity keys for page/settings/lastRead', () => {
+     const storage = createStorage();
+     const bridge = createNovelPersistenceBridge(storage);
+diff --git a/src/hooks/persisted/useNovel/store-helper/persistence.ts b/src/hooks/persisted/useNovel/store-helper/persistence.ts
+index 0eebe83869..143e189d25 100644
+--- a/src/hooks/persisted/useNovel/store-helper/persistence.ts
++++ b/src/hooks/persisted/useNovel/store-helper/persistence.ts
+@@ -44,6 +44,13 @@ const isValidNovelSettings = (value: unknown): value is NovelSettings => {
+   if (!Array.isArray(value.filter)) return false;
+   if (!value.filter.every(filter => typeof filter === 'string')) return false;
+   if (value.sort !== undefined && typeof value.sort !== 'string') return false;
++  if (
++    value.chapterTextFilters !== undefined &&
++    (!Array.isArray(value.chapterTextFilters) ||
++      !value.chapterTextFilters.every(text => typeof text === 'string'))
++  ) {
++    return false;
++  }
+   if (
+     value.showChapterTitles !== undefined &&
+     typeof value.showChapterTitles !== 'boolean'
+diff --git a/src/hooks/persisted/useNovel/types.ts b/src/hooks/persisted/useNovel/types.ts
+index 6a5800e43f..a88892b5ad 100644
+--- a/src/hooks/persisted/useNovel/types.ts
++++ b/src/hooks/persisted/useNovel/types.ts
+@@ -17,6 +17,7 @@ export interface NovelSettingsWithoutSort {
+   showChapterTitles: boolean;
+   sort?: ChapterOrderKey;
+   excludedScanlators?: string[];
++  chapterTextFilters?: string[];
+ }
+ export interface NovelSettings extends NovelSettingsWithoutSort {
+   sort: ChapterOrderKey;
+diff --git a/src/hooks/persisted/useNovelSettings.ts b/src/hooks/persisted/useNovelSettings.ts
+index e2db65ffb9..f9d664bfd0 100644
+--- a/src/hooks/persisted/useNovelSettings.ts
++++ b/src/hooks/persisted/useNovelSettings.ts
+@@ -104,6 +104,13 @@ export const useNovelSettings = () => {
+ 
+   // #endregion
+ 
++  const setChapterTextFilters = useCallback(
++    (chapterTextFilters: string[]) => {
++      writeNovelSettings({ ...novelSettings, chapterTextFilters });
++    },
++    [novelSettings, writeNovelSettings],
++  );
++
+   return useMemo(
+     () => ({
+       ...novelSettings,
+@@ -115,6 +122,7 @@ export const useNovelSettings = () => {
+       setChapterSort,
+       setShowChapterTitles,
+       setExcludedScanlators,
++      setChapterTextFilters,
+     }),
+     [
+       cycleChapterFilter,
+@@ -126,6 +134,7 @@ export const useNovelSettings = () => {
+       setChapterSort,
+       setShowChapterTitles,
+       setExcludedScanlators,
++      setChapterTextFilters,
+     ],
+   );
+ };
+diff --git a/src/i18n/languages/en/strings.json b/src/i18n/languages/en/strings.json
+index 399edc8abe..9cccae147b 100644
+--- a/src/i18n/languages/en/strings.json
++++ b/src/i18n/languages/en/strings.json
+@@ -648,6 +648,9 @@
+   "readerScreen": {
+     "bottomSheet": {
+       "alignCenter": "Center",
++      "chapterTextFilters": "Text filters for this novel",
++      "chapterTextFiltersDescription": "Remove exact, case-sensitive matches from this novel. Remove a filter to restore the text.",
++      "filterText": "Text to remove",
+       "alignJustify": "Justify",
+       "alignLeft": "Left",
+       "alignRight": "Right",
+diff --git a/src/i18n/types/index.ts b/src/i18n/types/index.ts
+index 5910fcc80b..3ebdd8f3f8 100644
+--- a/src/i18n/types/index.ts
++++ b/src/i18n/types/index.ts
+@@ -546,6 +546,9 @@ export interface StringMap {
+   'novelScreen.unknownStatus': 'string';
+   'novelScreen.updatedToast': 'string';
+   'readerScreen.bottomSheet.alignCenter': 'string';
++  'readerScreen.bottomSheet.chapterTextFilters': 'string';
++  'readerScreen.bottomSheet.chapterTextFiltersDescription': 'string';
++  'readerScreen.bottomSheet.filterText': 'string';
+   'readerScreen.bottomSheet.alignJustify': 'string';
+   'readerScreen.bottomSheet.alignLeft': 'string';
+   'readerScreen.bottomSheet.alignRight': 'string';
+diff --git a/src/screens/reader/components/Hooks/__tests__/useTextModifications.test.ts b/src/screens/reader/components/Hooks/__tests__/useTextModifications.test.ts
+new file mode 100644
+index 0000000000..314760be83
+--- /dev/null
++++ b/src/screens/reader/components/Hooks/__tests__/useTextModifications.test.ts
+@@ -0,0 +1,70 @@
++import { act, renderHook } from '@testing-library/react-native';
++import type WebView from 'react-native-webview';
++import useTextModifications from '../useTextModifications';
++
++let mockFilters: string[] = [];
++let mockSettings: { removeText: string[]; replaceText: Record<string, string> };
++const mockSetSettings = jest.fn((values: Partial<typeof mockSettings>) => {
++  mockSettings = { ...mockSettings, ...values };
++});
++
++jest.mock('@hooks/persisted/useNovelSettings', () => ({
++  useNovelSettings: () => ({ chapterTextFilters: mockFilters }),
++}));
++jest.mock('@hooks/persisted/useSettings', () => ({
++  useChapterReaderSettings: () => ({
++    ...mockSettings,
++    setChapterReaderSettings: mockSetSettings,
++  }),
++}));
++
++describe('useTextModifications', () => {
++  beforeEach(() => {
++    mockFilters = [];
++    mockSettings = { removeText: [], replaceText: {} };
++    jest.clearAllMocks();
++  });
++
++  it('preserves live removals and replacements when adding or deleting novel filters', () => {
++    const injectJavaScript = jest.fn();
++    const webViewRef = {
++      current: { injectJavaScript },
++    } as unknown as React.RefObject<WebView<object> | null>;
++    const { result, rerender } = renderHook(() =>
++      useTextModifications(
++        '<p>Remove me. Old name. Advertisement.</p>',
++        webViewRef,
++      ),
++    );
++    const originalHtml = result.current.html;
++
++    act(() =>
++      result.current.eventTextAction({
++        type: 'text-action',
++        data: { remove: 'Remove me.' },
++      }),
++    );
++    rerender({});
++    act(() =>
++      result.current.eventTextAction({
++        type: 'text-action',
++        data: { replace: 'Old name' },
++      }),
++    );
++    act(() => result.current.setReplacementText('New name'));
++    act(() => {
++      result.current.handleReplaceSave();
++    });
++    rerender({});
++
++    // Selection edits update the live DOM without forcing a WebView reload.
++    expect(result.current.html).toBe(originalHtml);
++    expect(injectJavaScript).toHaveBeenCalledTimes(2);
++    mockFilters = ['Advertisement.'];
++    rerender({});
++    expect(result.current.html).toBe('<p> New name. </p>');
++    mockFilters = [];
++    rerender({});
++    expect(result.current.html).toBe('<p> New name. Advertisement.</p>');
++  });
++});
+diff --git a/src/screens/reader/components/Hooks/useTextModifications.ts b/src/screens/reader/components/Hooks/useTextModifications.ts
+index ed79cff126..4fc25b4cc9 100644
+--- a/src/screens/reader/components/Hooks/useTextModifications.ts
++++ b/src/screens/reader/components/Hooks/useTextModifications.ts
+@@ -3,10 +3,15 @@ import { applyTextModifications } from '@utils/customCode';
+ import React, { useMemo, useState } from 'react';
+ import type WebView from 'react-native-webview';
+ import { WebViewPostEvent } from '../WebViewReader';
++import { useNovelSettings } from '@hooks/persisted/useNovelSettings';
++import { filterChapterText } from '@screens/reader/utils/filterChapterText';
++
++const EMPTY_FILTERS: string[] = [];
+ export default function useTextModifications(
+   chapterText: string,
+   webViewRef: React.RefObject<WebView<object> | null>,
+ ) {
++  const { chapterTextFilters = EMPTY_FILTERS } = useNovelSettings();
+   // Replace modal state
+   const [replaceModalVisible, setReplaceModalVisible] = useState(false);
+   const [selectedTextForReplace, setSelectedTextForReplace] = useState('');
+@@ -15,19 +20,21 @@ export default function useTextModifications(
+   const { setChapterReaderSettings, ...readerSettings } =
+     useChapterReaderSettings();
+ 
+-  // html is computed once per chapter at load time, using the current saved
+-  // settings. Subsequent dynamic remove/replace actions inject JS directly
+-  // into the WebView DOM instead of rebuilding the HTML source (which would
+-  // reload the WebView and lose the reading position).
++  // Live remove/replace actions patch the DOM without reloading the page.
++  // When the chapter or novel filters change, rebuild using the latest saved
++  // edits so those DOM changes survive the reload.
+   const html = useMemo(
+     () =>
+-      applyTextModifications(
+-        chapterText,
+-        readerSettings.removeText,
+-        readerSettings.replaceText,
++      filterChapterText(
++        applyTextModifications(
++          chapterText,
++          readerSettings.removeText,
++          readerSettings.replaceText,
++        ),
++        chapterTextFilters,
+       ),
+     // eslint-disable-next-line react-hooks/exhaustive-deps
+-    [chapterText],
++    [chapterText, chapterTextFilters],
+   );
+ 
+   const injectJS = React.useCallback(
+@@ -71,7 +78,9 @@ export default function useTextModifications(
+     }
+     // Directly replace text in the WebView DOM to avoid full re-render
+     injectJS(
+-      `window.textRemover?.performReplace?.(${JSON.stringify(selectedTextForReplace)}, ${JSON.stringify(replacementText)}); true;`,
++      `window.textRemover?.performReplace?.(${JSON.stringify(
++        selectedTextForReplace,
++      )}, ${JSON.stringify(replacementText)}); true;`,
+     );
+     setReplaceModalVisible(false);
+     return true;
+diff --git a/src/screens/reader/components/ReaderBottomSheet/ChapterTextFilters.tsx b/src/screens/reader/components/ReaderBottomSheet/ChapterTextFilters.tsx
+new file mode 100644
+index 0000000000..754a3a62c2
+--- /dev/null
++++ b/src/screens/reader/components/ReaderBottomSheet/ChapterTextFilters.tsx
+@@ -0,0 +1,102 @@
++import { useState } from 'react';
++import { StyleSheet, Text, View } from 'react-native';
++import { BottomSheetTextInput } from '@gorhom/bottom-sheet';
++import { Chip, IconButton, TextInput } from 'react-native-paper';
++import { useTheme } from '@hooks/persisted';
++import { getString } from '@i18n/translations';
++
++export interface ChapterTextFiltersProps {
++  chapterTextFilters: string[];
++  setChapterTextFilters: (filters: string[]) => void;
++}
++
++export default function ChapterTextFilters({
++  chapterTextFilters,
++  setChapterTextFilters,
++}: ChapterTextFiltersProps) {
++  const theme = useTheme();
++  const [text, setText] = useState('');
++  const add = () => {
++    if (!text.trim() || chapterTextFilters.includes(text)) return;
++    setChapterTextFilters([...chapterTextFilters, text]);
++    setText('');
++  };
++
++  return (
++    <View style={styles.container}>
++      <Text style={[styles.description, { color: theme.onSurfaceVariant }]}>
++        {getString('readerScreen.bottomSheet.chapterTextFiltersDescription')}
++      </Text>
++      <View style={styles.inputRow}>
++        <TextInput
++          mode="outlined"
++          dense
++          accessibilityLabel={getString('readerScreen.bottomSheet.filterText')}
++          placeholder={getString('readerScreen.bottomSheet.filterText')}
++          style={[
++            styles.input,
++            { backgroundColor: theme.surfaceContainerLow ?? theme.surface },
++          ]}
++          theme={{ colors: theme }}
++          render={props => <BottomSheetTextInput {...props} />}
++          value={text}
++          onChangeText={setText}
++          autoCorrect={false}
++          autoCapitalize="none"
++          onSubmitEditing={add}
++          returnKeyType="done"
++        />
++        <IconButton
++          icon="plus"
++          mode="contained-tonal"
++          accessibilityLabel={getString('common.add')}
++          onPress={add}
++          disabled={!text.trim() || chapterTextFilters.includes(text)}
++          style={styles.addButton}
++          theme={{ colors: theme }}
++        />
++      </View>
++      {chapterTextFilters.length > 0 && (
++        <View style={styles.chips}>
++          {chapterTextFilters.map(filter => (
++            <Chip
++              key={filter}
++              compact
++              style={[
++                styles.chip,
++                { backgroundColor: theme.secondaryContainer },
++              ]}
++              textStyle={[
++                styles.chipText,
++                { color: theme.onSecondaryContainer },
++              ]}
++              theme={{ colors: theme }}
++              accessibilityLabel={filter}
++              closeIconAccessibilityLabel={`${getString(
++                'common.remove',
++              )}: ${filter}`}
++              onClose={() =>
++                setChapterTextFilters(
++                  chapterTextFilters.filter(value => value !== filter),
++                )
++              }
++            >
++              {filter}
++            </Chip>
++          ))}
++        </View>
++      )}
++    </View>
++  );
++}
++
++const styles = StyleSheet.create({
++  container: { paddingHorizontal: 16, gap: 12 },
++  description: { fontSize: 12, lineHeight: 18 },
++  inputRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
++  input: { flex: 1, minWidth: 0, fontSize: 14 },
++  addButton: { margin: 0 },
++  chips: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
++  chip: { maxWidth: '100%' },
++  chipText: { fontSize: 12 },
++});
+diff --git a/src/screens/reader/components/ReaderBottomSheet/ReaderBottomSheet.tsx b/src/screens/reader/components/ReaderBottomSheet/ReaderBottomSheet.tsx
+index d24fe3d769..0e32c304a5 100644
+--- a/src/screens/reader/components/ReaderBottomSheet/ReaderBottomSheet.tsx
++++ b/src/screens/reader/components/ReaderBottomSheet/ReaderBottomSheet.tsx
+@@ -6,20 +6,15 @@ import {
+   useWindowDimensions,
+   View,
+ } from 'react-native';
+-import React, {
+-  RefObject,
+-  useMemo,
+-  useState,
+-  useCallback,
+-  Suspense,
+-} from 'react';
++import React, { RefObject, useState, useCallback, Suspense } from 'react';
+ import Color from 'color';
+ 
+ import { BottomSheetScrollView, BottomSheetView } from '@gorhom/bottom-sheet';
+ import BottomSheet from '@components/BottomSheet/BottomSheet';
+ import { List, TopTabBar } from '@components';
+ import { useChapterGeneralSettings, useTheme } from '@hooks/persisted';
+-import { SceneMap, TabView } from 'react-native-tab-view';
++import { TabView } from 'react-native-tab-view';
++import { useNovelSettings } from '@hooks/persisted/useNovelSettings';
+ import { getString } from '@i18n/translations';
+ 
+ import ReaderSheetPreferenceItem from './ReaderSheetPreferenceItem';
+@@ -29,6 +24,9 @@ import ReaderTextAlignSelector from './ReaderTextAlignSelector';
+ import ReaderValueChange from './ReaderValueChange';
+ import ReaderFontPicker from './ReaderFontPicker';
+ import TTSTab from './TTSTab';
++import ChapterTextFilters, {
++  ChapterTextFiltersProps,
++} from './ChapterTextFilters';
+ import { BottomSheetModalMethods } from '@gorhom/bottom-sheet/lib/typescript/types';
+ import { StringMap } from '@i18n/types';
+ 
+@@ -151,7 +149,7 @@ const pagedModePreferences: GeneralPreference[] = [
+   },
+ ];
+ 
+-const GeneralTab: React.FC = React.memo(() => {
++const GeneralTab = React.memo((filterProps: ChapterTextFiltersProps) => {
+   const theme = useTheme();
+   const { setChapterGeneralSettings, ...settings } =
+     useChapterGeneralSettings();
+@@ -187,7 +185,10 @@ const GeneralTab: React.FC = React.memo(() => {
+   // Two small fixed groups: virtualising them costs more to mount and measure
+   // than simply drawing them, and this runs while the sheet is opening.
+   return (
+-    <BottomSheetScrollView>
++    <BottomSheetScrollView
++      keyboardShouldPersistTaps="handled"
++      contentContainerStyle={{ paddingBottom: 24 }}
++    >
+       <List.SubHeader theme={theme}>
+         {getString('readerScreen.bottomSheet.display')}
+       </List.SubHeader>
+@@ -207,6 +208,10 @@ const GeneralTab: React.FC = React.memo(() => {
+         }
+         return renderPreference(item);
+       })}
++      <List.SubHeader theme={theme}>
++        {getString('readerScreen.bottomSheet.chapterTextFilters')}
++      </List.SubHeader>
++      <ChapterTextFilters {...filterProps} />
+     </BottomSheetScrollView>
+   );
+ });
+@@ -228,17 +233,31 @@ const ReaderBottomSheetV2: React.FC<ReaderBottomSheetV2Props> = ({
+ }) => {
+   const theme = useTheme();
+   const layout = useWindowDimensions();
++  const { chapterTextFilters = [], setChapterTextFilters } = useNovelSettings();
+ 
+   const tabHeaderColor = theme.surfaceContainerLow ?? theme.surface;
+ 
+-  const renderScene = useMemo(
+-    () =>
+-      SceneMap({
+-        readerTab: ReaderTab,
+-        generalTab: GeneralTab,
+-        ttsTab: TTSTab,
+-      }),
+-    [],
++  // The sheet is portalled above NovelContextProvider. Read novel settings
++  // here and pass them into the portalled scene instead of reading context there.
++  const renderScene = useCallback(
++    ({ route }: { route: { key: string } }) => {
++      switch (route.key) {
++        case 'readerTab':
++          return <ReaderTab />;
++        case 'generalTab':
++          return (
++            <GeneralTab
++              chapterTextFilters={chapterTextFilters}
++              setChapterTextFilters={setChapterTextFilters}
++            />
++          );
++        case 'ttsTab':
++          return <TTSTab />;
++        default:
++          return null;
++      }
++    },
++    [chapterTextFilters, setChapterTextFilters],
+   );
+ 
+   const [index, setIndex] = useState(0);
+diff --git a/src/screens/reader/components/ReaderBottomSheet/__tests__/ChapterTextFilters.test.tsx b/src/screens/reader/components/ReaderBottomSheet/__tests__/ChapterTextFilters.test.tsx
+new file mode 100644
+index 0000000000..64391bcecd
+--- /dev/null
++++ b/src/screens/reader/components/ReaderBottomSheet/__tests__/ChapterTextFilters.test.tsx
+@@ -0,0 +1,79 @@
++import { fireEvent, render, screen } from '@test-utils';
++import ChapterTextFilters from '../ChapterTextFilters';
++
++jest.mock(
++  'react-native-safe-area-context',
++  () => require('react-native-safe-area-context/jest/mock').default,
++);
++jest.mock('@hooks/persisted/useTheme');
++jest.mock('@hooks/persisted', () => ({
++  useTheme: () => require('@hooks/persisted/useTheme').mockTheme,
++}));
++jest.mock('@screens/novel/NovelContext', () => ({
++  NovelContextProvider: ({ children }: { children: React.ReactNode }) =>
++    children,
++  useNovelValue: () => {
++    throw new Error('Novel context is unavailable inside the sheet portal');
++  },
++  useNovelAction: () => {
++    throw new Error('Novel context is unavailable inside the sheet portal');
++  },
++}));
++jest.mock('@gorhom/bottom-sheet', () => {
++  const { TextInput } = require('react-native');
++  return {
++    BottomSheetTextInput: TextInput,
++    BottomSheetModalProvider: ({ children }: { children: React.ReactNode }) =>
++      children,
++  };
++});
++jest.mock('@i18n/translations', () => ({ getString: (key: string) => key }));
++
++describe('ChapterTextFilters in the sheet portal', () => {
++  it('renders and adds a novel filter without access to novel context', () => {
++    const save = jest.fn();
++    render(
++      <ChapterTextFilters
++        chapterTextFilters={['Existing text']}
++        setChapterTextFilters={save}
++      />,
++    );
++    fireEvent.changeText(
++      screen.getByLabelText('readerScreen.bottomSheet.filterText'),
++      'Unwanted text',
++    );
++    fireEvent.press(screen.getByLabelText('common.add'));
++    expect(save).toHaveBeenCalledWith(['Existing text', 'Unwanted text']);
++    expect(
++      screen.getByLabelText('readerScreen.bottomSheet.filterText').props.value,
++    ).toBe('');
++  });
++
++  it('removes only the selected filter', () => {
++    const save = jest.fn();
++    render(
++      <ChapterTextFilters
++        chapterTextFilters={['First', 'Second']}
++        setChapterTextFilters={save}
++      />,
++    );
++    fireEvent.press(screen.getByLabelText('common.remove: First'));
++    expect(save).toHaveBeenCalledWith(['Second']);
++  });
++
++  it('does not save blank or duplicate filters', () => {
++    const save = jest.fn();
++    render(
++      <ChapterTextFilters
++        chapterTextFilters={['Existing']}
++        setChapterTextFilters={save}
++      />,
++    );
++    const input = screen.getByLabelText('readerScreen.bottomSheet.filterText');
++    fireEvent.changeText(input, '   ');
++    fireEvent(input, 'submitEditing');
++    fireEvent.changeText(input, 'Existing');
++    fireEvent(input, 'submitEditing');
++    expect(save).not.toHaveBeenCalled();
++  });
++});
+diff --git a/src/screens/reader/components/WebViewReader.tsx b/src/screens/reader/components/WebViewReader.tsx
+index 4aeee433a1..d5992f44ca 100644
+--- a/src/screens/reader/components/WebViewReader.tsx
++++ b/src/screens/reader/components/WebViewReader.tsx
+@@ -168,16 +168,7 @@ const WebViewReader: React.FC<WebViewReaderProps> = ({
+   const pluginCustomCSS = `file://${PLUGIN_STORAGE}/${plugin?.id}/custom.css`;
+   const nextChapterScreenVisible = useRef<boolean>(false);
+   const autoStartTTSRef = useRef<boolean>(false);
+-  const activeChapterIdRef = useRef(chapter.id);
+   const adjacentChapterScriptRef = useRef(buildAdjacentChapterScript());
+-  const {
+-    command: runTtsCommand,
+-    loadAndPlay,
+-    progress: ttsProgress,
+-    seekTo: seekTts,
+-    state: ttsState,
+-    updateSettings: updateTtsSettings,
+-  } = useTtsSession();
+ 
+   const { customJS, customCSS } = useCustomCode(initialReaderSettings);
+ 
+@@ -193,6 +184,15 @@ const WebViewReader: React.FC<WebViewReaderProps> = ({
+     eventTextAction,
+   } = useTextModifications(html, webViewRef);
+ 
++  const {
++    command: runTtsCommand,
++    loadAndPlay,
++    progress: ttsProgress,
++    seekTo: seekTts,
++    state: ttsState,
++    updateSettings: updateTtsSettings,
++  } = useTtsSession({ chapterId: chapter.id, html: processedHtml });
++
+   const [readerSettings, setReaderSettings] = useState(
+     () =>
+       getMMKVObject<ChapterReaderSettings>(CHAPTER_READER_SETTINGS) ||
+@@ -225,13 +225,6 @@ const WebViewReader: React.FC<WebViewReaderProps> = ({
+     }
+   }, [ttsProgress, webViewRef]);
+ 
+-  useEffect(() => {
+-    if (activeChapterIdRef.current !== chapter.id) {
+-      activeChapterIdRef.current = chapter.id;
+-      runTtsCommand('stop');
+-    }
+-  }, [chapter.id, runTtsCommand]);
+-
+   useEffect(() => {
+     const script = buildAdjacentChapterScript(nextChapter, prevChapter);
+     // Kept for onLoadEnd: an update that lands before the document is ready is
+diff --git a/src/screens/reader/hooks/__tests__/useTtsSession.test.ts b/src/screens/reader/hooks/__tests__/useTtsSession.test.ts
+index b6da038f4b..df8d6aa1cc 100644
+--- a/src/screens/reader/hooks/__tests__/useTtsSession.test.ts
++++ b/src/screens/reader/hooks/__tests__/useTtsSession.test.ts
+@@ -75,6 +75,42 @@ describe('useTtsSession', () => {
+     });
+   });
+ 
++  it('stops an existing speech queue when filters rebuild the same chapter', async () => {
++    const { result, rerender } = renderHook(
++      (content: { chapterId: number; html: string }) => useTtsSession(content),
++      {
++        initialProps: { chapterId: 1, html: '<p>Story. Advertisement.</p>' },
++      },
++    );
++    const session = await getNativeSession();
++    await act(async () => {
++      await result.current.loadAndPlay(
++        ['Story. Advertisement.'],
++        0,
++        { novelName: 'Novel', chapterName: 'Chapter' },
++        { rate: 1, pitch: 1 },
++      );
++    });
++
++    rerender({ chapterId: 1, html: '<p>Story. Advertisement.</p>' });
++    expect(session.stop).not.toHaveBeenCalled();
++    rerender({ chapterId: 1, html: '<p>Story. </p>' });
++    await waitFor(() => expect(session.stop).toHaveBeenCalledTimes(1));
++    expect(session.play).toHaveBeenCalledTimes(1);
++  });
++
++  it('stops speech on chapter navigation even when the text is identical', async () => {
++    const { rerender } = renderHook(
++      (content: { chapterId: number; html: string }) => useTtsSession(content),
++      {
++        initialProps: { chapterId: 1, html: '<p>Same text</p>' },
++      },
++    );
++    const session = await getNativeSession();
++    rerender({ chapterId: 2, html: '<p>Same text</p>' });
++    await waitFor(() => expect(session.stop).toHaveBeenCalledTimes(1));
++  });
++
+   it('stops the native session and removes listeners on unmount', async () => {
+     const { unmount } = renderHook(useTtsSession);
+     const session = await getNativeSession();
+diff --git a/src/screens/reader/hooks/useTtsSession.ts b/src/screens/reader/hooks/useTtsSession.ts
+index 1da8de33a9..e258a6fda2 100644
+--- a/src/screens/reader/hooks/useTtsSession.ts
++++ b/src/screens/reader/hooks/useTtsSession.ts
+@@ -17,7 +17,13 @@ const initialProgress: TtsProgress = {
+   paragraphId: '',
+ };
+ 
+-export const useTtsSession = () => {
++export const useTtsSession = (content?: {
++  chapterId: number;
++  html: string;
++}) => {
++  const chapterId = content?.chapterId;
++  const html = content?.html;
++  const previousContentRef = useRef({ chapterId, html });
+   const sessionRef = useRef<TtsSession | null>(null);
+   const sessionPromiseRef = useRef<Promise<TtsSession> | null>(null);
+   const subscriptionsRef = useRef<{ remove(): void }[]>([]);
+@@ -118,6 +124,14 @@ export const useTtsSession = () => {
+     [run],
+   );
+ 
++  useEffect(() => {
++    const previous = previousContentRef.current;
++    previousContentRef.current = { chapterId, html };
++    if (previous.chapterId !== chapterId || previous.html !== html) {
++      command('stop');
++    }
++  }, [chapterId, html, command]);
++
+   const updateSettings = useCallback(
+     (settings: TtsSettings) => {
+       if (sessionRef.current) {
+diff --git a/src/screens/reader/utils/__tests__/filterChapterText.test.ts b/src/screens/reader/utils/__tests__/filterChapterText.test.ts
+new file mode 100644
+index 0000000000..ec2271dcae
+--- /dev/null
++++ b/src/screens/reader/utils/__tests__/filterChapterText.test.ts
+@@ -0,0 +1,21 @@
++import { filterChapterText } from '../filterChapterText';
++
++describe('filterChapterText', () => {
++  it('removes every literal match while preserving chapter markup and attributes', () => {
++    expect(
++      filterChapterText('<p>Ad.* Story Ad.*</p><img src="Ad.*.png">', ['Ad.*']),
++    ).toBe('<p> Story </p><img src="Ad.*.png">');
++  });
++
++  it('matches decoded entities and keeps matching case sensitive', () => {
++    expect(filterChapterText('<p>A &amp; B a &amp; b</p>', ['A & B'])).toBe(
++      '<p> a &amp; b</p>',
++    );
++  });
++
++  it('ignores blank filters and leaves the original chapter unchanged without filters', () => {
++    const html = '<p>Original chapter</p>';
++    expect(filterChapterText(html, ['', '  '])).toBe(html);
++    expect(filterChapterText(html, [])).toBe(html);
++  });
++});
+diff --git a/src/screens/reader/utils/filterChapterText.ts b/src/screens/reader/utils/filterChapterText.ts
+new file mode 100644
+index 0000000000..61c010467d
+--- /dev/null
++++ b/src/screens/reader/utils/filterChapterText.ts
+@@ -0,0 +1,24 @@
++import { load } from 'cheerio';
++
++export function filterChapterText(html: string, filters: string[]): string {
++  const strings = filters.filter(text => text.trim().length > 0);
++  if (!html || strings.length === 0) return html;
++
++  const $ = load(html, {}, false);
++  const visit = (nodes: ReturnType<typeof $.root>['0']['children']) => {
++    for (const node of nodes) {
++      if (node.type === 'text') {
++        for (const text of strings) {
++          node.data = node.data.split(text).join('');
++        }
++      } else if (
++        'children' in node &&
++        !['script', 'style'].includes(node.type)
++      ) {
++        visit(node.children);
++      }
++    }
++  };
++  visit($.root()[0].children);
++  return $.html();
++}

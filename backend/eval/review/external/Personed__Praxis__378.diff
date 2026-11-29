@@ -1,0 +1,464 @@
+diff --git a/apps/desktop/src/renderer/src/features/composer/Composer.tsx b/apps/desktop/src/renderer/src/features/composer/Composer.tsx
+index 44bef626..6b0d8881 100644
+--- a/apps/desktop/src/renderer/src/features/composer/Composer.tsx
++++ b/apps/desktop/src/renderer/src/features/composer/Composer.tsx
+@@ -39,6 +39,7 @@ import { ICON, ICON_STROKE } from "../../lib/uiDensity";
+ import { formatUiNumber, useUiIntlLocale } from "../../lib/uiIntl";
+ import { useWidthTier } from "../../lib/useWidthTier";
+ import { ContextMentionMenu } from "./ContextMentionMenu";
++import { resolveComposerKeyboardAction } from "./composerKeyboardModel";
+ import { contextItemKey } from "./composerTokens";
+ import { COMPOSER_TOOLBAR_BREAKPOINTS, ComposerToolbarTierContext } from "./composerToolbarTier";
+ import { MentionEditor, type MentionEditorHandle, type MentionEditorPart } from "./MentionEditor";
+@@ -449,119 +450,79 @@ export function Composer({
+   }
+ 
+   function handleKeyDown(event: KeyboardEvent<HTMLDivElement>): void {
+-    if (isComposing || event.nativeEvent.isComposing) return;
+-    // Shift+Tab rotates Build and Plan modes.
+-    if (event.key === "Tab" && event.shiftKey && !slash.isOpen && !isOpen) {
+-      event.preventDefault();
+-      setMode(cycleComposerMode(mode));
+-      return;
+-    }
+-
+-    if (slash.isOpen && event.key === "ArrowDown") {
+-      event.preventDefault();
+-      slash.setActiveIndex((index) => (index + 1) % slash.items.length);
+-      return;
+-    }
+-
+-    if (!value && event.key === "Backspace") {
+-      if (selectedSkills.length > 0) {
+-        event.preventDefault();
+-        setSelectedSkills((current) => current.slice(0, -1));
++    const mentionRow = mentionRows[activeIndex];
++    const action = resolveComposerKeyboardAction({
++      key: event.key,
++      ctrlKey: event.ctrlKey,
++      metaKey: event.metaKey,
++      altKey: event.altKey,
++      shiftKey: event.shiftKey,
++      composing: isComposing || event.nativeEvent.isComposing,
++      slashOpen: slash.isOpen,
++      slashSelectionAvailable: slash.items[slash.activeIndex] !== undefined,
++      mentionOpen: isOpen,
++      mentionSelectionAvailable: mentionRow !== undefined && mentionRow.row !== "header",
++      atMentionCategoryRoot: atCategoryRoot,
++      valueEmpty: !value,
++      hasSelectedSkills: selectedSkills.length > 0,
++      hasContextItems: contextItems.length > 0,
++      canCancel: onCancel !== undefined,
++      canAbort: onAbort !== undefined,
++      isRunning,
++      submitting,
++    });
++    if (action.type === "none") return;
++    event.preventDefault();
++
++    switch (action.type) {
++      case "cycle-mode":
++        setMode(cycleComposerMode(mode));
+         return;
+-      }
+-      const lastContextItem = contextItems.at(-1);
+-      if (lastContextItem) {
+-        event.preventDefault();
+-        const key = contextItemKey(lastContextItem);
+-        onContextChange(contextItems.filter((item) => contextItemKey(item) !== key));
++      case "slash-move": {
++        const count = slash.items.length;
++        slash.setActiveIndex((index) => (index + action.delta + count) % count);
+         return;
+       }
+-    }
+-
+-    if (slash.isOpen && event.key === "ArrowUp") {
+-      event.preventDefault();
+-      slash.setActiveIndex((index) => (index - 1 + slash.items.length) % slash.items.length);
+-      return;
+-    }
+-
+-    if (slash.isOpen && event.key === "Escape") {
+-      event.preventDefault();
+-      editorRef.current?.deleteBeforeCaret((slash.query?.length ?? 0) + 1);
+-      return;
+-    }
+-
+-    if (slash.isOpen && (event.key === "Enter" || event.key === "Tab")) {
+-      const item = slash.items[slash.activeIndex];
+-      if (item) {
+-        event.preventDefault();
+-        selectSlashItem(item);
++      case "remove-last-skill":
++        setSelectedSkills((current) => current.slice(0, -1));
++        return;
++      case "remove-last-context": {
++        const lastContextItem = contextItems.at(-1);
++        if (lastContextItem) {
++          const key = contextItemKey(lastContextItem);
++          onContextChange(contextItems.filter((item) => contextItemKey(item) !== key));
++        }
+         return;
+       }
+-    }
+-
+-    if (isOpen && event.key === "ArrowDown") {
+-      event.preventDefault();
+-      moveActive(1);
+-      return;
+-    }
+-
+-    if (isOpen && event.key === "ArrowUp") {
+-      event.preventDefault();
+-      moveActive(-1);
+-      return;
+-    }
+-
+-    // Backspace at a category's empty query pops back to the root @ menu.
+-    if (isOpen && atCategoryRoot && event.key === "Backspace") {
+-      event.preventDefault();
+-      backToRoot();
+-      return;
+-    }
+-
+-    if (isOpen && event.key === "Escape") {
+-      event.preventDefault();
+-      editorRef.current?.deleteBeforeCaret(mention ? mention.query.length + 1 : 0);
+-      return;
+-    }
+-
+-    if (isOpen && (event.key === "Enter" || event.key === "Tab")) {
+-      const row = mentionRows[activeIndex];
+-      if (row && row.row !== "header") {
+-        event.preventDefault();
+-        selectMentionRow(row);
++      case "slash-dismiss":
++        editorRef.current?.deleteBeforeCaret((slash.query?.length ?? 0) + 1);
++        return;
++      case "slash-select": {
++        const item = slash.items[slash.activeIndex];
++        if (item) selectSlashItem(item);
+         return;
+       }
+-    }
+-
+-    if (event.key === "Escape" && onCancel && !submitting) {
+-      event.preventDefault();
+-      onCancel();
+-      return;
+-    }
+-
+-    if (event.key === "Escape" && isRunning && onAbort) {
+-      event.preventDefault();
+-      onAbort();
+-      return;
+-    }
+-
+-    if (
+-      event.ctrlKey &&
+-      !event.metaKey &&
+-      !event.altKey &&
+-      !event.shiftKey &&
+-      event.key.toLowerCase() === "g" &&
+-      isRunning &&
+-      onAbort
+-    ) {
+-      event.preventDefault();
+-      onAbort();
+-      return;
+-    }
+-
+-    if (event.key === "Enter" && !event.shiftKey) {
+-      event.preventDefault();
+-      send(event.ctrlKey && isRunning ? "steer" : undefined);
++      case "mention-move":
++        moveActive(action.delta);
++        return;
++      case "mention-back-to-root":
++        backToRoot();
++        return;
++      case "mention-dismiss":
++        editorRef.current?.deleteBeforeCaret(mention ? mention.query.length + 1 : 0);
++        return;
++      case "mention-select":
++        if (mentionRow && mentionRow.row !== "header") selectMentionRow(mentionRow);
++        return;
++      case "cancel":
++        onCancel?.();
++        return;
++      case "abort":
++        onAbort?.();
++        return;
++      case "send":
++        send(action.steer ? "steer" : undefined);
++        return;
+     }
+   }
+ 
+diff --git a/apps/desktop/src/renderer/src/features/composer/composerKeyboardModel.test.ts b/apps/desktop/src/renderer/src/features/composer/composerKeyboardModel.test.ts
+new file mode 100644
+index 00000000..dda95e0b
+--- /dev/null
++++ b/apps/desktop/src/renderer/src/features/composer/composerKeyboardModel.test.ts
+@@ -0,0 +1,112 @@
++import { describe, expect, it } from "vitest";
++import { type ComposerKeyboardInput, resolveComposerKeyboardAction } from "./composerKeyboardModel";
++
++const baseInput: ComposerKeyboardInput = {
++  key: "",
++  ctrlKey: false,
++  metaKey: false,
++  altKey: false,
++  shiftKey: false,
++  composing: false,
++  slashOpen: false,
++  slashSelectionAvailable: false,
++  mentionOpen: false,
++  mentionSelectionAvailable: false,
++  atMentionCategoryRoot: false,
++  valueEmpty: false,
++  hasSelectedSkills: false,
++  hasContextItems: false,
++  canCancel: false,
++  canAbort: false,
++  isRunning: false,
++  submitting: false,
++};
++
++function resolve(input: Partial<ComposerKeyboardInput>) {
++  return resolveComposerKeyboardAction({ ...baseInput, ...input });
++}
++
++describe("composer keyboard model", () => {
++  it("does nothing while an IME composition is active", () => {
++    expect(resolve({ key: "Enter", composing: true })).toEqual({ type: "none" });
++  });
++
++  it("uses Shift+Tab for mode cycling only when no menu is open", () => {
++    expect(resolve({ key: "Tab", shiftKey: true })).toEqual({ type: "cycle-mode" });
++    expect(
++      resolve({ key: "Tab", shiftKey: true, slashOpen: true, slashSelectionAvailable: true }),
++    ).toEqual({ type: "slash-select" });
++  });
++
++  it("routes slash menu navigation before mention navigation", () => {
++    expect(resolve({ key: "ArrowDown", slashOpen: true, mentionOpen: true })).toEqual({
++      type: "slash-move",
++      delta: 1,
++    });
++    expect(resolve({ key: "ArrowUp", slashOpen: true, mentionOpen: true })).toEqual({
++      type: "slash-move",
++      delta: -1,
++    });
++  });
++
++  it("removes trailing tokens before other slash menu keys", () => {
++    expect(
++      resolve({
++        key: "Backspace",
++        valueEmpty: true,
++        hasSelectedSkills: true,
++        hasContextItems: true,
++        slashOpen: true,
++      }),
++    ).toEqual({ type: "remove-last-skill" });
++    expect(
++      resolve({ key: "Backspace", valueEmpty: true, hasContextItems: true, slashOpen: true }),
++    ).toEqual({ type: "remove-last-context" });
++  });
++
++  it("falls through to send when slash selection is unavailable", () => {
++    expect(resolve({ key: "Enter", slashOpen: true, slashSelectionAvailable: false })).toEqual({
++      type: "send",
++      steer: false,
++    });
++  });
++
++  it("routes mention navigation, category backtracking, dismissal, and selection", () => {
++    expect(resolve({ key: "ArrowDown", mentionOpen: true })).toEqual({
++      type: "mention-move",
++      delta: 1,
++    });
++    expect(resolve({ key: "Backspace", mentionOpen: true, atMentionCategoryRoot: true })).toEqual({
++      type: "mention-back-to-root",
++    });
++    expect(resolve({ key: "Escape", mentionOpen: true })).toEqual({ type: "mention-dismiss" });
++    expect(resolve({ key: "Enter", mentionOpen: true, mentionSelectionAvailable: true })).toEqual({
++      type: "mention-select",
++    });
++  });
++
++  it("prefers inline-edit cancel over aborting a running turn", () => {
++    expect(resolve({ key: "Escape", canCancel: true, canAbort: true, isRunning: true })).toEqual({
++      type: "cancel",
++    });
++    expect(resolve({ key: "Escape", canAbort: true, isRunning: true })).toEqual({ type: "abort" });
++  });
++
++  it("uses Ctrl+G abort only without other modifiers", () => {
++    expect(resolve({ key: "g", ctrlKey: true, canAbort: true, isRunning: true })).toEqual({
++      type: "abort",
++    });
++    expect(
++      resolve({ key: "g", ctrlKey: true, altKey: true, canAbort: true, isRunning: true }),
++    ).toEqual({ type: "none" });
++  });
++
++  it("sends normally or as steer when Ctrl+Enter is used while running", () => {
++    expect(resolve({ key: "Enter" })).toEqual({ type: "send", steer: false });
++    expect(resolve({ key: "Enter", ctrlKey: true, isRunning: true })).toEqual({
++      type: "send",
++      steer: true,
++    });
++    expect(resolve({ key: "Enter", shiftKey: true })).toEqual({ type: "none" });
++  });
++});
+diff --git a/apps/desktop/src/renderer/src/features/composer/composerKeyboardModel.ts b/apps/desktop/src/renderer/src/features/composer/composerKeyboardModel.ts
+new file mode 100644
+index 00000000..0649a606
+--- /dev/null
++++ b/apps/desktop/src/renderer/src/features/composer/composerKeyboardModel.ts
+@@ -0,0 +1,130 @@
++/**
++ * Pure keyboard decision machine for the composer. React translates DOM events
++ * into this input and executes the returned side effect; the ordering here is
++ * the behavior contract a future Dioxus/Rust composer plugin must preserve.
++ */
++export type ComposerKeyboardInput = {
++  key: string;
++  ctrlKey: boolean;
++  metaKey: boolean;
++  altKey: boolean;
++  shiftKey: boolean;
++  composing: boolean;
++  slashOpen: boolean;
++  slashSelectionAvailable: boolean;
++  mentionOpen: boolean;
++  mentionSelectionAvailable: boolean;
++  atMentionCategoryRoot: boolean;
++  valueEmpty: boolean;
++  hasSelectedSkills: boolean;
++  hasContextItems: boolean;
++  canCancel: boolean;
++  canAbort: boolean;
++  isRunning: boolean;
++  submitting: boolean;
++};
++
++export type ComposerKeyboardAction =
++  | { type: "none" }
++  | { type: "cycle-mode" }
++  | { type: "slash-move"; delta: 1 | -1 }
++  | { type: "remove-last-skill" }
++  | { type: "remove-last-context" }
++  | { type: "slash-dismiss" }
++  | { type: "slash-select" }
++  | { type: "mention-move"; delta: 1 | -1 }
++  | { type: "mention-back-to-root" }
++  | { type: "mention-dismiss" }
++  | { type: "mention-select" }
++  | { type: "cancel" }
++  | { type: "abort" }
++  | { type: "send"; steer: boolean };
++
++const NONE: ComposerKeyboardAction = { type: "none" };
++
++export function resolveComposerKeyboardAction(
++  input: ComposerKeyboardInput,
++): ComposerKeyboardAction {
++  if (input.composing) return NONE;
++
++  // Shift+Tab rotates Build and Plan only while no completion menu owns Tab.
++  if (input.key === "Tab" && input.shiftKey && !input.slashOpen && !input.mentionOpen) {
++    return { type: "cycle-mode" };
++  }
++
++  if (input.slashOpen && input.key === "ArrowDown") {
++    return { type: "slash-move", delta: 1 };
++  }
++
++  // Token removal wins over the remaining slash/mention keyboard routes.
++  if (input.valueEmpty && input.key === "Backspace") {
++    if (input.hasSelectedSkills) return { type: "remove-last-skill" };
++    if (input.hasContextItems) return { type: "remove-last-context" };
++  }
++
++  if (input.slashOpen && input.key === "ArrowUp") {
++    return { type: "slash-move", delta: -1 };
++  }
++
++  if (input.slashOpen && input.key === "Escape") {
++    return { type: "slash-dismiss" };
++  }
++
++  if (
++    input.slashOpen &&
++    (input.key === "Enter" || input.key === "Tab") &&
++    input.slashSelectionAvailable
++  ) {
++    return { type: "slash-select" };
++  }
++
++  if (input.mentionOpen && input.key === "ArrowDown") {
++    return { type: "mention-move", delta: 1 };
++  }
++
++  if (input.mentionOpen && input.key === "ArrowUp") {
++    return { type: "mention-move", delta: -1 };
++  }
++
++  if (input.mentionOpen && input.atMentionCategoryRoot && input.key === "Backspace") {
++    return { type: "mention-back-to-root" };
++  }
++
++  if (input.mentionOpen && input.key === "Escape") {
++    return { type: "mention-dismiss" };
++  }
++
++  if (
++    input.mentionOpen &&
++    (input.key === "Enter" || input.key === "Tab") &&
++    input.mentionSelectionAvailable
++  ) {
++    return { type: "mention-select" };
++  }
++
++  if (input.key === "Escape" && input.canCancel && !input.submitting) {
++    return { type: "cancel" };
++  }
++
++  if (input.key === "Escape" && input.isRunning && input.canAbort) {
++    return { type: "abort" };
++  }
++
++  if (
++    input.ctrlKey &&
++    !input.metaKey &&
++    !input.altKey &&
++    !input.shiftKey &&
++    input.key.toLowerCase() === "g" &&
++    input.isRunning &&
++    input.canAbort
++  ) {
++    return { type: "abort" };
++  }
++
++  if (input.key === "Enter" && !input.shiftKey) {
++    return { type: "send", steer: input.ctrlKey && input.isRunning };
++  }
++
++  return NONE;
++}
+diff --git a/docs/rust-ui-migration.md b/docs/rust-ui-migration.md
+index 1179ab5a..da3f3840 100644
+--- a/docs/rust-ui-migration.md
++++ b/docs/rust-ui-migration.md
+@@ -52,6 +52,7 @@ No `framer-motion` dependency was added; the repository already standardizes on
+ 
+ - `features/composer/mentionMenuModel.ts`: pure parsing, row projection, pagination, and cyclic keyboard navigation for the composer `@` menu. React still owns workspace search, focus, and event delivery; this model is the portable contract for a future Dioxus composer plugin.
+ - `features/composer/slashMenuModel.ts`: pure slash-token parsing plus filtering/order projection for actions, workspace skills, and built-in commands. It keeps host-specific action rendering out of the model so Rust can reuse the same ordering and filtering semantics.
++- `features/composer/composerKeyboardModel.ts`: pure keyboard decision machine for mode cycling, menu navigation/selection, token removal, cancellation, abort, and send/steer priority. React only maps the returned action to editor and host side effects.
+ 
+ ## Acceptance checks for each migrated UI plugin
+ 

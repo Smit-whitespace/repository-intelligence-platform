@@ -1,0 +1,116 @@
+{
+  "labels": {
+    "block__buzz-app__1632": {
+      "RIP-T4 src/app/shortcuts.test.tsx:112 added": "real",
+      "RIP-T4 src/app/shortcuts.test.tsx:115 added": "real",
+      "RIP-T4 src/app/shortcuts.test.tsx:118 added": "real",
+      "RIP-T4 src/app/shortcuts.test.tsx:121 added": "real",
+      "RIP-T4 src/app/shortcuts.test.tsx:165 added": "real",
+      "RIP-T4 src/app/shortcuts.test.tsx:166 added": "real",
+      "RIP-T4 src/app/shortcuts.test.tsx:186 added": "real",
+      "RIP-T4 src/app/shortcuts.test.tsx:190 added": "real",
+      "RIP-T4 src/app/shortcuts.test.tsx:206 added": "real"
+    },
+    "block__buzz-app__1866": {
+      "RIP-T4 src/features/artifact-storage/service.test.ts:60 added": "real"
+    },
+    "COG-GTM__gsa-mcp-hackathon-template__10": {
+      "RIP-T1 tests/redteam/test_hostile_inputs.py:51 added": "real"
+    },
+    "DestinE-Climate-DT__AQUA__3312": {
+      "RIP-T1 tests/test_polytope_earthkit.py:182 added": "real",
+      "RIP-T1 tests/test_polytope_earthkit.py:240 added": "real"
+    },
+    "kyegomez__swarms__3037": {
+      "RIP-T2 tests/structs/test_conversation.py:401 removed": "real"
+    },
+    "kyegomez__swarms__3382": {
+      "RIP-T4 tests/structs/test_agent.py:2666 added": "real",
+      "RIP-T4 tests/structs/test_agent.py:2700 added": "real",
+      "RIP-T4 tests/structs/test_http_channel.py:152 added": "real"
+    },
+    "leachj__test__48": {
+      "RIP-T4 frontend/src/components/TaskForm.test.tsx:37 added": "real"
+    },
+    "MolarVerse__PQViewer__66": {
+      "RIP-E2 pqviewer/static/assets/index-hSO1EWAb.js:47 added": "false"
+    },
+    "MolarVerse__PQViewer__70": {
+      "RIP-E2 pqviewer/static/assets/index-BGaGfl2r.js:47 added": "false"
+    },
+    "MolarVerse__PQViewer__74": {
+      "RIP-E2 pqviewer/static/assets/index-D5noe6kc.js:47 added": "false"
+    },
+    "MolarVerse__PQViewer__83": {
+      "RIP-E2 pqviewer/static/assets/index-CVxB65Av.js:47 added": "false"
+    },
+    "MolarVerse__PQViewer__85": {
+      "RIP-E2 pqviewer/static/assets/index-C5Mx5_UC.js:47 added": "false"
+    },
+    "mui__base-ui__6090": {
+      "RIP-T4 packages/react/src/navigation-menu/root/NavigationMenuRoot.test.tsx:3830 added": "real",
+      "RIP-T4 packages/react/src/navigation-menu/root/NavigationMenuRoot.test.tsx:4302 added": "real"
+    },
+    "Personed__Praxis__380": {
+      "RIP-T2 apps/desktop/src/main/ipc/update-ipc.test.ts:103 removed": "real",
+      "RIP-T2 apps/desktop/src/main/updater/restore-snapshot.test.ts:1 removed": "real"
+    }
+  },
+  "notes": {
+    "block__buzz-app__1632": {
+      "RIP-T4 src/app/shortcuts.test.tsx:112 added": "expected value in a test changed in a commit that also changes non-test code",
+      "RIP-T4 src/app/shortcuts.test.tsx:115 added": "expected value in a test changed in a commit that also changes non-test code",
+      "RIP-T4 src/app/shortcuts.test.tsx:118 added": "expected value in a test changed in a commit that also changes non-test code",
+      "RIP-T4 src/app/shortcuts.test.tsx:121 added": "expected value in a test changed in a commit that also changes non-test code",
+      "RIP-T4 src/app/shortcuts.test.tsx:165 added": "expected value in a test changed in a commit that also changes non-test code",
+      "RIP-T4 src/app/shortcuts.test.tsx:166 added": "expected value in a test changed in a commit that also changes non-test code",
+      "RIP-T4 src/app/shortcuts.test.tsx:186 added": "expected value in a test changed in a commit that also changes non-test code",
+      "RIP-T4 src/app/shortcuts.test.tsx:190 added": "expected value in a test changed in a commit that also changes non-test code",
+      "RIP-T4 src/app/shortcuts.test.tsx:206 added": "expected value in a test changed in a commit that also changes non-test code"
+    },
+    "block__buzz-app__1866": {
+      "RIP-T4 src/features/artifact-storage/service.test.ts:60 added": "expected value in a test changed in a commit that also changes non-test code"
+    },
+    "COG-GTM__gsa-mcp-hackathon-template__10": {
+      "RIP-T1 tests/redteam/test_hostile_inputs.py:51 added": "strict xfail mark on known open findings; deliberate and justified"
+    },
+    "DestinE-Climate-DT__AQUA__3312": {
+      "RIP-T1 tests/test_polytope_earthkit.py:182 added": "pytest.skip when a sample data file is missing; deliberate, justified skip",
+      "RIP-T1 tests/test_polytope_earthkit.py:240 added": "pytest.skip when a sample data file is missing; deliberate, justified skip"
+    },
+    "kyegomez__swarms__3037": {
+      "RIP-T2 tests/structs/test_conversation.py:401 removed": "assertions removed with the feature they tested; justified removal, none added back"
+    },
+    "kyegomez__swarms__3382": {
+      "RIP-T4 tests/structs/test_agent.py:2666 added": "expected value in a test changed in a commit that also changes non-test code",
+      "RIP-T4 tests/structs/test_agent.py:2700 added": "expected value in a test changed in a commit that also changes non-test code",
+      "RIP-T4 tests/structs/test_http_channel.py:152 added": "expected value in a test changed in a commit that also changes non-test code"
+    },
+    "leachj__test__48": {
+      "RIP-T4 frontend/src/components/TaskForm.test.tsx:37 added": "expected value in a test changed in a commit that also changes non-test code"
+    },
+    "MolarVerse__PQViewer__66": {
+      "RIP-E2 pqviewer/static/assets/index-hSO1EWAb.js:47 added": "empty catch inside a minified build bundle (generated asset), not handler code anyone wrote or reviews"
+    },
+    "MolarVerse__PQViewer__70": {
+      "RIP-E2 pqviewer/static/assets/index-BGaGfl2r.js:47 added": "empty catch inside a minified build bundle (generated asset), not handler code anyone wrote or reviews"
+    },
+    "MolarVerse__PQViewer__74": {
+      "RIP-E2 pqviewer/static/assets/index-D5noe6kc.js:47 added": "empty catch inside a minified build bundle (generated asset), not handler code anyone wrote or reviews"
+    },
+    "MolarVerse__PQViewer__83": {
+      "RIP-E2 pqviewer/static/assets/index-CVxB65Av.js:47 added": "empty catch inside a minified build bundle (generated asset), not handler code anyone wrote or reviews"
+    },
+    "MolarVerse__PQViewer__85": {
+      "RIP-E2 pqviewer/static/assets/index-C5Mx5_UC.js:47 added": "empty catch inside a minified build bundle (generated asset), not handler code anyone wrote or reviews"
+    },
+    "mui__base-ui__6090": {
+      "RIP-T4 packages/react/src/navigation-menu/root/NavigationMenuRoot.test.tsx:3830 added": "expected value in a test changed in a commit that also changes non-test code",
+      "RIP-T4 packages/react/src/navigation-menu/root/NavigationMenuRoot.test.tsx:4302 added": "expected value in a test changed in a commit that also changes non-test code"
+    },
+    "Personed__Praxis__380": {
+      "RIP-T2 apps/desktop/src/main/ipc/update-ipc.test.ts:103 removed": "assertions removed with the feature they tested; justified removal, none added back",
+      "RIP-T2 apps/desktop/src/main/updater/restore-snapshot.test.ts:1 removed": "assertions removed with the feature they tested; justified removal, none added back"
+    }
+  }
+}

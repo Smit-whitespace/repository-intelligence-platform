@@ -1,0 +1,384 @@
+diff --git a/extensions/copilot/package.json b/extensions/copilot/package.json
+index 63581b0005dc0f..c1b3dcf01bcd9b 100644
+--- a/extensions/copilot/package.json
++++ b/extensions/copilot/package.json
+@@ -3545,6 +3545,19 @@
+             "type": "boolean",
+             "default": true,
+             "markdownDescription": "%github.copilot.config.imageUpload.enabled%"
++          },
++          "github.copilot.chat.imageDetail": {
++            "type": "string",
++            "default": "high",
++            "enum": [
++              "high",
++              "original"
++            ],
++            "enumDescriptions": [
++              "%github.copilot.config.imageDetail.high%",
++              "%github.copilot.config.imageDetail.original%"
++            ],
++            "markdownDescription": "%github.copilot.config.imageDetail%"
+           }
+         }
+       },
+diff --git a/extensions/copilot/package.nls.json b/extensions/copilot/package.nls.json
+index 2e291010fea41b..8b680c435af1a4 100644
+--- a/extensions/copilot/package.nls.json
++++ b/extensions/copilot/package.nls.json
+@@ -158,6 +158,9 @@
+ 	"github.copilot.config.notebook.followCellExecution": "Controls whether the currently executing cell is revealed into the viewport upon execution from Copilot.",
+ 	"github.copilot.config.notebook.enhancedNextEditSuggestions": "Controls whether to use an enhanced approach for generating next edit suggestions in notebook cells.",
+ 	"github.copilot.config.imageUpload.enabled": "Enables the use of image upload URLs in chat requests instead of raw base64 strings.",
++	"github.copilot.config.imageDetail": "Controls the detail level used when sending image attachments to language models. Higher detail can use more input tokens.",
++	"github.copilot.config.imageDetail.high": "Use higher image detail for more precise image understanding.",
++	"github.copilot.config.imageDetail.original": "Use original image detail when supported by the language model.",
+ 	"github.copilot.config.setupTests.enabled": "Enables the `/setupTests` intent and prompting in `/tests` generation.",
+ 	"github.copilot.config.virtualTools.threshold": "This setting defines the tool count over which virtual tools should be used. Virtual tools group similar sets of tools together and they allow the model to activate them on-demand. Certain tool groups will optimistically be pre-activated. We are actively developing this feature and you experience degraded tool calling once the threshold is hit.\n\nMay be set to `0` to disable virtual tools.",
+ 	"github.copilot.config.alternateGptPrompt.enabled": "Enables an experimental alternate prompt for GPT models instead of the default prompt.",
+diff --git a/extensions/copilot/src/extension/prompts/node/panel/fileVariable.tsx b/extensions/copilot/src/extension/prompts/node/panel/fileVariable.tsx
+index c75a4304126e76..b6a8b3f9602af6 100644
+--- a/extensions/copilot/src/extension/prompts/node/panel/fileVariable.tsx
++++ b/extensions/copilot/src/extension/prompts/node/panel/fileVariable.tsx
+@@ -4,7 +4,7 @@
+  *--------------------------------------------------------------------------------------------*/
+ 
+ import * as l10n from '@vscode/l10n';
+-import { BasePromptElementProps, ChatResponseReferencePartStatusKind, Document, Image, PromptElement, PromptReference, PromptSizing } from '@vscode/prompt-tsx';
++import { BasePromptElementProps, ChatResponseReferencePartStatusKind, Document, PromptElement, PromptReference, PromptSizing } from '@vscode/prompt-tsx';
+ import { UserMessage } from '@vscode/prompt-tsx/dist/base/promptElements';
+ import { AbstractDocumentWithLanguageId } from '../../../../platform/editing/common/abstractText';
+ import { NotebookDocumentSnapshot } from '../../../../platform/editing/common/notebookDocumentSnapshot';
+@@ -30,6 +30,7 @@ import { SummarizedDocumentLineNumberStyle } from '../inline/summarizedDocument/
+ import { ICostFnFactory, ProjectedDocument, RemovableNode } from '../inline/summarizedDocument/summarizeDocument';
+ import { DocumentSummarizer, NotebookDocumentSummarizer } from '../inline/summarizedDocument/summarizeDocumentHelpers';
+ import { BinaryFileHexdump, hexdumpIfBinary } from './binaryFileHexdump';
++import { ConfiguredImage } from './image';
+ import { CodeBlock } from './safeElements';
+ 
+ export interface FileVariableProps extends BasePromptElementProps {
+@@ -103,7 +104,7 @@ export class FileVariable extends PromptElement<FileVariableProps, unknown> {
+ 				const base64string = Buffer.from(buffer).toString('base64');
+ 				return (
+ 					<UserMessage priority={0}>
+-						<Image src={base64string} detail={'high'} />
++						<ConfiguredImage src={base64string} />
+ 						<references value={[new PromptReference(this.props.variableName ? { variableName: this.props.variableName, value: uri } : uri, undefined, options)]} />
+ 					</UserMessage>
+ 
+diff --git a/extensions/copilot/src/extension/prompts/node/panel/image.tsx b/extensions/copilot/src/extension/prompts/node/panel/image.tsx
+index c3a929df61f21c..b23f858ef445a7 100644
+--- a/extensions/copilot/src/extension/prompts/node/panel/image.tsx
++++ b/extensions/copilot/src/extension/prompts/node/panel/image.tsx
+@@ -8,7 +8,7 @@ import * as l10n from '@vscode/l10n';
+ import { Image as BaseImage, BasePromptElementProps, ChatResponseReferencePartStatusKind, PromptElement, PromptReference, PromptSizing, UserMessage } from '@vscode/prompt-tsx';
+ import { IAuthenticationService } from '../../../../platform/authentication/common/authentication';
+ import { ConfigKey, IConfigurationService } from '../../../../platform/configuration/common/configurationService';
+-import { modelCanUseImageURL } from '../../../../platform/endpoint/common/chatModelCapabilities';
++import { modelCanUseImageURL, modelSupportsOriginalImageDetail } from '../../../../platform/endpoint/common/chatModelCapabilities';
+ import { IImageService } from '../../../../platform/image/common/imageService';
+ import { ILogService } from '../../../../platform/log/common/logService';
+ import { getMimeType } from '../../../../util/common/imageUtils';
+@@ -35,6 +35,28 @@ export interface HistoricalImageProps extends BasePromptElementProps {
+ 	mimeType?: string;
+ }
+ 
++interface ConfiguredImageProps extends BasePromptElementProps {
++	src: string;
++	mimeType?: string;
++}
++
++export class ConfiguredImage extends PromptElement<ConfiguredImageProps, unknown> {
++	constructor(
++		props: ConfiguredImageProps,
++		@IPromptEndpoint private readonly promptEndpoint: IPromptEndpoint,
++		@IConfigurationService private readonly configurationService: IConfigurationService,
++	) {
++		super(props);
++	}
++
++	override render() {
++		const configuredDetail = this.configurationService.getConfig(ConfigKey.ChatImageDetail);
++		const detail = configuredDetail === 'original' && !modelSupportsOriginalImageDetail(this.promptEndpoint) ? 'high' : configuredDetail;
++		// prompt-tsx has not added `original` to its image detail type yet, but preserves the value at runtime.
++		return <BaseImage src={this.props.src} detail={detail as 'auto' | 'low' | 'high'} mimeType={this.props.mimeType} />;
++	}
++}
++
+ /**
+  * Renders an image from conversation history.
+  * Checks if the current model supports vision and omits the image if not.
+@@ -108,7 +130,7 @@ export class Image extends PromptElement<ImageProps, unknown> {
+ 
+ 			return (
+ 				<UserMessage priority={0}>
+-					<BaseImage src={imageSource} detail='high' mimeType={imageMimeType} />
++					<ConfiguredImage src={imageSource} mimeType={imageMimeType} />
+ 					{this.props.reference && (
+ 						<references value={[new PromptReference(this.props.variableName ? { variableName: this.props.variableName, value: fillerUri } : fillerUri, undefined)]} />
+ 					)}
+diff --git a/extensions/copilot/src/extension/prompts/node/panel/test/fileVariable.spec.ts b/extensions/copilot/src/extension/prompts/node/panel/test/fileVariable.spec.ts
+index 4451816cfb48d8..69a820b0b8197b 100644
+--- a/extensions/copilot/src/extension/prompts/node/panel/test/fileVariable.spec.ts
++++ b/extensions/copilot/src/extension/prompts/node/panel/test/fileVariable.spec.ts
+@@ -5,6 +5,7 @@
+ 
+ import { type JSONTree, OutputMode, Raw } from '@vscode/prompt-tsx';
+ import { beforeAll, describe, expect, test } from 'vitest';
++import { ConfigKey, IConfigurationService } from '../../../../../platform/configuration/common/configurationService';
+ import { IEndpointProvider } from '../../../../../platform/endpoint/common/endpointProvider';
+ import { IFileSystemService } from '../../../../../platform/filesystem/common/fileSystemService';
+ import { MockFileSystemService } from '../../../../../platform/filesystem/node/test/mockFileSystemService';
+@@ -135,6 +136,31 @@ describe('FileVariable', () => {
+ 			});
+ 		expect(jsonTreeToString(result.node)).toMatchSnapshot();
+ 	});
++
++	test('uses the configured image detail', async () => {
++		const testingServiceCollection = createExtensionUnitTestingServices();
++		const mockEndpoint = createMockEndpoint({ family: 'gpt-5.4', model: 'gpt-5.4' });
++		const mockFs = new MockFileSystemService();
++		const imageUri = Uri.parse('file:///workspace/image.png');
++		mockFs.mockFile(imageUri, '\x89PNG');
++		testingServiceCollection.define(IEndpointProvider, new MockEndpointProvider(mockEndpoint));
++		testingServiceCollection.define(IFileSystemService, mockFs);
++
++		const accessor = testingServiceCollection.createTestingAccessor();
++		await accessor.get(IConfigurationService).setConfig(ConfigKey.ChatImageDetail, 'original');
++		const renderer = PromptRenderer.create(
++			accessor.get(IInstantiationService),
++			mockEndpoint,
++			FileVariable,
++			{
++				variableName: 'image',
++				variableValue: imageUri,
++			});
++		const { messages } = await renderer.render();
++		const image = messages.flatMap(message => message.content).find(part => part.type === Raw.ChatCompletionContentPartKind.Image);
++
++		expect(image?.imageUrl.detail).toBe('original');
++	});
+ });
+ 
+ describe('FileVariable PDF support', () => {
+diff --git a/extensions/copilot/src/extension/prompts/node/panel/test/image.spec.tsx b/extensions/copilot/src/extension/prompts/node/panel/test/image.spec.tsx
+new file mode 100644
+index 00000000000000..6b964407c4f1ad
+--- /dev/null
++++ b/extensions/copilot/src/extension/prompts/node/panel/test/image.spec.tsx
+@@ -0,0 +1,109 @@
++/*---------------------------------------------------------------------------------------------
++ *  Copyright (c) Microsoft Corporation. All rights reserved.
++ *  Licensed under the MIT License. See License.txt in the project root for license information.
++ *--------------------------------------------------------------------------------------------*/
++
++import { BasePromptElementProps, OutputMode, PromptElement, Raw, UserMessage } from '@vscode/prompt-tsx';
++import { expect, test } from 'vitest';
++import { ConfigKey, IConfigurationService } from '../../../../../platform/configuration/common/configurationService';
++import type { IChatEndpoint } from '../../../../../platform/networking/common/networking';
++import { ITokenizer, TokenizerType } from '../../../../../util/common/tokenizer';
++import { IInstantiationService } from '../../../../../util/vs/platform/instantiation/common/instantiation';
++import { LanguageModelDataPart } from '../../../../../vscodeTypes';
++import { createExtensionUnitTestingServices } from '../../../../test/node/services';
++import { PromptRenderer } from '../../base/promptRenderer';
++import { Image } from '../image';
++import { imageDataPartToTSX } from '../toolCalling';
++
++interface ToolResultImagePromptProps extends BasePromptElementProps {
++	readonly part: LanguageModelDataPart;
++}
++
++class ToolResultImagePrompt extends PromptElement<ToolResultImagePromptProps> {
++	override async render() {
++		const image = await imageDataPartToTSX(this.props.part);
++		return <UserMessage>{image}</UserMessage>;
++	}
++}
++
++function createMockEndpoint(family = 'gpt-4.1'): IChatEndpoint {
++	return {
++		family,
++		model: family,
++		supportsVision: true,
++		modelMaxPromptTokens: 128000,
++		maxOutputTokens: 4096,
++		name: 'test-model',
++		version: '1.0',
++		modelProvider: 'test',
++		supportsToolCalls: true,
++		supportsPrediction: false,
++		showInModelPicker: false,
++		isFallback: false,
++		tokenizer: TokenizerType.O200K,
++		urlOrRequestMetadata: '',
++		acquireTokenizer: (): ITokenizer => ({
++			mode: OutputMode.Raw,
++			tokenLength: async () => 0,
++			countMessageTokens: async () => 0,
++			countMessagesTokens: async () => 0,
++			countToolTokens: async () => 0,
++		}),
++	} as IChatEndpoint;
++}
++
++test('Image uses the configured image detail', async () => {
++	const testingServiceCollection = createExtensionUnitTestingServices();
++	const accessor = testingServiceCollection.createTestingAccessor();
++	const endpoint = createMockEndpoint('gpt-5.4');
++	await accessor.get(IConfigurationService).setConfig(ConfigKey.ChatImageDetail, 'original');
++	const renderer = PromptRenderer.create(
++		accessor.get(IInstantiationService),
++		endpoint,
++		Image,
++		{
++			variableName: 'image',
++			variableValue: new Uint8Array([0x89, 0x50, 0x4e, 0x47]),
++		});
++	const { messages } = await renderer.render();
++	const image = messages.flatMap(message => message.content).find(part => part.type === Raw.ChatCompletionContentPartKind.Image);
++
++	expect(image?.imageUrl.detail).toBe('original');
++});
++
++test('Image falls back to high when original detail is unsupported', async () => {
++	const testingServiceCollection = createExtensionUnitTestingServices();
++	const accessor = testingServiceCollection.createTestingAccessor();
++	const endpoint = createMockEndpoint();
++	await accessor.get(IConfigurationService).setConfig(ConfigKey.ChatImageDetail, 'original');
++	const renderer = PromptRenderer.create(
++		accessor.get(IInstantiationService),
++		endpoint,
++		Image,
++		{
++			variableName: 'image',
++			variableValue: new Uint8Array([0x89, 0x50, 0x4e, 0x47]),
++		});
++	const { messages } = await renderer.render();
++	const image = messages.flatMap(message => message.content).find(part => part.type === Raw.ChatCompletionContentPartKind.Image);
++
++	expect(image?.imageUrl.detail).toBe('high');
++});
++
++test('tool result image uses the configured image detail', async () => {
++	const testingServiceCollection = createExtensionUnitTestingServices();
++	const accessor = testingServiceCollection.createTestingAccessor();
++	const endpoint = createMockEndpoint('gpt-5.4');
++	await accessor.get(IConfigurationService).setConfig(ConfigKey.ChatImageDetail, 'original');
++	const renderer = PromptRenderer.create(
++		accessor.get(IInstantiationService),
++		endpoint,
++		ToolResultImagePrompt,
++		{
++			part: LanguageModelDataPart.image(new Uint8Array(1024), 'image/png'),
++		});
++	const { messages } = await renderer.render();
++	const image = messages.flatMap(message => message.content).find(part => part.type === Raw.ChatCompletionContentPartKind.Image);
++
++	expect(image?.imageUrl.detail).toBe('original');
++});
+diff --git a/extensions/copilot/src/extension/prompts/node/panel/toolCalling.tsx b/extensions/copilot/src/extension/prompts/node/panel/toolCalling.tsx
+index e0c6b6fc5239b9..51b5c0b20f35f9 100644
+--- a/extensions/copilot/src/extension/prompts/node/panel/toolCalling.tsx
++++ b/extensions/copilot/src/extension/prompts/node/panel/toolCalling.tsx
+@@ -4,7 +4,7 @@
+  *--------------------------------------------------------------------------------------------*/
+ 
+ import { RequestMetadata, RequestType } from '@vscode/copilot-api';
+-import { AssistantMessage, BasePromptElementProps, Chunk, IfEmpty, Image, JSONTree, PromptElement, PromptElementProps, PromptMetadata, PromptPiece, PromptSizing, TokenLimit, ToolCall, ToolMessage, useKeepWith, UserMessage } from '@vscode/prompt-tsx';
++import { AssistantMessage, BasePromptElementProps, Chunk, IfEmpty, JSONTree, PromptElement, PromptElementProps, PromptMetadata, PromptPiece, PromptSizing, TokenLimit, ToolCall, ToolMessage, useKeepWith, UserMessage } from '@vscode/prompt-tsx';
+ import type { ChatParticipantToolToken, LanguageModelToolInvocationOptions, LanguageModelToolResult2, LanguageModelToolTokenizationOptions } from 'vscode';
+ import { IAuthenticationService } from '../../../../platform/authentication/common/authentication';
+ import { IChatHookService, IPreToolUseHookResult } from '../../../../platform/chat/common/chatHookService';
+@@ -43,6 +43,7 @@ import { IToolsService } from '../../../tools/common/toolsService';
+ import { IChatDiskSessionResources } from '../../common/chatDiskSessionResources';
+ import { IPromptEndpoint, PromptRenderer } from '../base/promptRenderer';
+ import { Tag } from '../base/tag';
++import { ConfiguredImage } from './image';
+ 
+ export interface ChatToolCallsProps extends BasePromptElementProps {
+ 	readonly promptContext: IBuildPromptContext;
+@@ -587,7 +588,7 @@ export async function imageDataPartToTSX(part: LanguageModelDataPart, githubToke
+ 			}
+ 		}
+ 
+-		return <Image src={imageSource} mimeType={mimeType} />;
++		return <ConfiguredImage src={imageSource} mimeType={mimeType} />;
+ 	}
+ }
+ 
+diff --git a/extensions/copilot/src/platform/configuration/common/configurationService.ts b/extensions/copilot/src/platform/configuration/common/configurationService.ts
+index f6ceb8ebca85ff..d79ecae4bfe431 100644
+--- a/extensions/copilot/src/platform/configuration/common/configurationService.ts
++++ b/extensions/copilot/src/platform/configuration/common/configurationService.ts
+@@ -991,6 +991,7 @@ export namespace ConfigKey {
+ 	/** Enable read_file tool for GPT-5.5 models */
+ 	export const EnableGpt55ReadFileTool = defineSetting<boolean>('chat.gpt55ReadFileTool.enabled', ConfigType.ExperimentBased, true);
+ 	export const EnableChatImageUpload = defineSetting<boolean>('chat.imageUpload.enabled', ConfigType.Simple, true);
++	export const ChatImageDetail = defineSetting<'high' | 'original'>('chat.imageDetail', ConfigType.Simple, 'high');
+ 	/** Enable Anthropic web search tool for BYOK Claude models */
+ 	export const AnthropicWebSearchToolEnabled = defineSetting<boolean>('chat.anthropic.tools.websearch.enabled', ConfigType.ExperimentBased, false);
+ 	/** Maximum number of web searches allowed per request */
+diff --git a/extensions/copilot/src/platform/endpoint/common/chatModelCapabilities.ts b/extensions/copilot/src/platform/endpoint/common/chatModelCapabilities.ts
+index bd7d17ba9f2905..75eced5c183184 100644
+--- a/extensions/copilot/src/platform/endpoint/common/chatModelCapabilities.ts
++++ b/extensions/copilot/src/platform/endpoint/common/chatModelCapabilities.ts
+@@ -159,6 +159,12 @@ export function isGpt56(model: LanguageModelChat | IChatEndpoint | string) {
+ 	return family === 'gpt-5.6-sol' || family === 'gpt-5.6-terra' || family === 'gpt-5.6-luna';
+ }
+ 
++export function modelSupportsOriginalImageDetail(model: LanguageModelChat | IChatEndpoint | string): boolean {
++	const family = typeof model === 'string' ? model : model.family;
++	const isSupportedGpt54 = isGpt54(model) && !family.startsWith('gpt-5.4-mini') && !family.startsWith('gpt-5.4-nano');
++	return isSupportedGpt54 || isGpt55(model) || isGpt56(model);
++}
++
+ export function isGpt53Codex(model: LanguageModelChat | IChatEndpoint | string) {
+ 	const family = typeof model === 'string' ? model : model.family;
+ 	return family.startsWith('gpt-5.3-codex');
+diff --git a/extensions/copilot/src/platform/tokenizer/node/test/tokenizer.spec.ts b/extensions/copilot/src/platform/tokenizer/node/test/tokenizer.spec.ts
+new file mode 100644
+index 00000000000000..1a473efaafab2a
+--- /dev/null
++++ b/extensions/copilot/src/platform/tokenizer/node/test/tokenizer.spec.ts
+@@ -0,0 +1,18 @@
++/*---------------------------------------------------------------------------------------------
++ *  Copyright (c) Microsoft Corporation. All rights reserved.
++ *  Licensed under the MIT License. See License.txt in the project root for license information.
++ *--------------------------------------------------------------------------------------------*/
++
++import { expect, test } from 'vitest';
++import { calculateImageTokenCost } from '../tokenizer';
++
++test('calculates original image detail from 32-pixel patches', () => {
++	const pngHeader = new Uint8Array(24);
++	pngHeader.set([0x89, 0x50, 0x4e, 0x47]);
++	const dataView = new DataView(pngHeader.buffer);
++	dataView.setUint32(16, 4096, false);
++	dataView.setUint32(20, 4096, false);
++	const imageUrl = `data:image/png;base64,${Buffer.from(pngHeader).toString('base64')}`;
++
++	expect(calculateImageTokenCost(imageUrl, 'original')).toBe(16384);
++});
+diff --git a/extensions/copilot/src/platform/tokenizer/node/tokenizer.ts b/extensions/copilot/src/platform/tokenizer/node/tokenizer.ts
+index 31ac5a75a400e2..94e036db8e5812 100644
+--- a/extensions/copilot/src/platform/tokenizer/node/tokenizer.ts
++++ b/extensions/copilot/src/platform/tokenizer/node/tokenizer.ts
+@@ -334,13 +334,17 @@ class BPETokenizer extends Disposable implements ITokenizer {
+ //#region Image tokenizer helpers
+ 
+ // https://platform.openai.com/docs/guides/vision#calculating-costs
+-export function calculateImageTokenCost(imageUrl: string, detail: 'low' | 'high' | 'auto' | undefined): number {
++export function calculateImageTokenCost(imageUrl: string, detail: 'low' | 'high' | 'auto' | 'original' | undefined): number {
+ 	let { width, height } = getImageDimensions(imageUrl);
+ 
+ 	if (detail === 'low') {
+ 		return 85;
+ 	}
+ 
++	if (detail === 'original') {
++		return Math.ceil(width / 32) * Math.ceil(height / 32);
++	}
++
+ 	// Scale image to fit within a 2048 x 2048 square if necessary.
+ 	if (width > 2048 || height > 2048) {
+ 		const scaleFactor = 2048 / Math.max(width, height);

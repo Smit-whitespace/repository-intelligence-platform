@@ -1,0 +1,100 @@
+diff --git a/README.md b/README.md
+index 77d3bed..f5961a6 100644
+--- a/README.md
++++ b/README.md
+@@ -1,3 +1,11 @@
+ # homelab-infrastructure
+ 
+ TODO
++
++Renovate pins container image digests in Kubernetes manifests (including the
++kind cluster configuration), Kustomize image overrides, Dockerfiles, GitHub
++Actions, GitLab CI, and Flux HelmRelease values and Kustomizations. Keep Flux
++OCIRepository resources in dedicated
++`*.ocirepository.yaml` files, separate from `*.helmrelease.yaml` and `*.ks.yaml`
++files: their OCI chart/artifact tags and bootstrap chart versions are not
++container images and must remain tag-based.
+diff --git a/clusters/dev/bootstrap/kind.cluster.yaml b/clusters/dev/bootstrap/kind.cluster.yaml
+index 2ad4f18..1cc207c 100644
+--- a/clusters/dev/bootstrap/kind.cluster.yaml
++++ b/clusters/dev/bootstrap/kind.cluster.yaml
+@@ -7,7 +7,6 @@ networking:
+   serviceSubnet: "10.96.0.0/12"
+ nodes:
+   - role: control-plane       # a single control-plane node is schedulable by default
+-    # renovate: datasource=docker depName=kindest/node
+     image: kindest/node:v1.37.0@sha256:a1ed56cfb0e7b93589bdf97c8cd566405a265939e3620fc4f5de89adff580ae5
+     extraPortMappings:
+       - containerPort: 8080
+diff --git a/renovate.json b/renovate.json
+index e3f7143..c02f3c0 100644
+--- a/renovate.json
++++ b/renovate.json
+@@ -10,7 +10,9 @@
+   "enabledManagers": [
+     "flux",
+     "github-actions",
++    "gitlabci",
+     "kubernetes",
++    "kustomize",
+     "mise",
+     "custom.regex",
+     "pip_requirements",
+@@ -24,6 +26,43 @@
+     "managerFilePatterns": ["/^(apps|clusters|infrastructure)\\/.*\\.ya?ml$/"]
+   },
+   "packageRules": [
++    {
++      "description": "Keep Flux OCI sources tag-based unless explicitly enabled for image values",
++      "matchManagers": ["flux"],
++      "pinDigests": false
++    },
++    {
++      "description": "Pin container images in manifests, Dockerfiles and CI",
++      "matchManagers": ["kubernetes", "dockerfile", "github-actions", "gitlabci"],
++      "matchDatasources": ["docker"],
++      "pinDigests": true
++    },
++    {
++      "description": "Pin images in Flux HelmRelease values and Kustomizations",
++      "matchManagers": ["flux"],
++      "matchFileNames": ["**/*.helmrelease.yaml", "**/*.ks.yaml"],
++      "matchDatasources": ["docker"],
++      "pinDigests": true
++    },
++    {
++      "description": "Leave non-image Kustomize dependencies unmanaged",
++      "matchManagers": ["kustomize"],
++      "enabled": false
++    },
++    {
++      "description": "Pin Kustomize image overrides without pinning OCI Helm charts",
++      "matchManagers": ["kustomize"],
++      "matchDepTypes": ["Kustomization", "Component"],
++      "matchDatasources": ["docker"],
++      "enabled": true,
++      "pinDigests": true
++    },
++    {
++      "description": "Keep Flux OCI Helm chart versions as tags",
++      "matchManagers": ["flux"],
++      "matchDepTypes": ["HelmChart"],
++      "pinDigests": false
++    },
+     {
+       "description": "Update forum images together using plain X.Y.Z release image tags",
+       "matchDatasources": ["docker"],
+@@ -70,13 +109,6 @@
+       "matchStrings": [
+         "# renovate: datasource=(?<datasource>[a-z-]+) depName=(?<depName>\\S+)\\s+[A-Z0-9_]+_VERSION=\"(?<currentValue>[^\"]+)\""
+       ]
+-    },
+-    {
+-      "customType": "regex",
+-      "managerFilePatterns": ["/^clusters\\/dev\\/bootstrap\\/kind\\.cluster\\.yaml$/"],
+-      "matchStrings": [
+-        "# renovate: datasource=(?<datasource>[a-z-]+) depName=(?<depName>\\S+)\\s+image:\\s*kindest/node:(?<currentValue>[^@\\s]+)@(?<currentDigest>sha256:[a-f0-9]+)"
+-      ]
+     }
+   ],
+   "mise": {

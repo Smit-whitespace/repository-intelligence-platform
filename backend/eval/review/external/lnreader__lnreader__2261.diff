@@ -1,0 +1,171 @@
+diff --git a/assets/reader/js/core.js b/assets/reader/js/core.js
+index 4d99d3c320..239bad3e1b 100644
+--- a/assets/reader/js/core.js
++++ b/assets/reader/js/core.js
+@@ -961,7 +961,7 @@ window.continuousScroll = new (function () {
+     document.body.insertBefore(divider, readerUI);
+     document.body.insertBefore(element, readerUI);
+     try {
+-      window.fn?.(element);
++      window.lnApplyCustomJS?.(element, chapter);
+     } catch (e) {
+       console.error(e);
+     }
+diff --git a/src/screens/reader/components/WebViewReader.tsx b/src/screens/reader/components/WebViewReader.tsx
+index 6594c40f58..172c464b34 100644
+--- a/src/screens/reader/components/WebViewReader.tsx
++++ b/src/screens/reader/components/WebViewReader.tsx
+@@ -52,6 +52,7 @@ import {
+   ChapterPayload,
+   ReaderShellKey,
+   buildChapterPayload,
++  buildReaderCustomScript,
+   buildSetChapterScript,
+   buildShellKey,
+   isSameShellKey,
+@@ -791,15 +792,9 @@ const WebViewReader: React.FC<WebViewReaderProps> = ({
+               <script src="${pluginDir}/custom.js"></script>
+               ${
+                 shell.customJS
+-                  ? `<script id="ln-custom-js">
+-              function fn(lnTarget = document.querySelector('#LNReader-chapter')){
+-                let html = lnTarget.innerHTML;
+-                ${shell.customJS}
+-                lnTarget.innerHTML = html;
+-              }
+-              window.lnApplyCustomJS = fn;
+-              document.addEventListener('DOMContentLoaded', () => fn());
+-              </script>`
++                  ? `<script id="ln-custom-js">${buildReaderCustomScript(
++                      shell.customJS,
++                    )}</script>`
+                   : ''
+               }
+           </html>
+diff --git a/src/screens/reader/utils/__tests__/readerCore.test.ts b/src/screens/reader/utils/__tests__/readerCore.test.ts
+index d1f39d6743..b47161156f 100644
+--- a/src/screens/reader/utils/__tests__/readerCore.test.ts
++++ b/src/screens/reader/utils/__tests__/readerCore.test.ts
+@@ -1,6 +1,7 @@
+ import { readFileSync } from 'node:fs';
+ import { join } from 'node:path';
+ import { JSDOM, VirtualConsole } from 'jsdom';
++import { buildReaderCustomScript } from '../readerShell';
+ 
+ /**
+  * Loads the real reader page scripts into jsdom. jsdom has no layout engine,
+@@ -85,7 +86,7 @@ const loadReader = async ({
+             TTSEnable: true,
+             verticalSeekbar: true,
+           },
+-          novel: { id: 1, name: 'Novel' },
++          novel: { id: 1, name: 'Novel', pluginId: 'test-plugin' },
+           chapter,
+           batteryLevel: 1,
+           autoSaveInterval: 2222,
+@@ -170,7 +171,7 @@ const loadReader = async ({
+   ) => {
+     window.reader.setChapter({
+       chapter: makeChapter(id, progress),
+-      novel: { id: 1, name: 'Novel' },
++      novel: { id: 1, name: 'Novel', pluginId: 'test-plugin' },
+       html,
+       strings: { ...strings, finished: `Finished: Chapter ${id}` },
+       nextChapterScreenVisible,
+@@ -410,6 +411,36 @@ describe('reader.setChapter', () => {
+     page.close();
+   });
+ 
++  it('uses the target chapter metadata on open, append, and swap', async () => {
++    const page = await loadReader({
++      customJS: buildReaderCustomScript(
++        'html = [novelName, chapterName, sourceId, chapterId, novelId, html].join("|");',
++      ),
++    });
++    const { continuousScroll, document } = page.window as ReaderWindow & {
++      continuousScroll: any;
++    };
++    expect(page.chapterElement().innerHTML).toBe(
++      'Novel|Chapter 1|test-plugin|1|1|<p>First chapter</p>',
++    );
++
++    continuousScroll.status.val = 'loading';
++    continuousScroll.append({
++      afterChapterId: 1,
++      chapter: makeChapter(2, 0),
++      html: '<p>Appended chapter</p>',
++    });
++    expect(
++      document.querySelector('.LNReader-chapter-continued')?.innerHTML,
++    ).toBe('Novel|Chapter 2|test-plugin|2|1|<p>Appended chapter</p>');
++
++    await page.setChapter(3, 0, '<p>Swapped chapter</p>');
++    expect(page.chapterElement().innerHTML).toBe(
++      'Novel|Chapter 3|test-plugin|3|1|<p>Swapped chapter</p>',
++    );
++    page.close();
++  });
++
+   it('reports a failed swap so the app can reload the page', async () => {
+     const page = await loadReader();
+ 
+diff --git a/src/screens/reader/utils/readerShell.ts b/src/screens/reader/utils/readerShell.ts
+index e8b384bfab..0bca9dad9d 100644
+--- a/src/screens/reader/utils/readerShell.ts
++++ b/src/screens/reader/utils/readerShell.ts
+@@ -135,6 +135,24 @@ export const shouldReloadShell = (
+ export const serializeForScript = (value: unknown) =>
+   JSON.stringify(value).replace(/</g, '\\u003c');
+ 
++export const buildReaderCustomScript = (customJS: string) => `
++  function fn(
++    lnTarget = document.querySelector('#LNReader-chapter'),
++    lnChapter = reader.chapter
++  ) {
++    let novelName = reader.novel.name;
++    let chapterName = lnChapter.name;
++    let sourceId = reader.novel.pluginId;
++    let chapterId = lnChapter.id;
++    let novelId = lnChapter.novelId;
++    let html = lnTarget.innerHTML;
++    ${customJS}
++    lnTarget.innerHTML = html;
++  }
++  window.lnApplyCustomJS = fn;
++  document.addEventListener('DOMContentLoaded', () => fn());
++`;
++
+ export const buildSetChapterScript = (payload: ChapterPayload) => `
+   (function () {
+     if (window.reader && window.reader.setChapter) {
+diff --git a/src/screens/settings/SettingsCustomCodeScreen/Components/SettingsWebView.tsx b/src/screens/settings/SettingsCustomCodeScreen/Components/SettingsWebView.tsx
+index 050d05fa3a..2ede116e13 100644
+--- a/src/screens/settings/SettingsCustomCodeScreen/Components/SettingsWebView.tsx
++++ b/src/screens/settings/SettingsCustomCodeScreen/Components/SettingsWebView.tsx
+@@ -15,6 +15,7 @@ import { getBatteryLevelSync } from 'react-native-device-info';
+ import * as Speech from 'expo-speech';
+ import { dummyHTML } from './dummies';
+ import { useTheme } from '@hooks/persisted';
++import { buildReaderCustomScript } from '@screens/reader/utils/readerShell';
+ 
+ type WebViewPostEvent = {
+   type: string;
+@@ -289,17 +290,7 @@ const SettingsWebView = () => {
+                             <script src="${assetsUriPrefix}/js/core.js"></script>
+                             <script src="${assetsUriPrefix}/js/index.js"></script>
+                             <script>
+-                              async function fn(){
+-                                  let novelName = "${novel.name}";
+-                                  let chapterName = "${chapter.name}";
+-                                  let sourceId = "${novel.pluginId}";
+-                                  let chapterId =${chapter.id};
+-                                  let novelId =${chapter.novelId};
+-                                  let html = document.getElementById("LNReader-chapter").innerHTML;
+-                                  ${customJS}
+-                                  document.getElementById("LNReader-chapter").innerHTML = html;
+-                                }
+-                                document.addEventListener("DOMContentLoaded", fn);
++                              ${buildReaderCustomScript(customJS)}
+                             </script>
+             </html>
+             `,

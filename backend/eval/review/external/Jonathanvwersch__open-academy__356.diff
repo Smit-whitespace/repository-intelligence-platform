@@ -1,0 +1,1241 @@
+diff --git a/content/concepts/classical-ml.yaml b/content/concepts/classical-ml.yaml
+index 32af0314a..f4da35d1c 100644
+--- a/content/concepts/classical-ml.yaml
++++ b/content/concepts/classical-ml.yaml
+@@ -307,14 +307,26 @@ concepts:
+     goal_weight: 2
+     dimensions: [conceptual, implementation, transfer]
+     prereqs: [{ id: decision-trees }, { id: bias-variance }]
++    encompassings:
++      [
++        { id: descriptive-statistics, weight: 0.05 },
++        { id: loss-functions, weight: 0.01 },
++        { id: probability-basics, weight: 0.04 },
++        { id: overfitting, weight: 0.01 },
++      ]
+     objectives:
+       [
+         {
+           text: "Distinguish bagging, random forests and boosting by how they combine models",
+           dimension: conceptual,
+         },
++        {
++          text: "Compute bagged and out-of-bag predictions, and update a boosted model and its residuals",
++          dimension: implementation,
++        },
++        { text: "Use held-out prediction errors to select ensemble settings", dimension: transfer },
+       ]
+-    status: stub
++    status: authored
+   - id: svm
+     title: Support vector machines
+     description: Finding a separating boundary with a maximum margin.
+diff --git a/content/exercises/ensembles.yaml b/content/exercises/ensembles.yaml
+new file mode 100644
+index 000000000..9f0da4d00
+--- /dev/null
++++ b/content/exercises/ensembles.yaml
+@@ -0,0 +1,869 @@
++concept: ensembles
++exercises:
++  - id: ens-bagging-basics
++    dimension: conceptual
++    type: mc
++    role: basics
++    difficulty: 1
++    est_minutes: 1
++    prompt: "How does ordinary bagging make a training set for each tree?"
++    options:
++      - id: a
++        text: "Assign a disjoint group of rows to each tree."
++        correct: false
++        feedback: "A row can appear in more than one bootstrap sample."
++      - id: b
++        text: "Draw a bootstrap sample for each tree."
++        correct: true
++        feedback: "A fresh bootstrap sample gives each tree its own draw of the training rows."
++      - id: c
++        text: "Reuse every original row once for each tree."
++        correct: false
++        feedback: "A bootstrap sample may repeat some rows and omit others."
++      - id: d
++        text: "Pick which rows to train on using the previous tree's mistakes."
++        correct: false
++        feedback: "The previous tree's mistakes do not affect which rows the next tree draws."
++    solution: "Each tree trains on a separately drawn bootstrap sample."
++  - id: ens-bagging-why-mean
++    dimension: conceptual
++    type: mc
++    role: practice
++    difficulty: 1
++    est_minutes: 1
++    prompt: "Why does the worked example weight the three tree predictions equally?"
++    lesson_only: true
++    options:
++      - id: a
++        text: "The trees had the same training errors."
++        correct: false
++        feedback: "A shared way of drawing the samples does not guarantee the same training errors."
++      - id: b
++        text: "The trees trained on the same number of distinct rows."
++        correct: false
++        feedback: "Two samples of equal length can contain different numbers of distinct rows."
++      - id: c
++        text: "Regression bagging uses the mean of the tree predictions."
++        correct: true
++      - id: d
++        text: "Regression bagging uses the mean of the observed build times."
++        correct: false
++        feedback: "The values being averaged are predictions for the new build."
++    solution: "The regression ensemble takes the mean, giving every tree's prediction equal weight."
++  - id: ens-bagging-build-time
++    dimension: implementation
++    type: numeric
++    role: practice
++    difficulty: 2
++    est_minutes: 1
++    prompt: "Three bagged trees predict ${{=a+2}}$, ${{=2*b+5}}$ and ${{=2*a+b+14}}$ minutes for the same software build. What time does the ensemble predict, in minutes?"
++    params:
++      a:
++        min: 1
++        max: 3
++      b:
++        min: 1
++        max: 2
++    answer_expr: "a+b+7"
++    tolerance: { abs: 0 }
++    solution: "Average the predictions: $({{=a+2}}+{{=2*b+5}}+{{=2*a+b+14}})/3={{=a+b+7}}$ minutes."
++  - id: ens-bagging-sample
++    dimension: implementation
++    type: mc
++    role: practice
++    difficulty: 2
++    est_minutes: 1
++    prompt: "A training set contains four log rows labelled A through D. Which list could be the bootstrap sample for one bagged tree?"
++    options:
++      - id: a
++        text: "A, B, E, B"
++        correct: false
++        feedback: "E is outside the training set."
++      - id: b
++        text: "A, B, B, D, D"
++        correct: false
++        feedback: "A bootstrap sample from four rows has four draws."
++      - id: c
++        text: "A, B, D"
++        correct: false
++        feedback: "The number of draws must still match the four training rows."
++      - id: d
++        text: "A, B, B, D"
++        correct: true
++    solution: "There are four draws, and sampling with replacement allows B to appear twice."
++  - id: ens-bagging-distinct-inputs
++    dimension: implementation
++    type: numeric
++    role: practice
++    difficulty: 2
++    est_minutes: 1
++    prompt: "Four bagged trees predict 6, 10, 12 and 20 minutes for one database job, respectively. The first and second trees happened to use the same bootstrap sample, but they made different splits when breaking ties. What is the ensemble prediction in minutes?"
++    answer: 12
++    tolerance: { abs: 0 }
++    solution: "Every tree contributes. The mean is $(6+10+12+20)/4=12$ minutes."
++  - id: ens-bagging-vote
++    dimension: transfer
++    type: mc
++    role: practice
++    difficulty: 3
++    est_minutes: 1
++    prompt: "Bagged trees classify a support ticket as billing, access or bug. Five trees vote billing, three vote access and four vote bug. Which label should the system output?"
++    options:
++      - id: a
++        text: Billing
++        correct: true
++      - id: b
++        text: Bug
++        correct: false
++        feedback: "Bug has four votes, fewer than billing's five."
++      - id: c
++        text: Access
++        correct: false
++        feedback: "Access has three votes, fewer than billing's five."
++      - id: d
++        text: "No label"
++        correct: false
++        feedback: "A label can win with fewer than half the votes when it has the highest count."
++    solution: "Billing has the largest vote count, even though fewer than half the trees picked it."
++  - id: ens-oob-basics
++    dimension: conceptual
++    type: mc
++    role: basics
++    difficulty: 1
++    est_minutes: 1
++    prompt: "For which tree is a training row out of bag?"
++    options:
++      - id: a
++        text: "A tree that drew the row at least twice."
++        correct: false
++        feedback: "Any copy of the row in training makes it in bag."
++      - id: b
++        text: "A tree that drew the row once and predicted it correctly."
++        correct: false
++        feedback: "A single copy is enough for the tree to have trained on the row."
++      - id: c
++        text: "A tree that never drew the row."
++        correct: true
++        feedback: "None of the draws used that row, so the tree can predict it out of bag."
++      - id: d
++        text: "A tree that drew the row once and predicted it incorrectly."
++        correct: false
++        feedback: "Eligibility depends on the training sample, regardless of the prediction."
++    solution: "The row is out of bag for every tree whose bootstrap sample omitted it."
++  - id: ens-oob-why-exclude
++    dimension: conceptual
++    type: mc
++    role: practice
++    difficulty: 1
++    est_minutes: 1
++    prompt: "Why was tree 1 left out when the worked example predicted log A?"
++    lesson_only: true
++    options:
++      - id: a
++        text: "It had already trained on log A."
++        correct: true
++      - id: b
++        text: "It predicted log A without any error."
++        correct: false
++        feedback: "Eligibility comes from the training sample before we score any predictions."
++      - id: c
++        text: "It repeated a row in its sample."
++        correct: false
++        feedback: "A repeat is allowed. Which row was repeated matters."
++      - id: d
++        text: "It left one log out of its sample."
++        correct: false
++        feedback: "Which log it omitted matters. The prediction is for A."
++    solution: "Tree 1 used log A for training, so it cannot contribute to the out-of-bag prediction for A."
++  - id: ens-oob-average
++    dimension: implementation
++    type: numeric
++    role: practice
++    difficulty: 2
++    est_minutes: 1
++    prompt: "Three trees predict a build time of 4, 10 and 16 minutes for log C, respectively. The training samples are A, C, C for tree 1; A, B, B for tree 2; and B, A, B for tree 3. What is the out-of-bag prediction for C, in minutes?"
++    answer: 13
++    tolerance: { abs: 0 }
++    solution: "Trees 2 and 3 omitted C. Average their predictions to get $(10+16)/2=13$ minutes."
++  - id: ens-oob-probability
++    dimension: implementation
++    type: numeric
++    role: practice
++    difficulty: 2
++    est_minutes: 1
++    prompt: "A tree trains on a bootstrap sample from a dataset of two software build logs. What is the probability that the first log is out of bag for this tree? Give a fraction or decimal."
++    answer: 0.25
++    tolerance: { abs: 0 }
++    solution: "Two independent draws must both miss the first log. The chance is $(1/2)^2=1/4$."
++  - id: ens-oob-no-tree
++    dimension: transfer
++    type: mc
++    role: practice
++    difficulty: 2
++    est_minutes: 1
++    prompt: "So far every tree in a bagged spam classifier has trained on email E. Which change could give E an out-of-bag prediction?"
++    options:
++      - id: a
++        text: "Give the existing trees extra votes on E."
++        correct: false
++        feedback: "More votes from ineligible trees do not help."
++      - id: b
++        text: "Fit additional trees on fresh bootstrap samples."
++        correct: true
++      - id: c
++        text: "Use only the trees that fitted E once."
++        correct: false
++        feedback: "Even one copy of E makes a tree ineligible."
++      - id: d
++        text: "Drop E's features from each tree's prediction input."
++        correct: false
++        feedback: "To score E we still need predictions on its features. Eligibility depends on training."
++    solution: "Fresh bootstrap samples can leave out E, giving us eligible trees."
++  - id: ens-oob-importance
++    dimension: implementation
++    type: numeric
++    role: practice
++    difficulty: 2
++    est_minutes: 1
++    prompt: |
++      Two bagged regression trees predict build time in seconds. The table lists all their splits and the reductions in the sum of squared training errors.
++
++      | Tree | Split feature | Error reduction |
++      | --- | --- | --- |
++      | 1 | Changed files | 4 |
++      | 2 | Tests | 7 |
++      | 1 | Jobs in queue | 3 |
++      | 2 | Jobs in queue | 5 |
++      | 1 | Changed files | 8 |
++
++      Feature importance is the total reduction from splits on that feature, averaged over trees. What is the importance of changed files in seconds squared?
++    answer: 6
++    tolerance: { abs: 0 }
++    solution: "The changed-files splits in tree 1 contribute $4+8=12$, and tree 2 contributes zero because it never splits on changed files. The mean across the two trees is $(12+0)/2=6$ seconds squared."
++  - id: ens-oob-score
++    dimension: transfer
++    type: numeric
++    role: practice
++    difficulty: 3
++    est_minutes: 1
++    prompt: |
++      A model predicts API response times. Training rows A, B and C have targets of 5, 7 and 9 milliseconds, respectively. Each tree's predictions below are in A, B, C order.
++
++      | Tree | Training rows | Predictions (ms) |
++      | --- | --- | --- |
++      | 1 | A, A, A | 5, 5, 5 |
++      | 2 | A, B, B | 5, 7, 7 |
++      | 3 | B, C, C | 7, 7, 9 |
++
++      What is the out-of-bag mean squared error in milliseconds squared? Give a fraction or round to two decimal places.
++    answer: 5.666666666666667
++    solution: "The eligible predictions are $7$ for A, $5$ for B and $(5+7)/2=6$ for C. The squared misses average to $(4+4+9)/3=17/3$."
++    tolerance:
++      abs: 0.01
++  - id: ens-forest-basics
++    dimension: conceptual
++    type: mc
++    role: basics
++    difficulty: 1
++    est_minutes: 1
++    prompt: "Which action does a random forest add to the bagging procedure?"
++    options:
++      - id: a
++        text: "Draw a fresh bootstrap sample for each tree."
++        correct: false
++        feedback: "Bagging already uses a fresh sample for each tree."
++      - id: b
++        text: "Sample a new label for each training row."
++        correct: false
++        feedback: "The training labels stay fixed."
++      - id: c
++        text: "Draw a fresh set of training rows for each split."
++        correct: false
++        feedback: "Each tree keeps the same training sample as it grows. The split divides the rows that reach it."
++      - id: d
++        text: "Draw a fresh set of candidate features for each split."
++        correct: true
++        feedback: "Drawing candidates at every split gives different features opportunities to guide the tree."
++    solution: "A forest restricts each split to a newly sampled set of candidate features."
++  - id: ens-forest-why-redraw
++    dimension: conceptual
++    type: mc
++    role: practice
++    difficulty: 1
++    est_minutes: 1
++    prompt: "Why could the worked forest tree use reuse at the first split but only queue or tests at the next split?"
++    lesson_only: true
++    options:
++      - id: a
++        text: "Reuse becomes unavailable after any split on it."
++        correct: false
++        feedback: "A feature can be drawn at more than one split."
++      - id: b
++        text: "The candidate set was drawn again for the next split."
++        correct: true
++      - id: c
++        text: "The first split erased reuse from the training rows."
++        correct: false
++        feedback: "Splitting sends rows to different branches. The features remain available."
++      - id: d
++        text: "The second split used the other trees' predictions."
++        correct: false
++        feedback: "The second split uses the features from its own candidate draw."
++    solution: "Each split draws candidates afresh, so a later split can have a completely different set."
++  - id: ens-forest-missing
++    dimension: implementation
++    type: numeric
++    role: practice
++    difficulty: 2
++    est_minutes: 1
++    prompt: "A forest has eight features and draws two distinct features uniformly for each split. What is the probability that file size is excluded at a given split? Give a fraction or decimal."
++    answer: 0.75
++    tolerance: { abs: 0 }
++    solution: "File size is a candidate with probability $2/8$. Its chance of being excluded is $1-2/8=3/4$."
++  - id: ens-forest-correlated
++    dimension: transfer
++    type: mc
++    role: practice
++    difficulty: 2
++    est_minutes: 1
++    prompt: "Two ensembles each average the same number of regression trees. Each individual tree has the same prediction variance. The first ensemble's predictions move more closely together across training sets than the second ensemble's do. Which ensemble gets a greater variance reduction from averaging?"
++    options:
++      - id: a
++        text: "The first, because its trees agree more closely."
++        correct: false
++        feedback: "When a tree swings high or low, the others tend to move with it."
++      - id: b
++        text: "Both equally, because they have the same number of trees."
++        correct: false
++        feedback: "The variance of the average also depends on how closely the predictions move together."
++      - id: c
++        text: "The second, because its trees' predictions are less correlated."
++        correct: true
++      - id: d
++        text: "Neither, because averaging preserves individual variance."
++        correct: false
++        feedback: "Averaging can reduce variance when the predictions make different errors."
++    solution: "With the same individual variance and the same tree count, less correlated predictions give a less variable average."
++  - id: ens-forest-two-splits
++    dimension: implementation
++    type: numeric
++    role: practice
++    difficulty: 3
++    est_minutes: 1
++    prompt: "A forest draws two distinct candidate features uniformly from four at each split. The draws at two different splits are independent. What is the probability that both draws exclude the feature message length? Give a fraction or decimal."
++    answer: 0.25
++    tolerance: { abs: 0 }
++    solution: "The chance of exclusion is $1-2/4=1/2$ at each split. Multiply the chances to get $1/4$."
++  - id: ens-forest-tune
++    dimension: transfer
++    type: mc
++    role: practice
++    difficulty: 3
++    est_minutes: 1
++    prompt: "A ticket classifier has 16 features. A forest that draws one candidate per split gets 14% out-of-bag error. Drawing four gives 9%, and drawing all 16 gives 11%. Which setting should you keep based on these estimates?"
++    options:
++      - id: a
++        text: "One candidate, because it allows the most variation between trees."
++        correct: false
++        feedback: "The smallest candidate set hurts the score here."
++      - id: b
++        text: "Four candidates, because it gave the lowest estimated error."
++        correct: true
++      - id: c
++        text: "Sixteen candidates, because it considers all useful features."
++        correct: false
++        feedback: "Using all features gives bagging. That model scored worse than the one that drew four."
++      - id: d
++        text: "No choice, because the errors cannot be compared."
++        correct: false
++        feedback: "Each estimate comes from predictions on rows omitted by their voting trees, so we can compare the estimates."
++    solution: "Four candidates gives the lowest out-of-bag error among the settings tried."
++  - id: ens-boosting-basics
++    dimension: conceptual
++    type: mc
++    role: basics
++    difficulty: 1
++    est_minutes: 1
++    prompt: "What target does the next tree fit in squared-error boosting?"
++    options:
++      - id: a
++        text: "The remaining residual from the current ensemble."
++        correct: true
++        feedback: "This is how the next tree learns to correct what the ensemble still misses."
++      - id: b
++        text: "The original target from a fresh bootstrap sample."
++        correct: false
++        feedback: "This describes a bagged regression tree."
++      - id: c
++        text: "The current prediction of the most recent tree."
++        correct: false
++        feedback: "The residual depends on the predictions from the whole ensemble."
++      - id: d
++        text: "The change in prediction since the last round."
++        correct: false
++        feedback: "That change is the previous correction. The new tree needs the miss that remains."
++    solution: "The next tree fits the target minus the current ensemble prediction."
++  - id: ens-boosting-why-refresh
++    dimension: conceptual
++    type: mc
++    role: practice
++    difficulty: 1
++    est_minutes: 1
++    prompt: "Why does the second tree in the worked example get a target of $5$ minutes for that log?"
++    lesson_only: true
++    options:
++      - id: a
++        text: "The first tree predicted a correction of $5$ minutes."
++        correct: false
++        feedback: "The first tree predicted $6$ minutes before scaling."
++      - id: b
++        text: "The learning rate rescaled the true target to $5$ minutes."
++        correct: false
++        feedback: "The learning rate scales the correction. The observed time stays unchanged."
++      - id: c
++        text: "The current prediction leaves $5$ minutes of the target to explain."
++        correct: true
++      - id: d
++        text: "The second tree must give a final prediction of $5$ minutes."
++        correct: false
++        feedback: "The second tree predicts a correction. Its target is the miss remaining after the first round."
++    solution: "The first round predicts $3$ minutes, so the second tree learns from the remaining $5$ minutes."
++  - id: ens-boosting-residual
++    dimension: implementation
++    type: numeric
++    role: practice
++    difficulty: 2
++    est_minutes: 1
++    prompt: "The current boosted model predicts $14$ milliseconds for an API request that took $11$ milliseconds. What training target in milliseconds will that row have for the next tree in squared-error boosting?"
++    answer: -3
++    tolerance: { abs: 0 }
++    solution: "Use actual minus predicted: $11-14=-3$ milliseconds."
++  - id: ens-boosting-two-rounds
++    dimension: implementation
++    type: numeric
++    role: practice
++    difficulty: 2
++    est_minutes: 1
++    prompt: "A squared-error boosted model starts with a prediction of zero. Its first two trees predict corrections of $12$ and $-4$ milliseconds for one request. The learning rate is $0.25$. What is the model's prediction after the second round, in milliseconds?"
++    answer: 2
++    tolerance: { abs: 0 }
++    solution: 'Scale both corrections and add them to the starting prediction: $0+0.25\times12+0.25\times(-4)=2$ milliseconds.'
++  - id: ens-boosting-splits
++    dimension: transfer
++    type: mc
++    role: practice
++    difficulty: 3
++    est_minutes: 1
++    prompt: "You want the correction trees in a boosted code-review time model to ask more questions about the input before reaching their leaves. Which change isolates the effect of tree complexity?"
++    options:
++      - id: a
++        text: "Raise the number of rounds and keep the number of splits fixed."
++        correct: false
++        feedback: "More rounds add trees but keep each tree's complexity fixed."
++      - id: b
++        text: "Raise the learning rate and keep the number of splits fixed."
++        correct: false
++        feedback: "The learning rate scales each tree's prediction after fitting."
++      - id: c
++        text: "Raise the number of splits per tree and keep the other settings fixed."
++        correct: true
++      - id: d
++        text: "Raise the number of splits and lower the learning rate."
++        correct: false
++        feedback: "Changing both settings makes it harder to separate their effects."
++    solution: "The split count controls each correction tree's complexity. Change only that setting for the comparison."
++  - id: ens-boosting-stop
++    dimension: transfer
++    type: mc
++    role: practice
++    difficulty: 3
++    est_minutes: 1
++    prompt: "A boosted model predicts software test times. After 10, 20 and 30 trees its training mean squared errors are 9, 6 and 4, and its validation mean squared errors are 12, 8 and 11, respectively. Which saved model should you choose?"
++    options:
++      - id: a
++        text: "The 10-tree model, because it has a small train-validation gap."
++        correct: false
++        feedback: "A small gap alone does not make the validation error low."
++      - id: b
++        text: "The 20-tree model, because it has the lowest validation error."
++        correct: true
++      - id: c
++        text: "The 30-tree model, because it has the lowest training error."
++        correct: false
++        feedback: "The training error fell after 20 trees, but the validation error went up."
++      - id: d
++        text: "The 30-tree model, because additional corrections help on every example."
++        correct: false
++        feedback: "Extra trees can fit training quirks. The validation error went up here."
++    solution: "Keep the model at 20 trees because it has the lowest validation error."
++  - id: ens-explain
++    dimension: conceptual
++    type: explain
++    role: core
++    difficulty: 1
++    est_minutes: 1
++    prompt: "How does bagging build and combine regression trees, what does a random forest change when fitting a split, and what does a new tree learn to predict in squared-error boosting?"
++    rubric:
++      - id: part-1
++        criterion: "Explain that bagging fits a tree on each bootstrap sample and averages the trees' regression predictions."
++        weight: 1
++        required: true
++      - id: part-2
++        criterion: "Explain that a random forest chooses a fresh set of candidate features at each split and searches among them."
++        weight: 1
++        required: true
++      - id: part-3
++        criterion: "Explain that the next tree in squared-error boosting learns the current residual, the target minus the current model prediction."
++        weight: 1
++        required: true
++    exemplar: "Bagging fits a tree to each bootstrap sample and averages the trees' regression predictions. A random forest draws a fresh set of features at each split and finds the best split among them. In squared-error boosting, the next tree predicts the remaining residual, which is the target minus the current prediction."
++  - id: ens-bagging-recall-say
++    dimension: conceptual
++    type: explain
++    role: recall
++    difficulty: 1
++    est_minutes: 1
++    prompt: "How do regression bagging trees get their training data, and how do they make a joint prediction?"
++    knowledge_point: ens-bagging
++    rubric:
++      - id: part-1
++        criterion: "Explain that bagging fits each tree to a separately drawn bootstrap sample."
++        weight: 1
++        required: true
++      - id: part-2
++        criterion: "Explain that the regression prediction is the mean of the trees' predictions."
++        weight: 1
++        required: true
++    exemplar: "Fit one tree to each bootstrap sample, then average their predictions for the same input."
++  - id: ens-bagging-recall-contrast
++    dimension: conceptual
++    type: mc
++    role: recall
++    difficulty: 1
++    est_minutes: 0.5
++    prompt: "Trees are trained separately on resampled rows, with all features eligible at each split. The model averages their predictions. What training method produced the ensemble?"
++    knowledge_point: ens-bagging
++    options:
++      - id: a
++        text: "Squared-error boosting"
++        correct: false
++        feedback: "Boosting trains the next tree on the residual left by the earlier trees."
++      - id: b
++        text: "Ordinary bagging"
++        correct: true
++      - id: c
++        text: "A forest with per-split feature subsampling"
++        correct: false
++        feedback: "That forest randomly restricts the feature candidates at every split."
++      - id: d
++        text: "Out-of-bag evaluation"
++        correct: false
++        feedback: "This is a way to score an ensemble using omitted rows."
++    solution: "Training each tree on resampled rows and averaging is regression bagging."
++  - id: ens-bagging-recall-formula
++    dimension: math
++    type: expression
++    role: recall
++    difficulty: 1
++    est_minutes: 0.5
++    prompt: "Two bagged regression trees predict $a$ and $b$ for the same input. Type a formula in $a$ and $b$ for the ensemble's prediction. Use `/` for division."
++    knowledge_point: ens-bagging
++    answer: "(a+b)/2"
++    variables:
++      a: [-10, 10]
++      b: [-10, 10]
++    solution: "The ensemble takes their mean, $(a+b)/2$."
++  - id: ens-oob-recall-say
++    dimension: conceptual
++    type: explain
++    role: recall
++    difficulty: 1
++    est_minutes: 1
++    prompt: "For one training row in a bagged regression model, which trees contribute to the row's out-of-bag prediction, and how do their predictions combine?"
++    knowledge_point: ens-oob
++    rubric:
++      - id: part-1
++        criterion: "Explain that only trees whose bootstrap samples omitted the row can contribute."
++        weight: 1
++        required: true
++      - id: part-2
++        criterion: "Explain that the prediction is the mean of the eligible trees' predictions for that row."
++        weight: 1
++        required: true
++    exemplar: "Use the trees that trained without that row. Average their predictions for the row."
++  - id: ens-oob-recall-contrast
++    dimension: conceptual
++    type: mc
++    role: recall
++    difficulty: 1
++    est_minutes: 0.5
++    prompt: "An engineer scores each training row using only those bagged trees that never trained on that row. Which evaluation is this?"
++    knowledge_point: ens-oob
++    options:
++      - id: a
++        text: "Scoring on a fixed validation set"
++        correct: false
++        feedback: "A fixed validation set leaves the scored rows out of every tree's training."
++      - id: b
++        text: "Scoring the full ensemble on the training set"
++        correct: false
++        feedback: "This would include trees that trained on the row they are predicting."
++      - id: c
++        text: "Out-of-bag evaluation"
++        correct: true
++      - id: d
++        text: "Scoring a boosted model after every round"
++        correct: false
++        feedback: "Scoring after each round changes how many trees are used. It need not filter the trees by which rows they trained on."
++    solution: "Out-of-bag evaluation chooses eligible trees separately for each row."
++  - id: ens-oob-recall-formula
++    dimension: math
++    type: expression
++    role: recall
++    difficulty: 1
++    est_minutes: 0.5
++    prompt: "A bootstrap sample from $n$ training rows contains $n$ draws. Type a formula in $n$ for the probability that a particular row is out of bag. Use `^` for powers."
++    knowledge_point: ens-oob
++    answer: "(1-1/n)^n"
++    variables:
++      n: [2, 50]
++    solution: "The probability of missing the row on all $n$ draws is $(1-1/n)^n$."
++  - id: ens-forest-recall-say
++    dimension: conceptual
++    type: explain
++    role: recall
++    difficulty: 1
++    est_minutes: 1
++    prompt: "How does a random forest choose which features a split may use, and why can this make averaging more useful?"
++    knowledge_point: ens-forest
++    rubric:
++      - id: part-1
++        criterion: "Explain that the tree draws a fresh set of candidate features at each split and chooses the split among them."
++        weight: 1
++        required: true
++      - id: part-2
++        criterion: "Explain that less correlated predictions give a greater reduction in variance when averaged."
++        weight: 1
++        required: true
++    exemplar: "Draw a fresh set of features at every split and choose the split among them. That can make the trees' predictions less correlated, so averaging can reduce variance more."
++  - id: ens-forest-recall-contrast
++    dimension: conceptual
++    type: mc
++    role: recall
++    difficulty: 1
++    est_minutes: 0.5
++    prompt: "A feature is eligible at a tree's first split but ineligible at its second split. Which random forest mechanism explains this?"
++    knowledge_point: ens-forest
++    options:
++      - id: a
++        text: "Bootstrap rows were drawn again at the second split."
++        correct: false
++        feedback: "The bootstrap version draws one sample of rows for the tree."
++      - id: b
++        text: "Residuals were refreshed at the second split."
++        correct: false
++        feedback: "Squared-error boosting refreshes residuals when adding a tree."
++      - id: c
++        text: "The candidate set was fixed at the start of the tree."
++        correct: false
++        feedback: "A fixed set would keep the first draw's feature eligible later."
++      - id: d
++        text: "Candidate features were drawn again at the second split."
++        correct: true
++    solution: "The feature draw is made afresh at each split."
++  - id: ens-forest-recall-formula
++    dimension: math
++    type: expression
++    role: recall
++    difficulty: 1
++    est_minutes: 0.5
++    prompt: "At a random forest split there are $p$ total features, and $m$ distinct candidates are drawn uniformly. Type a formula in $p$ and $m$ for the probability that one particular feature is excluded. Use `/` for division."
++    knowledge_point: ens-forest
++    answer: "1-m/p"
++    variables:
++      p: [6, 20]
++      m: [1, 5]
++    solution: "Subtract the chance of inclusion from one: $1-m/p$."
++  - id: ens-boosting-recall-say
++    dimension: conceptual
++    type: explain
++    role: recall
++    difficulty: 1
++    est_minutes: 1
++    prompt: "What target does the next tree fit in squared-error boosting, and how does the ensemble use the fitted tree?"
++    knowledge_point: ens-boosting
++    rubric:
++      - id: part-1
++        criterion: "Explain that the next tree fits the current residual, the target minus the current prediction."
++        weight: 1
++        required: true
++      - id: part-2
++        criterion: "Explain that the updated model adds the tree prediction scaled by the learning rate to the current prediction."
++        weight: 1
++        required: true
++    exemplar: "Fit the next tree to the current residual, which is the target minus the prediction. Then add the new tree's prediction multiplied by the learning rate to the current prediction."
++  - id: ens-boosting-recall-contrast
++    dimension: conceptual
++    type: mc
++    role: recall
++    difficulty: 1
++    est_minutes: 0.5
++    prompt: "In which tree ensemble can changing an early tree directly change the training targets for later trees?"
++    knowledge_point: ens-boosting
++    options:
++      - id: a
++        text: "Squared-error boosting"
++        correct: true
++      - id: b
++        text: "Ordinary bagging"
++        correct: false
++        feedback: "Each tree trains separately on a resampled dataset with its original targets."
++      - id: c
++        text: "A forest with per-split feature sampling"
++        correct: false
++        feedback: "The candidate draws change which feature can split the rows, while the targets stay the same."
++      - id: d
++        text: "A forest scored out of bag"
++        correct: false
++        feedback: "Out-of-bag evaluation filters predictions after training."
++    solution: "Changing an early correction changes the current prediction and the residuals later trees train on."
++  - id: ens-boosting-recall-formula
++    dimension: math
++    type: expression
++    role: recall
++    difficulty: 1
++    est_minutes: 0.5
++    prompt: "For one input, a boosted model's current prediction is $f$, the new tree predicts a correction of $t$, and the learning rate is $s$. Type the updated prediction in $f$, $t$ and $s$. Use `*` for multiplication."
++    knowledge_point: ens-boosting
++    answer: "f+s*t"
++    variables:
++      f: [-10, 10]
++      t: [-10, 10]
++      s: [0.05, 0.7]
++    solution: "Add the scaled correction: $f+s t$."
++  - id: ens-review-variance
++    dimension: conceptual
++    type: mc
++    role: review
++    difficulty: 2
++    est_minutes: 1
++    prompt: "A tree model's prediction on the same new input changes substantially from one bootstrap training sample to another. What property does this illustrate?"
++    options:
++      - id: a
++        text: "High variance across training samples."
++        correct: true
++      - id: b
++        text: "High target noise for this input."
++        correct: false
++        feedback: "Sensitivity to training can occur with or without target noise."
++      - id: c
++        text: "A small average prediction error."
++        correct: false
++        feedback: "The spread of predictions does not tell us how close their mean is to the target."
++      - id: d
++        text: "Too small a learning rate."
++        correct: false
++        feedback: "The observations compare separately trained trees. They show nothing about the size of a boosting update."
++    solution: "Variance measures how much predictions vary as the training sample changes."
++  - id: ens-review-oob-label
++    dimension: conceptual
++    type: mc
++    role: review
++    difficulty: 2
++    est_minutes: 1
++    prompt: "A bagged classifier's out-of-bag error for ticket classification is 8%. What does the 8% describe?"
++    options:
++      - id: a
++        text: "The share of trees that omit each ticket."
++        correct: false
++        feedback: "That counts how often a training row is omitted, regardless of any prediction."
++      - id: b
++        text: "The share of tickets misclassified by a vote from all trees."
++        correct: false
++        feedback: "Out-of-bag predictions omit every tree that trained on the ticket being scored."
++      - id: c
++        text: "The share of tickets misclassified by their out-of-bag votes."
++        correct: true
++      - id: d
++        text: "The share of tree votes cast for the runner-up class."
++        correct: false
++        feedback: "The error checks the winning out-of-bag label for each ticket against its target."
++    solution: "Out-of-bag classification error is the share of rows whose out-of-bag predictions disagree with their labels."
++  - id: ens-review-importance
++    dimension: conceptual
++    type: mc
++    role: review
++    difficulty: 2
++    est_minutes: 1
++    prompt: "A bagged regression model ranks file count first by mean decrease in the sum of squared errors. What has the model measured?"
++    options:
++      - id: a
++        text: "File count led the features in average training error reduction from their splits."
++        correct: true
++      - id: b
++        text: "File count led the features in number of splits across the trees."
++        correct: false
++        feedback: "A feature can score highly through a few splits that reduce squared error considerably."
++      - id: c
++        text: "File count led the features in the number of out-of-bag rows."
++        correct: false
++        feedback: "Out-of-bag eligibility depends on the rows in each sample. It does not rank features."
++      - id: d
++        text: "File count led the features in the average size of the prediction after a split."
++        correct: false
++        feedback: "The importance score measures a drop in training squared error. It does not measure the magnitude of the resulting prediction."
++    solution: "The split-based importance records how much a feature’s splits reduced training squared error, averaged across trees."
++  - id: ens-review-bagging-average
++    dimension: implementation
++    type: numeric
++    role: review
++    difficulty: 2
++    est_minutes: 1
++    prompt: "Four bagged regression trees predict 2, 8, 10 and 12 gigabytes of storage for the same job. What is the ensemble prediction in gigabytes?"
++    answer: 8
++    tolerance: { abs: 0 }
++    solution: "The mean of the four predictions is $(2+8+10+12)/4=8$ gigabytes."
++  - id: ens-review-boosting-rate
++    dimension: implementation
++    type: numeric
++    role: review
++    difficulty: 2
++    est_minutes: 1
++    prompt: "A boosted model predicts 20 seconds for a query. The next tree predicts a correction of 8 seconds, and the updated model predicts 22 seconds. What learning rate was used? Give a fraction or decimal."
++    answer: 0.25
++    tolerance: { abs: 0 }
++    solution: "The prediction increased by $22-20=2$ seconds, so the scale on the correction was $2/8=1/4$."
++  - id: ens-review-forest-diversity
++    dimension: transfer
++    type: mc
++    role: review
++    difficulty: 3
++    est_minutes: 1
++    prompt: "A bagged build-failure classifier uses elapsed test time at the top of almost every tree. Its trees tend to make the same mistakes. What change most directly gives other features a chance at each split?"
++    options:
++      - id: a
++        text: "Fit more bagged trees with all features eligible."
++        correct: false
++        feedback: "The trees can still keep picking the same strong feature."
++      - id: b
++        text: "Draw a small random set of eligible features for every split."
++        correct: true
++      - id: c
++        text: "Fix the same small set of eligible features for all the trees."
++        correct: false
++        feedback: "Giving every tree the same restricted set still gives them all identical candidates at every split."
++      - id: d
++        text: "Use the votes only from trees that split on elapsed test time."
++        correct: false
++        feedback: "That prioritizes the trees that already tend to agree."
++    solution: "Per-split sampling can leave elapsed test time out, letting other features guide some splits."
++  - id: ens-review-negative-correction
++    dimension: transfer
++    type: numeric
++    role: review
++    difficulty: 3
++    est_minutes: 1
++    prompt: "A boosted model predicts $16$ milliseconds for a request that took $10$ milliseconds. Its next tree predicts a correction of $-4$ milliseconds, and the learning rate is $0.5$. What is the row's residual in milliseconds after applying the correction?"
++    answer: -4
++    tolerance: { abs: 0 }
++    solution: 'The new prediction is $16+0.5\times(-4)=14$ milliseconds. The residual is $10-14=-4$ milliseconds.'
+diff --git a/content/lessons/ensembles.yaml b/content/lessons/ensembles.yaml
+new file mode 100644
+index 000000000..c0ea1b9a7
+--- /dev/null
++++ b/content/lessons/ensembles.yaml
+@@ -0,0 +1,281 @@
++concept: ensembles
++version: 1
++objective: |
++  **Goal:** distinguish how bagging, random forests and boosting build trees, and calculate how they use those trees to make or check a prediction.
++where_this_fits: |
++  ### What is a tree ensemble?
++
++  A tree ensemble is a prediction model that combines the outputs of several decision trees. A decision tree is a prediction rule that divides examples into groups with questions about their inputs and gives a prediction for each final group.
++
++  A single tree can give very different answers for the same input after a small change in its training data. Bagging and random forests average those swings, which can improve predictions on new data. Boosting builds a prediction in stages, giving later trees a chance to address errors the earlier trees left behind.
++
++knowledge_points:
++  - id: ens-bagging
++    key_prereqs: [descriptive-statistics]
++    title: Train and combine several trees
++    tldr: |
++      - Draw a training sample by letting the same row come up more than once.
++      - Train a separate tree on each of several such samples.
++      - Average the trees' numbers for regression, or take a vote for classification.
++    explain: |
++      ### How a tree makes a prediction
++
++      A **split** divides rows with a question like "Did fewer than ten files change?" A **branch** is the route for one answer, and a **leaf** is a final group with no more questions. A regression leaf predicts the mean of its training targets. The tree picks the question that lowers the sum of squared training errors the most.
++
++      ### A new sample for each tree
++
++      A **bootstrap sample** of $n$ training rows is a list of $n$ independent draws, each equally likely to pick any row. We sample **with replacement**, so every row stays available after each draw. A build log records past build inputs and its run time. If our rows are build logs A, B and C, we could draw A, A, C.
++
++      **Bagging**, short for bootstrap aggregation, fits one model to each of several independent bootstrap samples and combines their predictions. A tree's **depth** is the largest number of splits along any route to a leaf. Bagging usually grows deep trees to capture detailed patterns; the chosen splits can change when the sample changes.
++
++      ```svg
++      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 340 144" aria-label="From log rows A, B and C, two separate draws give samples A, A, C and B, C, C. Each sample feeds its own tree.">
++        <g fill="#d4d4d4" fill-opacity="0" stroke="#737373" stroke-width="2">
++          <path d="M170 30v14H80v14m90-14h90v14M80 88v22m180-22v22"/>
++        </g>
++        <g font-family="ui-sans-serif, system-ui, sans-serif" font-size="15" fill="#171717" text-anchor="middle">
++          <text x="170" y="24">Training logs A, B, C</text>
++          <text x="80" y="78">Sample A, A, C</text>
++          <text x="260" y="78">Sample B, C, C</text>
++          <text x="80" y="130">Fit tree 1</text>
++          <text x="260" y="130">Fit tree 2</text>
++        </g>
++      </svg>
++      ```
++
++      ### Combine the predictions
++
++      For regression, take the mean of the trees' predictions for the same input $x$. Write $K$ for the number of trees and $T_j(x)$ for the prediction of tree $j$. The bagged prediction is
++
++      $$\hat f_{\mathrm{bag}}(x)=\frac{1}{K}\sum_{j=1}^{K} T_j(x).$$
++
++      **Prediction variance** measures how much predictions for the same input vary across training sets. If one tree's prediction goes up while another's goes down by the same amount, their mean stays put.
++
++      For classification, each tree votes for its predicted label. If three trees vote that a build is slow, fast and slow, the result is slow. In a tie, use a rule chosen in advance, such as taking the first tied label in alphabetical order.
++
++      ### See which features the trees use
++
++      One measure of **feature importance** adds up how much a feature's splits reduced the sum of squared training errors within each tree, then averages across trees. If splits on the number of changed files reduce it by $8$ and $4$ in two trees, the feature's score is $6$.
++    worked: |
++      Let's predict the time for a new software build. We trained three regression trees on separate bootstrap samples of past build logs. On the same build, they predict $4$, $7$ and $10$ minutes.
++
++      1. **Add the tree predictions.** Each tree contributes one number.
++         $$4+7+10=21.$$
++      2. **Divide by the number of trees.** The bagged prediction is $7$ minutes.
++         $$21/3=7.$$
++
++      In Python, `sum` adds the numbers in the list and `len` counts them.
++
++      ```python
++      predictions = [4, 7, 10]
++      print(sum(predictions) / len(predictions))
++      # 7.0
++      ```
++    problems:
++      - ens-bagging-basics
++      - ens-bagging-why-mean
++      - ens-bagging-build-time
++      - ens-bagging-sample
++      - ens-bagging-distinct-inputs
++      - ens-oob-importance
++      - ens-bagging-vote
++  - id: ens-oob
++    key_prereqs: [loss-functions, probability-basics]
++    title: Test on rows trees missed
++    tldr: |
++      - A bootstrap sample leaves some training rows out.
++      - Each row can get a prediction from the trees trained without it.
++      - Score those predictions against the real targets to estimate error on new data.
++    explain: |
++      ### Find the trees that missed a row
++
++      A training row is **out of bag** for a tree if the tree's bootstrap sample contains no copy of that row. For an **out-of-bag prediction**, use only the trees for which that row is out of bag. Average their numbers for regression or vote for a class label. This gives each row a different set of eligible trees.
++
++      For example, suppose only tree 1 used build log A in training. The diagram shows why only trees 2 and 3 contribute to A's out-of-bag prediction.
++
++      ```svg
++      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 360 134" aria-label="Tree 1 trained on A and is excluded. Trees 2 and 3 omitted A and both contribute to the out-of-bag prediction for A.">
++        <g fill="#d4d4d4" fill-opacity="0" stroke="#10b981" stroke-width="2">
++          <path d="M180 60v22H245v18m65-40v22h-65"/>
++        </g>
++        <g font-family="ui-sans-serif, system-ui, sans-serif" font-size="15" fill="#171717" text-anchor="middle">
++          <text x="50" y="24">Tree 1</text><text x="50" y="48">Used A</text>
++          <text x="180" y="24">Tree 2</text><text x="180" y="48">Omitted A</text>
++          <text x="310" y="24">Tree 3</text><text x="310" y="48">Omitted A</text>
++          <text x="245" y="121">Out-of-bag prediction for A</text>
++        </g>
++      </svg>
++      ```
++
++      ### Turn the predictions into an error estimate
++
++      Once we have one prediction per row, compare each prediction with its known target. For regression, we can square each miss and average the squares, giving the out-of-bag mean squared error. For classification, we can use the fraction of labels predicted incorrectly. The score estimates error on new data because each prediction comes from trees that trained without its row. You can also use this error to compare different settings of an ensemble on the same data.
++
++      ### How often is a row left out?
++
++      If the data have $n$ rows, the chance of missing a particular row on one draw is $1-1/n$. The draws are independent, so the probability of missing it on all $n$ draws is
++
++      $$\Pr(\text{row is out of bag})=(1-1/n)^n.$$
++
++      Try $n=10$ and the formula gives about $0.35$; try $n=100$ and it gives about $0.37$. So with many rows, we expect each tree to leave out roughly a third of them. With very few trees, a row can have no eligible tree at all. Grow enough trees that every row has an out-of-bag prediction before scoring the whole set.
++    worked: |
++      Let's estimate the error of a bagged build-time model. Build logs A, B and C record actual times of $8$, $6$ and $10$ minutes, respectively. The last three columns give each tree's predictions in minutes.
++
++      | Tree | Training | A | B | C |
++      | --- | --- | --- | --- | --- |
++      | 1 | A, A, C | 8 | 8 | 10 |
++      | 2 | B, C, C | 6 | 6 | 10 |
++      | 3 | B, B, B | 6 | 6 | 6 |
++
++      1. **Predict A.** Trees 2 and 3 trained without A. Take the mean of their predictions for A.
++         $$(6+6)/2=6.$$
++      2. **Predict B and C.** Only tree 1 trained without B, so its prediction is $8$ minutes. Only tree 3 trained without C, so its prediction is $6$ minutes.
++      3. **Square each miss.** For A, B and C the squared errors are
++         $$(6-8)^2=4,\qquad (8-6)^2=4,\qquad (6-10)^2=16.$$
++      4. **Average the squared errors.** The out-of-bag mean squared error is $8$ in minutes squared.
++         $$(4+4+16)/3=8.$$
++    problems:
++      - ens-oob-basics
++      - ens-oob-why-exclude
++      - ens-oob-average
++      - ens-oob-probability
++      - ens-oob-no-tree
++      - ens-oob-score
++  - id: ens-forest
++    key_prereqs: [probability-basics]
++    title: Vary the features trees consider
++    tldr: |
++      - Bagged trees can lean on the same strong feature.
++      - A random forest draws a fresh set of candidate features at each split.
++      - The trees can make less similar errors, so averaging can steady their predictions.
++    explain: |
++      ### Draw candidates at each split
++
++      A **random forest** combines trees whose training includes random choices. In the version we use, each tree trains on a bootstrap sample. At each split it draws a fresh set of **candidate features**, the features it may ask about at that split. A regression tree picks the question on those features that lowers squared training error the most. The forest then averages predictions or takes a vote, as in bagging.
++
++      Say we predict build time from the number of changed files, jobs waiting in the queue, the number of tests and whether results from a previous build can be reused. If asking about reuse gives the biggest error drop for most samples, most bagged trees will ask about it first. Their predictions may rise and fall together across training sets. That's **positive correlation**. When both predictions rise, their average rises too. Averaging steadies the prediction more when the trees vary by similar amounts but move together less often.
++
++      ### What changes with the candidate count?
++
++      Write $p$ for the total number of features and $m$ for the number of candidates. At each split we draw $m$ distinct features, with every set of that size equally likely. Each feature has chance $m/p$ of being drawn, so the chance that a particular feature is left out is
++
++      $$\Pr(\text{feature is left out})=1-\frac{m}{p}.$$
++
++      With four features, here's what can happen to the strong reuse feature:
++
++      - With all four candidates, reuse is always allowed and we recover ordinary bagging.
++      - With two candidates, reuse is left out half the time, so other features have more chances to guide splits.
++      - With one candidate, reuse is left out three quarters of the time, so even a very weak feature can be the only one available.
++
++      ### Choosing how many to draw
++
++      For classification, about $\sqrt p$ candidates is a common starting point. It gives the tree some choice while leaving out many features when $p$ is large. With too few candidates a tree can miss useful splits, so compare sizes using out-of-bag error or a validation set, a set of examples kept aside for comparing models.
++    worked: |
++      Let's look at two splits in a forest for build times. The four features are reuse, files, queue and tests. We draw two features per split, the square root of four.
++
++      ```svg
++      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 360 148" aria-label="The first split draws reuse and files, then the next split draws queue and tests. Reuse is eligible at the first split only.">
++        <path d="M180 62v24m-4-5l4 5 4-5" fill="#d4d4d4" fill-opacity="0" stroke="#737373" stroke-width="2"/>
++        <g font-family="ui-sans-serif, system-ui, sans-serif" font-size="15" fill="#171717" text-anchor="middle">
++          <text x="180" y="27">Draw for first split</text>
++          <text x="180" y="49">Reuse, files</text>
++          <text x="180" y="110">Draw for next split</text>
++          <text x="180" y="132">Queue, tests</text>
++        </g>
++      </svg>
++      ```
++
++      1. **Check the first draw.** The split can ask about reuse or files. The tree picks whichever question drops squared training error the most.
++      2. **Check the next draw.** The two new candidates are queue and tests, so neither reuse nor files can win this split.
++      3. **Predict what could happen at a fresh split.** We already know the two draws shown. Before a new draw, the chance of leaving out reuse is
++         $$1-\frac{2}{4}=\frac12.$$
++    problems:
++      - ens-forest-basics
++      - ens-forest-why-redraw
++      - ens-forest-missing
++      - ens-forest-correlated
++      - ens-forest-two-splits
++      - ens-forest-tune
++  - id: ens-boosting
++    key_prereqs: [loss-functions, overfitting]
++    title: Correct the prediction in stages
++    tldr: |
++      - Boosting builds trees in order, using what the earlier trees learned.
++      - With squared error, the next tree predicts what the current model still misses.
++      - Scale each correction before adding it, then work out what is left for the next tree.
++    explain: |
++      ### Train the next tree on the remaining miss
++
++      **Boosting** builds an ensemble in sequence, using the current model to decide what the next tree should learn. For squared-error regression, the new target for each training row is its **residual**, the actual target minus the current prediction. For row number $i$, write $y_i$ for its target, $x_i$ for its features, $\hat f(x_i)$ for its current prediction and $r_i$ for its residual.
++
++      $$r_i=y_i-\hat f(x_i).$$
++
++      If the prediction for a build is $6$ minutes and the target is $8$, its residual is $2$ minutes. The positive sign tells us the prediction should go up. A negative residual tells us it should go down.
++
++      ### Add a fraction of the correction
++
++      Start with $\hat f$ predicting zero, so each residual starts at the original target. Fit a regression tree with just a few splits to those residuals. Bagged trees each learn the original targets on their own. A boosting tree can be small because its job is to make one correction to the current model.
++
++      For input $x$, write $T(x)$ for that tree's prediction. The **learning rate** sets the size of an update. In gradient descent we used $\eta$ to scale the gradient; here we use $\lambda$ to scale the tree's output. A small positive value lets us add a fraction of each correction before the next tree learns what still needs to change.
++
++      $$\hat f_{\mathrm{new}}(x)=\hat f(x)+\lambda T(x).$$
++
++      For each training row, subtract the same scaled correction from the old residual $r_i$ to get the new residual:
++
++      $$r_{i,\mathrm{new}}=r_i-\lambda T(x_i).$$
++
++      ```svg
++      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 350 162" aria-label="Work out residuals from the current predictions, fit a tree to those residuals, add a scaled correction, then go back to work out the new residuals.">
++        <path d="M153 37v17m-4-5l4 5 4-5m-4 38v18m-4-5l4 5 4-5M280 130h39V27h-40m5-4l-5 4 5 4" fill="#d4d4d4" fill-opacity="0" stroke="#737373" stroke-width="2"/>
++        <g font-family="ui-sans-serif, system-ui, sans-serif" font-size="15" fill="#171717" text-anchor="middle">
++          <text x="153" y="29">Work out the residuals</text>
++          <text x="153" y="79">Fit a tree to the residuals</text>
++          <text x="153" y="135">Add the scaled correction</text>
++        </g>
++      </svg>
++      ```
++
++      ### Control how much the model learns
++
++      The number of splits per tree, $d$, controls how detailed a correction can be. A one-split tree is called a **stump**. Each round adds one tree, so $B$ trees means $B$ rounds. Smaller learning rates make each update smaller and can require more rounds. Too many rounds can fit quirks in the training data, so we can keep the model from the round with the lowest validation error.
++    worked: |
++      Let's follow a build that took $8$ minutes. We start at zero and use a learning rate of $\lambda=0.5$ so each update adds half a tree's prediction. We fit two trees ($B=2$) with one split each ($d=1$).
++
++      1. **Find the first tree's prediction.** This build shares a leaf with a build that took $4$ minutes. Both current predictions are zero, so the leaf predicts the mean of the residuals.
++         $$(8+4)/2=6.$$
++      2. **Add the first correction.** The model adds half of the tree's $6$ minutes.
++         $$0+0.5\times6=3.$$
++      3. **Find what the model still misses.** The next tree fits the new residual for this build along with the other builds' residuals.
++         $$8-3=5.$$
++      4. **Add the second correction.** Suppose the same builds share a leaf in the second tree. The other build also has a prediction of $3$ minutes, so its residual is $4-3=1$. Their mean residual is $(5+1)/2=3$, and the model adds half of it.
++         $$3+0.5\times3=4.5.$$
++      5. **Find the new residual.** Subtract the updated prediction from the actual time.
++         $$8-4.5=3.5.$$
++
++      The list holds the two fitted trees' predictions for this build. The loop shows how we apply them once the trees have been trained.
++
++      ```python
++      target = 8
++      prediction = 0
++      learning_rate = 0.5
++      for correction in [6, 3]:
++          prediction = prediction + learning_rate * correction
++          print(prediction, target - prediction)
++      # 3.0 5.0
++      # 4.5 3.5
++      ```
++    problems:
++      - ens-boosting-basics
++      - ens-boosting-why-refresh
++      - ens-boosting-residual
++      - ens-boosting-two-rounds
++      - ens-boosting-splits
++      - ens-boosting-stop
++final: ens-explain
++summary: |
++  - Bagging fits a tree to each bootstrap sample, then averages regression predictions or takes a vote for classification. Feature importance summarizes how much a feature's splits helped during training.
++  - An out-of-bag prediction combines only trees that trained without that row. Scoring those predictions estimates error on new data.
++  - A random forest draws a fresh set of candidate features at each split, which can make the trees' predictions less correlated.
++  - Squared-error boosting fits a new tree to the current residuals and adds its scaled prediction: $\hat f_{\mathrm{new}}(x)=\hat f(x)+\lambda T(x)$.
++
++  **Next:** Support vector machines classify inputs by finding a boundary with a wide gap between the classes.
+diff --git a/content/notation.yaml b/content/notation.yaml
+index 77b2ca286..46627dfab 100644
+--- a/content/notation.yaml
++++ b/content/notation.yaml
+@@ -693,6 +693,42 @@ terms:
+       match: ['\bvariance\b'],
+       introduced_by: [descriptive-statistics, ppo, transformer-block],
+     }
++  - {
++      id: bootstrap-sample,
++      label: "bootstrap sample",
++      match: ['\bbootstrap sampl(?:es?|ing)\b'],
++      introduced_by: [ensembles],
++    }
++  - {
++      id: bagging,
++      label: "bagging",
++      match: ['\b(?:bagging|bagged|bootstrap aggregation)\b'],
++      introduced_by: [ensembles],
++    }
++  - {
++      id: out-of-bag,
++      label: "out-of-bag evaluation",
++      match: ['\bout[- ]of[- ]bag\b'],
++      introduced_by: [ensembles],
++    }
++  - {
++      id: random-forest,
++      label: "random forest",
++      match: ['\brandom forests?\b'],
++      introduced_by: [ensembles],
++    }
++  - {
++      id: boosting,
++      label: "boosting",
++      match: ['(?<!before )\bboosting\b', '\bboosted (?:model|tree)s?\b'],
++      introduced_by: [ensembles],
++    }
++  - {
++      id: split-feature-importance,
++      label: "feature importance",
++      match: ['\bfeature importance\b'],
++      introduced_by: [ensembles],
++    }
+   - {
+       id: standard-error,
+       label: "standard error",

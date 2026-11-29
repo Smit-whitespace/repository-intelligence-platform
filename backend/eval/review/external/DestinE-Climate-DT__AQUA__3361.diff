@@ -1,0 +1,204 @@
+diff --git a/CHANGELOG.md b/CHANGELOG.md
+index 9500ea4717..58a456460b 100644
+--- a/CHANGELOG.md
++++ b/CHANGELOG.md
+@@ -15,6 +15,7 @@ Complete list:
+ - Add eccodes alias convention of time-mean 10 metre wind speed (`228005`, `avg_10ws`) to `10si` (#3328)
+ - Port `push_analysis.sh` to Python and add `aqua push`; remove the legacy Git repository update and `updated.txt` write, accept named log levels (INFO by default) (#3219).
+ Unreleased in the current development version (target v1.2.4):
++- Allow `aqua analysis` tools to override the global source with a `source` key alongside `config`, including when the default comes from `--source` (#3361).
+ - Split agent instructions into a small `AGENTS.md` entry point, shared ecosystem rules in `AGENTS.common.md`, and AQUA-core-specific rules in `AGENTS.repo.md` (#3357).
+ - Share agent rules for attribute reuse, isolated test outputs, dependency and `environment*.yml` synchronization, usage documentation updates, and precedence of the current implementation over stale documentation (#3357).
+ - Remove module-level `xr.set_options(keep_attrs=True)` calls, which silently changed xarray's global state on import; xarray already keeps attrs by default and AQUA passes `keep_attrs=True` explicitly where needed. `AGENTS.md` updated accordingly (#3324).
+diff --git a/aqua/core/analysis/analysis.py b/aqua/core/analysis/analysis.py
+index 811f1637e5..fb69739cba 100755
+--- a/aqua/core/analysis/analysis.py
++++ b/aqua/core/analysis/analysis.py
+@@ -401,6 +401,7 @@ def run_diagnostic_collection(
+                 continue
+ 
+             outname = f"{self.output_dir}/{tool_config.get('outname', collection)}"
++            source = tool_config.get("source") or self.source
+             extra_args = tool_config.get("extra", "")
+ 
+             # Build conditional arguments
+@@ -442,7 +443,7 @@ def run_diagnostic_collection(
+ 
+             for i, cfg in enumerate(cfgs, start=1):
+                 args = (
+-                    f"--model {self.model} --exp {self.exp} --source {self.source} --outputdir {outname}"
++                    f"--model {self.model} --exp {self.exp} --source {source} --outputdir {outname}"
+                     f" {extra_args} --config {cfg}"
+                 )
+                 if len(cfgs) == 1:
+diff --git a/aqua/core/templates/analysis/config.aqua-analysis.tmpl b/aqua/core/templates/analysis/config.aqua-analysis.tmpl
+index bb0a310938..abf1917ea4 100644
+--- a/aqua/core/templates/analysis/config.aqua-analysis.tmpl
++++ b/aqua/core/templates/analysis/config.aqua-analysis.tmpl
+@@ -69,6 +69,7 @@ run:
+   #    nworkers: the number of workers to use for the diagnostic if a global dask cluster is not used. Default is 1.
+   #              Notice: these are still provided mostly for testing the local cluster option, using a global cluster (not using this option) is the new default.
+   #    config: the configuration file for the diagnostic.
++  #    source: override the global source for this tool (including --source). Omit or set to null to use the global source.
+   #    extra: extra command line arguments to pass to the diagnostic script.
+   #    outname: the name of the output directory for the diagnostic. Default is the diagnostic name itself.
+   #    script_path: the location of the script to run the diagnostic.
+diff --git a/docs/sphinx/source/aqua-analysis.rst b/docs/sphinx/source/aqua-analysis.rst
+index a5899792b2..357f9610f0 100644
+--- a/docs/sphinx/source/aqua-analysis.rst
++++ b/docs/sphinx/source/aqua-analysis.rst
+@@ -50,7 +50,7 @@ so that the script can be used in a batch job or in a workflow. These override c
+ 
+ .. option:: -s <source>, --source <source>
+ 
+-    The source to use.
++    The default source to use. Individual tools can override it in the configuration file (see below).
+ 
+ .. option:: --source_oce <source_oce>
+ 
+@@ -130,6 +130,33 @@ so that the script can be used in a batch job or in a workflow. These override c
+     By default the script will run all the state-of-the-art diagnostics available in AQUA.
+     It is possible to run only a subset of the diagnostics by modifying the ``run`` key in the configuration file.
+ 
++Source selection per tool
++-------------------------
++
++When variables are split across sources (for example, original 2D and 3D data), add
++``source`` alongside a tool's ``config`` in ``config.aqua-analysis.yaml``:
++
++.. code-block:: yaml
++
++    job:
++      source: lra-r100-monthly
++
++    diagnostics:
++      atmosphere2d:
++        biases:
++          source: original_2d
++          config: config-atmosphere2d.yaml
++      ocean3d:
++        drift:
++          source: original_3d
++          config: config-ocean3d.yaml
++
++The tool's ``source`` overrides the global default, including a source supplied with
++``--source``. It applies to every configuration file listed for that tool. Tools that
++omit ``source`` or set it to ``null`` use the global default. Model, experiment and
++catalog remain global, so each selected source must belong to that catalog and experiment.
++The setup checker continues to use the global source.
++
+ .. _aqua-analysis-report:
+ 
+ Analysis report
+diff --git a/tests/console/test_console_analysis.py b/tests/console/test_console_analysis.py
+index 4b21b8c57f..78caf39517 100644
+--- a/tests/console/test_console_analysis.py
++++ b/tests/console/test_console_analysis.py
+@@ -1,6 +1,6 @@
+ """Console analysis workflow tests."""
+ 
+-from unittest.mock import patch
++import json
+ 
+ import pytest
+ from utils_tests import LOGLEVEL
+@@ -48,16 +48,16 @@ def test_console_analysis_setup_checker(self, aqua_install, run_aqua, tmp_path,
+             assert exc_info.value.code == 1
+         assert (tmp_path / "output" / "ci" / "IFS" / "test-tco79" / "r1" / "setup_checker.log").is_file()
+ 
+-    def test_console_analysis_minimal(self, aqua_install, run_aqua, tmp_path, catalog_copy_path):
+-        """Minimal smoke test: verifies aqua analysis routes through the config without
+-        running real subprocesses."""
+-        run_aqua(["add", "ci", "-e", catalog_copy_path])
+-
++    @pytest.mark.parametrize("cli_source, default_source", [(None, "monthly"), ("short", "short")])
++    def test_console_analysis_tool_sources(self, aqua_install, run_aqua, tmp_path, cli_source, default_source):
++        """Tool sources override job/CLI defaults for every config without leaking into following tools."""
+         dummy_script = tmp_path / "cli_dummy.py"
+-        dummy_script.touch()
++        dummy_script.write_text("import json, sys\nprint(json.dumps(sys.argv[1:]))\n")
+ 
+         diag_cfg = tmp_path / "diag_config.yaml"
+         dump_yaml(str(diag_cfg), {"key": "value"})
++        other_cfg = tmp_path / "other_config.yaml"
++        dump_yaml(str(other_cfg), {"key": "other"})
+ 
+         analysis_cfg = tmp_path / "config.aqua-analysis-test.yaml"
+         dump_yaml(
+@@ -65,39 +65,51 @@ def test_console_analysis_minimal(self, aqua_install, run_aqua, tmp_path, catalo
+             {
+                 "job": {
+                     "run_setup_checker": False,
+-                    "loglevel": "WARNING",
++                    "source": "monthly",
+                     "outputdir": str(tmp_path / "output"),
+                 },
+-                "cli": {"dummy_tool": str(dummy_script)},
++                "cli": dict.fromkeys(["two_d", "three_d", "default", "null_source"], str(dummy_script)),
+                 "run": [["dummy"]],
+                 "diagnostics": {
+                     "dummy": {
+-                        "dummy_tool": {"config": str(diag_cfg)},
++                        "two_d": {"source": "original_2d", "config": [str(diag_cfg), str(other_cfg)]},
++                        "three_d": {"source": "original_3d", "config": str(diag_cfg)},
++                        "default": {"config": str(diag_cfg)},
++                        "null_source": {"source": None, "config": str(diag_cfg)},
+                     }
+                 },
+             },
+         )
+-
+-        with patch("aqua.core.analysis.Analysis.run_diagnostic_tool") as mock_tool:
+-            run_aqua(
+-                [
+-                    "analysis",
+-                    "--config",
+-                    str(analysis_cfg),
+-                    "--catalog",
+-                    "ci",
+-                    "-m",
+-                    "ERA5",
+-                    "-e",
+-                    "era5-hpz3",
+-                    "-s",
+-                    "monthly",
+-                    "-l",
+-                    LOGLEVEL,
+-                ]
+-            )
++        command = [
++            "analysis",
++            "--config",
++            str(analysis_cfg),
++            "--catalog",
++            "ci",
++            "-m",
++            "ERA5",
++            "-e",
++            "era5-hpz3",
++            "--serial",
++            "-l",
++            LOGLEVEL,
++        ]
++        if cli_source:
++            command += ["--source", cli_source]
++        run_aqua(command)
+ 
+         output_dir = tmp_path / "output" / "ci" / "ERA5" / "era5-hpz3" / "r1"
+-        assert output_dir.exists(), f"Output directory not created: {output_dir}"
+-
+-        mock_tool.assert_called_once()
++        for logfile, source, config in [
++            ("dummy-two_d-1.log", "original_2d", diag_cfg),
++            ("dummy-two_d-2.log", "original_2d", other_cfg),
++            ("dummy-three_d.log", "original_3d", diag_cfg),
++            ("dummy-default.log", default_source, diag_cfg),
++            ("dummy-null_source.log", default_source, diag_cfg),
++        ]:
++            args = json.loads((output_dir / logfile).read_text())
++            assert args.count("--source") == 1
++            assert args[args.index("--source") + 1] == source
++            assert args[args.index("--config") + 1] == str(config)
++            assert args[args.index("--model") + 1] == "ERA5"
++            assert args[args.index("--exp") + 1] == "era5-hpz3"
++            assert args[args.index("--catalog") + 1] == "ci"

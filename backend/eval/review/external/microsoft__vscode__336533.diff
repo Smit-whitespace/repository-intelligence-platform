@@ -1,0 +1,1794 @@
+diff --git a/extensions/copilot/src/extension/conversation/vscode-node/languageModelAccess.ts b/extensions/copilot/src/extension/conversation/vscode-node/languageModelAccess.ts
+index 3427a4644e37ac..ae48aafba6ba8c 100644
+--- a/extensions/copilot/src/extension/conversation/vscode-node/languageModelAccess.ts
++++ b/extensions/copilot/src/extension/conversation/vscode-node/languageModelAccess.ts
+@@ -18,6 +18,7 @@ import { ChatEndpointFamily, IEndpointProvider } from '../../../platform/endpoin
+ import { CustomDataPartMimeTypes } from '../../../platform/endpoint/common/endpointTypes';
+ import { encodeStatefulMarker } from '../../../platform/endpoint/common/statefulMarkerContainer';
+ import { AutoChatEndpoint } from '../../../platform/endpoint/node/autoChatEndpoint';
++import { NewSessionPolicyService } from '../../../platform/endpoint/node/newSessionPolicyService';
+ import { IAutomodeService, type IAutoModeRoutingRequest } from '../../../platform/endpoint/node/automodeService';
+ import { CopilotChatEndpoint } from '../../../platform/endpoint/node/copilotChatEndpoint';
+ import type { ExtensionLanguageModelRequestOptions } from '../../../platform/endpoint/vscode-node/extChatEndpoint';
+@@ -278,7 +279,16 @@ export class LanguageModelAccess extends Disposable implements IExtensionContrib
+ 	}
+ 
+ 	private async _registerChatProvider(): Promise<void> {
++		const sessionPolicy = this._register(this._instantiationService.createInstance(NewSessionPolicyService));
+ 		const provider: vscode.LanguageModelChatProvider = {
++			onDidInvalidateNewSessionDefault: sessionPolicy.onDidChange,
++			provideNewSessionDefault: async token => {
++				if (token.isCancellationRequested) {
++					return undefined;
++				}
++				const decision = await sessionPolicy.refresh();
++				return decision && !token.isCancellationRequested ? { useAuto: decision.variant === 'treatment', assignmentContext: decision.assignmentContext } : undefined;
++			},
+ 			onDidChangeLanguageModelChatInformation: this._onDidChange.event,
+ 			provideLanguageModelChatInformation: this._provideLanguageModelChatInfo.bind(this),
+ 			provideLanguageModelChatResponse: this._provideLanguageModelChatResponse.bind(this),
+diff --git a/extensions/copilot/src/platform/endpoint/common/newSessionPolicy.ts b/extensions/copilot/src/platform/endpoint/common/newSessionPolicy.ts
+new file mode 100644
+index 00000000000000..dccddf72c25978
+--- /dev/null
++++ b/extensions/copilot/src/platform/endpoint/common/newSessionPolicy.ts
+@@ -0,0 +1,30 @@
++/*---------------------------------------------------------------------------------------------
++ *  Copyright (c) Microsoft Corporation. All rights reserved.
++ *  Licensed under the MIT License. See License.txt in the project root for license information.
++ *--------------------------------------------------------------------------------------------*/
++
++export interface NewSessionDefault {
++	readonly variant: 'control' | 'treatment';
++	readonly assignmentContext: string;
++}
++
++export function parseNewSessionPolicy(response: unknown): NewSessionDefault | undefined {
++	if (typeof response !== 'object' || response === null || Array.isArray(response)) {
++		throw new Error('Invalid session policy response');
++	}
++	if (!('new_session_policy' in response)) {
++		return undefined;
++	}
++	const policy = response.new_session_policy;
++	if (typeof policy !== 'object' || policy === null
++		|| !('version' in policy) || policy.version !== 1
++		|| !('experiment_id' in policy) || policy.experiment_id !== 'auto_default_v1'
++		|| !('assignment' in policy) || (policy.assignment !== 'control' && policy.assignment !== 'treatment')
++		|| !('assignment_context' in policy) || typeof policy.assignment_context !== 'string'
++		|| policy.assignment_context.length === 0 || policy.assignment_context.length > 8 * 1024
++		|| /[\x00-\x1F\x7F]/.test(policy.assignment_context)
++		|| (policy.assignment === 'treatment' ? !('default_model' in policy) || policy.default_model !== 'auto' : 'default_model' in policy)) {
++		throw new Error('Invalid new session policy');
++	}
++	return { variant: policy.assignment, assignmentContext: policy.assignment_context };
++}
+diff --git a/extensions/copilot/src/platform/endpoint/node/newSessionPolicyService.ts b/extensions/copilot/src/platform/endpoint/node/newSessionPolicyService.ts
+new file mode 100644
+index 00000000000000..d2447b5c7bf4d3
+--- /dev/null
++++ b/extensions/copilot/src/platform/endpoint/node/newSessionPolicyService.ts
+@@ -0,0 +1,132 @@
++/*---------------------------------------------------------------------------------------------
++ *  Copyright (c) Microsoft Corporation. All rights reserved.
++ *  Licensed under the MIT License. See License.txt in the project root for license information.
++ *--------------------------------------------------------------------------------------------*/
++
++import { raceTimeout } from '../../../util/vs/base/common/async';
++import { Emitter } from '../../../util/vs/base/common/event';
++import { Disposable } from '../../../util/vs/base/common/lifecycle';
++import { IAuthenticationService } from '../../authentication/common/authentication';
++import { IEnvService } from '../../env/common/envService';
++import { ILogService } from '../../log/common/logService';
++import { IFetcherService } from '../../networking/common/fetcherService';
++import { ICAPIClientService } from '../common/capiClient';
++import { IDomainService } from '../common/domainService';
++import { INTEGRATION_ID } from '../common/licenseAgreement';
++import { NewSessionDefault, parseNewSessionPolicy } from '../common/newSessionPolicy';
++
++export class NewSessionPolicyService extends Disposable {
++	private readonly _onDidChange = this._register(new Emitter<void>());
++	readonly onDidChange = this._onDidChange.event;
++	private _decision: NewSessionDefault | undefined;
++	get decision(): NewSessionDefault | undefined { return this._decision; }
++	private _generation = 0;
++	private _request: AbortController | undefined;
++	private _pending: Promise<NewSessionDefault | undefined> | undefined;
++
++	constructor(
++		@IAuthenticationService private readonly authenticationService: IAuthenticationService,
++		@ICAPIClientService private readonly capiClientService: ICAPIClientService,
++		@IDomainService domainService: IDomainService,
++		@IFetcherService private readonly fetcherService: IFetcherService,
++		@IEnvService private readonly envService: IEnvService,
++		@ILogService private readonly logService: ILogService,
++	) {
++		super();
++		this._register(authenticationService.onDidAuthenticationChange(() => this.clear()));
++		this._register(domainService.onDidChangeDomains(event => {
++			if (event.capiUrlChanged) {
++				this.clear();
++			}
++		}));
++	}
++
++	private clear(notify = true): void {
++		this._generation++;
++		this._request?.abort();
++		this._request = undefined;
++		this._pending = undefined;
++		this._decision = undefined;
++		if (notify) {
++			this._onDidChange.fire();
++		}
++	}
++
++	refresh(): Promise<NewSessionDefault | undefined> {
++		if (this._pending) {
++			return this._pending;
++		}
++		const fetch = this.fetchPolicy();
++		const generation = this._generation;
++		const pending = raceTimeout(fetch, 5000, () => {
++			if (generation === this._generation) {
++				this.logService.warn('[NewSessionPolicy] Session policy request timed out');
++				this.clear(false);
++			}
++		});
++		this._pending = pending;
++		void pending.finally(() => {
++			if (this._pending === pending) {
++				this._pending = undefined;
++			}
++		});
++		return pending;
++	}
++
++	private async fetchPolicy(): Promise<NewSessionDefault | undefined> {
++		this.clear(false);
++		if (!this.authenticationService.hasCopilotTokenSource) {
++			return;
++		}
++		const generation = this._generation;
++		const request = new AbortController();
++		this._request = request;
++		try {
++			const token = await this.authenticationService.getCopilotToken();
++			if (generation !== this._generation || request.signal.aborted) {
++				return;
++			}
++			const response = await this.fetcherService.fetch(new URL('/chat/session-policy', this.capiClientService.capiPingURL).toString(), {
++				method: 'GET',
++				callSite: 'chat.session-policy',
++				signal: request.signal,
++				headers: {
++					Authorization: `Bearer ${token.token}`,
++					'Copilot-Integration-Id': INTEGRATION_ID,
++					'Editor-Version': `vscode/${this.envService.vscodeVersion}`,
++					'Editor-Plugin-Version': `copilot-chat/${this.envService.getVersion()}`,
++					'X-Copilot-New-Session-Policy': '1',
++					'Cache-Control': 'no-cache',
++				},
++			});
++			if (generation !== this._generation) {
++				return;
++			}
++			if (response.status === 404) {
++				this.logService.debug('[NewSessionPolicy] Endpoint unavailable');
++				return;
++			}
++			if (response.status !== 200) {
++				throw new Error(`Session policy request failed (${response.status})`);
++			}
++			const decision = parseNewSessionPolicy(await response.json());
++			if (generation === this._generation && !request.signal.aborted) {
++				this._decision = decision;
++				return decision;
++			}
++		} catch (error) {
++			if (generation === this._generation) {
++				this.logService.warn(`[NewSessionPolicy] Could not resolve session policy: ${error}`);
++			}
++		} finally {
++			if (this._request === request) {
++				this._request = undefined;
++			}
++		}
++	}
++
++	override dispose(): void {
++		this.clear();
++		super.dispose();
++	}
++}
+diff --git a/extensions/copilot/src/platform/endpoint/test/node/newSessionPolicy.spec.ts b/extensions/copilot/src/platform/endpoint/test/node/newSessionPolicy.spec.ts
+new file mode 100644
+index 00000000000000..f9ecd00681b8f9
+--- /dev/null
++++ b/extensions/copilot/src/platform/endpoint/test/node/newSessionPolicy.spec.ts
+@@ -0,0 +1,58 @@
++/*---------------------------------------------------------------------------------------------
++ *  Copyright (c) Microsoft Corporation. All rights reserved.
++ *  Licensed under the MIT License. See License.txt in the project root for license information.
++ *--------------------------------------------------------------------------------------------*/
++
++import { describe, expect, test } from 'vitest';
++import { parseNewSessionPolicy } from '../../common/newSessionPolicy';
++
++const control = {
++	version: 1,
++	experiment_id: 'auto_default_v1',
++	assignment: 'control',
++	assignment_context: 'fixture-auto-default:control',
++};
++const treatment = {
++	version: 1,
++	experiment_id: 'auto_default_v1',
++	assignment: 'treatment',
++	assignment_context: 'fixture-auto-default:treatment',
++	default_model: 'auto',
++};
++
++describe('new session policy', () => {
++	test('accepts the server control, treatment, and unassigned fixtures', () => {
++		expect([
++			parseNewSessionPolicy({}),
++			parseNewSessionPolicy({ new_session_policy: control }),
++			parseNewSessionPolicy({ new_session_policy: treatment }),
++		]).toEqual([
++			undefined,
++			{ variant: 'control', assignmentContext: 'fixture-auto-default:control' },
++			{ variant: 'treatment', assignmentContext: 'fixture-auto-default:treatment' },
++		]);
++	});
++
++	test('ignores harmless version one extensions', () => {
++		expect(parseNewSessionPolicy({ new_session_policy: { ...treatment, extra: true } })).toEqual({
++			variant: 'treatment', assignmentContext: 'fixture-auto-default:treatment',
++		});
++	});
++
++	test.each([
++		null,
++		[],
++		{ new_session_policy: null },
++		{ new_session_policy: { ...treatment, version: 2 } },
++		{ new_session_policy: { ...treatment, experiment_id: 'different' } },
++		{ new_session_policy: { ...treatment, assignment: 'unknown' } },
++		{ new_session_policy: { ...treatment, default_model: 'different' } },
++		{ new_session_policy: { ...treatment, default_model: undefined } },
++		{ new_session_policy: { ...control, default_model: 'auto' } },
++		{ new_session_policy: { ...treatment, assignment_context: '' } },
++		{ new_session_policy: { ...treatment, assignment_context: '\n' } },
++		{ new_session_policy: { ...treatment, assignment_context: 'a'.repeat(8193) } },
++	])('rejects invalid or contradictory policy %#', response => {
++		expect(() => parseNewSessionPolicy(response)).toThrow();
++	});
++});
+diff --git a/extensions/copilot/src/platform/endpoint/test/node/newSessionPolicyService.spec.ts b/extensions/copilot/src/platform/endpoint/test/node/newSessionPolicyService.spec.ts
+new file mode 100644
+index 00000000000000..f5ec5caff07d20
+--- /dev/null
++++ b/extensions/copilot/src/platform/endpoint/test/node/newSessionPolicyService.spec.ts
+@@ -0,0 +1,157 @@
++/*---------------------------------------------------------------------------------------------
++ *  Copyright (c) Microsoft Corporation. All rights reserved.
++ *  Licensed under the MIT License. See License.txt in the project root for license information.
++ *--------------------------------------------------------------------------------------------*/
++
++import { afterEach, describe, expect, test, vi } from 'vitest';
++import { DeferredPromise } from '../../../../util/vs/base/common/async';
++import { Emitter } from '../../../../util/vs/base/common/event';
++import { DisposableStore } from '../../../../util/vs/base/common/lifecycle';
++import { IAuthenticationService } from '../../../authentication/common/authentication';
++import { CopilotToken, createTestExtendedTokenInfo } from '../../../authentication/common/copilotToken';
++import { NullEnvService } from '../../../env/common/nullEnvService';
++import { LogLevel, LogServiceImpl } from '../../../log/common/logService';
++import { FetchOptions, HeadersImpl, IFetcherService, Response } from '../../../networking/common/fetcherService';
++import { ICAPIClientService } from '../../common/capiClient';
++import { IDomainChangeEvent, IDomainService } from '../../common/domainService';
++import { NewSessionPolicyService } from '../../node/newSessionPolicyService';
++
++describe('NewSessionPolicyService', () => {
++	const disposables = new DisposableStore();
++	afterEach(() => {
++		disposables.clear();
++		vi.useRealTimers();
++	});
++
++	function setup() {
++		const authChanges = disposables.add(new Emitter<void>());
++		const domainChanges = disposables.add(new Emitter<IDomainChangeEvent>());
++		const requests: { url: string; options: FetchOptions; response: DeferredPromise<Response> }[] = [];
++		const warnings: string[] = [];
++		const service = disposables.add(new NewSessionPolicyService(
++			{
++				onDidAuthenticationChange: authChanges.event,
++				hasCopilotTokenSource: true,
++				getCopilotToken: async () => new CopilotToken(createTestExtendedTokenInfo({ token: 'fixture-token' })),
++			} as IAuthenticationService,
++			{ capiPingURL: 'https://api.example.test/_ping' } as ICAPIClientService,
++			{ onDidChangeDomains: domainChanges.event } as IDomainService,
++			{
++				fetch: async (url: string, options: FetchOptions) => {
++					const response = new DeferredPromise<Response>();
++					requests.push({ url, options, response });
++					return response.p;
++				},
++			} as IFetcherService,
++			NullEnvService.Instance,
++			disposables.add(new LogServiceImpl([{ logIt: (level, message) => {
++				if (level === LogLevel.Warning) {
++					warnings.push(message);
++				}
++			} }])),
++		));
++		return { service, requests, authChanges, domainChanges, warnings };
++	}
++
++	function response(body: object, status = 200): Response {
++		return Response.fromText(status, '', new HeadersImpl({}), JSON.stringify(body), 'node-fetch');
++	}
++
++	const treatment = {
++		new_session_policy: {
++			version: 1, experiment_id: 'auto_default_v1', assignment: 'treatment',
++			assignment_context: 'fixture-auto-default:treatment', default_model: 'auto',
++		},
++	};
++
++	test('uses authenticated endpoint and capability header and refreshes for the next session', async () => {
++		const { service, requests } = setup();
++		const first = service.refresh();
++		await Promise.resolve();
++		await requests[0].response.complete(response(treatment));
++		const decision = await first;
++		const second = service.refresh();
++		const withdrawn = service.decision;
++		await Promise.resolve();
++		await requests[1].response.complete(response({}));
++		expect({
++			url: requests[0].url,
++			method: requests[0].options.method,
++			capability: requests[0].options.headers?.['X-Copilot-New-Session-Policy'],
++			authorization: requests[0].options.headers?.Authorization,
++			decision, withdrawn, next: await second,
++		}).toEqual({
++			url: 'https://api.example.test/chat/session-policy', method: 'GET', capability: '1',
++			authorization: 'Bearer fixture-token',
++			decision: { variant: 'treatment', assignmentContext: 'fixture-auto-default:treatment' },
++			withdrawn: undefined, next: undefined,
++		});
++	});
++
++	test.each(['auth', 'origin'] as const)('rejects late results across %s changes', async kind => {
++		const { service, requests, authChanges, domainChanges } = setup();
++		const old = service.refresh();
++		await Promise.resolve();
++		if (kind === 'auth') {
++			authChanges.fire();
++		} else {
++			domainChanges.fire({ capiUrlChanged: true, proxyUrlChanged: false, dotcomUrlChanged: false, telemetryUrlChanged: false });
++		}
++		const current = service.refresh();
++		await Promise.resolve();
++		await requests[1].response.complete(response({}));
++		await current;
++		await requests[0].response.complete(response(treatment));
++		expect([await old, service.decision, requests[0].options.signal?.aborted]).toEqual([undefined, undefined, true]);
++	});
++
++	test('coalesces simultaneous refreshes without reusing completed decisions', async () => {
++		const { service, requests } = setup();
++		const first = service.refresh();
++		const second = service.refresh();
++		await Promise.resolve();
++		await requests[0].response.complete(response(treatment));
++		expect([first === second, requests.length, await first, await second]).toEqual([
++			true, 1,
++			{ variant: 'treatment', assignmentContext: 'fixture-auto-default:treatment' },
++			{ variant: 'treatment', assignmentContext: 'fixture-auto-default:treatment' },
++		]);
++	});
++
++	test.each([404, 500])('preserves baseline for HTTP %s', async status => {
++		const { service, requests, warnings } = setup();
++		const pending = service.refresh();
++		await Promise.resolve();
++		await requests[0].response.complete(response({}, status));
++		expect([await pending, service.decision, warnings.length]).toEqual([undefined, undefined, status === 404 ? 0 : 1]);
++	});
++
++	test('bounds a stalled request and rejects its later treatment', async () => {
++		vi.useFakeTimers();
++		const { service, requests, warnings } = setup();
++		const pending = service.refresh();
++		await Promise.resolve();
++		await vi.advanceTimersByTimeAsync(5000);
++		const result = await pending;
++		await requests[0].response.complete(response(treatment));
++		await Promise.resolve();
++		expect([result, service.decision, requests[0].options.signal?.aborted, warnings.length]).toEqual([undefined, undefined, true, 1]);
++	});
++
++	test('an old account timeout cannot cancel a new account request', async () => {
++		vi.useFakeTimers();
++		const { service, requests, authChanges } = setup();
++		const old = service.refresh();
++		await Promise.resolve();
++		await vi.advanceTimersByTimeAsync(1000);
++		authChanges.fire();
++		const current = service.refresh();
++		await Promise.resolve();
++		await vi.advanceTimersByTimeAsync(4000);
++		await requests[1].response.complete(response(treatment));
++		expect([await old, await current, requests[1].options.signal?.aborted]).toEqual([
++			undefined, { variant: 'treatment', assignmentContext: 'fixture-auto-default:treatment' }, false,
++		]);
++		await requests[0].response.complete(response({}));
++	});
++});
+diff --git a/src/vs/workbench/api/browser/mainThreadLanguageModels.ts b/src/vs/workbench/api/browser/mainThreadLanguageModels.ts
+index 7b87a92cbb95c9..47f55e9a3ffd9b 100644
+--- a/src/vs/workbench/api/browser/mainThreadLanguageModels.ts
++++ b/src/vs/workbench/api/browser/mainThreadLanguageModels.ts
+@@ -55,6 +55,7 @@ export class MainThreadLanguageModels implements MainThreadLanguageModelsShape {
+ 	private readonly _store = new DisposableStore();
+ 	private readonly _providerRegistrations = new DisposableMap<string>();
+ 	private readonly _lmProviderChange = new Emitter<{ vendor: string }>();
++	private readonly _newSessionDefaultInvalidation = new Emitter<string>();
+ 	private readonly _pendingProgress = new Map<number, { defer: DeferredPromise<unknown>; stream: AsyncIterableSource<IChatResponsePart | IChatResponsePart[]> }>();
+ 	private readonly _pendingCancelCTS = new DisposableMap<number, RequestCancellationTokenSource>();
+ 	private readonly _ignoredFileProviderRegistrations = new DisposableMap<number>();
+@@ -88,6 +89,7 @@ export class MainThreadLanguageModels implements MainThreadLanguageModelsShape {
+ 
+ 	dispose(): void {
+ 		this._lmProviderChange.dispose();
++		this._newSessionDefaultInvalidation.dispose();
+ 		this._providerRegistrations.dispose();
+ 		this._pendingProgress.clear();
+ 		this._pendingCancelCTS.dispose();
+@@ -99,6 +101,8 @@ export class MainThreadLanguageModels implements MainThreadLanguageModelsShape {
+ 		const disposables = new DisposableStore();
+ 		try {
+ 			disposables.add(this._chatProviderService.registerLanguageModelProvider(vendor, {
++				refreshNewSessionDefault: () => this._proxy.$refreshNewSessionDefault(vendor),
++				onDidInvalidateNewSessionDefault: Event.map(Event.filter(this._newSessionDefaultInvalidation.event, changedVendor => changedVendor === vendor, disposables), () => undefined),
+ 				onDidChange: Event.filter(this._lmProviderChange.event, e => e.vendor === vendor, disposables) as unknown as Event<void>,
+ 				provideLanguageModelChatInfo: async (options, token) => {
+ 					const modelsAndIdentifiers = await this._proxy.$provideLanguageModelChatInfo(vendor, options, token);
+@@ -179,6 +183,12 @@ export class MainThreadLanguageModels implements MainThreadLanguageModelsShape {
+ 		this._lmProviderChange.fire({ vendor });
+ 	}
+ 
++	$invalidateNewSessionDefault(vendor: string): void {
++		if (this._providerRegistrations.has(vendor)) {
++			this._newSessionDefaultInvalidation.fire(vendor);
++		}
++	}
++
+ 	async $reportResponsePart(requestId: number, chunk: SerializableObjectWithBuffers<IChatResponsePart | IChatResponsePart[]>): Promise<void> {
+ 		const data = this._pendingProgress.get(requestId);
+ 		this._logService.trace('[LM] report response PART', Boolean(data), requestId, chunk);
+diff --git a/src/vs/workbench/api/common/extHost.protocol.ts b/src/vs/workbench/api/common/extHost.protocol.ts
+index f0ccbf4316925a..7a133f0b07153a 100644
+--- a/src/vs/workbench/api/common/extHost.protocol.ts
++++ b/src/vs/workbench/api/common/extHost.protocol.ts
+@@ -65,7 +65,7 @@ import { ChatResponseClearToPreviousToolInvocationReason, IChatContentInlineRefe
+ import { IChatSessionItem, IChatSessionProviderOptionGroup, IChatSessionProviderOptionItem } from '../../contrib/chat/common/chatSessionsService.js';
+ import { IChatRequestVariableValue } from '../../contrib/chat/common/attachments/chatVariables.js';
+ import { ChatAgentLocation } from '../../contrib/chat/common/constants.js';
+-import { IChatMessage, IChatResponsePart, ILanguageModelChatInfoOptions, ILanguageModelChatMetadataAndIdentifier, ILanguageModelChatRequestOptions, ILanguageModelChatSelector } from '../../contrib/chat/common/languageModels.js';
++import { IChatMessage, IChatResponsePart, ILanguageModelChatInfoOptions, ILanguageModelChatMetadataAndIdentifier, ILanguageModelChatRequestOptions, ILanguageModelChatSelector, ILanguageModelNewSessionDefault } from '../../contrib/chat/common/languageModels.js';
+ import { IPreparedToolInvocation, IStreamedToolInvocation, IToolInvocation, IToolInvocationPreparationContext, IToolInvocationStreamContext, IToolProgressStep, IToolResult, ToolDataSource } from '../../contrib/chat/common/tools/languageModelToolsService.js';
+ import { IPromptFileContext, IPromptFileResource } from '../../contrib/chat/common/promptSyntax/service/promptsService.js';
+ import { DebugConfigurationProviderTriggerKind, IAdapterDescriptor, IConfig, IDebugSessionReplMode, IDebugTestRunReference, IDebugVisualization, IDebugVisualizationContext, IDebugVisualizationTreeItem, MainThreadDebugVisualization } from '../../contrib/debug/common/debug.js';
+@@ -1449,6 +1449,7 @@ export interface ExtHostBrowsersShape {
+ 
+ export interface MainThreadLanguageModelsShape extends IDisposable {
+ 	$registerLanguageModelProvider(vendor: string): void;
++	$invalidateNewSessionDefault(vendor: string): void;
+ 	$onLMProviderChange(vendor: string): void;
+ 	$unregisterProvider(vendor: string): void;
+ 	$tryStartChatRequest(extension: ExtensionIdentifier, modelIdentifier: string, requestId: number, messages: SerializableObjectWithBuffers<IChatMessage[]>, options: {}, token: CancellationToken): Promise<void>;
+@@ -1463,6 +1464,7 @@ export interface MainThreadLanguageModelsShape extends IDisposable {
+ }
+ 
+ export interface ExtHostLanguageModelsShape {
++	$refreshNewSessionDefault(vendor: string): Promise<ILanguageModelNewSessionDefault | undefined>;
+ 	$provideLanguageModelChatInfo(vendor: string, options: ILanguageModelChatInfoOptions, token: CancellationToken): Promise<ILanguageModelChatMetadataAndIdentifier[]>;
+ 	$updateModelAccesslist(data: { from: ExtensionIdentifier; to: ExtensionIdentifier; enabled: boolean }[]): void;
+ 	$onChatModelsChange(): void;
+diff --git a/src/vs/workbench/api/common/extHostLanguageModels.ts b/src/vs/workbench/api/common/extHostLanguageModels.ts
+index 99af8667831d50..7599b5a84f1ae3 100644
+--- a/src/vs/workbench/api/common/extHostLanguageModels.ts
++++ b/src/vs/workbench/api/common/extHostLanguageModels.ts
+@@ -18,7 +18,7 @@ import { ExtensionIdentifier, ExtensionIdentifierMap, ExtensionIdentifierSet, IE
+ import { createDecorator } from '../../../platform/instantiation/common/instantiation.js';
+ import { ILogService } from '../../../platform/log/common/log.js';
+ import { Progress } from '../../../platform/progress/common/progress.js';
+-import { COPILOT_VENDOR_ID, IChatMessage, IChatResponsePart, ILanguageModelChatInfoOptions, ILanguageModelChatMetadata, ILanguageModelChatMetadataAndIdentifier, ILanguageModelChatRequestOptions } from '../../contrib/chat/common/languageModels.js';
++import { COPILOT_VENDOR_ID, IChatMessage, IChatResponsePart, ILanguageModelChatInfoOptions, ILanguageModelChatMetadata, ILanguageModelChatMetadataAndIdentifier, ILanguageModelChatRequestOptions, ILanguageModelNewSessionDefault } from '../../contrib/chat/common/languageModels.js';
+ import { INTERNAL_AUTH_PROVIDER_PREFIX } from '../../services/authentication/common/authentication.js';
+ import { checkProposedApiEnabled, isProposedApiEnabled } from '../../services/extensions/common/extensions.js';
+ import { SerializableObjectWithBuffers } from '../../services/extensions/common/proxyIdentifier.js';
+@@ -151,6 +151,11 @@ export class ExtHostLanguageModels implements ExtHostLanguageModelsShape {
+ 		this._languageModelProviders.set(vendor, { extension: extension, provider });
+ 		this._proxy.$registerLanguageModelProvider(vendor);
+ 
++		const policyChangeListener = provider.onDidInvalidateNewSessionDefault?.(() => {
++			if (vendor === COPILOT_VENDOR_ID && isProposedApiEnabled(extension, 'chatProvider')) {
++				this._proxy.$invalidateNewSessionDefault(vendor);
++			}
++		});
+ 		let providerChangeEventDisposable: IDisposable | undefined;
+ 		if (provider.onDidChangeLanguageModelChatInformation) {
+ 			providerChangeEventDisposable = provider.onDidChangeLanguageModelChatInformation(() => {
+@@ -166,10 +171,27 @@ export class ExtHostLanguageModels implements ExtHostLanguageModelsShape {
+ 				}
+ 			});
+ 			providerChangeEventDisposable?.dispose();
++			policyChangeListener?.dispose();
+ 			this._proxy.$unregisterProvider(vendor);
+ 		});
+ 	}
+ 
++	async $refreshNewSessionDefault(vendor: string): Promise<ILanguageModelNewSessionDefault | undefined> {
++		const data = this._languageModelProviders.get(vendor);
++		if (data && vendor === COPILOT_VENDOR_ID && isProposedApiEnabled(data.extension, 'chatProvider')) {
++			const decision = await data.provider.provideNewSessionDefault?.(CancellationToken.None);
++			if (decision && typeof decision.useAuto === 'boolean' && typeof decision.assignmentContext === 'string'
++				&& decision.assignmentContext.length > 0 && decision.assignmentContext.length <= 8192
++				&& !/[\x00-\x1F\x7F]/.test(decision.assignmentContext)) {
++				return { variant: decision.useAuto ? 'treatment' : 'control', assignmentContext: decision.assignmentContext };
++			}
++			if (decision) {
++				this._logService.warn('[LM] Invalid new session default');
++			}
++		}
++		return undefined;
++	}
++
+ 	private toModelIdentifier(vendor: string, group: string | undefined, modelId: string): string {
+ 		return group ? `${vendor}/${group}/${modelId}` : `${vendor}/${modelId}`;
+ 	}
+diff --git a/src/vs/workbench/api/test/browser/mainThreadLanguageModels.test.ts b/src/vs/workbench/api/test/browser/mainThreadLanguageModels.test.ts
+index a81a345a30b498..297c735dce138f 100644
+--- a/src/vs/workbench/api/test/browser/mainThreadLanguageModels.test.ts
++++ b/src/vs/workbench/api/test/browser/mainThreadLanguageModels.test.ts
+@@ -5,7 +5,7 @@
+ 
+ import assert from 'assert';
+ import { CancellationToken, CancellationTokenSource } from '../../../../base/common/cancellation.js';
+-import { Emitter } from '../../../../base/common/event.js';
++import { Emitter, Event } from '../../../../base/common/event.js';
+ import { Disposable, DisposableStore } from '../../../../base/common/lifecycle.js';
+ import { ExtensionIdentifier } from '../../../../platform/extensions/common/extensions.js';
+ import { mock } from '../../../../base/test/common/mock.js';
+@@ -25,6 +25,35 @@ suite('MainThreadLanguageModels', function () {
+ 
+ 	const disposables = ensureNoDisposablesAreLeakedInTestSuite();
+ 
++	test('bridges transient new session decisions and account invalidation separately from the model catalog', async () => {
++		let provider: ILanguageModelChatProvider | undefined;
++		let invalidations = 0;
++		const proxy: Partial<ExtHostLanguageModelsShape> = {
++			$refreshNewSessionDefault: async () => ({ variant: 'control', assignmentContext: 'fixture-auto-default:control' }),
++		};
++		const service = new class extends mock<ILanguageModelsService>() {
++			override onDidChangeLanguageModels = Event.None;
++			override getLanguageModelIds() { return []; }
++			override registerLanguageModelProvider(_vendor: string, value: ILanguageModelChatProvider) {
++				provider = value;
++				return Disposable.None;
++			}
++		};
++		const bridge = disposables.add(new MainThreadLanguageModels(
++			SingleProxyRPCProtocol(proxy), service, new NullLogService(), TestProductService,
++			new class extends mock<IAuthenticationService>() { },
++			new class extends mock<IAuthenticationAccessService>() { },
++			new TestExtensionService(), new class extends mock<ILanguageModelIgnoredFilesService>() { },
++		));
++		bridge.$registerLanguageModelProvider('copilot');
++		disposables.add(provider!.onDidInvalidateNewSessionDefault!(() => invalidations++));
++		const decision = await provider!.refreshNewSessionDefault!();
++		bridge.$invalidateNewSessionDefault('copilot');
++		assert.deepStrictEqual({ decision, invalidations }, {
++			decision: { variant: 'control', assignmentContext: 'fixture-auto-default:control' }, invalidations: 1,
++		});
++	});
++
+ 	test('bridges onDidChangeLanguageModels to $onChatModelsChange when the model id set changes', async () => {
+ 		const store = disposables.add(new DisposableStore());
+ 		const onDidChangeLanguageModels = store.add(new Emitter<string>());
+diff --git a/src/vs/workbench/contrib/chat/browser/widget/chatWidget.ts b/src/vs/workbench/contrib/chat/browser/widget/chatWidget.ts
+index 7ed6a9bbcc194d..e957faa2c6253e 100644
+--- a/src/vs/workbench/contrib/chat/browser/widget/chatWidget.ts
++++ b/src/vs/workbench/contrib/chat/browser/widget/chatWidget.ts
+@@ -3070,6 +3070,7 @@ export class ChatWidget extends Disposable implements IChatWidget {
+ 			return undefined;
+ 		}
+ 
++		this.input.freezeNewSessionDefault();
+ 		if (!options?.preserveInput) {
+ 			// preserveInput submissions (e.g. /compact or programmatic maintenance
+ 			// requests) leave the input draft untouched, so they must not stop an
+diff --git a/src/vs/workbench/contrib/chat/browser/widget/input/chatInputModelSelectionController.ts b/src/vs/workbench/contrib/chat/browser/widget/input/chatInputModelSelectionController.ts
+index 7775602d99de44..88ca39518e8bf7 100644
+--- a/src/vs/workbench/contrib/chat/browser/widget/input/chatInputModelSelectionController.ts
++++ b/src/vs/workbench/contrib/chat/browser/widget/input/chatInputModelSelectionController.ts
+@@ -20,7 +20,7 @@
+  */
+ import { Disposable, IDisposable, toDisposable } from '../../../../../../base/common/lifecycle.js';
+ import { IObservable, observableValue } from '../../../../../../base/common/observable.js';
+-import { ILanguageModelChatMetadataAndIdentifier } from '../../../common/languageModels.js';
++import { COPILOT_VENDOR_ID, ILanguageModelChatMetadataAndIdentifier, ILanguageModelNewSessionDefault } from '../../../common/languageModels.js';
+ import { IIntendedModelHolder } from '../../../common/model/chatModel.js';
+ import { IIntendedModelSelection, InitialModelSelectionResult, isInConversationModelChoice, isRestoredModelReason, ModelSelectionReason, resolveConfiguredModel, resolveInitialModelSelection, resolveModelIdentifier, RestoredModelReason } from '../../../common/modelSelection.js';
+ import { findBestMatchingModel, IsModelSupportedHere, resolveModelFromSyncState, shouldResetModelToDefault, shouldResetOnModelListChange } from './chatInputModelUtils.js';
+@@ -35,6 +35,10 @@ export interface IChatInputModelSelectionRuntime {
+ 	readonly getAllModels: () => ILanguageModelChatMetadataAndIdentifier[];
+ 	readonly getConfiguredModelValue: () => string | undefined;
+ 	readonly isEmpty: () => boolean;
++	readonly isNewSession?: () => boolean;
++	readonly getNewSessionDefault?: () => ILanguageModelNewSessionDefault | undefined;
++	readonly hasExplicitDefaultConfiguration?: () => boolean;
++	readonly reportNewSessionDefault?: (decision: ILanguageModelNewSessionDefault, outcome: 'applied' | 'control' | 'configuration' | 'selection') => void;
+ 
+ 	// -- which of them this surface can use
+ 	/** Whether this surface can run the model at all. Asked, so surfaces are not second-guessed. */
+@@ -64,6 +68,11 @@ interface IPendingProgrammaticSelection {
+ 	readonly complete: (applied: boolean) => void;
+ }
+ 
++const newSessionDefaultBaselines = new WeakMap<IIntendedModelHolder, {
++	readonly model: ILanguageModelChatMetadataAndIdentifier | undefined;
++	readonly selectedModelId: string;
++}>();
++
+ /** The one implementation of "pick and remember the chat model", shared by both surfaces. */
+ export class ChatInputModelSelectionController extends Disposable {
+ 
+@@ -71,6 +80,7 @@ export class ChatInputModelSelectionController extends Disposable {
+ 	readonly currentModel: IObservable<ILanguageModelChatMetadataAndIdentifier | undefined> = this._currentModel;
+ 	private _selectionReason: ModelSelectionReason | undefined;
+ 	private _pendingProgrammaticSelection: IPendingProgrammaticSelection | undefined;
++	private _newSessionDefaultFrozen = false;
+ 
+ 	constructor(
+ 		private readonly _runtime: IChatInputModelSelectionRuntime,
+@@ -88,9 +98,22 @@ export class ChatInputModelSelectionController extends Disposable {
+ 		return this._selectionReason;
+ 	}
+ 
++	get modelForNewConversation(): ILanguageModelChatMetadataAndIdentifier | undefined {
++		const current = this._currentModel.get();
++		const baseline = newSessionDefaultBaselines.get(this._runtime.getIntentHolder());
++		return baseline && current?.identifier === baseline.selectedModelId
++			&& !isInConversationModelChoice(this._selectionReason) && !isInConversationModelChoice(this._intendedModel?.reason)
++			? baseline.model : current;
++	}
++
++	freezeNewSessionDefault(): void {
++		this._newSessionDefaultFrozen = true;
++	}
++
+ 	/** Drops what spoke for the outgoing conversation, so it is not read as the incoming one's. */
+ 	beginConversationSwitch(): void {
+ 		this._selectionReason = undefined;
++		this._newSessionDefaultFrozen = false;
+ 		this._clearPendingProgrammaticSelection();
+ 	}
+ 
+@@ -100,6 +123,9 @@ export class ChatInputModelSelectionController extends Disposable {
+ 	 * one. Callers use this to avoid acting on a selection that is about to change.
+ 	 */
+ 	isAwaitingRememberedModel(): boolean {
++		if (this._selectionReason === ModelSelectionReason.NewSessionDefault) {
++			return false;
++		}
+ 		const modelId = this._intendedModel?.modelId;
+ 		return !!modelId && !this._pool().some(model => model.identifier === modelId);
+ 	}
+@@ -184,6 +210,10 @@ export class ChatInputModelSelectionController extends Disposable {
+ 			// `chat.defaultModel` seeds new conversations only; a conversation with history keeps
+ 			// the model it was started with.
+ 			const configuredModel = this._runtime.isEmpty() ? resolveConfiguredModel(configuredModelValue, models) : undefined;
++			const newSessionDefault = !configuredModel && this._newSessionDefaultToSeed();
++			if (newSessionDefault) {
++				return { kind: 'apply', model: newSessionDefault, reason: ModelSelectionReason.NewSessionDefault };
++			}
+ 			const resolution = resolveModelIdentifier(models, rememberedModelId, false);
+ 			return resolveInitialModelSelection({
+ 				configuredModel,
+@@ -274,8 +304,9 @@ export class ChatInputModelSelectionController extends Disposable {
+ 	applyConfiguredDefault(): boolean {
+ 		const configuredModel = this.configuredDefaultToSeed();
+ 		if (!configuredModel) {
+-			return false;
++			return this.applyNewSessionDefault();
+ 		}
++		this._reportNewSessionDefault(false);
+ 		if (configuredModel.identifier === this._currentModel.get()?.identifier) {
+ 			if (this._selectionReason !== ModelSelectionReason.ConfiguredDefault) {
+ 				this._selectionReason = ModelSelectionReason.ConfiguredDefault;
+@@ -288,6 +319,59 @@ export class ChatInputModelSelectionController extends Disposable {
+ 		return true;
+ 	}
+ 
++	applyNewSessionDefault(): boolean {
++		if (this._newSessionDefaultFrozen) {
++			return false;
++		}
++		const model = this._newSessionDefaultToSeed();
++		this._reportNewSessionDefault(!!model);
++		if (model) {
++			if (model.identifier !== this._currentModel.get()?.identifier) {
++				this._applyModel(model, ModelSelectionReason.NewSessionDefault);
++			} else {
++				this._captureNewSessionDefaultBaseline(model);
++				this._selectionReason = ModelSelectionReason.NewSessionDefault;
++			}
++			return true;
++		}
++		if (this._selectionReason === ModelSelectionReason.NewSessionDefault && this._runtime.isEmpty()) {
++			const models = this._pool();
++			const remembered = this._intendedModel;
++			const rememberedModel = models.find(model => model.identifier === remembered?.modelId);
++			const fallback = rememberedModel ?? this._defaultModel(models);
++			if (fallback) {
++				this._applyModel(fallback, rememberedModel ? remembered?.reason : ModelSelectionReason.FirstAvailable);
++				return true;
++			}
++		}
++		return false;
++	}
++
++	private _reportNewSessionDefault(applied: boolean): void {
++		const decision = this._runtime.getNewSessionDefault?.();
++		if (decision && this._runtime.isNewSession?.() && this._runtime.isEmpty()
++			&& this._pool().some(candidate => candidate.metadata.vendor === COPILOT_VENDOR_ID && candidate.metadata.id === 'auto')) {
++			const outcome = applied ? 'applied'
++				: decision.variant === 'control' ? 'control'
++					: this._runtime.hasExplicitDefaultConfiguration?.() || this._runtime.getConfiguredModelValue() !== undefined ? 'configuration'
++						: 'selection';
++			this._runtime.reportNewSessionDefault?.(decision, outcome);
++		}
++	}
++
++	private _newSessionDefaultToSeed(): ILanguageModelChatMetadataAndIdentifier | undefined {
++		if (this._newSessionDefaultFrozen || !this._runtime.isNewSession?.() || !this._runtime.isEmpty()
++			|| this._runtime.hasExplicitDefaultConfiguration?.()
++			|| this._runtime.getConfiguredModelValue() !== undefined
++			|| isInConversationModelChoice(this._selectionReason)
++			|| isInConversationModelChoice(this._intendedModel?.reason)
++			|| this._pendingProgrammaticSelection
++			|| this._runtime.getNewSessionDefault?.()?.variant !== 'treatment') {
++			return undefined;
++		}
++		return this._pool().find(model => model.metadata.vendor === COPILOT_VENDOR_ID && model.metadata.id === 'auto');
++	}
++
+ 	reconcileModelListChange(models: readonly ILanguageModelChatMetadataAndIdentifier[]): void {
+ 		const currentModel = this._currentModel.get();
+ 		const republishedCurrentModel = currentModel && models.find(model => model.identifier === currentModel.identifier);
+@@ -332,7 +416,7 @@ export class ChatInputModelSelectionController extends Disposable {
+ 		if (!remembered || this._currentModel.get()?.identifier === remembered.modelId) {
+ 			return false;
+ 		}
+-		if (this._selectionReason === ModelSelectionReason.ConfiguredDefault && !isInConversationModelChoice(remembered.reason)) {
++		if ((this._selectionReason === ModelSelectionReason.ConfiguredDefault || this._selectionReason === ModelSelectionReason.NewSessionDefault) && !isInConversationModelChoice(remembered.reason)) {
+ 			return false;
+ 		}
+ 		// Pool membership is the validity test: the pool is already filtered by session and mode,
+@@ -514,6 +598,11 @@ export class ChatInputModelSelectionController extends Disposable {
+ 		restoredAs: RestoredModelReason,
+ 		keepsAwaitedModel = false,
+ 	): void {
++		if (this._selectionReason === ModelSelectionReason.NewSessionDefault
++			&& restoredAs === ModelSelectionReason.SessionRestore
++			&& model.identifier === this._currentModel.get()?.identifier) {
++			return;
++		}
+ 		this._clearPendingProgrammaticSelection();
+ 		this._selectionReason = restoredAs;
+ 		if (!keepsAwaitedModel) {
+@@ -568,11 +657,25 @@ export class ChatInputModelSelectionController extends Disposable {
+ 	 * that persists reads it during `applyModel`. Pass {@link selectionReason} to carry it over.
+ 	 */
+ 	private _applyModel(model: ILanguageModelChatMetadataAndIdentifier, reason: ModelSelectionReason | undefined): void {
++		if (reason === ModelSelectionReason.NewSessionDefault) {
++			this._captureNewSessionDefaultBaseline(model);
++		}
+ 		this._selectionReason = reason;
+ 		this._display(model);
+ 		this._runtime.applyModel(model);
+ 	}
+ 
++	private _captureNewSessionDefaultBaseline(selectedModel: ILanguageModelChatMetadataAndIdentifier): void {
++		const holder = this._runtime.getIntentHolder();
++		if (!newSessionDefaultBaselines.has(holder)) {
++			const models = this._pool();
++			newSessionDefaultBaselines.set(holder, {
++				model: models.find(model => model.identifier === this._intendedModel?.modelId) ?? this._currentModel.get() ?? this._defaultModel(models),
++				selectedModelId: selectedModel.identifier,
++			});
++		}
++	}
++
+ 	private _reportInitialization(configuredModel: string | undefined, rememberedModel: string | undefined, selection: InitialModelSelectionResult): void {
+ 		this._diagnostics.report('initialize', {
+ 			configuredModel,
+diff --git a/src/vs/workbench/contrib/chat/browser/widget/input/chatInputPart.ts b/src/vs/workbench/contrib/chat/browser/widget/input/chatInputPart.ts
+index 0c336e1da6c166..76f37427133f64 100644
+--- a/src/vs/workbench/contrib/chat/browser/widget/input/chatInputPart.ts
++++ b/src/vs/workbench/contrib/chat/browser/widget/input/chatInputPart.ts
+@@ -98,7 +98,8 @@ import { getStoredSelectedModel, storeSelectedModel } from '../../../common/chat
+ import { ChatAgentLocation, ChatConfiguration, ChatModeKind, ChatPermissionLevel, isChatPermissionLevel } from '../../../common/constants.js';
+ import { isAutoApprovePolicyRestricted, isAutoApproveValuePolicyRestricted } from '../../../common/agentHostConfigPolicy.js';
+ import { IChatEditingSession, IModifiedFileEntry, ModifiedFileEntryState } from '../../../common/editing/chatEditingService.js';
+-import { ILanguageModelChatMetadata, ILanguageModelChatMetadataAndIdentifier, ILanguageModelsService } from '../../../common/languageModels.js';
++import { ILanguageModelChatMetadata, ILanguageModelChatMetadataAndIdentifier, ILanguageModelNewSessionDefault, ILanguageModelsService } from '../../../common/languageModels.js';
++import { ITelemetryService } from '../../../../../../platform/telemetry/common/telemetry.js';
+ import { ChatInputModelSelectionController, IChatInputModelSelectionRuntime } from './chatInputModelSelectionController.js';
+ import { ChatModelConfigurationStore } from './chatModelConfigurationStore.js';
+ import { ChatModelSelectionDiagnostics } from './chatModelSelectionDiagnostics.js';
+@@ -184,6 +185,7 @@ const INPUT_EDITOR_MAX_HEIGHT = 250;
+ const INPUT_EDITOR_LINE_HEIGHT = 20;
+ const INPUT_EDITOR_PADDING = { compact: { top: 2, bottom: 2 }, default: { top: 12, bottom: 12 } };
+ const CachedLanguageModelsKey = 'chat.cachedLanguageModels.v2';
++const reportedNewSessionDefaults = new WeakSet<IInputModel>();
+ const PERMISSION_LEVEL_OPTION_ID = 'permissionLevel';
+ const CHAT_INPUT_COMPACT_PICKER_WIDTH = 22;
+ 
+@@ -650,6 +652,9 @@ export class ChatInputPart extends Disposable implements IHistoryNavigationWidge
+ 	 * describes this widget's handshake, not what a conversation runs on.
+ 	 */
+ 	private _restorePerTypeModel = false;
++	private _newSessionDefault: ILanguageModelNewSessionDefault | undefined;
++	private _newSessionDefaultRefresh = 0;
++	private _newSessionDefaultSubmittedBeforeBind = false;
+ 
+ 	/** Whoever speaks for the intended model right now: the bound conversation, else this input part. */
+ 	private get _intentHolder(): IIntendedModelHolder {
+@@ -924,6 +929,7 @@ export class ChatInputPart extends Disposable implements IHistoryNavigationWidge
+ 		@IAccessibilityService private readonly accessibilityService: IAccessibilityService,
+ 		@ILanguageModelsService private readonly languageModelsService: ILanguageModelsService,
+ 		@ILogService private readonly logService: ILogService,
++		@ITelemetryService private readonly telemetryService: ITelemetryService,
+ 		@IFileService private readonly fileService: IFileService,
+ 		@IEditorService private readonly editorService: IEditorService,
+ 		@IThemeService private readonly themeService: IThemeService,
+@@ -967,7 +973,7 @@ export class ChatInputPart extends Disposable implements IHistoryNavigationWidge
+ 		}));
+ 		this._modelSelectionRuntime = {
+ 			getCurrentSessionType: () => this._currentSessionType ?? this.getCurrentSessionType(),
+-			isEmpty: () => !this._inputModel || this._chatSessionIsEmpty,
++			isEmpty: () => (!this._inputModel || this._chatSessionIsEmpty) && !this._widget?.viewModel?.model.getRequests().length,
+ 			getModels: sessionType => this.getModelsForSessionType(sessionType),
+ 			getAllModels: () => this.getAllMergedModels(),
+ 			// A session type with its own models must not be defaulted over while they are still
+@@ -975,6 +981,36 @@ export class ChatInputPart extends Disposable implements IHistoryNavigationWidge
+ 			isAwaitingSessionModels: sessionType => this.chatSessionsService.requiresCustomModelsForSessionType(sessionType)
+ 				&& !hasModelsTargetingSession(this.getAllMergedModels(), sessionType),
+ 			getConfiguredModelValue: () => this.getConfiguredModelValue(),
++			isNewSession: () => this._inputModel?.isNewSession === true && this.location === ChatAgentLocation.Chat,
++			getNewSessionDefault: () => this._newSessionDefault,
++			hasExplicitDefaultConfiguration: () => {
++				const configuration = this.configurationService.inspect<string>(ChatConfiguration.DefaultModel);
++				return configuration.policyValue !== undefined || configuration.userValue !== undefined
++					|| configuration.workspaceValue !== undefined || configuration.workspaceFolderValue !== undefined;
++			},
++			reportNewSessionDefault: (decision, outcome) => {
++				if (!this._inputModel || reportedNewSessionDefaults.has(this._inputModel)) {
++					return;
++				}
++				reportedNewSessionDefaults.add(this._inputModel);
++				this.telemetryService.publicLog2<{
++					experimentId: string; assignment: string; assignmentContext: string; outcome: string; chatSessionId: string;
++				}, {
++					owner: 'siddharth-ramesh';
++					comment: 'Records server-assigned new session model defaults for both experiment arms.';
++					experimentId: { classification: 'SystemMetaData'; purpose: 'FeatureInsight'; comment: 'The model default experiment.' };
++					assignment: { classification: 'SystemMetaData'; purpose: 'FeatureInsight'; comment: 'The server-assigned experiment arm.' };
++					assignmentContext: { classification: 'SystemMetaData'; purpose: 'FeatureInsight'; comment: 'Opaque server experiment attribution.' };
++					outcome: { classification: 'SystemMetaData'; purpose: 'FeatureInsight'; comment: 'Applied, control, or skipped for explicit configuration or selection.' };
++					chatSessionId: { classification: 'SystemMetaData'; purpose: 'FeatureInsight'; comment: 'The local chat session identifier.' };
++				}>('chat.newSessionDefault', {
++					experimentId: 'auto_default_v1',
++					assignment: decision.variant,
++					assignmentContext: decision.assignmentContext,
++					outcome,
++					chatSessionId: this._widget?.viewModel?.model.sessionId ?? '',
++				});
++			},
+ 			// Workbench chat runs a mode, and can be shown inline, so both bear on what it can run.
+ 			isModelSupportedHere: model => isModelSupportedForMode(model, this.currentModeKind) && isModelSupportedForInlineChat(model, this.location),
+ 			getDeclaredDefaultModel: models => models.find(model => model.metadata.isDefaultForLocation[this.location]),
+@@ -991,6 +1027,13 @@ export class ChatInputPart extends Disposable implements IHistoryNavigationWidge
+ 		};
+ 		this._modelSelectionController = this._register(new ChatInputModelSelectionController(this._modelSelectionRuntime, this._modelSelectionDiagnostics));
+ 		this._currentLanguageModel = this._modelSelectionController.currentModel;
++		this._register(this.languageModelsService.onDidInvalidateNewSessionDefault(vendor => {
++			if (vendor === 'copilot') {
++				this._newSessionDefaultRefresh++;
++				this._newSessionDefault = undefined;
++				this._modelSelectionController.applyConfiguredDefault();
++			}
++		}));
+ 		this._register(this.storageService.onDidChangeValue(StorageScope.PROFILE, undefined, this._store)(event => {
+ 			this._modelSelectionDiagnostics.logStorageChange(event, this._currentLanguageModel.get()?.identifier);
+ 		}));
+@@ -1619,6 +1662,8 @@ export class ChatInputPart extends Disposable implements IHistoryNavigationWidge
+ 	 * Solution is to pass the SessionResource as an argument to this method.
+ 	*/
+ 	setInputModel(model: IInputModel, chatSessionIsEmpty: boolean, forSessionResource: URI): void {
++		const composerChoice = !this._inputModel && isInConversationModelChoice(this._unboundIntent.intendedModel?.reason)
++			? this._unboundIntent.intendedModel : undefined;
+ 		// Pass the OUTGOING session's input state as oldState so we can see what
+ 		// model the previous session was holding right before we swap it out.
+ 		logChangesToStateModel(this._inputModel, `setInputModel for ${forSessionResource.toString()} (chatSessionIsEmpty=${chatSessionIsEmpty}, outgoing._inputModel=${this._inputModel ? 'present' : 'undefined'})`, model.state.get(), this._inputModel?.state.get(), this.logService);
+@@ -1634,6 +1679,14 @@ export class ChatInputPart extends Disposable implements IHistoryNavigationWidge
+ 		// session-scoped notices are never judged against the model this input is letting go of.
+ 		this._currentSessionModelObservable.set(undefined, undefined);
+ 		this._inputModel = model;
++		if (model.isNewSession && composerChoice && !model.intendedModel) {
++			model.setIntendedModel(composerChoice);
++			this._unboundIntent.setIntendedModel(undefined);
++		}
++		if (this._newSessionDefaultSubmittedBeforeBind) {
++			model.markSessionStarted?.();
++			this._newSessionDefaultSubmittedBeforeBind = false;
++		}
+ 		this._inputModelSessionResource = forSessionResource;
+ 		this._modelSyncDisposables.clear();
+ 		const chatModes = this.chatModeService.createModes(forSessionResource);
+@@ -1649,6 +1702,16 @@ export class ChatInputPart extends Disposable implements IHistoryNavigationWidge
+ 		const ownsPool = !!this._currentSessionType && this.sessionTypeHasOwnModelPool(this._currentSessionType);
+ 		const hadIncomingModel = !!model.state.get()?.selectedModel;
+ 		this._modelSelectionController.beginConversationSwitch();
++		this._newSessionDefault = undefined;
++		const policyRefresh = ++this._newSessionDefaultRefresh;
++		if (model.isNewSession && this._chatSessionIsEmpty) {
++			void this.languageModelsService.refreshNewSessionDefault('copilot').then(decision => {
++				if (policyRefresh === this._newSessionDefaultRefresh && this._inputModel === model) {
++					this._newSessionDefault = decision;
++					this._modelSelectionController.applyConfiguredDefault();
++				}
++			});
++		}
+ 		this._restorePerTypeModel = shouldRestorePerTypeModelOnSessionSwitch(this._chatSessionIsEmpty, ownsPool, hadIncomingModel);
+ 
+ 		if (this._chatSessionIsEmpty) {
+@@ -1854,7 +1917,13 @@ export class ChatInputPart extends Disposable implements IHistoryNavigationWidge
+ 		this._isSyncingToOrFromInputModel = true;
+ 		const state = this.getCurrentInputState();
+ 		if (this._chatSessionIsEmpty) {
+-			this._emptyInputState.set(state, undefined);
++			const inheritedModel = this._modelSelectionController.modelForNewConversation;
++			this._emptyInputState.set(inheritedModel?.identifier === state.selectedModel?.identifier ? state : {
++				...state,
++				selectedModel: inheritedModel,
++				modelConfiguration: inheritedModel ? this._modelConfigStore.getModelConfiguration(inheritedModel.identifier) : undefined,
++				selectedModelReason: undefined,
++			}, undefined);
+ 		}
+ 		// Pass the actual newState and the previous state so model-identifier
+ 		// transitions (including transitions to/from undefined) are visible.
+@@ -1878,6 +1947,13 @@ export class ChatInputPart extends Disposable implements IHistoryNavigationWidge
+ 		}
+ 	}
+ 
++	public freezeNewSessionDefault(): void {
++		this._newSessionDefaultRefresh++;
++		this._newSessionDefaultSubmittedBeforeBind = !this._inputModel;
++		this._inputModel?.markSessionStarted?.();
++		this._modelSelectionController.freezeNewSessionDefault();
++	}
++
+ 	public setCurrentLanguageModel(model: ILanguageModelChatMetadataAndIdentifier, isUserAction = false, storeSelection: boolean = isUserAction) {
+ 		const persistSelection = isUserAction && storeSelection;
+ 		this._modelSelectionDiagnostics.report('set-model', {
+diff --git a/src/vs/workbench/contrib/chat/common/chatService/chatServiceImpl.ts b/src/vs/workbench/contrib/chat/common/chatService/chatServiceImpl.ts
+index a9615b9f3738ac..ba91321860e7ba 100644
+--- a/src/vs/workbench/contrib/chat/common/chatService/chatServiceImpl.ts
++++ b/src/vs/workbench/contrib/chat/common/chatService/chatServiceImpl.ts
+@@ -590,6 +590,7 @@ export class ChatService extends Disposable implements IChatService {
+ 		const sessionResource = LocalChatSessionUri.forSession(generateUuid());
+ 		return this._sessionModels.acquireOrCreate({
+ 			initialData: undefined,
++			isNewSession: true,
+ 			location,
+ 			sessionResource,
+ 			canUseTools: options?.canUseTools ?? true,
+@@ -600,7 +601,7 @@ export class ChatService extends Disposable implements IChatService {
+ 
+ 	private _startSession(props: IStartSessionProps): ChatModel {
+ 		const { initialData, location, sessionResource, canUseTools, transferEditingSession, disableBackgroundKeepAlive, inputState, isReadOnly, sessionTypeSelectionReason } = props;
+-		const model = this.instantiationService.createInstance(ChatModel, initialData, { initialLocation: location, canUseTools, resource: sessionResource, disableBackgroundKeepAlive, inputState, isReadOnly, sessionTypeSelectionReason });
++		const model = this.instantiationService.createInstance(ChatModel, initialData, { initialLocation: location, canUseTools, resource: sessionResource, disableBackgroundKeepAlive, inputState, isReadOnly, sessionTypeSelectionReason, isNewSession: props.isNewSession });
+ 		if (location === ChatAgentLocation.Chat) {
+ 			model.startEditingSession(true, transferEditingSession);
+ 		}
+diff --git a/src/vs/workbench/contrib/chat/common/languageModels.ts b/src/vs/workbench/contrib/chat/common/languageModels.ts
+index b37777bc2b6d6b..485866e69b8a94 100644
+--- a/src/vs/workbench/contrib/chat/common/languageModels.ts
++++ b/src/vs/workbench/contrib/chat/common/languageModels.ts
+@@ -475,8 +475,15 @@ export async function getTextResponseFromStream(response: ILanguageModelChatResp
+ 	}
+ }
+ 
++export interface ILanguageModelNewSessionDefault {
++	readonly variant: 'control' | 'treatment';
++	readonly assignmentContext: string;
++}
++
+ export interface ILanguageModelChatProvider {
+ 	readonly onDidChange: Event<void>;
++	readonly onDidInvalidateNewSessionDefault?: Event<void>;
++	refreshNewSessionDefault?(): Promise<ILanguageModelNewSessionDefault | undefined>;
+ 	provideLanguageModelChatInfo(options: ILanguageModelChatInfoOptions, token: CancellationToken): Promise<ILanguageModelChatMetadataAndIdentifier[]>;
+ 	sendChatRequest(modelId: string, messages: IChatMessage[], from: ExtensionIdentifier | undefined, options: ILanguageModelChatRequestOptions, token: CancellationToken): Promise<ILanguageModelChatResponse>;
+ 	provideTokenCount(modelId: string, message: string | IChatMessage, token: CancellationToken): Promise<number>;
+@@ -589,6 +596,8 @@ export interface ILanguageModelsService {
+ 	selectLanguageModels(selector: ILanguageModelChatSelector): Promise<string[]>;
+ 
+ 	registerLanguageModelProvider(vendor: string, provider: ILanguageModelChatProvider): IDisposable;
++	readonly onDidInvalidateNewSessionDefault: Event<string>;
++	refreshNewSessionDefault(vendor: string): Promise<ILanguageModelNewSessionDefault | undefined>;
+ 
+ 	deltaLanguageModelChatProviderDescriptors(added: IUserFriendlyLanguageModel[], removed: IUserFriendlyLanguageModel[]): void;
+ 
+@@ -1004,6 +1013,9 @@ export class LanguageModelsService implements ILanguageModelsService {
+ 	private readonly _store = new DisposableStore();
+ 
+ 	private readonly _providers = new Map<string, ILanguageModelChatProvider>();
++	private readonly _newSessionDefaultEpochs = new Map<string, object>();
++	private readonly _onDidInvalidateNewSessionDefault = this._store.add(new Emitter<string>());
++	readonly onDidInvalidateNewSessionDefault = this._onDidInvalidateNewSessionDefault.event;
+ 	private readonly _vendors = new Map<string, ILanguageModelProviderDescriptor>();
+ 
+ 	/** Vendors for which a deprecation notice has already been shown this session. */
+@@ -1419,6 +1431,21 @@ export class LanguageModelsService implements ILanguageModelsService {
+ 		return result;
+ 	}
+ 
++	async refreshNewSessionDefault(vendor: string): Promise<ILanguageModelNewSessionDefault | undefined> {
++		if (vendor !== COPILOT_VENDOR_ID) {
++			return undefined;
++		}
++		try {
++			await this.selectLanguageModels({ vendor });
++			const epoch = this._newSessionDefaultEpochs.get(vendor);
++			const decision = await this._providers.get(vendor)?.refreshNewSessionDefault?.();
++			return epoch === this._newSessionDefaultEpochs.get(vendor) ? decision : undefined;
++		} catch (error) {
++			this._logService.warn('[LM] Failed to refresh new session default', error);
++			return undefined;
++		}
++	}
++
+ 	registerLanguageModelProvider(vendor: string, provider: ILanguageModelChatProvider): IDisposable {
+ 		this._logService.trace('[LM] registering language model provider', vendor, provider);
+ 
+@@ -1430,6 +1457,12 @@ export class LanguageModelsService implements ILanguageModelsService {
+ 		}
+ 
+ 		this._providers.set(vendor, provider);
++		this._newSessionDefaultEpochs.set(vendor, {});
++		const invalidateDefault = () => {
++			this._newSessionDefaultEpochs.set(vendor, {});
++			this._onDidInvalidateNewSessionDefault.fire(vendor);
++		};
++		const policyChangeListener = provider.onDidInvalidateNewSessionDefault?.(invalidateDefault);
+ 
+ 		const modelChangeListener = provider.onDidChange(() => {
+ 			this._resolveAllLanguageModels(vendor, true);
+@@ -1437,10 +1470,13 @@ export class LanguageModelsService implements ILanguageModelsService {
+ 
+ 		return toDisposable(() => {
+ 			this._logService.trace('[LM] UNregistered language model provider', vendor);
++			this._newSessionDefaultEpochs.delete(vendor);
++			this._onDidInvalidateNewSessionDefault.fire(vendor);
+ 			this._clearModelCache(vendor);
+ 			this._modelsGroups.delete(vendor);
+ 			this._providers.delete(vendor);
+ 			modelChangeListener.dispose();
++			policyChangeListener?.dispose();
+ 		});
+ 	}
+ 
+diff --git a/src/vs/workbench/contrib/chat/common/model/chatModel.ts b/src/vs/workbench/contrib/chat/common/model/chatModel.ts
+index 5498021356ffdd..0cc859dbb7ec4e 100644
+--- a/src/vs/workbench/contrib/chat/common/model/chatModel.ts
++++ b/src/vs/workbench/contrib/chat/common/model/chatModel.ts
+@@ -2133,6 +2133,8 @@ export class IntendedModelSlot implements IIntendedModelHolder {
+ }
+ 
+ export interface IInputModel extends IIntendedModelHolder {
++	readonly isNewSession?: boolean;
++	markSessionStarted?(): void;
+ 	/** Observable for current input state (undefined for new/uninitialized chats) */
+ 	readonly state: IObservable<IChatModelInputState | undefined>;
+ 
+@@ -2440,11 +2442,17 @@ class InputModel implements IInputModel {
+ 	 */
+ 	private _intendedModel: IIntendedModelSelection | undefined;
+ 
+-	constructor(initialState: IChatModelInputState | undefined, private readonly logger: ILogService, private readonly sessionId: string) {
++	constructor(initialState: IChatModelInputState | undefined, private readonly logger: ILogService, private readonly sessionId: string, private _isNewSession = false) {
+ 		this._state = observableValueOpts({ debugName: 'inputModelState', equalsFn: equals }, initialState);
+ 		this.state = this._state;
+ 	}
+ 
++	get isNewSession(): boolean { return this._isNewSession; }
++
++	markSessionStarted(): void {
++		this._isNewSession = false;
++	}
++
+ 	get intendedModel(): IIntendedModelSelection | undefined {
+ 		return this._intendedModel;
+ 	}
+@@ -2792,7 +2800,7 @@ export class ChatModel extends Disposable implements IChatModel {
+ 
+ 	constructor(
+ 		dataRef: ISerializedChatDataReference | undefined,
+-		initialModelProps: { initialLocation: ChatAgentLocation; canUseTools: boolean; sessionTypeSelectionReason?: SessionTypeSelectionReason; inputState?: ISerializableChatModelInputState; resource?: URI; disableBackgroundKeepAlive?: boolean; isReadOnly?: IObservable<boolean> },
++		initialModelProps: { initialLocation: ChatAgentLocation; canUseTools: boolean; sessionTypeSelectionReason?: SessionTypeSelectionReason; inputState?: ISerializableChatModelInputState; resource?: URI; disableBackgroundKeepAlive?: boolean; isReadOnly?: IObservable<boolean>; isNewSession?: boolean },
+ 		@ILogService private readonly logService: ILogService,
+ 		@IChatAgentService private readonly chatAgentService: IChatAgentService,
+ 		@IChatEditingService private readonly chatEditingService: IChatEditingService,
+@@ -2833,7 +2841,7 @@ export class ChatModel extends Disposable implements IChatModel {
+ 
+ 		// Initialize input model from serialized data (undefined for new chats)
+ 		const serializedInputState = initialModelProps.inputState || (isValidFullData && initialData.inputState ? initialData.inputState : undefined);
+-		this.inputModel = new InputModel(serializedInputState && reviveSerializableInputState(serializedInputState), this.logService, this._sessionId);
++		this.inputModel = new InputModel(serializedInputState && reviveSerializableInputState(serializedInputState), this.logService, this._sessionId, initialModelProps.isNewSession === true && !dataRef);
+ 
+ 		this.dataSerializer = dataRef?.serializer;
+ 		this._initialResponderUsername = initialData?.responderUsername;
+@@ -3200,6 +3208,7 @@ export class ChatModel extends Disposable implements IChatModel {
+ 		requestSource?: ChatRequestSource,
+ 		modelConfiguration?: IStringDictionary<unknown>,
+ 	): ChatRequestModel {
++		this.inputModel.markSessionStarted();
+ 		const editedFileEvents = [...this.currentEditedFileEvents.values()];
+ 		this.currentEditedFileEvents.clear();
+ 		const requestTimestamp = timestamp === undefined
+diff --git a/src/vs/workbench/contrib/chat/common/model/chatModelStore.ts b/src/vs/workbench/contrib/chat/common/model/chatModelStore.ts
+index 3a7bcbf5f15822..60996d5c71e03b 100644
+--- a/src/vs/workbench/contrib/chat/common/model/chatModelStore.ts
++++ b/src/vs/workbench/contrib/chat/common/model/chatModelStore.ts
+@@ -13,6 +13,7 @@ import { IChatEditingSession, ModifiedFileEntryState } from '../editing/chatEdit
+ import { ChatModel, ISerializableChatModelInputState, ISerializedChatDataReference } from './chatModel.js';
+ 
+ export interface IStartSessionProps {
++	readonly isNewSession?: boolean;
+ 	readonly initialData?: ISerializedChatDataReference;
+ 	readonly location: ChatAgentLocation;
+ 	readonly sessionResource: URI;
+diff --git a/src/vs/workbench/contrib/chat/common/modelSelection.ts b/src/vs/workbench/contrib/chat/common/modelSelection.ts
+index 585d3c3202a133..baea996d509e7d 100644
+--- a/src/vs/workbench/contrib/chat/common/modelSelection.ts
++++ b/src/vs/workbench/contrib/chat/common/modelSelection.ts
+@@ -144,6 +144,7 @@ export function resolveConfiguredModel(
+ 
+ export const enum ModelSelectionReason {
+ 	ConfiguredDefault = 'configuredDefault',
++	NewSessionDefault = 'newSessionDefault',
+ 	FirstAvailable = 'firstAvailable',
+ 	ProgrammaticSelection = 'programmaticSelection',
+ 	Remembered = 'remembered',
+diff --git a/src/vs/workbench/contrib/chat/test/browser/chatManagement/chatModelsViewModel.test.ts b/src/vs/workbench/contrib/chat/test/browser/chatManagement/chatModelsViewModel.test.ts
+index 34cb940c1846f2..b6d36a9294dde1 100644
+--- a/src/vs/workbench/contrib/chat/test/browser/chatManagement/chatModelsViewModel.test.ts
++++ b/src/vs/workbench/contrib/chat/test/browser/chatManagement/chatModelsViewModel.test.ts
+@@ -20,6 +20,8 @@ import { languageModelSourcePresentationRegistry } from '../../../common/languag
+ 
+ class MockLanguageModelsService implements ILanguageModelsService {
+ 	_serviceBrand: undefined;
++	onDidInvalidateNewSessionDefault = Event.None;
++	async refreshNewSessionDefault(): Promise<undefined> { return undefined; }
+ 
+ 	private vendors: IUserFriendlyLanguageModel[] = [];
+ 	private models = new Map<string, ILanguageModelChatMetadata>();
+diff --git a/src/vs/workbench/contrib/chat/test/browser/widget/input/chatInputModelSelectionController.test.ts b/src/vs/workbench/contrib/chat/test/browser/widget/input/chatInputModelSelectionController.test.ts
+index dd19ff84451ef4..c4396499829b10 100644
+--- a/src/vs/workbench/contrib/chat/test/browser/widget/input/chatInputModelSelectionController.test.ts
++++ b/src/vs/workbench/contrib/chat/test/browser/widget/input/chatInputModelSelectionController.test.ts
+@@ -9,7 +9,7 @@ import { toDisposable } from '../../../../../../../base/common/lifecycle.js';
+ import { ensureNoDisposablesAreLeakedInTestSuite } from '../../../../../../../base/test/common/utils.js';
+ import { ExtensionIdentifier } from '../../../../../../../platform/extensions/common/extensions.js';
+ import { ChatAgentLocation, ChatModeKind } from '../../../../common/constants.js';
+-import { ILanguageModelChatMetadataAndIdentifier } from '../../../../common/languageModels.js';
++import { ILanguageModelChatMetadataAndIdentifier, ILanguageModelNewSessionDefault } from '../../../../common/languageModels.js';
+ import { ModelSelectionReason, resolveModelIdentifierFromCatalog, type IIntendedModelSelection } from '../../../../common/modelSelection.js';
+ import { ChatInputModelSelectionController, IChatInputModelSelectionRuntime } from '../../../../browser/widget/input/chatInputModelSelectionController.js';
+ import { hasModelsTargetingSession, isModelSupportedForInlineChat, isModelSupportedForMode } from '../../../../browser/widget/input/chatInputModelUtils.js';
+@@ -61,6 +61,9 @@ function createIntentStore(
+ }
+ 
+ interface IRuntimeState {
++	newSessionDefault?: ILanguageModelNewSessionDefault;
++	isNewSession?: boolean;
++	hasExplicitConfiguration?: boolean;
+ 	models: ILanguageModelChatMetadataAndIdentifier[];
+ 	readonly sessionType: string;
+ 	configuredModel?: string;
+@@ -90,6 +93,9 @@ function createRuntime(
+ 		getModels: () => state.models,
+ 		getAllModels: () => state.models,
+ 		getConfiguredModelValue: () => state.configuredModel,
++		getNewSessionDefault: () => state.newSessionDefault,
++		isNewSession: () => state.isNewSession === true,
++		hasExplicitDefaultConfiguration: () => state.hasExplicitConfiguration === true,
+ 		...(state.awaitsSessionModels ? { isAwaitingSessionModels: (type: string) => !hasModelsTargetingSession(state.models, type) } : {}),
+ 		isModelSupportedHere: model => isModelSupportedForMode(model, ChatModeKind.Ask) && isModelSupportedForInlineChat(model, ChatAgentLocation.Chat),
+ 		getDeclaredDefaultModel: models => models.find(model => model.metadata.isDefaultForLocation[ChatAgentLocation.Chat]),
+@@ -170,6 +176,122 @@ suite('ChatInputModelSelectionController', () => {
+ 
+ 	const disposables = ensureNoDisposablesAreLeakedInTestSuite();
+ 
++	suite('server new session default', () => {
++		function createState(): IRuntimeState {
++			const auto = model('copilot/auto');
++			return {
++				models: [model('copilot/previous'), { ...auto, metadata: { ...auto.metadata, vendor: 'copilot', id: 'auto' } }],
++				sessionType: 'local',
++				isNewSession: true,
++				newSessionDefault: { variant: 'treatment', assignmentContext: 'fixture-auto-default:treatment' },
++			};
++		}
++
++		for (const scenario of [
++			{ name: 'treatment beats remembered model', change: (_state: IRuntimeState) => { }, expected: 'copilot/auto' },
++			{ name: 'control preserves remembered model', change: (state: IRuntimeState) => { state.newSessionDefault = { variant: 'control', assignmentContext: 'fixture-auto-default:control' }; }, expected: 'copilot/previous' },
++			{ name: 'missing decision preserves baseline', change: (state: IRuntimeState) => { state.newSessionDefault = undefined; }, expected: 'copilot/previous' },
++			{ name: 'restored empty session stays unchanged', change: (state: IRuntimeState) => { state.isNewSession = false; }, expected: 'copilot/previous' },
++			{ name: 'history stays unchanged', change: (state: IRuntimeState) => { state.isEmpty = false; }, expected: 'copilot/previous' },
++			{ name: 'explicit empty setting wins', change: (state: IRuntimeState) => { state.hasExplicitConfiguration = true; }, expected: 'copilot/previous' },
++			{ name: 'unavailable configured model wins', change: (state: IRuntimeState) => { state.configuredModel = 'unavailable'; }, expected: 'copilot/previous' },
++			{ name: 'missing eligible Auto preserves baseline', change: (state: IRuntimeState) => { state.models.pop(); }, expected: 'copilot/previous' },
++		]) {
++			test(scenario.name, () => {
++				const state = createState();
++				scenario.change(state);
++				const changes = disposables.add(new Emitter<string>());
++				const controller = disposables.add(new ChatInputModelSelectionController(createRuntime(state, changes, [])));
++				controller.initialize('copilot/previous');
++				assert.strictEqual(controller.currentModel.get()?.identifier, scenario.expected);
++			});
++		}
++
++		test('late treatment respects a deliberate composer choice', () => {
++			const state = createState();
++			state.newSessionDefault = undefined;
++			const changes = disposables.add(new Emitter<string>());
++			const controller = disposables.add(new ChatInputModelSelectionController(createRuntime(state, changes, [])));
++			controller.initialize('copilot/previous');
++			controller.applySelection(state.models[0], () => { }, true);
++			state.newSessionDefault = createState().newSessionDefault;
++			changes.fire('copilot');
++			assert.deepStrictEqual([controller.currentModel.get()?.identifier, controller.selectionReason], ['copilot/previous', ModelSelectionReason.UserSelection]);
++		});
++
++		test('Auto does not wait for the remembered model it superseded', () => {
++			const state = createState();
++			const changes = disposables.add(new Emitter<string>());
++			const controller = disposables.add(new ChatInputModelSelectionController(createRuntime(state, changes, [])));
++			controller.initialize('copilot/removed-model');
++			assert.deepStrictEqual([controller.currentModel.get()?.identifier, controller.isAwaitingRememberedModel()], ['copilot/auto', false]);
++		});
++
++		test('late treatment seeds an untouched composer but not a submitted session', () => {
++			const state = createState();
++			state.newSessionDefault = undefined;
++			const changes = disposables.add(new Emitter<string>());
++			const controller = disposables.add(new ChatInputModelSelectionController(createRuntime(state, changes, [])));
++			controller.initialize('copilot/previous');
++			state.newSessionDefault = createState().newSessionDefault;
++			changes.fire('copilot');
++			const seeded = controller.currentModel.get()?.identifier;
++			state.isEmpty = false;
++			state.newSessionDefault = undefined;
++			changes.fire('copilot');
++			assert.deepStrictEqual([seeded, controller.currentModel.get()?.identifier], ['copilot/auto', 'copilot/auto']);
++		});
++
++		test('withdrawal restores baseline after the default echoes through draft state', () => {
++			const state = createState();
++			const changes = disposables.add(new Emitter<string>());
++			const controller = disposables.add(new ChatInputModelSelectionController(createRuntime(state, changes, [])));
++			controller.initialize('copilot/previous');
++			controller.syncFromConversationState(state.models[1], undefined, 'local', 'chat:one');
++			state.newSessionDefault = undefined;
++			changes.fire('copilot');
++			assert.strictEqual(controller.currentModel.get()?.identifier, 'copilot/previous');
++		});
++
++		test('a choice in one session does not block the next genuinely new session', () => {
++			const state = createState();
++			const changes = disposables.add(new Emitter<string>());
++			const controller = disposables.add(new ChatInputModelSelectionController(createRuntime(state, changes, [])));
++			controller.initialize('copilot/previous');
++			controller.applySelection(state.models[0], () => { }, true);
++			state.conversationKey = 'chat:two';
++			controller.beginConversationSwitch();
++			controller.initialize('copilot/previous');
++			assert.deepStrictEqual([controller.currentModel.get()?.identifier, controller.selectionReason], ['copilot/auto', ModelSelectionReason.NewSessionDefault]);
++		});
++
++		test('reports both assigned arms and skipped choices without unassigned or resumed exposure', () => {
++			const outcomes: string[] = [];
++			for (const scenario of ['treatment', 'control', 'configuration', 'selection', 'unassigned', 'resumed']) {
++				const state = createState();
++				const changes = disposables.add(new Emitter<string>());
++				if (scenario === 'control') {
++					state.newSessionDefault = { variant: 'control', assignmentContext: 'fixture-auto-default:control' };
++				} else if (scenario === 'configuration') {
++					state.configuredModel = 'copilot/previous';
++				} else if (scenario === 'unassigned') {
++					state.newSessionDefault = undefined;
++				} else if (scenario === 'resumed') {
++					state.isNewSession = false;
++				}
++				const controller = disposables.add(new ChatInputModelSelectionController({
++					...createRuntime(state, changes, []),
++					reportNewSessionDefault: (_decision, outcome) => outcomes.push(outcome),
++				}));
++				if (scenario === 'selection') {
++					controller.applyProgrammaticSelection(state.models[0]);
++				}
++				controller.applyConfiguredDefault();
++			}
++			assert.deepStrictEqual(outcomes, ['applied', 'control', 'configuration', 'selection']);
++		});
++	});
++
+ 	suite('model selection conformance', () => {
+ 		for (const scenario of modelSelectionConformanceScenarios) {
+ 			test(scenario.name, () => {
+diff --git a/src/vs/workbench/contrib/chat/test/browser/widget/input/chatInputNewSessionDefault.test.ts b/src/vs/workbench/contrib/chat/test/browser/widget/input/chatInputNewSessionDefault.test.ts
+new file mode 100644
+index 00000000000000..18b539ed200024
+--- /dev/null
++++ b/src/vs/workbench/contrib/chat/test/browser/widget/input/chatInputNewSessionDefault.test.ts
+@@ -0,0 +1,183 @@
++/*---------------------------------------------------------------------------------------------
++ *  Copyright (c) Microsoft Corporation. All rights reserved.
++ *  Licensed under the MIT License. See License.txt in the project root for license information.
++ *--------------------------------------------------------------------------------------------*/
++
++import assert from 'assert';
++import { DeferredPromise } from '../../../../../../../base/common/async.js';
++import { observableValue } from '../../../../../../../base/common/observable.js';
++import { URI } from '../../../../../../../base/common/uri.js';
++import { ensureNoDisposablesAreLeakedInTestSuite } from '../../../../../../../base/test/common/utils.js';
++import { TestConfigurationService } from '../../../../../../../platform/configuration/test/common/testConfigurationService.js';
++import { ExtensionIdentifier } from '../../../../../../../platform/extensions/common/extensions.js';
++import { NullLogService } from '../../../../../../../platform/log/common/log.js';
++import { TestEditorService } from '../../../../../../test/browser/workbenchTestServices.js';
++import { ChatWidget } from '../../../../browser/widget/chatWidget.js';
++import { ChatInputModelSelectionController } from '../../../../browser/widget/input/chatInputModelSelectionController.js';
++import { ChatInputPart } from '../../../../browser/widget/input/chatInputPart.js';
++import { ChatModeKind } from '../../../../common/constants.js';
++import { ILanguageModelChatMetadataAndIdentifier, ILanguageModelNewSessionDefault } from '../../../../common/languageModels.js';
++import { IChatModelInputState, IInputModel } from '../../../../common/model/chatModel.js';
++import { IIntendedModelSelection } from '../../../../common/modelSelection.js';
++
++suite('Chat input new session default lifecycle', () => {
++	const store = ensureNoDisposablesAreLeakedInTestSuite();
++
++	function state(selectedModel?: ILanguageModelChatMetadataAndIdentifier): IChatModelInputState {
++		return { selectedModel, mode: { id: 'agent', kind: ChatModeKind.Agent }, inputText: 'Draft', attachments: [], selections: [], contrib: {} };
++	}
++
++	class InputModel implements IInputModel {
++		readonly state = observableValue<IChatModelInputState | undefined>(this, undefined);
++		intendedModel: IIntendedModelSelection | undefined;
++		isNewSession = true;
++		setIntendedModel(selection: IIntendedModelSelection | undefined) { this.intendedModel = selection; }
++		setState(value: Partial<IChatModelInputState>) { this.state.set({ ...state(), ...this.state.get(), ...value }, undefined); }
++		clearState() { this.state.set(undefined, undefined); }
++		toJSON() { return undefined; }
++		markSessionStarted() { this.isNewSession = false; }
++	}
++
++	function setup() {
++		const models: ILanguageModelChatMetadataAndIdentifier[] = ['previous', 'auto', 'model-b'].map(id => ({
++			identifier: `copilot/${id}`,
++			metadata: {
++				extension: new ExtensionIdentifier('test.extension'), vendor: 'copilot', id, name: id,
++				family: id, version: '1', maxInputTokens: 1, maxOutputTokens: 1, isDefaultForLocation: {},
++			},
++		}));
++		let bound = new InputModel();
++		let resource = URI.parse('vscode-chat-session:/one');
++		let decision: ILanguageModelNewSessionDefault | undefined;
++		const sharedDraft = observableValue<IChatModelInputState | undefined>('sharedDraft', undefined);
++		const input = Object.create(ChatInputPart.prototype) as ChatInputPart;
++		const controller = store.add(new ChatInputModelSelectionController({
++			getCurrentSessionType: () => 'local',
++			getModels: () => models,
++			getAllModels: () => models,
++			getConfiguredModelValue: () => undefined,
++			isEmpty: () => true,
++			isNewSession: () => bound.isNewSession,
++			getNewSessionDefault: () => decision,
++			isModelSupportedHere: () => true,
++			getDeclaredDefaultModel: () => models[0],
++			getBoundConversationKey: () => resource.toString(),
++			getIntentHolder: () => bound,
++			applyModel: () => input.flushInputStateToModel(),
++		}));
++		Object.assign(input, {
++			_inputModel: bound,
++			_inputModelSessionResource: resource,
++			_modelSelectionController: controller,
++			_modelConfigStore: { getModelConfiguration: () => undefined },
++			_emptyInputState: sharedDraft,
++			_chatSessionIsEmpty: true,
++			_newSessionDefaultRefresh: 0,
++			logService: new NullLogService(),
++			getCurrentInputState: () => ({ ...state(controller.currentModel.get()), selectedModelReason: controller.selectionReason }),
++		});
++		controller.initialize(models[0].identifier);
++		return {
++			input, controller, sharedDraft, models,
++			get bound() { return bound; },
++			setDecision(value: ILanguageModelNewSessionDefault | undefined) { decision = value; controller.applyConfiguredDefault(); },
++			bindNext() {
++				input.flushInputStateToModel();
++				bound = new InputModel();
++				resource = URI.parse('vscode-chat-session:/two');
++				Object.assign(input, { _inputModel: bound, _inputModelSessionResource: resource });
++				controller.beginConversationSwitch();
++				decision = undefined;
++				const inherited = sharedDraft.get()!;
++				bound.setState(inherited);
++				controller.syncFromConversationState(inherited.selectedModel!, inherited.modelConfiguration, 'local', resource.toString());
++				controller.applyConfiguredDefault();
++			},
++			rebind(model: InputModel) {
++				input.flushInputStateToModel();
++				bound = model;
++				resource = URI.parse('vscode-chat-session:/one');
++				Object.assign(input, { _inputModel: bound, _inputModelSessionResource: resource });
++				controller.beginConversationSwitch();
++				decision = undefined;
++				const ownDraft = bound.state.get()!;
++				controller.syncFromConversationState(ownDraft.selectedModel!, ownDraft.modelConfiguration, 'local', resource.toString());
++			},
++		};
++	}
++
++	for (const variant of [undefined, 'control'] as const) {
++		test(`an unsubmitted treatment draft does not contaminate a new ${variant ?? 'unassigned'} chat`, () => {
++			const harness = setup();
++			harness.setDecision({ variant: 'treatment', assignmentContext: 'fixture:treatment' });
++			const first = harness.controller.currentModel.get()?.identifier;
++			const ownDraft = harness.bound.state.get()?.selectedModel?.identifier;
++			const inherited = harness.sharedDraft.get()?.selectedModel?.identifier;
++			harness.bindNext();
++			harness.setDecision(variant ? { variant, assignmentContext: 'fixture:control' } : undefined);
++			assert.deepStrictEqual({ first, ownDraft, inherited, next: harness.controller.currentModel.get()?.identifier }, {
++				first: 'copilot/auto', ownDraft: 'copilot/auto', inherited: 'copilot/previous', next: 'copilot/previous',
++			});
++		});
++
++		test(`a deliberate model B choice is inherited by a new ${variant ?? 'unassigned'} chat`, () => {
++			const harness = setup();
++			harness.setDecision({ variant: 'treatment', assignmentContext: 'fixture:treatment' });
++			harness.controller.applySelection(harness.models[2], () => harness.input.flushInputStateToModel(), true);
++			harness.bindNext();
++			harness.setDecision(variant ? { variant, assignmentContext: 'fixture:control' } : undefined);
++			assert.deepStrictEqual({
++				inherited: harness.sharedDraft.get()?.selectedModel?.identifier,
++				next: harness.controller.currentModel.get()?.identifier,
++			}, { inherited: 'copilot/model-b', next: 'copilot/model-b' });
++		});
++	}
++
++	test('reopening the unsubmitted treatment conversation keeps Auto without contaminating the shared draft', () => {
++		const harness = setup();
++		harness.setDecision({ variant: 'treatment', assignmentContext: 'fixture:treatment' });
++		const treatmentConversation = harness.bound;
++		harness.bindNext();
++		harness.rebind(treatmentConversation);
++		assert.deepStrictEqual({
++			own: harness.controller.currentModel.get()?.identifier,
++			inherited: harness.sharedDraft.get()?.selectedModel?.identifier,
++		}, { own: 'copilot/auto', inherited: 'copilot/previous' });
++		harness.bindNext();
++		assert.strictEqual(harness.controller.currentModel.get()?.identifier, 'copilot/previous');
++	});
++
++	test('Send freezes the model before a deferred save and submit handler', async () => {
++		const harness = setup();
++		const saving = new DeferredPromise<void>();
++		const saved = new DeferredPromise<void>();
++		const editorService = store.add(new class extends TestEditorService {
++			override async saveAll() {
++				await saving.complete();
++				await saved.p;
++				return { success: true, editors: [] };
++			}
++		});
++		let submittedModel: string | undefined;
++		const viewModel = { sessionResource: URI.parse('vscode-chat-session:/one') };
++		const widget = Object.create(ChatWidget.prototype) as ChatWidget;
++		Object.defineProperties(widget, {
++			input: { value: harness.input },
++			inputEditor: { value: {} },
++			_viewModel: { value: viewModel },
++			viewModel: { value: viewModel },
++			configurationService: { value: new TestConfigurationService() },
++			editorService: { value: editorService },
++			viewOptions: { value: { submitHandler: async () => { submittedModel = harness.controller.currentModel.get()?.identifier; return true; } } },
++		});
++		Object.assign(harness.input, { getAttachedContext: () => ({ asArray: () => [] }) });
++		Object.defineProperty(harness.input, 'currentModeKind', { value: ChatModeKind.Agent });
++		const submission = widget.acceptInput('Hello');
++		await saving.p;
++		harness.setDecision({ variant: 'treatment', assignmentContext: 'fixture:treatment' });
++		const duringSave = harness.controller.currentModel.get()?.identifier;
++		await saved.complete();
++		await submission;
++		assert.deepStrictEqual({ duringSave, submittedModel }, { duringSave: 'copilot/previous', submittedModel: 'copilot/previous' });
++	});
++});
+diff --git a/src/vs/workbench/contrib/chat/test/common/languageModels.test.ts b/src/vs/workbench/contrib/chat/test/common/languageModels.test.ts
+index 8af226d864dcaf..b636cd7ce4000b 100644
+--- a/src/vs/workbench/contrib/chat/test/common/languageModels.test.ts
++++ b/src/vs/workbench/contrib/chat/test/common/languageModels.test.ts
+@@ -14,7 +14,7 @@ import { URI } from '../../../../../base/common/uri.js';
+ import Severity from '../../../../../base/common/severity.js';
+ import { SubmenuAction } from '../../../../../base/common/actions.js';
+ import { NullLogService } from '../../../../../platform/log/common/log.js';
+-import { ChatMessageRole, LanguageModelsService, IChatMessage, IChatResponsePart, ILanguageModelChatMetadata, createModelConfigurationActions, ILanguageModelConfigurationSchema, getByokProviderTelemetryName, THIRD_PARTY_PROVIDER_TELEMETRY_NAME, COPILOT_VENDOR_ID, getLanguageModelDisplayNameWithProvider, ILanguageModelChatMetadataAndIdentifier, ILanguageModelsService } from '../../common/languageModels.js';
++import { ChatMessageRole, LanguageModelsService, IChatMessage, IChatResponsePart, ILanguageModelChatMetadata, createModelConfigurationActions, ILanguageModelConfigurationSchema, getByokProviderTelemetryName, THIRD_PARTY_PROVIDER_TELEMETRY_NAME, COPILOT_VENDOR_ID, getLanguageModelDisplayNameWithProvider, ILanguageModelChatMetadataAndIdentifier, ILanguageModelNewSessionDefault, ILanguageModelsService } from '../../common/languageModels.js';
+ import { IPromptChoice, IPromptOptions } from '../../../../../platform/notification/common/notification.js';
+ import { TestNotificationService } from '../../../../../platform/notification/test/common/testNotificationService.js';
+ import { NullOpenerService } from '../../../../../platform/opener/test/common/nullOpenerService.js';
+@@ -42,6 +42,40 @@ suite('LanguageModels', function () {
+ 	const store = new DisposableStore();
+ 	const activationEvents = new Set<string>();
+ 
++	test('new session defaults are fresh and revoked with their provider account', async () => {
++		const invalidation = store.add(new Emitter<void>());
++		const received = new DeferredPromise<void>();
++		const pending = new DeferredPromise<ILanguageModelNewSessionDefault | undefined>();
++		let refreshes = 0;
++		languageModels.deltaLanguageModelChatProviderDescriptors([{ vendor: 'copilot', displayName: 'Copilot', configuration: undefined, managementCommand: undefined, when: undefined }], []);
++		const provider = store.add(languageModels.registerLanguageModelProvider('copilot', {
++			onDidChange: Event.None,
++			onDidInvalidateNewSessionDefault: invalidation.event,
++			provideLanguageModelChatInfo: async () => [],
++			refreshNewSessionDefault: async () => {
++				refreshes++;
++				await received.complete();
++				return pending.p;
++			},
++			sendChatRequest: async () => { throw new Error('not used'); },
++			provideTokenCount: async () => 0,
++		}));
++		const first = languageModels.refreshNewSessionDefault('copilot');
++		await received.p;
++		invalidation.fire();
++		await pending.complete({ variant: 'treatment', assignmentContext: 'fixture-auto-default:treatment' });
++		const stale = await first;
++		const fresh = await languageModels.refreshNewSessionDefault('copilot');
++		provider.dispose();
++		const removed = await languageModels.refreshNewSessionDefault('copilot');
++		assert.deepStrictEqual({ stale, fresh, removed, refreshes }, {
++			stale: undefined,
++			fresh: { variant: 'treatment', assignmentContext: 'fixture-auto-default:treatment' },
++			removed: undefined,
++			refreshes: 2,
++		});
++	});
++
+ 	function createLanguageModelsService(storageService: IStorageService): LanguageModelsService {
+ 		return new LanguageModelsService(
+ 			new class extends mock<IExtensionService>() {
+diff --git a/src/vs/workbench/contrib/chat/test/common/languageModels.ts b/src/vs/workbench/contrib/chat/test/common/languageModels.ts
+index faf71784b0a485..1d83dad2bdba07 100644
+--- a/src/vs/workbench/contrib/chat/test/common/languageModels.ts
++++ b/src/vs/workbench/contrib/chat/test/common/languageModels.ts
+@@ -24,6 +24,8 @@ export class NullLanguageModelsService implements ILanguageModelsService {
+ 	}
+ 
+ 	onDidChangeLanguageModels = Event.None;
++	onDidInvalidateNewSessionDefault = Event.None;
++	async refreshNewSessionDefault(): Promise<undefined> { return undefined; }
+ 	onDidChangeLanguageModelVendors = Event.None;
+ 	onDidChangeModelsControlManifest = Event.None;
+ 	onDidChangePinnedModels = Event.None;
+diff --git a/src/vs/workbench/contrib/chat/test/common/model/chatModel.test.ts b/src/vs/workbench/contrib/chat/test/common/model/chatModel.test.ts
+index 2bf7daa0f0b110..7a75241372ae8c 100644
+--- a/src/vs/workbench/contrib/chat/test/common/model/chatModel.test.ts
++++ b/src/vs/workbench/contrib/chat/test/common/model/chatModel.test.ts
+@@ -72,6 +72,23 @@ suite('ChatModel', () => {
+ 		assert.ok(model.timestamp > 0); // Should have generated timestamp
+ 	});
+ 
++	test('only explicitly created sessions are eligible for a new session default', () => {
++		const create = (isNewSession: boolean, restored: boolean) => testDisposables.add(instantiationService.createInstance(
++			ChatModel,
++			restored ? { value: { initialLocation: ChatAgentLocation.Chat, requests: [], responderUsername: 'bot' }, serializer: undefined! } : undefined,
++			{ initialLocation: ChatAgentLocation.Chat, canUseTools: true, isNewSession }
++		));
++		const fresh = create(true, false);
++		const beforeSend = fresh.inputModel.isNewSession;
++		fresh.addRequest({ text: 'Hello', parts: [] }, { variables: [] }, 0);
++		assert.deepStrictEqual({
++			fresh: beforeSend,
++			started: fresh.inputModel.isNewSession,
++			restored: create(true, true).inputModel.isNewSession,
++			existing: create(false, false).inputModel.isNewSession,
++		}, { fresh: true, started: false, restored: false, existing: false });
++	});
++
+ 	test('initialization with full serializable data (not imported)', async () => {
+ 		const now = Date.now();
+ 		const serializableData: ISerializableChatData3 = {
+diff --git a/src/vs/workbench/test/browser/componentFixtures/chat/chatNewSessionAutoDefault.fixture.ts b/src/vs/workbench/test/browser/componentFixtures/chat/chatNewSessionAutoDefault.fixture.ts
+new file mode 100644
+index 00000000000000..be1c4e574215b3
+--- /dev/null
++++ b/src/vs/workbench/test/browser/componentFixtures/chat/chatNewSessionAutoDefault.fixture.ts
+@@ -0,0 +1,130 @@
++/*---------------------------------------------------------------------------------------------
++ *  Copyright (c) Microsoft Corporation. All rights reserved.
++ *  Licensed under the MIT License. See License.txt in the project root for license information.
++ *--------------------------------------------------------------------------------------------*/
++
++import { Event } from '../../../../../base/common/event.js';
++import { upcastPartial } from '../../../../../base/test/common/mock.js';
++import { ActionWidgetService, IActionWidgetService } from '../../../../../platform/actionWidget/browser/actionWidget.js';
++import { ExtensionIdentifier } from '../../../../../platform/extensions/common/extensions.js';
++import { IConfigurationService } from '../../../../../platform/configuration/common/configuration.js';
++import { IContextViewService } from '../../../../../platform/contextview/browser/contextView.js';
++import { ContextViewService } from '../../../../../platform/contextview/browser/contextViewService.js';
++import { ILayoutService } from '../../../../../platform/layout/browser/layoutService.js';
++import { InMemoryStorageService, IStorageService, StorageScope, StorageTarget } from '../../../../../platform/storage/common/storage.js';
++import { ChatAgentLocation, ChatConfiguration } from '../../../../contrib/chat/common/constants.js';
++import { IChatSessionsService } from '../../../../contrib/chat/common/chatSessionsService.js';
++import { ILanguageModelChatMetadataAndIdentifier, ILanguageModelNewSessionDefault, ILanguageModelsService } from '../../../../contrib/chat/common/languageModels.js';
++import { ChatModel } from '../../../../contrib/chat/common/model/chatModel.js';
++import { NullLanguageModelsService } from '../../../../contrib/chat/test/common/languageModels.js';
++import { ComponentFixtureContext, defineComponentFixture, defineThemedFixtureGroup } from '../fixtureUtils.js';
++import { IChatWidgetFixtureHandle, renderChatWidget } from './chatWidget.fixture.js';
++
++const rememberedModelKey = 'chat.currentLanguageModel.panel';
++const models: ILanguageModelChatMetadataAndIdentifier[] = [
++	['model-a', 'Model A'],
++	['auto', 'Auto'],
++].map(([id, name]) => ({
++	identifier: `copilot/${id}`,
++	metadata: {
++		extension: new ExtensionIdentifier('fixture.synthetic-models'),
++		id,
++		name,
++		vendor: 'copilot',
++		version: '1.0',
++		family: id,
++		maxInputTokens: 128000,
++		maxOutputTokens: 16000,
++		isDefaultForLocation: { [ChatAgentLocation.Chat]: id === 'model-a' },
++		capabilities: { toolCalling: true },
++	},
++}));
++
++/** Synthetic service decisions exercise the real composer and controller, without contacting CAPI. */
++async function renderNewSessionDefault(context: ComponentFixtureContext, variant: ILanguageModelNewSessionDefault['variant']): Promise<void> {
++	const storage = context.disposableStore.add(new InMemoryStorageService());
++	storage.store(rememberedModelKey, 'copilot/model-a', StorageScope.PROFILE, StorageTarget.USER);
++	let refreshCount = 0;
++	const languageModels: ILanguageModelsService = Object.assign(new NullLanguageModelsService(), {
++		getLanguageModelIds: () => models.map(model => model.identifier),
++		getLanguageModels: () => models,
++		lookupLanguageModel: (id: string) => models.find(model => model.identifier === id)?.metadata,
++		hasResolvedVendor: () => true,
++		selectLanguageModels: async () => models.map(model => model.identifier),
++		refreshNewSessionDefault: async (vendor: string): Promise<ILanguageModelNewSessionDefault | undefined> => {
++			if (vendor !== 'copilot') {
++				throw new Error(`Unexpected fixture vendor: ${vendor}`);
++			}
++			refreshCount++;
++			return { variant, assignmentContext: `synthetic-fixture-${variant}` };
++		},
++	});
++	let handle: IChatWidgetFixtureHandle | undefined;
++	await renderChatWidget(context, {
++		messages: [],
++		width: 640,
++		height: 240,
++		listHeight: 100,
++		additionalServices: reg => {
++			reg.defineInstance(IStorageService, storage);
++			reg.defineInstance(ILanguageModelsService, languageModels);
++			reg.define(IActionWidgetService, ActionWidgetService);
++			reg.define(IContextViewService, ContextViewService);
++			reg.defineInstance(ILayoutService, upcastPartial<ILayoutService>({
++				getContainer: () => context.container,
++				mainContainer: context.container,
++				activeContainer: context.container,
++				onDidChangeActiveContainer: Event.None,
++				onDidAddContainer: Event.None,
++				onDidLayoutMainContainer: Event.None,
++				onDidLayoutActiveContainer: Event.None,
++				onDidLayoutContainer: Event.None,
++			}));
++		},
++		onRendered: rendered => handle = rendered,
++	});
++	if (!handle) {
++		throw new Error('Chat fixture did not render');
++	}
++	const { inputPart, instantiationService } = handle;
++	instantiationService.get(IChatSessionsService).setSessionOption = () => true;
++	const configuration = instantiationService.get(IConfigurationService);
++	if (configuration.getValue(ChatConfiguration.DefaultModel) !== undefined) {
++		throw new Error('The fixture must not configure a default model');
++	}
++	// Bind a genuinely new input model to the shared helper's newly allocated, empty session.
++	const newSession = context.disposableStore.add(instantiationService.createInstance(ChatModel, undefined, {
++		initialLocation: ChatAgentLocation.Chat,
++		canUseTools: true,
++		resource: handle.model.sessionResource,
++		isNewSession: true,
++	}));
++	inputPart.setInputModel(newSession.inputModel, true, newSession.sessionResource);
++	await Promise.resolve();
++	await Promise.resolve();
++	const expectedId = variant === 'treatment' ? 'copilot/auto' : 'copilot/model-a';
++	const expectedLabel = variant === 'treatment' ? 'Auto' : 'Model A';
++	const picker = context.container.querySelector<HTMLElement>('.model-picker-name');
++	if (!newSession.inputModel.isNewSession || newSession.getRequests().length !== 0
++		|| refreshCount !== 1 || inputPart.currentLanguageModel !== expectedId
++		|| newSession.inputModel.state.get()?.selectedModel?.identifier !== expectedId
++		|| !picker?.textContent?.includes(expectedLabel)
++		|| configuration.getValue(ChatConfiguration.DefaultModel) !== undefined
++		|| storage.get(rememberedModelKey, StorageScope.PROFILE) !== 'copilot/model-a') {
++		throw new Error(`New session ${variant} failed: ${JSON.stringify({
++			refreshCount, selected: inputPart.currentLanguageModel, picker: picker?.textContent,
++			remembered: storage.get(rememberedModelKey, StorageScope.PROFILE),
++		})}`);
++	}
++	context.container.dataset.assignment = variant;
++	context.container.dataset.selectedModel = inputPart.currentLanguageModel;
++	context.container.dataset.rememberedModel = storage.get(rememberedModelKey, StorageScope.PROFILE);
++	context.container.dataset.freshRequests = String(refreshCount);
++	context.container.dataset.newSession = String(newSession.inputModel.isNewSession);
++	context.container.dataset.validated = 'true';
++}
++
++export default defineThemedFixtureGroup({ path: 'chat/input/newSessionAutoDefault' }, {
++	BeforeControl: defineComponentFixture({ render: context => renderNewSessionDefault(context, 'control') }),
++	AfterTreatment: defineComponentFixture({ render: context => renderNewSessionDefault(context, 'treatment') }),
++});
+diff --git a/src/vscode-dts/vscode.proposed.chatProvider.d.ts b/src/vscode-dts/vscode.proposed.chatProvider.d.ts
+index b62a88e628f2d1..233d0b8033baed 100644
+--- a/src/vscode-dts/vscode.proposed.chatProvider.d.ts
++++ b/src/vscode-dts/vscode.proposed.chatProvider.d.ts
+@@ -5,6 +5,18 @@
+ 
+ declare module 'vscode' {
+ 
++	export interface LanguageModelChatNewSessionDefault {
++		readonly useAuto: boolean;
++		readonly assignmentContext: string;
++	}
++
++	export interface LanguageModelChatProvider {
++		/** Invalidates pending decisions when authentication or API origin changes. */
++		readonly onDidInvalidateNewSessionDefault?: Event<void>;
++		/** Refreshes the decision for a newly created conversation. */
++		provideNewSessionDefault?(token: CancellationToken): Thenable<LanguageModelChatNewSessionDefault | undefined>;
++	}
++
+ 	/**
+ 	* The provider version of {@linkcode LanguageModelChatRequestOptions}
+ 	*/

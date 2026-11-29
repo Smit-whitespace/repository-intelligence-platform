@@ -1,0 +1,377 @@
+diff --git a/backend/src/models/task.ts b/backend/src/models/task.ts
+index c8537666..f88a3fde 100644
+--- a/backend/src/models/task.ts
++++ b/backend/src/models/task.ts
+@@ -3,16 +3,19 @@ export interface Task {
+   title: string;
+   description: string;
+   completed: boolean;
++  assignee: string | null;
+   createdAt: string;
+ }
+ 
+ export interface CreateTaskDto {
+   title: string;
+   description?: string;
++  assignee?: string;
+ }
+ 
+ export interface UpdateTaskDto {
+   title?: string;
+   description?: string;
+   completed?: boolean;
++  assignee?: string | null;
+ }
+diff --git a/backend/src/routes/tasks.ts b/backend/src/routes/tasks.ts
+index c4d5ddd3..7b94aeab 100644
+--- a/backend/src/routes/tasks.ts
++++ b/backend/src/routes/tasks.ts
+@@ -37,6 +37,7 @@ router.post('/', (req: Request, res: Response, next: NextFunction) => {
+     title: body.title.trim(),
+     description: body.description?.trim() ?? '',
+     completed: false,
++    assignee: body.assignee?.trim() || null,
+     createdAt: new Date().toISOString(),
+   };
+ 
+@@ -59,6 +60,12 @@ router.patch('/:id', (req: Request, res: Response, next: NextFunction) => {
+     title: body.title?.trim() ?? task.title,
+     description: body.description?.trim() ?? task.description,
+     completed: body.completed ?? task.completed,
++    assignee:
++      body.assignee === undefined
++        ? task.assignee
++        : body.assignee === null
++        ? null
++        : body.assignee.trim() || null,
+   };
+ 
+   tasks.set(updated.id, updated);
+diff --git a/backend/tests/tasks.test.ts b/backend/tests/tasks.test.ts
+index 8e09d5e3..4dfaf2ba 100644
+--- a/backend/tests/tasks.test.ts
++++ b/backend/tests/tasks.test.ts
+@@ -43,11 +43,21 @@ describe('Tasks API', () => {
+         title: 'My Task',
+         description: 'Some description',
+         completed: false,
++        assignee: null,
+       });
+       expect(res.body.id).toBeDefined();
+       expect(res.body.createdAt).toBeDefined();
+     });
+ 
++    it('creates a task with an assignee', async () => {
++      const res = await request(app)
++        .post('/api/tasks')
++        .send({ title: 'My Task', assignee: 'octocat' });
++
++      expect(res.status).toBe(201);
++      expect(res.body).toMatchObject({ title: 'My Task', assignee: 'octocat' });
++    });
++
+     it('returns 400 when title is missing', async () => {
+       const res = await request(app).post('/api/tasks').send({ description: 'no title' });
+       expect(res.status).toBe(400);
+@@ -88,6 +98,28 @@ describe('Tasks API', () => {
+       expect(res.body).toMatchObject({ title: 'Updated', completed: true });
+     });
+ 
++    it('assigns a task to a user', async () => {
++      const create = await request(app).post('/api/tasks').send({ title: 'Original' });
++      const id = create.body.id as string;
++
++      const res = await request(app).patch(`/api/tasks/${id}`).send({ assignee: 'octocat' });
++
++      expect(res.status).toBe(200);
++      expect(res.body).toMatchObject({ assignee: 'octocat' });
++    });
++
++    it('unassigns a task when assignee is set to null', async () => {
++      const create = await request(app)
++        .post('/api/tasks')
++        .send({ title: 'Original', assignee: 'octocat' });
++      const id = create.body.id as string;
++
++      const res = await request(app).patch(`/api/tasks/${id}`).send({ assignee: null });
++
++      expect(res.status).toBe(200);
++      expect(res.body).toMatchObject({ assignee: null });
++    });
++
+     it('returns 404 for unknown id', async () => {
+       const res = await request(app).patch('/api/tasks/nonexistent').send({ title: 'x' });
+       expect(res.status).toBe(404);
+diff --git a/frontend/src/App.test.tsx b/frontend/src/App.test.tsx
+index 8073b996..fa5279cc 100644
+--- a/frontend/src/App.test.tsx
++++ b/frontend/src/App.test.tsx
+@@ -32,7 +32,7 @@ describe('App', () => {
+ 
+   it('renders tasks returned by the API', async () => {
+     vi.mocked(tasksApi.fetchTasks).mockResolvedValue([
+-      { id: '1', title: 'My Task', description: '', completed: false, createdAt: '' },
++      { id: '1', title: 'My Task', description: '', completed: false, assignee: null, createdAt: '' },
+     ]);
+ 
+     render(<App />);
+diff --git a/frontend/src/api/tasks.ts b/frontend/src/api/tasks.ts
+index 71445d75..508a77e7 100644
+--- a/frontend/src/api/tasks.ts
++++ b/frontend/src/api/tasks.ts
+@@ -3,12 +3,14 @@ export interface Task {
+   title: string;
+   description: string;
+   completed: boolean;
++  assignee: string | null;
+   createdAt: string;
+ }
+ 
+ export interface CreateTaskDto {
+   title: string;
+   description?: string;
++  assignee?: string;
+ }
+ 
+ const BASE_URL = '/api/tasks';
+diff --git a/frontend/src/components/TaskForm.test.tsx b/frontend/src/components/TaskForm.test.tsx
+index c7b4f058..8659ca9f 100644
+--- a/frontend/src/components/TaskForm.test.tsx
++++ b/frontend/src/components/TaskForm.test.tsx
+@@ -9,10 +9,11 @@ describe('TaskForm', () => {
+     mockSubmit.mockReset();
+   });
+ 
+-  it('renders title and description inputs', () => {
++  it('renders title, description, and assignee inputs', () => {
+     render(<TaskForm onSubmit={mockSubmit} />);
+     expect(screen.getByLabelText(/title/i)).toBeInTheDocument();
+     expect(screen.getByLabelText(/description/i)).toBeInTheDocument();
++    expect(screen.getByLabelText(/assignee/i)).toBeInTheDocument();
+     expect(screen.getByRole('button', { name: /add task/i })).toBeInTheDocument();
+   });
+ 
+@@ -23,20 +24,26 @@ describe('TaskForm', () => {
+     expect(mockSubmit).not.toHaveBeenCalled();
+   });
+ 
+-  it('calls onSubmit with title and clears form', async () => {
++  it('calls onSubmit with title, description, and assignee, then clears form', async () => {
+     mockSubmit.mockResolvedValue(undefined);
+     render(<TaskForm onSubmit={mockSubmit} />);
+ 
+     fireEvent.change(screen.getByLabelText(/title/i), { target: { value: 'Buy milk' } });
+     fireEvent.change(screen.getByLabelText(/description/i), { target: { value: 'Whole milk' } });
++    fireEvent.change(screen.getByLabelText(/assignee/i), { target: { value: 'octocat' } });
+     fireEvent.click(screen.getByRole('button', { name: /add task/i }));
+ 
+     await waitFor(() => {
+-      expect(mockSubmit).toHaveBeenCalledWith({ title: 'Buy milk', description: 'Whole milk' });
++      expect(mockSubmit).toHaveBeenCalledWith({
++        title: 'Buy milk',
++        description: 'Whole milk',
++        assignee: 'octocat',
++      });
+     });
+ 
+     expect(screen.getByLabelText(/title/i)).toHaveValue('');
+     expect(screen.getByLabelText(/description/i)).toHaveValue('');
++    expect(screen.getByLabelText(/assignee/i)).toHaveValue('');
+   });
+ 
+   it('shows error message when onSubmit throws', async () => {
+diff --git a/frontend/src/components/TaskForm.tsx b/frontend/src/components/TaskForm.tsx
+index 904b7479..535cdc0d 100644
+--- a/frontend/src/components/TaskForm.tsx
++++ b/frontend/src/components/TaskForm.tsx
+@@ -8,6 +8,7 @@ interface TaskFormProps {
+ export function TaskForm({ onSubmit }: TaskFormProps) {
+   const [title, setTitle] = useState('');
+   const [description, setDescription] = useState('');
++  const [assignee, setAssignee] = useState('');
+   const [submitting, setSubmitting] = useState(false);
+   const [error, setError] = useState<string | null>(null);
+ 
+@@ -20,9 +21,14 @@ export function TaskForm({ onSubmit }: TaskFormProps) {
+     try {
+       setSubmitting(true);
+       setError(null);
+-      await onSubmit({ title: title.trim(), description: description.trim() || undefined });
++      await onSubmit({
++        title: title.trim(),
++        description: description.trim() || undefined,
++        assignee: assignee.trim() || undefined,
++      });
+       setTitle('');
+       setDescription('');
++      setAssignee('');
+     } catch {
+       setError('Failed to add task');
+     } finally {
+@@ -58,6 +64,19 @@ export function TaskForm({ onSubmit }: TaskFormProps) {
+           style={{ width: '100%', padding: '0.5rem', borderRadius: '4px', border: '1px solid #ccc', boxSizing: 'border-box' }}
+         />
+       </div>
++      <div style={{ marginBottom: '0.75rem' }}>
++        <label htmlFor="task-assignee" style={{ display: 'block', fontWeight: 600, marginBottom: '0.25rem' }}>
++          Assignee
++        </label>
++        <input
++          id="task-assignee"
++          type="text"
++          value={assignee}
++          onChange={(e) => setAssignee(e.target.value)}
++          placeholder="Who's responsible?"
++          style={{ width: '100%', padding: '0.5rem', borderRadius: '4px', border: '1px solid #ccc', boxSizing: 'border-box' }}
++        />
++      </div>
+       {error && <p role="alert" style={{ color: '#e53e3e', margin: '0 0 0.5rem' }}>{error}</p>}
+       <button
+         type="submit"
+diff --git a/frontend/src/components/TaskItem.test.tsx b/frontend/src/components/TaskItem.test.tsx
+index 968f4a67..f0ee36f3 100644
+--- a/frontend/src/components/TaskItem.test.tsx
++++ b/frontend/src/components/TaskItem.test.tsx
+@@ -8,6 +8,7 @@ const sampleTask: Task = {
+   title: 'Test task',
+   description: 'A description',
+   completed: false,
++  assignee: null,
+   createdAt: new Date().toISOString(),
+ };
+ 
+@@ -43,4 +44,41 @@ describe('TaskItem', () => {
+     fireEvent.click(screen.getByLabelText(/delete/i));
+     expect(onDelete).toHaveBeenCalledWith('1');
+   });
++
++  it('renders existing assignee in the assignee input', () => {
++    render(
++      <TaskItem task={{ ...sampleTask, assignee: 'octocat' }} onToggle={vi.fn()} onDelete={vi.fn()} />
++    );
++    expect(screen.getByLabelText(/assignee/i)).toHaveValue('octocat');
++  });
++
++  it('renders empty assignee input when unassigned', () => {
++    render(<TaskItem task={sampleTask} onToggle={vi.fn()} onDelete={vi.fn()} />);
++    expect(screen.getByLabelText(/assignee/i)).toHaveValue('');
++  });
++
++  it('calls onAssign with trimmed value when assignee input loses focus', () => {
++    const onAssign = vi.fn();
++    render(<TaskItem task={sampleTask} onToggle={vi.fn()} onDelete={vi.fn()} onAssign={onAssign} />);
++    const input = screen.getByLabelText(/assignee/i);
++    fireEvent.change(input, { target: { value: '  octocat  ' } });
++    fireEvent.blur(input);
++    expect(onAssign).toHaveBeenCalledWith('1', 'octocat');
++  });
++
++  it('calls onAssign with null when assignee input is cleared', () => {
++    const onAssign = vi.fn();
++    render(
++      <TaskItem
++        task={{ ...sampleTask, assignee: 'octocat' }}
++        onToggle={vi.fn()}
++        onDelete={vi.fn()}
++        onAssign={onAssign}
++      />
++    );
++    const input = screen.getByLabelText(/assignee/i);
++    fireEvent.change(input, { target: { value: '' } });
++    fireEvent.blur(input);
++    expect(onAssign).toHaveBeenCalledWith('1', null);
++  });
+ });
+diff --git a/frontend/src/components/TaskItem.tsx b/frontend/src/components/TaskItem.tsx
+index 852acef7..0ef14f2a 100644
+--- a/frontend/src/components/TaskItem.tsx
++++ b/frontend/src/components/TaskItem.tsx
+@@ -4,9 +4,10 @@ interface TaskItemProps {
+   task: Task;
+   onToggle: (id: string, completed: boolean) => void;
+   onDelete: (id: string) => void;
++  onAssign?: (id: string, assignee: string | null) => void;
+ }
+ 
+-export function TaskItem({ task, onToggle, onDelete }: TaskItemProps) {
++export function TaskItem({ task, onToggle, onDelete, onAssign }: TaskItemProps) {
+   return (
+     <li
+       style={{
+@@ -44,6 +45,30 @@ export function TaskItem({ task, onToggle, onDelete }: TaskItemProps) {
+             {task.description}
+           </p>
+         )}
++        <div style={{ marginTop: '0.35rem', display: 'flex', alignItems: 'center', gap: '0.35rem' }}>
++          <label
++            htmlFor={`assignee-${task.id}`}
++            style={{ fontSize: '0.75rem', color: '#888', fontWeight: 600 }}
++          >
++            Assignee:
++          </label>
++          <input
++            id={`assignee-${task.id}`}
++            type="text"
++            defaultValue={task.assignee ?? ''}
++            aria-label={`Assignee for "${task.title}"`}
++            placeholder="Unassigned"
++            onBlur={(e) => onAssign?.(task.id, e.target.value.trim() || null)}
++            style={{
++              fontSize: '0.8rem',
++              padding: '0.15rem 0.35rem',
++              borderRadius: '4px',
++              border: '1px solid #ddd',
++              flex: 1,
++              minWidth: 0,
++            }}
++          />
++        </div>
+       </div>
+       <button
+         onClick={() => onDelete(task.id)}
+diff --git a/frontend/src/components/TaskList.tsx b/frontend/src/components/TaskList.tsx
+index 377112d6..1fa2279f 100644
+--- a/frontend/src/components/TaskList.tsx
++++ b/frontend/src/components/TaskList.tsx
+@@ -3,7 +3,7 @@ import { TaskItem } from './TaskItem';
+ import { TaskForm } from './TaskForm';
+ 
+ export function TaskList() {
+-  const { tasks, loading, error, addTask, toggleTask, removeTask } = useTasks();
++  const { tasks, loading, error, addTask, toggleTask, removeTask, assignTask } = useTasks();
+ 
+   return (
+     <div>
+@@ -15,7 +15,7 @@ export function TaskList() {
+       )}
+       <ul style={{ listStyle: 'none', padding: 0, margin: 0 }}>
+         {tasks.map((task) => (
+-          <TaskItem key={task.id} task={task} onToggle={toggleTask} onDelete={removeTask} />
++          <TaskItem key={task.id} task={task} onToggle={toggleTask} onDelete={removeTask} onAssign={assignTask} />
+         ))}
+       </ul>
+     </div>
+diff --git a/frontend/src/hooks/useTasks.ts b/frontend/src/hooks/useTasks.ts
+index bea9e846..a13df6f4 100644
+--- a/frontend/src/hooks/useTasks.ts
++++ b/frontend/src/hooks/useTasks.ts
+@@ -8,6 +8,7 @@ export interface UseTasksReturn {
+   addTask: (data: CreateTaskDto) => Promise<void>;
+   toggleTask: (id: string, completed: boolean) => Promise<void>;
+   removeTask: (id: string) => Promise<void>;
++  assignTask: (id: string, assignee: string | null) => Promise<void>;
+ }
+ 
+ export function useTasks(): UseTasksReturn {
+@@ -47,5 +48,10 @@ export function useTasks(): UseTasksReturn {
+     setTasks((prev) => prev.filter((t) => t.id !== id));
+   }, []);
+ 
+-  return { tasks, loading, error, addTask, toggleTask, removeTask };
++  const assignTask = useCallback(async (id: string, assignee: string | null) => {
++    const updated = await updateTask(id, { assignee });
++    setTasks((prev) => prev.map((t) => (t.id === id ? updated : t)));
++  }, []);
++
++  return { tasks, loading, error, addTask, toggleTask, removeTask, assignTask };
+ }

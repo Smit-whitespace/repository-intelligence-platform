@@ -1,0 +1,191 @@
+diff --git a/CHANGELOG.md b/CHANGELOG.md
+index 8d68f07..eebd64a 100644
+--- a/CHANGELOG.md
++++ b/CHANGELOG.md
+@@ -8,6 +8,7 @@
+ - **CI now exercises the pinned Harness on pushes and pull requests**, downloads the private Harness artifact with `gh release download`, names the asset after the pin it expects, and cancels superseded pull-request runs.
+ 
+ ### Fixed
++- **Malformed runtime message content fails open.** A state row whose `content` is not an array of typed block objects is ignored by the plan pass, query building, keep/restore labels and the Artifact Trail instead of throwing inside the host.
+ - **Worker input hardening is aligned with the engine contract.** A newline-terminated request over the 16 MiB line cap is `too_large`, `min_savings_ratio >= 1` is rejected as `bad_min_savings_ratio`, and the decision vocabulary keeps the engine's `malformed` and `negative_ev` reasons.
+ - **Plan and keep/restore writes are safer.** Each price event and replacement is written as one commit, a failed pair write leaves no orphan price event, unkeep restores the node's own text through the predecessor chain, and code-point boundaries are used where stock and the engine measure code points.
+ - **The bar handles custom and stale state honestly.** A checked Custom strength remains visible and keyboard-reachable, and a view response issued for the side that changed is dropped instead of shown.
+diff --git a/src/host/messages.ts b/src/host/messages.ts
+index 681f835..eb75b01 100644
+--- a/src/host/messages.ts
++++ b/src/host/messages.ts
+@@ -79,11 +79,26 @@ export function showHidden(text: string, shown = false): string {
+   return text.replace(new RegExp(shown ? HIDDEN : `${HIDDEN}|${SHOWN_OPEN}`, 'gu'), char => `${SHOWN_OPEN}U+${char.codePointAt(0)!.toString(16).toUpperCase().padStart(4, '0')}\u27e7`)
+ }
+ 
++/**
++ * The content blocks of a message whose runtime shape matches the Harness contract, or `undefined` for malformed data.
++ * Session rows are typed at compile time only: a state row with a non-array `content`, or a null or typeless block,
++ * is left alone rather than read as a valid message.
++ */
++export function contentBlocks(message: Message): ContentBlock[] | undefined {
++  const content = (message as { content?: unknown }).content
++  if (!Array.isArray(content)) return undefined
++  for (const block of content) {
++    if (typeof block !== 'object' || block === null || typeof (block as ContentBlock).type !== 'string') return undefined
++  }
++  return content as ContentBlock[]
++}
++
+ /** All text of a message, or `undefined` when it holds anything other than text blocks (an image or file is never rewritten). */
+ export function textOnly(message: Message): string | undefined {
+-  if (!Array.isArray(message.content) || message.content.length === 0) return undefined
++  const content = contentBlocks(message)
++  if (!content || content.length === 0) return undefined
+   let text = ''
+-  for (const block of message.content) {
++  for (const block of content) {
+     if (block.type !== 'text' || typeof block.text !== 'string') return undefined
+     text += block.text
+   }
+@@ -109,7 +124,7 @@ export function findToolCall(messages: Array<{ seq: number; message: Message }>,
+   for (let i = resultIndex - 1; i >= 0; i--) {
+     const entry = messages[i]
+     if (!entry || entry.message.role !== 'assistant') continue
+-    for (const block of entry.message.content ?? []) {
++    for (const block of contentBlocks(entry.message) ?? []) {
+       if (block.type === 'tool-call' && block.id === callId) {
+         const args = typeof block.arguments === 'string' ? block.arguments : JSON.stringify(block.arguments ?? '')
+         return { name: String(block.name ?? ''), args }
+@@ -195,13 +210,14 @@ export function queryPartsFor(messages: Array<{ seq: number; message: Message }>
+   for (let i = resultIndex - 1; i >= 0 && parts.call === undefined; i--) {
+     const message = messages[i]?.message
+     if (message?.role !== 'assistant') continue
+-    const block = (message.content ?? []).find(b => b.type === 'tool-call' && b.id === callId)
++    const block = (contentBlocks(message) ?? []).find(b => b.type === 'tool-call' && b.id === callId)
+     if (block) parts.call = boundedCall(block)
+   }
+   for (let i = resultIndex + 1; i < messages.length; i++) {
+     const message = messages[i]?.message
+     if (message?.role !== 'assistant') continue
+-    const content = message.content ?? []
++    const content = contentBlocks(message)
++    if (content === undefined) continue
+     parts.after = {
+       text: content.filter(b => b.type === 'text' && typeof b.text === 'string').map(b => b.text as string).join('\n').slice(0, PART_CHARS),
+       calls: content.filter(b => b.type === 'tool-call').slice(0, 8).map(boundedCall),
+diff --git a/src/host/originals.ts b/src/host/originals.ts
+index c93f80e..94c8645 100644
+--- a/src/host/originals.ts
++++ b/src/host/originals.ts
+@@ -1,4 +1,4 @@
+-import { KEPT_PREFIX, RESTORED_PREFIX, SHORTENED_PREFIX, STOCK_PRUNE_MARKER, textOnly, touchedByTameru } from './messages.ts'
++import { KEPT_PREFIX, RESTORED_PREFIX, SHORTENED_PREFIX, STOCK_PRUNE_MARKER, contentBlocks, textOnly, touchedByTameru } from './messages.ts'
+ import { appendPricedReplacement, type MeterLike, type SessionLike } from './shorten.ts'
+ import { safeLine } from './trail.ts'
+ 
+@@ -43,7 +43,7 @@ export function callLabel(session: SessionLike, ref: number, callId: unknown): s
+   for (let seq = ref - 1; seq >= Math.max(0, ref - LABEL_LOOKBACK); seq--) {
+     const message = session.eventAt(seq)?.data.message
+     if (message?.role !== 'assistant') continue
+-    for (const block of message.content ?? []) {
++    for (const block of contentBlocks(message) ?? []) {
+       if (block.type !== 'tool-call' || block.id !== callId) continue
+       let args: Record<string, unknown> = {}
+       try {
+diff --git a/src/host/plan.ts b/src/host/plan.ts
+index 811145a..e643689 100644
+--- a/src/host/plan.ts
++++ b/src/host/plan.ts
+@@ -32,6 +32,7 @@ import {
+   RESTORED_PREFIX,
+   alreadyShortened,
+   buildQuery,
++  contentBlocks,
+   hasSpillNotice,
+   queryPartsFor,
+   textOnly,
+@@ -125,14 +126,16 @@ export async function planPass(pass: PlanPassContext): Promise<PassOutcome> {
+   for (const [index, entry] of entries.entries()) {
+     if (entry.event.type !== 'tool/result') continue
+     const { message } = entry
+-    const chars = measureContent(message.content as Array<{ type: string; text?: string }>)
++    const blocks = contentBlocks(message)
++    if (blocks === undefined) continue // malformed runtime state is left exactly as it is
++    const chars = measureContent(blocks)
+     const item: PlannedItem = { seq: entry.seq, index, event: entry.event, message, origin: entry.seq, text: textOnly(message), chars, stockAction: chars > config.thresholdChars ? 'cut' : 'keep' }
+     items.push(item)
+     if (item.stockAction !== 'cut') continue
+     // a result the engine cannot analyse (`too_large`) plans to the header with its read-original reference, not a stub
+     const stubContent = chars > TOO_LARGE_CHARS
+       ? [{ type: 'text', text: tooLargeText(item.text ?? '', entry.seq) }]
+-      : pruneContent(message.content as Array<{ type: string; text?: string }>, config)
++      : pruneContent(blocks, config)
+     if (stubContent === null) continue // chars > threshold makes a stub exist, but a missed one would leave the cut uncovered
+     item.stubContent = stubContent
+     item.stubTokens = meter.estimateMessage({ ...message, content: stubContent as Message['content'] })
+diff --git a/src/host/trail.ts b/src/host/trail.ts
+index 36f856f..8ff3d98 100644
+--- a/src/host/trail.ts
++++ b/src/host/trail.ts
+@@ -1,5 +1,5 @@
+ import { randomUUID } from 'node:crypto'
+-import { TRAIL_NOTE_PREFIX, showHidden, textOnly, type Message } from './messages.ts'
++import { TRAIL_NOTE_PREFIX, contentBlocks, showHidden, textOnly, type Message } from './messages.ts'
+ import type { SessionLike } from './shorten.ts'
+ 
+ /**
+@@ -56,7 +56,7 @@ function parseArgs(raw: unknown): Record<string, unknown> {
+ /** Fold the facts of one message into a trail. */
+ export function noteMessage(trail: Trail, message: Message, calls: Map<string, { name: string; failed?: boolean }>): void {
+   if (message.role === 'assistant') {
+-    for (const block of message.content ?? []) {
++    for (const block of contentBlocks(message) ?? []) {
+       if (block.type !== 'tool-call' || typeof block.id !== 'string') continue
+       const name = String(block.name ?? '')
+       const args = parseArgs(block.arguments)
+@@ -90,7 +90,7 @@ function markFailures(trail: Trail, messages: Message[]): void {
+   const commandOf = new Map<string, string>()
+   for (const message of messages) {
+     if (message.role === 'assistant') {
+-      for (const block of message.content ?? []) {
++      for (const block of contentBlocks(message) ?? []) {
+         const args = block.type === 'tool-call' ? parseArgs(block.arguments) : {}
+         if (block.type === 'tool-call' && typeof block.id === 'string' && typeof args.command === 'string') commandOf.set(block.id, safeLine(args.command.replace(/^[ \t\r\n]+/, '').split('\n')[0] ?? ''))
+       }
+diff --git a/test/host-v2.test.ts b/test/host-v2.test.ts
+index 432d3d2..c161174 100644
+--- a/test/host-v2.test.ts
++++ b/test/host-v2.test.ts
+@@ -296,6 +296,14 @@ test('the pieces: the call, the turn after it, the last and the first real user
+   assert.equal(parts.firstUser, 'Find why checkout fails.')
+ })
+ 
++test('a malformed assistant row does not hide the valid turn after a result', () => {
++  const malformed = { seq: 0, message: { role: 'assistant', content: [null] as never } }
++  const messages = [user('q'), call('bash', { command: 'ls' }), result(), malformed, call('read', { path: 'x' }, 'c2')]
++  const parts = queryPartsFor(messages, 2, 'c1')
++  assert.equal(parts.after?.text, 'let me look')
++  assert.deepEqual(parts.after?.calls, [{ name: 'read', arguments: { path: 'x' } }])
++})
++
+ test('the pieces are bounded: long strings, wide objects, deep objects and many calls', () => {
+   let deep: unknown = 'leaf'
+   for (let i = 0; i < 50; i++) deep = { a: deep }
+diff --git a/test/plan-unit.test.ts b/test/plan-unit.test.ts
+index 2e08ea9..672ffbc 100644
+--- a/test/plan-unit.test.ts
++++ b/test/plan-unit.test.ts
+@@ -103,6 +103,17 @@ test('a written pair lands as price event then replacement, adjacent', async ()
+   assert.equal(outcome.applied[0]!.originalSeq, result.seq)
+ })
+ 
++test('a malformed runtime content block is left alone instead of throwing in the plan pass', async () => {
++  const { ctx, events, result, session } = planWorld()
++  const message = events[result.seq]!.data.message!
++  message.content = [null, { type: 'text', text: output }] as never
++  const before = { seq: session.seq, nodes: [...session.surface.nodes], generation: session.surface.replaceGeneration }
++  const outcome = await planPass(ctx)
++  assert.deepEqual(outcome, { kind: 'skipped', reason: 'no_candidates' })
++  assert.deepEqual({ seq: session.seq, nodes: [...session.surface.nodes], generation: session.surface.replaceGeneration }, before)
++  assert.equal(events[result.seq]!.data.message, message)
++})
++
+ test('the engine\'s negative_ev decision reason survives the wire', () => {
+   const result = fromWireResult({ text: 'x', fail_open: true, decision: { accept: false, reason: 'negative_ev', basis: 'p*V<L' } })
+   assert.equal(result?.decision?.reason, 'negative_ev')

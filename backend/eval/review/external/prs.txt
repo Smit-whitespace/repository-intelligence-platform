@@ -1,0 +1,121 @@
+# Public pull requests with an AI coding-agent attribution.
+
+https://github.com/0xWhiteMage/dsh-tameru-plugin/pull/47  # matched author:app/devin-ai-integration
+https://github.com/0xWhiteMage/dsh-tameru-plugin/pull/48  # matched author:app/devin-ai-integration
+https://github.com/0xWhiteMage/dsh-tameru-plugin/pull/49  # matched author:app/devin-ai-integration
+https://github.com/0xWhiteMage/dsh-tameru-plugin/pull/50  # matched author:app/devin-ai-integration
+https://github.com/0xWhiteMage/dsh-tameru-plugin/pull/51  # matched author:app/devin-ai-integration
+https://github.com/0xWhiteMage/hermes-tameru-plugin/pull/59  # matched author:app/devin-ai-integration
+https://github.com/0xWhiteMage/hermes-tameru-plugin/pull/60  # matched author:app/devin-ai-integration
+https://github.com/0xWhiteMage/hermes-tameru-plugin/pull/61  # matched author:app/devin-ai-integration
+https://github.com/0xWhiteMage/hermes-tameru-plugin/pull/63  # matched author:app/devin-ai-integration
+https://github.com/0xWhiteMage/hermes-tameru-plugin/pull/64  # matched author:app/devin-ai-integration
+https://github.com/COG-GTM/gsa-mcp-hackathon-template/pull/10  # matched author:app/devin-ai-integration
+https://github.com/COG-GTM/gsa-mcp-hackathon-template/pull/11  # matched author:app/devin-ai-integration
+https://github.com/COG-GTM/gsa-mcp-hackathon-template/pull/7  # matched author:app/devin-ai-integration
+https://github.com/COG-GTM/gsa-mcp-hackathon-template/pull/8  # matched author:app/devin-ai-integration
+https://github.com/COG-GTM/gsa-mcp-hackathon-template/pull/9  # matched author:app/devin-ai-integration
+https://github.com/ClickHouse/loom/pull/1241  # matched "Generated with Codex"
+https://github.com/ClickHouse/loom/pull/1242  # matched "Generated with Codex"
+https://github.com/ClickHouse/loom/pull/1243  # matched "Generated with Codex"
+https://github.com/ClickHouse/loom/pull/1244  # matched "Generated with Codex"
+https://github.com/ClickHouse/loom/pull/1245  # matched "Generated with Codex"
+https://github.com/Darkcode-Git/API-REST-con-Node.js-Mongodb/pull/10  # matched author:app/copilot-swe-agent
+https://github.com/Darkcode-Git/API-REST-con-Node.js-Mongodb/pull/6  # matched author:app/copilot-swe-agent
+https://github.com/Darkcode-Git/API-REST-con-Node.js-Mongodb/pull/7  # matched author:app/copilot-swe-agent
+https://github.com/Darkcode-Git/API-REST-con-Node.js-Mongodb/pull/8  # matched author:app/copilot-swe-agent
+https://github.com/Darkcode-Git/API-REST-con-Node.js-Mongodb/pull/9  # matched author:app/copilot-swe-agent
+https://github.com/DestinE-Climate-DT/AQUA/pull/3312  # matched "Generated with Codex"
+https://github.com/DestinE-Climate-DT/AQUA/pull/3361  # matched "Generated with Codex"
+https://github.com/DestinE-Climate-DT/AQUA/pull/3383  # matched "Generated with Codex"
+https://github.com/DestinE-Climate-DT/AQUA/pull/3397  # matched "Generated with Codex"
+https://github.com/DestinE-Climate-DT/AQUA/pull/3422  # matched "Generated with Claude Code"
+https://github.com/Jonathanvwersch/open-academy/pull/353  # matched author:app/devin-ai-integration
+https://github.com/Jonathanvwersch/open-academy/pull/354  # matched author:app/devin-ai-integration
+https://github.com/Jonathanvwersch/open-academy/pull/355  # matched author:app/devin-ai-integration
+https://github.com/Jonathanvwersch/open-academy/pull/356  # matched author:app/devin-ai-integration
+https://github.com/Jonathanvwersch/open-academy/pull/357  # matched author:app/devin-ai-integration
+https://github.com/Karthick-840/My_Toolbox/pull/15  # matched "Co-authored-by: Copilot"
+https://github.com/Karthick-840/My_Toolbox/pull/16  # matched "Co-authored-by: Copilot"
+https://github.com/Karthick-840/My_Toolbox/pull/17  # matched "Co-authored-by: Copilot"
+https://github.com/Karthick-840/My_Toolbox/pull/18  # matched "Co-authored-by: Copilot"
+https://github.com/Karthick-840/My_Toolbox/pull/19  # matched "Co-authored-by: Copilot"
+https://github.com/MolarVerse/PQViewer/pull/66  # matched "Generated with Codex"
+https://github.com/MolarVerse/PQViewer/pull/70  # matched "Generated with Codex"
+https://github.com/MolarVerse/PQViewer/pull/74  # matched "Generated with Codex"
+https://github.com/MolarVerse/PQViewer/pull/83  # matched "Generated with Codex"
+https://github.com/MolarVerse/PQViewer/pull/85  # matched "Generated with Codex"
+https://github.com/Personed/Praxis/pull/376  # matched author:app/devin-ai-integration
+https://github.com/Personed/Praxis/pull/377  # matched author:app/devin-ai-integration
+https://github.com/Personed/Praxis/pull/378  # matched author:app/devin-ai-integration
+https://github.com/Personed/Praxis/pull/379  # matched author:app/devin-ai-integration
+https://github.com/Personed/Praxis/pull/380  # matched author:app/devin-ai-integration
+https://github.com/SudoJacky/tinybot-harmony/pull/157  # matched "Generated with Codex"
+https://github.com/SudoJacky/tinybot-harmony/pull/158  # matched "Generated with Codex"
+https://github.com/SudoJacky/tinybot-harmony/pull/159  # matched "Generated with Codex"
+https://github.com/SudoJacky/tinybot-harmony/pull/161  # matched "Generated with Codex"
+https://github.com/SudoJacky/tinybot-harmony/pull/162  # matched "Generated with Codex"
+https://github.com/andreibe24/homelab-infrastructure/pull/57  # matched "Co-authored-by: Copilot"
+https://github.com/andreibe24/homelab-infrastructure/pull/68  # matched "Co-authored-by: Copilot"
+https://github.com/andreibe24/homelab-infrastructure/pull/83  # matched "Co-authored-by: Copilot"
+https://github.com/andreibe24/homelab-infrastructure/pull/84  # matched "Co-authored-by: Copilot"
+https://github.com/andreibe24/homelab-infrastructure/pull/85  # matched "Co-authored-by: Copilot"
+https://github.com/arthurpham/franceciv/pull/105  # matched author:app/devin-ai-integration
+https://github.com/arthurpham/franceciv/pull/106  # matched author:app/devin-ai-integration
+https://github.com/arthurpham/franceciv/pull/110  # matched author:app/devin-ai-integration
+https://github.com/arthurpham/franceciv/pull/111  # matched author:app/devin-ai-integration
+https://github.com/block/buzz-app/pull/1223  # matched "Generated with Codex"
+https://github.com/block/buzz-app/pull/1632  # matched "Generated with Codex"
+https://github.com/block/buzz-app/pull/1866  # matched "Generated with Codex"
+https://github.com/block/buzz-app/pull/2057  # matched "Generated with Codex"
+https://github.com/block/buzz-app/pull/2062  # matched "Generated with Codex"
+https://github.com/kyegomez/swarms/pull/2961  # matched "Generated with Claude Code"
+https://github.com/kyegomez/swarms/pull/2973  # matched "Generated with Claude Code"
+https://github.com/kyegomez/swarms/pull/3037  # matched "Generated with Codex"
+https://github.com/kyegomez/swarms/pull/3303  # matched "Generated with Claude Code"
+https://github.com/kyegomez/swarms/pull/3382  # matched "Generated with Claude Code"
+https://github.com/leachj/test/pull/40  # matched "Co-authored-by: Copilot"
+https://github.com/leachj/test/pull/48  # matched "Co-authored-by: Copilot"
+https://github.com/leachj/test/pull/57  # matched "Co-authored-by: Copilot"
+https://github.com/leachj/test/pull/69  # matched "Co-authored-by: Copilot"
+https://github.com/leachj/test/pull/75  # matched "Co-authored-by: Copilot"
+https://github.com/lnreader/lnreader/pull/2114  # matched "Generated with Codex"
+https://github.com/lnreader/lnreader/pull/2161  # matched "Generated with Codex"
+https://github.com/lnreader/lnreader/pull/2228  # matched "Generated with Codex"
+https://github.com/lnreader/lnreader/pull/2260  # matched "Generated with Codex"
+https://github.com/lnreader/lnreader/pull/2261  # matched "Generated with Codex"
+https://github.com/microsoft/vscode/pull/328096  # matched "Co-authored-by: Copilot"
+https://github.com/microsoft/vscode/pull/333083  # matched "Co-authored-by: Copilot"
+https://github.com/microsoft/vscode/pull/336532  # matched "Co-authored-by: Copilot"
+https://github.com/microsoft/vscode/pull/336533  # matched "Co-authored-by: Copilot"
+https://github.com/microsoft/vscode/pull/346720  # matched "Co-authored-by: Copilot"
+https://github.com/mui/base-ui/pull/5727  # matched "Generated with Codex"
+https://github.com/mui/base-ui/pull/5737  # matched "Generated with Codex"
+https://github.com/mui/base-ui/pull/6090  # matched "Generated with Codex"
+https://github.com/mui/base-ui/pull/6152  # matched "Generated with Codex"
+https://github.com/mui/base-ui/pull/6218  # matched "Generated with Codex"
+https://github.com/mythiipanda/dime/pull/1022  # matched author:app/devin-ai-integration
+https://github.com/mythiipanda/dime/pull/1023  # matched author:app/devin-ai-integration
+https://github.com/mythiipanda/dime/pull/1024  # matched author:app/devin-ai-integration
+https://github.com/mythiipanda/dime/pull/1025  # matched author:app/devin-ai-integration
+https://github.com/mythiipanda/dime/pull/1026  # matched author:app/devin-ai-integration
+https://github.com/prebid/Prebid.js/pull/15940  # matched "Generated with Codex"
+https://github.com/prebid/Prebid.js/pull/16001  # matched "Generated with Codex"
+https://github.com/prebid/Prebid.js/pull/16176  # matched "Generated with Codex"
+https://github.com/prebid/Prebid.js/pull/16181  # matched "Generated with Codex"
+https://github.com/prebid/Prebid.js/pull/16255  # matched "Generated with Codex"
+https://github.com/schellingboard/schellingboard/pull/1819  # matched "Co-Authored-By: Claude"
+https://github.com/schellingboard/schellingboard/pull/1822  # matched "Co-Authored-By: Claude"
+https://github.com/schellingboard/schellingboard/pull/1824  # matched "Co-Authored-By: Claude"
+https://github.com/schellingboard/schellingboard/pull/1825  # matched "Co-Authored-By: Claude"
+https://github.com/schellingboard/schellingboard/pull/1826  # matched "Co-Authored-By: Claude"
+https://github.com/statsmodels/statsmodels/pull/10995  # matched "Generated with Claude Code"
+https://github.com/statsmodels/statsmodels/pull/11010  # matched "Generated with Claude Code"
+https://github.com/statsmodels/statsmodels/pull/11035  # matched "Generated with Claude Code"
+https://github.com/statsmodels/statsmodels/pull/11054  # matched "Generated with Claude Code"
+https://github.com/statsmodels/statsmodels/pull/11063  # matched "Generated with Claude Code"
+https://github.com/teamleaderleo/glaeda/pull/2030  # matched "Generated with Codex"
+https://github.com/teamleaderleo/glaeda/pull/2265  # matched "Generated with Codex"
+https://github.com/teamleaderleo/glaeda/pull/2267  # matched "Generated with Codex"
+https://github.com/teamleaderleo/glaeda/pull/2646  # matched "Generated with Codex"
+https://github.com/teamleaderleo/glaeda/pull/2656  # matched "Generated with Codex"

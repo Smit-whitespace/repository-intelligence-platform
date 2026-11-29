@@ -1,0 +1,265 @@
+diff --git a/.github/workflows/publish.yml b/.github/workflows/publish.yml
+deleted file mode 100644
+index f7df0b8..0000000
+--- a/.github/workflows/publish.yml
++++ /dev/null
+@@ -1,51 +0,0 @@
+-name: Publish Package
+-
+-on:
+-  release:
+-    types: [published]
+-  workflow_dispatch:
+-
+-permissions:
+-  contents: read
+-  id-token: write
+-
+-jobs:
+-  build:
+-    runs-on: ubuntu-latest
+-
+-    steps:
+-      - name: Checkout
+-        uses: actions/checkout@v4
+-
+-      - name: Install uv
+-        uses: astral-sh/setup-uv@v5
+-        with:
+-          python-version: "3.12"
+-
+-      - name: Build package
+-        run: |
+-          uv build
+-          uvx twine check dist/*
+-
+-      - name: Upload build artifacts
+-        uses: actions/upload-artifact@v4
+-        with:
+-          name: python-dist
+-          path: dist/
+-
+-  publish-to-pypi:
+-    needs: build
+-    runs-on: ubuntu-latest
+-    environment:
+-      name: pypi
+-      url: https://pypi.org/p/my-toolbox
+-
+-    steps:
+-      - name: Download build artifacts
+-        uses: actions/download-artifact@v4
+-        with:
+-          name: python-dist
+-          path: dist/
+-
+-      - name: Publish to PyPI
+-        uses: pypa/gh-action-pypi-publish@release/v1
+diff --git a/.github/workflows/release.yml b/.github/workflows/release.yml
+new file mode 100644
+index 0000000..94aaa93
+--- /dev/null
++++ b/.github/workflows/release.yml
+@@ -0,0 +1,83 @@
++name: Release
++
++# Push a tag like v1.3.0 to release. GitHub Release is always created;
++# PyPI publishing is opt-in via the repository variable PUBLISH_TO_PYPI=true.
++on:
++  push:
++    tags: ["v*"]
++
++permissions:
++  contents: read
++
++jobs:
++  verify:
++    runs-on: ubuntu-latest
++    outputs:
++      version: ${{ steps.check.outputs.version }}
++    steps:
++      - uses: actions/checkout@v4
++      - uses: astral-sh/setup-uv@v5
++        with:
++          python-version: "3.12"
++      - name: Tag must match my_toolbox/version.py and HISTORY.md
++        id: check
++        run: |
++          version=$(python3 -c "import re;print(re.search(r'VERSION\s*=\s*\"(.+?)\"', open('my_toolbox/version.py').read()).group(1))")
++          if [ "v$version" != "$GITHUB_REF_NAME" ]; then
++            echo "Tag $GITHUB_REF_NAME does not match version.py ($version)"; exit 1
++          fi
++          grep -q "^## v$version " HISTORY.md || { echo "HISTORY.md has no section for v$version"; exit 1; }
++          echo "version=$version" >> "$GITHUB_OUTPUT"
++      - name: Test
++        run: uv run --all-extras pytest
++
++  build:
++    needs: verify
++    runs-on: ubuntu-latest
++    steps:
++      - uses: actions/checkout@v4
++      - uses: astral-sh/setup-uv@v5
++        with:
++          python-version: "3.12"
++      - run: |
++          uv build
++          uvx twine check dist/*
++      - uses: actions/upload-artifact@v4
++        with:
++          name: python-dist
++          path: dist/
++
++  github-release:
++    needs: [verify, build]
++    runs-on: ubuntu-latest
++    permissions:
++      contents: write
++    steps:
++      - uses: actions/checkout@v4
++      - uses: actions/download-artifact@v4
++        with:
++          name: python-dist
++          path: dist/
++      - name: Extract release notes
++        run: |
++          awk -v v="## v${{ needs.verify.outputs.version }} " 'index($0, v)==1{f=1;next} /^## /{f=0} f' HISTORY.md > notes.md
++      - name: Create GitHub Release
++        env:
++          GH_TOKEN: ${{ github.token }}
++        run: gh release create "$GITHUB_REF_NAME" dist/* --title "$GITHUB_REF_NAME" --notes-file notes.md --verify-tag
++
++  publish-to-pypi:
++    needs: [verify, build, github-release]
++    if: vars.PUBLISH_TO_PYPI == 'true'
++    runs-on: ubuntu-latest
++    environment:
++      name: pypi
++      url: https://pypi.org/p/my-toolbox
++    permissions:
++      id-token: write
++    steps:
++      - uses: actions/download-artifact@v4
++        with:
++          name: python-dist
++          path: dist/
++      - uses: pypa/gh-action-pypi-publish@release/v1
+diff --git a/HISTORY.md b/HISTORY.md
+new file mode 100644
+index 0000000..017eda0
+--- /dev/null
++++ b/HISTORY.md
+@@ -0,0 +1,15 @@
++# Changelog
++
++Each `## vX.Y.Z (date)` section becomes the GitHub Release notes for that tag.
++
++## v1.2.0 (2026-11-26)
++
++- Add `my_toolbox.mcp`: MCP server for PDF operations and notebook -> Medium (`pip install "my-toolbox[mcp]"`, command `my-toolbox-mcp`).
++- Add `skills/` usage guides for the library and the MCP server.
++- Remove redundant `docs/PDF_Operations.md` and `docs/Jupyter_to_Medium.md`.
++
++## v1.1.1 (2026-04-30)
++
++- Restructure into `core`, `cloud`, `data`, `documents`, `web`, `devops` subpackages with optional extras.
++- Add the local PDF Operations app, `PDF_FromImages`, `extract_pages`, `remove_blank_pages`, and Jupyter -> Medium publishing.
++- Move to uv; replace PyPDF2 with `pypdf`; require Python 3.11-3.13.
+diff --git a/README.md b/README.md
+index ab53c5d..3e22483 100644
+--- a/README.md
++++ b/README.md
+@@ -104,6 +104,12 @@ my-toolbox-mcp --workspace /data/work     # stdio; files in <workspace>/inputs a
+ 
+ Usage guides for agents and humans live in [`skills/`](skills/): `use-my-toolbox` (library) and `use-my-toolbox-mcp` (server, client config, Ansible install). Roadmap (not implemented): interactive PDF editing, LLM-based PDF chat, auto-tagging.
+ 
++## Releasing
++
++1. In a PR, bump `VERSION` in `my_toolbox/version.py` and add a `## vX.Y.Z (date)` section to `HISTORY.md`.
++2. After merge: `git checkout main && git pull && git tag vX.Y.Z && git push origin vX.Y.Z`.
++3. The `Release` workflow checks the tag matches `version.py`, tests, builds, and creates the GitHub Release (notes from `HISTORY.md`, wheel and sdist attached). Set repo variable `PUBLISH_TO_PYPI=true` (plus a PyPI trusted publisher) to also publish to PyPI.
++
+ ## License
+ 
+ MIT
+diff --git a/docs/GitHub_Actions_Gatekeeper.md b/docs/GitHub_Actions_Gatekeeper.md
+index 1829c79..c9fd5c7 100644
+--- a/docs/GitHub_Actions_Gatekeeper.md
++++ b/docs/GitHub_Actions_Gatekeeper.md
+@@ -7,7 +7,7 @@ This guide ensures feature branches and main are protected by CI checks before m
+ - CI Gatekeeper: [.github/workflows/ci.yml](../.github/workflows/ci.yml)
+ - Package Quality: [.github/workflows/package.yml](../.github/workflows/package.yml)
+ - Security Audit: [.github/workflows/security.yml](../.github/workflows/security.yml)
+-- Publish Package: [.github/workflows/publish.yml](../.github/workflows/publish.yml)
++- Release: [.github/workflows/release.yml](../.github/workflows/release.yml) (tag `vX.Y.Z` -> GitHub Release; PyPI opt-in via repo variable `PUBLISH_TO_PYPI=true`)
+ 
+ ## 2. What runs where
+ 
+diff --git a/my_toolbox/__init__.py b/my_toolbox/__init__.py
+index 1eb10e3..7d5bf20 100644
+--- a/my_toolbox/__init__.py
++++ b/my_toolbox/__init__.py
+@@ -25,8 +25,10 @@
+     type_check,
+     validate_args,
+ )
++from .version import VERSION as __version__
+ 
+ __all__ = [
++    "__version__",
+     "before_after",
+     "catch_exception",
+     "deprecated",
+diff --git a/my_toolbox/version.py b/my_toolbox/version.py
+new file mode 100644
+index 0000000..2b68bd0
+--- /dev/null
++++ b/my_toolbox/version.py
+@@ -0,0 +1,3 @@
++"""Single source of truth for the package version (read by pyproject and the release workflow)."""
++
++VERSION = "1.2.0"
+diff --git a/pyproject.toml b/pyproject.toml
+index 17d15ba..da30e1e 100644
+--- a/pyproject.toml
++++ b/pyproject.toml
+@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
+ 
+ [project]
+ name = "my-toolbox"
+-version = "1.2.0"
++dynamic = ["version"]
+ description = "A useful set of tools for API calls, PDF operations, string/date utilities, streamlit visualizations, log tools, and project helpers."
+ readme = "README.md"
+ requires-python = ">=3.11,<3.14"
+@@ -90,6 +90,9 @@ dev = [
+ [tool.uv]
+ default-groups = ["dev"]
+ 
++[tool.setuptools.dynamic]
++version = {attr = "my_toolbox.version.VERSION"}
++
+ [tool.setuptools.packages.find]
+ include = ["my_toolbox*"]
+ 
+diff --git a/uv.lock b/uv.lock
+index 0fa8fb1..b23598a 100644
+--- a/uv.lock
++++ b/uv.lock
+@@ -1535,7 +1535,6 @@ wheels = [
+ 
+ [[package]]
+ name = "my-toolbox"
+-version = "1.2.0"
+ source = { editable = "." }
+ dependencies = [
+     { name = "pandas" },
+@@ -1667,7 +1666,7 @@ requires-dist = [
+     { name = "kaggle", marker = "extra == 'data'", specifier = "==1.6.17" },
+     { name = "matplotlib", marker = "extra == 'data'", specifier = ">=3.8" },
+     { name = "mcp", marker = "extra == 'mcp'", specifier = ">=1.2,<2" },
+-    { name = "my-toolbox", extras = ["cloud", "data", "documents", "web", "images", "mcp"], marker = "extra == 'all'" },
++    { name = "my-toolbox", extras = ["cloud", "data", "documents", "images", "mcp", "web"], marker = "extra == 'all'" },
+     { name = "my-toolbox", extras = ["documents"], marker = "extra == 'mcp'" },
+     { name = "opencv-python", marker = "extra == 'images'", specifier = ">=4.9" },
+     { name = "openpyxl", marker = "extra == 'data'", specifier = ">=3.1" },

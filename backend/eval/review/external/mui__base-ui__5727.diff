@@ -1,0 +1,273 @@
+diff --git a/docs/src/app/(docs)/react/utils/merge-props/types.md b/docs/src/app/(docs)/react/utils/merge-props/types.md
+index 68f2b03f610..172a2241b5c 100644
+--- a/docs/src/app/(docs)/react/utils/merge-props/types.md
++++ b/docs/src/app/(docs)/react/utils/merge-props/types.md
+@@ -53,6 +53,7 @@ The function is responsible for chaining event handlers if needed (that is, we d
+ 
+ Event handlers returned by the functions are not automatically prevented when `preventBaseUIHandler` is called.
+ They must check `event.baseUIHandlerPrevented` themselves and bail out if it's true.
++They are also not wrapped, so their event only has `preventBaseUIHandler` when a later handler is merged with them.
+ 
+ **Parameters:**
+ 
+@@ -69,7 +70,7 @@ They must check `event.baseUIHandlerPrevented` themselves and bail out if it's t
+ The merged props.
+ 
+ ```tsx
+-type ReturnValue = WithBaseUIEvent<React.ComponentPropsWithRef<ElementType>>;
++type ReturnValue = WithMaybeBaseUIEvent<React.ComponentPropsWithRef<ElementType>>;
+ ```
+ 
+ ### mergePropsN
+@@ -92,5 +93,5 @@ fewer prop sets for better performance.
+ The merged props.
+ 
+ ```tsx
+-type ReturnValue = WithBaseUIEvent<React.ComponentPropsWithRef<ElementType>>;
++type ReturnValue = WithMaybeBaseUIEvent<React.ComponentPropsWithRef<ElementType>>;
+ ```
+diff --git a/packages/react/src/internals/composite/root/CompositeRoot.tsx b/packages/react/src/internals/composite/root/CompositeRoot.tsx
+index 5fdc670023b..47451a40f57 100644
+--- a/packages/react/src/internals/composite/root/CompositeRoot.tsx
++++ b/packages/react/src/internals/composite/root/CompositeRoot.tsx
+@@ -20,7 +20,7 @@ export function CompositeRoot<Metadata extends {}, State extends Record<string,
+     className,
+     style,
+     refs = EMPTY_ARRAY,
+-    props = EMPTY_ARRAY as any[],
++    props = EMPTY_ARRAY,
+     state = EMPTY_OBJECT as State,
+     stateAttributesMapping,
+     highlightedIndex: highlightedIndexProp,
+diff --git a/packages/react/src/internals/types.ts b/packages/react/src/internals/types.ts
+index b8cd7a0331b..c29f546b891 100644
+--- a/packages/react/src/internals/types.ts
++++ b/packages/react/src/internals/types.ts
+@@ -29,6 +29,23 @@ export type WithBaseUIEvent<T> = {
+   [K in keyof T]: WithPreventBaseUIHandler<T[K]>;
+ };
+ 
++type WithMaybePreventBaseUIHandler<T> = T extends (event: infer E) => any
++  ? E extends React.SyntheticEvent<Element, Event>
++    ? (event: MaybeBaseUIEvent<E>) => ReturnType<T>
++    : T
++  : T extends undefined
++    ? undefined
++    : T;
++
++/**
++ * Event handlers that may receive an event with or without the `preventBaseUIHandler` method.
++ * Describes merged props: handlers accept plain React events, and props getters receive and
++ * return them without Base UI augmenting the handlers they create.
++ */
++export type WithMaybeBaseUIEvent<T> = {
++  [K in keyof T]: WithMaybePreventBaseUIHandler<T[K]>;
++};
++
+ /**
+  * Props shared by all Base UI components.
+  * Contains `className` (string or callback taking the component's state as an argument) and `render` (function to customize rendering).
+diff --git a/packages/react/src/internals/useRenderElement.spec.tsx b/packages/react/src/internals/useRenderElement.spec.tsx
+index 7385a940ba6..db6e1e96c7c 100644
+--- a/packages/react/src/internals/useRenderElement.spec.tsx
++++ b/packages/react/src/internals/useRenderElement.spec.tsx
+@@ -2,6 +2,7 @@
+ import type * as React from 'react';
+ import { expectType } from '#test-utils';
+ import { useRenderElement } from './useRenderElement';
++import type { BaseUIEvent } from './types';
+ 
+ const element1 = useRenderElement('div', {}, {});
+ 
+@@ -36,3 +37,38 @@ const element4 = useRenderElement(
+ );
+ 
+ expectType<React.ReactElement | null, typeof element4>(element4);
++
++// Object props receive an augmented event; getter results do not.
++useRenderElement(
++  'button',
++  {},
++  {
++    props: [
++      {
++        onClick(event) {
++          event.preventBaseUIHandler();
++        },
++      },
++      (props) => ({
++        onClick(event) {
++          // @ts-expect-error -- not augmented when the getter's handler is outermost
++          event.preventBaseUIHandler();
++          props.onClick?.(event);
++        },
++      }),
++    ],
++  },
++);
++
++declare const handleKeyDown: (event: BaseUIEvent<React.KeyboardEvent<HTMLDivElement>>) => void;
++
++useRenderElement('div', {}, { props: [{ onKeyDown: handleKeyDown }] });
++
++useRenderElement(
++  'div',
++  {},
++  {
++    // @ts-expect-error -- getter handlers are not augmented when outermost
++    props: [() => ({ onKeyDown: handleKeyDown })],
++  },
++);
+diff --git a/packages/react/src/internals/useRenderElement.tsx b/packages/react/src/internals/useRenderElement.tsx
+index f42e97355d2..ba6423bb22c 100644
+--- a/packages/react/src/internals/useRenderElement.tsx
++++ b/packages/react/src/internals/useRenderElement.tsx
+@@ -4,7 +4,13 @@ import { getReactElementRef } from '@base-ui/utils/getReactElementRef';
+ import { mergeObjects } from '@base-ui/utils/mergeObjects';
+ import { warn } from '@base-ui/utils/warn';
+ import { EMPTY_OBJECT } from '@base-ui/utils/empty';
+-import type { BaseUIComponentProps, ComponentRenderFn, HTMLProps } from './types';
++import type {
++  BaseUIComponentProps,
++  ComponentRenderFn,
++  HTMLProps,
++  WithBaseUIEvent,
++  WithMaybeBaseUIEvent,
++} from './types';
+ import type { StateAttributesMapping } from './getStateAttributesProps';
+ import { getStateAttributesProps } from './getStateAttributesProps';
+ import { resolveClassName } from '../utils/resolveClassName';
+@@ -264,11 +270,13 @@ export type UseRenderElementParameters<
+    * Intrinsic props to be spread on the rendered element.
+    */
+   props?:
+-    | RenderFunctionProps<TagName>
++    | WithBaseUIEvent<RenderFunctionProps<TagName>>
+     | Array<
+-        | RenderFunctionProps<TagName>
++        | WithBaseUIEvent<RenderFunctionProps<TagName>>
+         | undefined
+-        | ((props: RenderFunctionProps<TagName>) => RenderFunctionProps<TagName>)
++        | ((
++            props: WithMaybeBaseUIEvent<RenderFunctionProps<TagName>>,
++          ) => WithMaybeBaseUIEvent<RenderFunctionProps<TagName>>)
+       >
+     | undefined;
+   /**
+diff --git a/packages/react/src/merge-props/mergeProps.spec.tsx b/packages/react/src/merge-props/mergeProps.spec.tsx
+new file mode 100644
+index 00000000000..fec9a623846
+--- /dev/null
++++ b/packages/react/src/merge-props/mergeProps.spec.tsx
+@@ -0,0 +1,53 @@
++import * as React from 'react';
++import { mergeProps } from './mergeProps';
++import type { BaseUIEvent } from '../internals/types';
++
++// Object inputs: handlers receive an augmented event.
++mergeProps<'button'>(
++  {
++    onClick(event) {
++      event.preventBaseUIHandler();
++    },
++  },
++  undefined,
++);
++
++// A getter's fresh handler may be outermost, so the method may be missing.
++mergeProps<'button'>({}, () => ({
++  onClick(event) {
++    // @ts-expect-error -- not augmented when the getter's handler is outermost
++    event.preventBaseUIHandler();
++  },
++}));
++
++// The documented manual-chaining pattern still type-checks.
++mergeProps<'button'>({}, (props) => ({
++  onClick(event) {
++    if (!event.baseUIHandlerPrevented) {
++      props.onClick?.(event);
++    }
++  },
++}));
++
++// A captured handler that expects an augmented event must be passed as an object input.
++declare const handleClick: (event: BaseUIEvent<React.MouseEvent<HTMLButtonElement>>) => void;
++mergeProps<'button'>({}, { onClick: handleClick });
++// @ts-expect-error -- getter handlers are not augmented when outermost
++mergeProps<'button'>({}, () => ({ onClick: handleClick }));
++
++// Getters can forward, or opt back into merge semantics with mergeProps.
++mergeProps<'button'>({}, (props) => props);
++mergeProps<'button'>({}, (props) =>
++  mergeProps<'button'>(props, {
++    onClick(event) {
++      event.preventBaseUIHandler();
++    },
++  }),
++);
++
++// The merged result accepts plain React events and spreads onto JSX.
++const merged = mergeProps<'button'>({ onClick() {} }, { onClick() {} });
++merged.onClick?.({} as React.MouseEvent<HTMLButtonElement>);
++const buttonProps: React.ComponentProps<'button'> = merged;
++<button type="button" {...merged} />;
++void buttonProps;
+diff --git a/packages/react/src/merge-props/mergeProps.test.ts b/packages/react/src/merge-props/mergeProps.test.ts
+index 4ee45eed7f0..467184266bf 100644
+--- a/packages/react/src/merge-props/mergeProps.test.ts
++++ b/packages/react/src/merge-props/mergeProps.test.ts
+@@ -544,9 +544,9 @@ describe('mergeProps', () => {
+           },
+         },
+         (props) => ({
+-          onClick(event: BaseUIEvent<React.MouseEvent>) {
+-            // Call preventBaseUIHandler to signal prevention
+-            event.preventBaseUIHandler();
++          onClick(event) {
++            // Getter handlers are not augmented by mergeProps, but the later handler augmented this event
++            event.preventBaseUIHandler?.();
+             log.push('getter-handler');
+             // Manually calling the previous handler - this bypasses automatic prevention!
+             props.onClick?.({ nativeEvent: new MouseEvent('click') } as any);
+@@ -577,9 +577,9 @@ describe('mergeProps', () => {
+           },
+         },
+         (props) => ({
+-          onClick(event: BaseUIEvent<React.MouseEvent>) {
+-            // Call preventBaseUIHandler to signal prevention
+-            event.preventBaseUIHandler();
++          onClick(event) {
++            // Getter handlers are not augmented by mergeProps, but the later handler augmented this event
++            event.preventBaseUIHandler?.();
+             log.push('getter-handler');
+             // Check the flag before manually calling previous handlers - this respects prevention
+             if (!event.baseUIHandlerPrevented) {
+diff --git a/packages/react/src/merge-props/mergeProps.ts b/packages/react/src/merge-props/mergeProps.ts
+index 77e5a711d49..c0d5c0438ed 100644
+--- a/packages/react/src/merge-props/mergeProps.ts
++++ b/packages/react/src/merge-props/mergeProps.ts
+@@ -1,11 +1,12 @@
+ import type * as React from 'react';
+ import { mergeObjects } from '@base-ui/utils/mergeObjects';
+-import type { BaseUIEvent, WithBaseUIEvent } from '../internals/types';
++import type { BaseUIEvent, WithBaseUIEvent, WithMaybeBaseUIEvent } from '../internals/types';
+ 
+ type ElementType = React.ElementType;
+-type PropsOf<T extends React.ElementType> = WithBaseUIEvent<React.ComponentPropsWithRef<T>>;
++type InputPropsOf<T extends React.ElementType> = WithBaseUIEvent<React.ComponentPropsWithRef<T>>;
++type PropsOf<T extends React.ElementType> = WithMaybeBaseUIEvent<React.ComponentPropsWithRef<T>>;
+ type InputProps<T extends React.ElementType> =
+-  PropsOf<T> | ((otherProps: PropsOf<T>) => PropsOf<T>) | undefined;
++  InputPropsOf<T> | ((otherProps: PropsOf<T>) => PropsOf<T>) | undefined;
+ 
+ const EMPTY_PROPS = {};
+ 
+@@ -29,6 +30,7 @@ const EMPTY_PROPS = {};
+  *
+  * Event handlers returned by the functions are not automatically prevented when `preventBaseUIHandler` is called.
+  * They must check `event.baseUIHandlerPrevented` themselves and bail out if it's true.
++ * They are also not wrapped, so their event only has `preventBaseUIHandler` when a later handler is merged with them.
+  *
+  * @important **`ref` is not merged.**
+  * @param a Props object to merge.

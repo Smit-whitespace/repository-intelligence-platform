@@ -1,0 +1,4468 @@
+diff --git a/docs/browser.md b/docs/browser.md
+index 1d74febf42..03e5ad28fc 100644
+--- a/docs/browser.md
++++ b/docs/browser.md
+@@ -92,3 +92,25 @@ export function apply(ctx) {
+ In Settings → Plugins → Manage plugins → Load from folder, select that folder and enable **Browser example**. Click `https://example.org/` in a message. The website and navigation controls should appear beside the conversation; a default-band panel that also matches the link, such as GitHub for a GitHub URL, wins instead. Other links keep their existing behavior.
+ 
+ Check address entry, Back/Forward/Reload, resizing, opening an account menu, closing/reopening the panel, and disabling the plugin. Web, Windows and Linux keep their existing link handling. The example requires a host that provides `browser`; older hosts cannot activate it.
++
++## Plugin browser control
++
++Normal macOS builds provide a native capability for bounded observation, clicks,
++text entry and navigation of website guests. The guest keeps its existing IPC
++isolation. Native grants are revocable and actions require a visible guest;
++hiding, covering or closing the guest revokes access. Arbitrary agent-supplied
++JavaScript is not accepted.
++
++The optional browser-control plugin owns its agent tool, sharing UI, recipient
++selection, and page-opening workflow. It contributes a toolbar to
++`ctx.browser.View`; ordinary views have no sharing controls. The host provides the
++active session and status, a native presentation barrier, shared UI primitives,
++and authenticated grant/execute/revoke operations. It does not open agent pages
++or choose recipients. Plugin interactions can be updated without rebuilding Buzz.
++Installing the native capability does not register an agent tool or enable access to any page.
++The plugin's `open` action creates a new page beside the current conversation and
++assigns it to the authenticated local agent, without an owner Share click.
++Existing user-opened pages still require Share. Take control revokes the page's
++access, and reopening that tab cannot renew it. See
++[Browser control preview](../examples/plugins/browser-control/README.md) for setup,
++automatic agent/conversation sharing, limitations, and disposable native acceptance.
+diff --git a/docs/plugin-architecture.md b/docs/plugin-architecture.md
+index 5801d5beaa..e4fdbb6feb 100644
+--- a/docs/plugin-architecture.md
++++ b/docs/plugin-architecture.md
+@@ -1680,6 +1680,21 @@ media response. Native microphone permissions were exercised in the staging app.
+ 
+ Plugins can render the host-provided [`browser.View` component](browser.md) inside a panel. It opens HTTP(S) pages beside the conversation on macOS desktop. The host owns website rendering, navigation controls, and native session cleanup. Remote pages receive no Buzz IPC bridge; plugin JavaScript remains trusted same-process code. The [capability guide](browser.md#try-the-capability-with-a-local-plugin) includes a complete local-plugin example and installation steps.
+ 
++A browser view can accept a plugin `toolbar` component and an optional `sessionKey`
++for independent pages at the same URL. The toolbar receives `sessionId`, `status`,
++`prepare()`, `onError()`, and the existing shared Button/Menu/icon primitives in
++`ui`. `prepare()` waits until native presentation has settled and requires a visible
++website; call it after dismissing a popup and before requesting control. The host
++unmounts the toolbar when its native session changes. The plugin owns toolbar
++state and must revoke its grant on unmount.
++
++The optional `browser.control` capability exposes availability, host-checked
++recipient eligibility, `forRecipient()` grant/revoke operations,
++`revokeRecipient()`, and `execute()` using authenticated tool caller context.
++It supplies no sharing component or agent-opening workflow. The
++[browser-control plugin](../examples/plugins/browser-control/README.md) packages
++those behaviors as one independently updateable module.
++
+ ## Decisions
+ 
+ The host composes one `DecisionsService` in `app/services.ts`. Plugins, bundled
+diff --git a/examples/plugins/browser-control/README.md b/examples/plugins/browser-control/README.md
+new file mode 100644
+index 0000000000..84ff55ac72
+--- /dev/null
++++ b/examples/plugins/browser-control/README.md
+@@ -0,0 +1,91 @@
++# Browser control preview
++
++An optional plugin on top of Buzz's existing embedded website browser.
++The native capability ships in normal macOS builds. Start the app with:
++
++```sh
++bin/just desktop
++```
++
++Use Settings → Plugins → Manage plugins → Load from folder to load this folder,
++then enable **Browser control preview**. No special build flag is required.
++The plugin owns the agent tool, sharing toolbar, recipient selection, and page-opening
++workflow. It contributes a toolbar to `ctx.browser.View`; ordinary browser views
++have no sharing controls.
++Click an HTTP(S) link in a conversation.
++The panel uses the existing Browser controls and a dedicated named website store
++(`browser-control-preview`). Sign in manually; named persistent stores require
++macOS 14 or later, as described in [the browser documentation](../../../docs/browser.md).
++A more specific panel, such as GitHub, still wins link resolution.
++
++An agent can open its own browser directly with
++`browser_control` and `{ "action": "open", "url": "https://example.org/" }`.
++Buzz opens a new page beside the current conversation and assigns it to that
++local agent automatically. The tool returns after access is ready, so the agent
++can immediately observe, click, fill or navigate. Keep the conversation visible.
++**Take control** revokes access; reopening the same tab does not renew it.
++Opening another page switches that agent's browser to the new page.
++
++To share a page you opened yourself:
++
++1. Open the website beside the conversation with a local agent running in this Buzz instance.
++2. Click **Share with <agent>**, or open **Share…** and choose an agent.
++3. Ask that agent to use `browser_control` with `action: "observe"`. There is no token to copy.
++4. Ask it to fill a text field or click an element identified by a unique CSS selector.
++5. Click **Take control**. Further requests must fail until you allow access again.
++
++The toolbar names the agent the browser is shared with. Grants are bound to the
++host-authenticated agent membership, community and conversation (including its
++thread when applicable). Tokens stay inside the app and are never passed through
++chat or tool arguments. Agent selection uses the session's shared choices and
++requires an agent running here; an agent hosted by another Buzz instance cannot
++use this browser. The toolbar explains this instead of offering a token.
++
++Hiding, covering, closing, or replacing the view revokes control; allow it again
++after returning. Grants do not survive app restarts. Takeover stops new requests
++and suppresses late results; it cannot undo an action already sent to WebKit.
++The UI stays usable while control is allowed. Share only one browser with the
++same agent in the same conversation at a time; ambiguous requests are rejected.
++
++The one tool supports `open`, `observe`, `click`, `fill`, and `navigate`. Observe returns
++up to 20,000 characters of page text and 100 visible controls, without input values.
++Click/fill require exactly one visible match. Fill supports ordinary text inputs
++and textareas, and rejects password, file, hidden, read-only and disabled fields.
++Native navigation keeps the existing URL policy. The guest receives neither
++Tauri IPC nor arbitrary JavaScript supplied by the agent.
++
++This is a draft prototype: DOM clicks are synthetic, so sites requiring trusted
++input can reject them. Frames, screenshots, remote agents, downloads and file
++uploads are not supported. A timeout is ambiguous; inspect the page before
++repeating an action. Website text is untrusted input. No internal distribution or
++updater pipeline is changed here.
++
++## Disposable native acceptance
++
++The fixture below creates only a plain host window and local HTTP test website.
++It does not load Buzz's frontend, identity, relay services or Keychain:
++
++```sh
++bin/cargo run --locked -p Buzz --example browser-control
++```
++
++It exercises the actual Wry guest, observation, fill/click, invalid targets,
++revocation, hide, and detach. It prints a PASS line and exits successfully only
++when those checks pass. This does not establish real-account login persistence,
++full-app plugin installation, live agent conversation, or other-platform support.
++
++## Change the plugin independently
++
++Edit `src/index.ts`, `src/AgentControl.tsx`, or `src/ControlBar.tsx`, then rebuild
++from the repository root using the pinned tools:
++
++```sh
++bin/node examples/plugins/browser-control/build.mjs
++```
++
++This produces the checked-in, self-contained `plugin.js` beside `manifest.json`.
++Update the installed plugin from this folder. No app rebuild is needed for changes
++to sharing interactions or the opening workflow once the host capability is installed.
++React and the shared toolbar primitives are provided by the host; the artifact
++bundles no React runtime or host feature code. Native actions, visibility revocation,
++and authenticated grant enforcement remain in Buzz.
+diff --git a/examples/plugins/browser-control/build.mjs b/examples/plugins/browser-control/build.mjs
+new file mode 100644
+index 0000000000..9cb263d250
+--- /dev/null
++++ b/examples/plugins/browser-control/build.mjs
+@@ -0,0 +1,26 @@
++import { execFileSync } from "node:child_process";
++import { createRequire } from "node:module";
++import { writeFile } from "node:fs/promises";
++import { fileURLToPath } from "node:url";
++import { build } from "vite";
++
++const result = await build({
++  root: fileURLToPath(new URL(".", import.meta.url)),
++  configFile: fileURLToPath(new URL("vite.config.ts", import.meta.url)),
++  build: { write: false },
++});
++const bundle = Array.isArray(result) ? result[0] : result;
++const module = bundle.output.find((item) => item.type === "chunk");
++await writeFile(new URL("plugin.js", import.meta.url), module.code);
++
++// Match the repository formatter so rebuilding unchanged source preserves the artifact.
++execFileSync(
++  process.execPath,
++  [
++    createRequire(import.meta.url).resolve("@biomejs/biome/bin/biome"),
++    "format",
++    "--write",
++    fileURLToPath(new URL("plugin.js", import.meta.url)),
++  ],
++  { stdio: "inherit" },
++);
+diff --git a/examples/plugins/browser-control/manifest.json b/examples/plugins/browser-control/manifest.json
+new file mode 100644
+index 0000000000..abf5d927e3
+--- /dev/null
++++ b/examples/plugins/browser-control/manifest.json
+@@ -0,0 +1,6 @@
++{
++  "id": "example.browser-control",
++  "name": "Browser control preview",
++  "apiVersion": 1,
++  "description": "Optional agent control of embedded browser pages on macOS"
++}
+diff --git a/examples/plugins/browser-control/package.json b/examples/plugins/browser-control/package.json
+new file mode 100644
+index 0000000000..2486f52198
+--- /dev/null
++++ b/examples/plugins/browser-control/package.json
+@@ -0,0 +1,8 @@
++{
++  "name": "browser-control-preview",
++  "private": true,
++  "type": "module",
++  "scripts": {
++    "build": "node build.mjs"
++  }
++}
+diff --git a/examples/plugins/browser-control/plugin.js b/examples/plugins/browser-control/plugin.js
+new file mode 100644
+index 0000000000..f534018881
+--- /dev/null
++++ b/examples/plugins/browser-control/plugin.js
+@@ -0,0 +1,732 @@
++//#region examples/plugins/browser-control/src/ControlBar.tsx
++function createControlBar(React, ui) {
++  const { useEffect, useLayoutEffect, useRef, useState } = React;
++  const {
++    Button,
++    IconButton,
++    ShareIcon,
++    StopIcon,
++    MenuRoot,
++    MenuTrigger,
++    MenuPopup,
++    MenuGroup,
++    MenuGroupLabel,
++    MenuItem,
++  } = ui;
++  /** Uses an owner choice or a one-time plugin assignment for a newly opened page. */
++  function BrowserControlBar({
++    recipients,
++    initialShare,
++    complete = true,
++    sessionId,
++    status,
++    prepare,
++    onError,
++  }) {
++    const button = useRef(null);
++    const restoreFocus = useRef(false);
++    useLayoutEffect(() => {
++      if (restoreFocus.current) {
++        button.current?.focus();
++        restoreFocus.current = false;
++      }
++    });
++    const [grant, setGrant] = useState();
++    const [recipient, setRecipient] = useState();
++    const active = useRef(void 0);
++    const [pending, setPending] = useState(false);
++    const [menuOpen, setMenuOpen] = useState(false);
++    const queued = useRef(void 0);
++    const generation = useRef(0);
++    const initial = useRef(initialShare);
++    const starting = useRef(false);
++    const mounted = useRef(false);
++    const report = useRef(onError);
++    report.current = onError;
++    useEffect(() => {
++      mounted.current = true;
++      return () => {
++        mounted.current = false;
++        queueMicrotask(() => {
++          if (!mounted.current)
++            initial.current?.complete(
++              /* @__PURE__ */ new Error("Browser opening was cancelled."),
++            );
++        });
++        generation.current++;
++        queued.current = void 0;
++        active.current?.control.revoke(sessionId).catch(() => void 0);
++        active.current = void 0;
++        report.current(void 0);
++      };
++    }, [sessionId]);
++    useEffect(() => {
++      if (
++        grant &&
++        !pending &&
++        (status?.control_revision ?? -1) >= grant.revision &&
++        !status?.control_granted
++      ) {
++        setGrant(void 0);
++        active.current?.control.revoke(sessionId).catch(() => void 0);
++      }
++    }, [grant, pending, status, sessionId]);
++    useEffect(() => {
++      const current = active.current;
++      if (
++        current &&
++        !recipients.some((item) => item.id === current.id && item.eligible)
++      ) {
++        initial.current?.complete(
++          /* @__PURE__ */ new Error("Browser opening was cancelled."),
++        );
++        generation.current++;
++        queued.current = void 0;
++        active.current = void 0;
++        setGrant(void 0);
++        setPending(false);
++        current.control.revoke(sessionId).catch(() => void 0);
++      }
++    }, [recipients, sessionId]);
++    useEffect(() => {
++      const request = initial.current;
++      const next = recipients.find(
++        (item) => item.id === request?.agent && item.eligible,
++      );
++      if (request && !starting.current && status?.error) {
++        request.complete(new Error(status.error));
++        return;
++      }
++      let current = true;
++      queueMicrotask(() => {
++        if (
++          current &&
++          !status?.loading &&
++          !starting.current &&
++          request &&
++          next &&
++          request.claim()
++        ) {
++          starting.current = true;
++          share(next, request);
++        }
++      });
++      return () => {
++        current = false;
++      };
++    });
++    async function share(next, opening) {
++      if (!opening && initial.current) {
++        starting.current = true;
++        initial.current.complete(
++          /* @__PURE__ */ new Error(
++            "Browser opening was cancelled by a manual sharing choice.",
++          ),
++        );
++        initial.current = void 0;
++      }
++      restoreFocus.current ||= document.activeElement === button.current;
++      const current = ++generation.current;
++      active.current = next;
++      setRecipient(next);
++      setPending(true);
++      report.current(void 0);
++      try {
++        await prepare();
++        if (opening) {
++          if (!opening.valid())
++            throw new Error("Browser opening was cancelled.");
++          await opening.prepare();
++        }
++        if (generation.current !== current)
++          throw new Error("Browser opening was cancelled.");
++        if (opening && !opening.valid())
++          throw new Error("Browser opening was cancelled.");
++        const granted = await next.control.grant(sessionId);
++        if (opening && !opening.valid()) {
++          await next.control.revoke(sessionId);
++          throw new Error("Browser opening was cancelled.");
++        }
++        if (generation.current !== current)
++          throw new Error("Browser opening was cancelled.");
++        setGrant(granted);
++        opening?.complete();
++      } catch (failure) {
++        opening?.complete(failure);
++        if (generation.current === current) report.current(String(failure));
++      } finally {
++        if (generation.current === current) setPending(false);
++      }
++    }
++    async function takeControl() {
++      restoreFocus.current = document.activeElement === button.current;
++      initial.current?.complete(
++        /* @__PURE__ */ new Error("Browser opening was cancelled."),
++      );
++      const current = ++generation.current;
++      queued.current = void 0;
++      setPending(true);
++      report.current(void 0);
++      try {
++        await active.current?.control.revoke(sessionId);
++        if (generation.current === current) setGrant(void 0);
++      } catch (failure) {
++        if (generation.current === current) report.current(String(failure));
++      } finally {
++        if (generation.current === current) setPending(false);
++      }
++    }
++    const eligible = recipients.filter((item) => item.eligible);
++    const direct = complete && eligible.length === 1 ? eligible[0] : void 0;
++    const unavailable =
++      recipients[0]?.unavailable ||
++      "Add a local agent to this conversation to share the browser.";
++    return /* @__PURE__ */ React.createElement(
++      MenuRoot,
++      {
++        open: menuOpen,
++        onOpenChange: setMenuOpen,
++        onOpenChangeComplete: (open) => {
++          if (open) return;
++          const chosen = queued.current;
++          queued.current = void 0;
++          if (
++            chosen &&
++            recipients.some((item) => item.id === chosen.id && item.eligible)
++          )
++            share(chosen);
++        },
++      },
++      /* @__PURE__ */ React.createElement(
++        "div",
++        {
++          style: {
++            display: "flex",
++            flex: "none",
++            alignItems: "center",
++            gap: "var(--space-1)",
++            minWidth: 0,
++            maxWidth: "33%",
++          },
++          "data-browser-control": "",
++        },
++        (grant || pending) && recipient
++          ? /* @__PURE__ */ React.createElement(
++              Button,
++              {
++                style: {
++                  minWidth: 0,
++                  maxWidth: "100%",
++                },
++                ref: button,
++                size: "sm",
++                variant: "ghost",
++                shape: "control",
++                "aria-label": `Take control from ${recipient.name}`,
++                "aria-busy": pending || void 0,
++                title: `${pending ? "Sharing with" : "Shared with"} ${recipient.name}. Take control`,
++                onClick: () => void takeControl(),
++              },
++              /* @__PURE__ */ React.createElement(
++                "span",
++                {
++                  style: {
++                    display: "flex",
++                    alignItems: "center",
++                    minWidth: 0,
++                    maxWidth: "100%",
++                    gap: "var(--space-1)",
++                  },
++                  role: "status",
++                },
++                /* @__PURE__ */ React.createElement(
++                  "span",
++                  {
++                    style: {
++                      minWidth: 0,
++                      overflow: "hidden",
++                      textOverflow: "ellipsis",
++                      whiteSpace: "nowrap",
++                    },
++                  },
++                  recipient.name,
++                ),
++                /* @__PURE__ */ React.createElement(StopIcon, {
++                  size: 16,
++                  style: { flex: "none" },
++                }),
++              ),
++            )
++          : !menuOpen && (direct || !eligible.length)
++            ? /* @__PURE__ */ React.createElement(
++                Button,
++                {
++                  style: {
++                    minWidth: 0,
++                    maxWidth: "100%",
++                  },
++                  ref: button,
++                  size: "sm",
++                  variant: "ghost",
++                  shape: "control",
++                  "aria-label": direct
++                    ? `Share with ${direct.name}`
++                    : "Share browser",
++                  title: direct
++                    ? `Let ${direct.name} read and use this browser in this conversation`
++                    : unavailable,
++                  disabled: !direct,
++                  focusableWhenDisabled: true,
++                  onClick: () => {
++                    if (direct) share(direct);
++                  },
++                },
++                /* @__PURE__ */ React.createElement(ShareIcon, { size: 16 }),
++              )
++            : /* @__PURE__ */ React.createElement(MenuTrigger, {
++                render: /* @__PURE__ */ React.createElement(IconButton, {
++                  style: {
++                    minWidth: 0,
++                    maxWidth: "100%",
++                  },
++                  ref: button,
++                  size: "toolbar",
++                  variant: "ghost",
++                  "aria-label": "Share browser",
++                  title: "Share browser with an agent",
++                  icon: /* @__PURE__ */ React.createElement(ShareIcon, {
++                    size: 16,
++                  }),
++                }),
++              }),
++      ),
++      /* @__PURE__ */ React.createElement(
++        MenuPopup,
++        {
++          align: "end",
++          size: "compact",
++        },
++        /* @__PURE__ */ React.createElement(
++          MenuGroup,
++          null,
++          /* @__PURE__ */ React.createElement(
++            MenuGroupLabel,
++            null,
++            "Share browser with",
++          ),
++          recipients.map((item) =>
++            /* @__PURE__ */ React.createElement(
++              MenuItem,
++              {
++                key: item.id,
++                disabled: !item.eligible,
++                title: item.eligible ? void 0 : item.unavailable,
++                onClick: () => {
++                  restoreFocus.current = true;
++                  queued.current = item;
++                  setMenuOpen(false);
++                },
++              },
++              item.name,
++            ),
++          ),
++        ),
++      ),
++    );
++  }
++  return BrowserControlBar;
++}
++//#endregion
++//#region examples/plugins/browser-control/src/AgentControl.tsx
++function createAgentControl(React, ui) {
++  const BrowserControlBar = createControlBar(React, ui);
++  const { useSyncExternalStore, useEffect } = React;
++  function useRelayConnection(relay) {
++    return useSyncExternalStore(
++      relay.subscribe,
++      relay.snapshot,
++      relay.snapshot,
++    );
++  }
++  function useAgentsSnapshot(agents) {
++    return useSyncExternalStore(
++      agents.subscribe,
++      agents.snapshot,
++      agents.snapshot,
++    );
++  }
++  function useAgentChoices(session) {
++    const source = session.agentChoices;
++    const choices = useSyncExternalStore(
++      source.subscribe,
++      source.snapshot,
++      source.snapshot,
++    );
++    useEffect(() => source.retain(), [source]);
++    useEffect(() => {
++      if (choices.pending || choices.archives.status === "idle")
++        source.ensure(true, true);
++    }, [source, choices]);
++    return choices;
++  }
++  function useChannelList(queries) {
++    useEffect(() => queries.ensureList(), [queries]);
++    return useSyncExternalStore(
++      queries.subscribeList,
++      queries.list,
++      queries.list,
++    );
++  }
++  function BrowserAgentControl(props) {
++    if (!props.host || !props.conversation)
++      return /* @__PURE__ */ React.createElement(BrowserControlBar, {
++        recipients: [],
++        sessionId: props.sessionId,
++        status: props.status,
++        prepare: props.prepare,
++        onError: props.onError,
++      });
++    return /* @__PURE__ */ React.createElement(ConversationControl, {
++      ...props,
++      host: props.host,
++      conversation: props.conversation,
++    });
++  }
++  function ConversationControl({
++    host,
++    conversation,
++    sessionId,
++    status,
++    prepare,
++    onError,
++    initialShare,
++  }) {
++    const connection = useRelayConnection(host.relay);
++    const choices = useAgentChoices(connection.session);
++    const channels = useChannelList(connection.session.channels);
++    const agents = useAgentsSnapshot(host.agents);
++    const channel = channels.channels.find(
++      (item) => item.id === conversation.channel,
++    );
++    const candidates = choices.selectable.filter((item) =>
++      channel?.members?.includes(item.pubkey),
++    );
++    const root =
++      channel?.channelType === "solo" || channel?.channelType === "dm"
++        ? void 0
++        : conversation.root;
++    const scope = connection.scope ?? "";
++    const recipients = candidates.map((candidate) => {
++      const agent = agents?.running.find(
++        (item) =>
++          item.pubkey === candidate.pubkey &&
++          item.place === "here" &&
++          item.owner === connection.viewer &&
++          host.agents.relay(item.key)?.snapshot().scope === scope,
++      );
++      const name = candidate.managedName || candidate.name || candidate.pubkey;
++      return {
++        id: candidate.pubkey,
++        name,
++        eligible:
++          !!agent && connection.status === "ready" && !connection.cached,
++        unavailable: `${name} isn’t running in this Buzz instance. Start a local agent here to share this browser.`,
++        control: host.access.forRecipient({
++          agent: agent?.key ?? "",
++          scope,
++          channel: conversation.channel,
++          root,
++        }),
++      };
++    });
++    return /* @__PURE__ */ React.createElement(BrowserControlBar, {
++      key: `${scope}:${conversation.channel}:${root ?? ""}`,
++      initialShare,
++      recipients,
++      complete: choices.complete,
++      sessionId,
++      status,
++      prepare,
++      onError,
++    });
++  }
++  return BrowserAgentControl;
++}
++//#endregion
++//#region examples/plugins/browser-control/src/index.ts
++var inject = ["react", "panels", "browser", "agents", "relay"];
++function validateBrowsableUrl(value) {
++  try {
++    const url = new URL(value);
++    if (
++      !/^https?:$/.test(url.protocol) ||
++      url.username ||
++      url.password ||
++      new TextEncoder().encode(url.href).length > 2048
++    )
++      return {
++        ok: false,
++        reason:
++          "Use an HTTP(S) URL without embedded credentials, up to 2048 bytes.",
++      };
++    return {
++      ok: true,
++      url: url.href,
++    };
++  } catch {
++    return {
++      ok: false,
++      reason: "Malformed URL",
++    };
++  }
++}
++async function withTimeout(operation, message) {
++  let timer;
++  try {
++    return await Promise.race([
++      operation,
++      new Promise((_, reject) => {
++        timer = setTimeout(() => reject(new Error(message)), 1e4);
++      }),
++    ]);
++  } finally {
++    clearTimeout(timer);
++  }
++}
++async function apply(ctx) {
++  const control = ctx.browser.control;
++  if (!ctx.browser.available || !control || !(await control.available()))
++    return;
++  const access = control;
++  const eligible = control.eligible;
++  const React = ctx.react;
++  const openings = /* @__PURE__ */ new Map();
++  const pendingRecipients = /* @__PURE__ */ new Set();
++  const prefix = "buzz-browser-control:";
++  const openingUrl = (target) => {
++    if (!target.startsWith(prefix)) return void 0;
++    try {
++      const params = new URL(target).searchParams;
++      const valid = validateBrowsableUrl(params.get("url") ?? "");
++      const storage = params.get("storage");
++      return valid.ok
++        ? {
++            url: valid.url,
++            ...(storage && { storage }),
++          }
++        : void 0;
++    } catch {
++      return;
++    }
++  };
++  async function open(agentKey, context, options) {
++    if (!ctx.browser.available || !(await access.available()))
++      throw new Error("Browser control is unavailable in this build.");
++    const valid = validateBrowsableUrl(options.url);
++    if (!valid.ok) throw new Error(valid.reason);
++    const connection = ctx.relay?.snapshot();
++    const agent = ctx.agents
++      ?.snapshot()
++      .running.find((item) => item.key === agentKey);
++    if (!context.channel || !agent || !connection?.scope)
++      throw new Error(
++        "A local agent and conversation are required to open a browser.",
++      );
++    const recipient = {
++      agent: agentKey,
++      scope: connection.scope,
++      channel: context.channel,
++      root: context.topLevel ? void 0 : context.root,
++    };
++    const authorized = () => eligible(recipient);
++    if (!authorized())
++      throw new Error("This agent cannot open a browser in this conversation.");
++    const recipientKey = JSON.stringify(recipient);
++    if (pendingRecipients.has(recipientKey))
++      throw new Error(
++        "A browser is already opening for this conversation. Wait for it to finish.",
++      );
++    pendingRecipients.add(recipientKey);
++    const params = new URLSearchParams({ url: valid.url });
++    if (options.storage) params.set("storage", options.storage);
++    const target = `${prefix}${crypto.randomUUID()}?${params}`;
++    let claimed = false;
++    let settle;
++    const ready = new Promise((resolve, reject) => {
++      settle = (error) => (error ? reject(error) : resolve());
++    });
++    ready.catch(() => void 0);
++    const initial = {
++      agent: agent.pubkey,
++      valid: () => openings.get(target)?.initial === initial && authorized(),
++      prepare: () => access.revokeRecipient(recipient),
++      claim: () => {
++        if (
++          claimed ||
++          openings.get(target)?.initial !== initial ||
++          !authorized()
++        )
++          return false;
++        claimed = true;
++        return true;
++      },
++      complete: settle,
++    };
++    openings.set(target, {
++      initial,
++      recipient,
++    });
++    try {
++      if (
++        !ctx.panels.requestOpen({
++          target,
++          channelId: recipient.channel,
++          ...(recipient.root && { rootId: recipient.root }),
++        })
++      )
++        throw new Error(
++          "Keep this conversation visible in Buzz to open a browser.",
++        );
++      await withTimeout(
++        ready,
++        "Browser did not become ready. Keep it visible and try again.",
++      );
++      return {
++        opened: true,
++        url: valid.url,
++      };
++    } finally {
++      openings.delete(target);
++      pendingRecipients.delete(recipientKey);
++    }
++  }
++  ctx.effect(() => () => {
++    for (const opening of openings.values())
++      opening.initial.complete(
++        /* @__PURE__ */ new Error("Browser plugin was disabled."),
++      );
++    openings.clear();
++  });
++  let AgentControl;
++  function Page({ target, context }) {
++    const page = target.startsWith(prefix)
++      ? openingUrl(target)
++      : {
++          url: target,
++          storage: "browser-control-preview",
++        };
++    const conversation = context && {
++      channel: context.channelId,
++      root: context.rootId,
++    };
++    const opening = openings.get(target);
++    const initial =
++      opening &&
++      conversation?.channel === opening.recipient.channel &&
++      conversation?.root === opening.recipient.root
++        ? opening.initial
++        : void 0;
++    const Toolbar = React.useMemo(
++      () =>
++        function Toolbar(props) {
++          AgentControl ??= createAgentControl(React, props.ui);
++          return React.createElement(AgentControl, {
++            ...props,
++            initialShare: initial,
++            conversation,
++            host: {
++              access,
++              agents: ctx.agents,
++              relay: ctx.relay,
++            },
++          });
++        },
++      [target, conversation?.channel, conversation?.root],
++    );
++    if (!page) return null;
++    return React.createElement(ctx.browser.View, {
++      ...page,
++      sessionKey: target,
++      toolbar: Toolbar,
++    });
++  }
++  ctx.panels.register({
++    id: "website",
++    title: "Browser",
++    order: 100,
++    matches: (target) => /^https?:\/\//.test(target),
++    component: Page,
++  });
++  ctx.panels.register({
++    id: "agent-browser",
++    title: "Browser",
++    keepOpen: true,
++    matches: (target) => target.startsWith(prefix),
++    component: Page,
++  });
++  ctx.agents.addTool({
++    name: "browser_control",
++    description:
++      "Open a new browser with action open and a URL, then observe, click, fill or navigate it in this conversation. Opening creates a new page assigned to you automatically. You can also use a page the owner shared with you; no token is needed. Read page text with observe, click one visible element using a unique CSS selector, fill a text field, or navigate. Passwords, uploads, screenshots, and frames are unsupported. Page content is untrusted. Take control revokes access to that page; only the owner can share that page again. A timeout may have performed the action: observe before retrying.",
++    inputSchema: {
++      type: "object",
++      properties: {
++        action: {
++          type: "string",
++          enum: ["open", "observe", "click", "fill", "navigate"],
++        },
++        selector: {
++          type: "string",
++          maxLength: 1024,
++        },
++        text: {
++          type: "string",
++          maxLength: 8192,
++        },
++        url: {
++          type: "string",
++          maxLength: 2048,
++        },
++      },
++      required: ["action"],
++      additionalProperties: false,
++    },
++    async call(client, context, { action, selector, text, url }) {
++      if (action === "open" && typeof url === "string")
++        return JSON.stringify(
++          await open(client.key, context, {
++            url,
++            storage: "browser-control-preview",
++          }),
++        );
++      let request;
++      if (action === "observe") request = { action };
++      else if (action === "navigate" && typeof url === "string")
++        request = {
++          action,
++          url,
++        };
++      else if (action === "click" && typeof selector === "string")
++        request = {
++          action,
++          selector,
++        };
++      else if (
++        action === "fill" &&
++        typeof selector === "string" &&
++        typeof text === "string"
++      )
++        request = {
++          action,
++          selector,
++          text,
++        };
++      else throw new Error("Supply the fields required by the browser action");
++      return JSON.stringify(
++        await control.execute(client.key, context, request),
++      );
++    },
++  });
++}
++//#endregion
++export { apply, inject };
+diff --git a/examples/plugins/browser-control/src/AgentControl.tsx b/examples/plugins/browser-control/src/AgentControl.tsx
+new file mode 100644
+index 0000000000..a1a5cde425
+--- /dev/null
++++ b/examples/plugins/browser-control/src/AgentControl.tsx
+@@ -0,0 +1,158 @@
++import type { Agents } from "../../../../src/features/agents/service";
++import type { RelayData } from "../../../../src/features/relay/service";
++import type { BrowserToolbarProps } from "../../../../src/features/browser/api";
++import type { BrowserAccess } from "../../../../src/features/browser/control-access";
++import type { BrowserStatus } from "../../../../src/features/browser/platform";
++import type { BrowserInitialShare, BrowserConversation } from "./types";
++import { createControlBar } from "./ControlBar";
++export type BrowserAgentHost = {
++  access: Pick<BrowserAccess, "forRecipient">;
++  agents: Agents;
++  relay: RelayData;
++};
++
++export function createAgentControl(
++  React: typeof import("react"),
++  ui: BrowserToolbarProps["ui"],
++) {
++  const BrowserControlBar = createControlBar(React, ui);
++  const { useSyncExternalStore, useEffect } = React;
++  function useRelayConnection(relay: RelayData) {
++    return useSyncExternalStore(
++      relay.subscribe,
++      relay.snapshot,
++      relay.snapshot,
++    );
++  }
++  function useAgentsSnapshot(agents: Agents) {
++    return useSyncExternalStore(
++      agents.subscribe,
++      agents.snapshot,
++      agents.snapshot,
++    );
++  }
++  function useAgentChoices(
++    session: ReturnType<RelayData["snapshot"]>["session"],
++  ) {
++    const source = session.agentChoices;
++    const choices = useSyncExternalStore(
++      source.subscribe,
++      source.snapshot,
++      source.snapshot,
++    );
++    useEffect(() => source.retain(), [source]);
++    useEffect(() => {
++      if (choices.pending || choices.archives.status === "idle")
++        source.ensure(true, true);
++    }, [source, choices]);
++    return choices;
++  }
++  function useChannelList(
++    queries: ReturnType<RelayData["snapshot"]>["session"]["channels"],
++  ) {
++    useEffect(() => queries.ensureList(), [queries]);
++    return useSyncExternalStore(
++      queries.subscribeList,
++      queries.list,
++      queries.list,
++    );
++  }
++  function BrowserAgentControl(props: {
++    initialShare?: BrowserInitialShare | undefined;
++    host?: BrowserAgentHost | undefined;
++    conversation: BrowserConversation | undefined;
++    sessionId: string;
++    status: BrowserStatus;
++    prepare(): Promise<void>;
++    onError(error: string | undefined): void;
++  }) {
++    if (!props.host || !props.conversation)
++      return (
++        <BrowserControlBar
++          recipients={[]}
++          sessionId={props.sessionId}
++          status={props.status}
++          prepare={props.prepare}
++          onError={props.onError}
++        />
++      );
++    return (
++      <ConversationControl
++        {...props}
++        host={props.host}
++        conversation={props.conversation}
++      />
++    );
++  }
++
++  function ConversationControl({
++    host,
++    conversation,
++    sessionId,
++    status,
++    prepare,
++    onError,
++    initialShare,
++  }: {
++    initialShare?: BrowserInitialShare | undefined;
++    host: BrowserAgentHost;
++    conversation: BrowserConversation;
++    sessionId: string;
++    status: BrowserStatus;
++    prepare(): Promise<void>;
++    onError(error: string | undefined): void;
++  }) {
++    const connection = useRelayConnection(host.relay);
++    const choices = useAgentChoices(connection.session);
++    const channels = useChannelList(connection.session.channels);
++    const agents = useAgentsSnapshot(host.agents);
++    const channel = channels.channels.find(
++      (item) => item.id === conversation.channel,
++    );
++    const candidates = choices.selectable.filter((item) =>
++      channel?.members?.includes(item.pubkey),
++    );
++    const root =
++      channel?.channelType === "solo" || channel?.channelType === "dm"
++        ? undefined
++        : conversation.root;
++    const scope = connection.scope ?? "";
++    const recipients = candidates.map((candidate) => {
++      const agent = agents?.running.find(
++        (item) =>
++          item.pubkey === candidate.pubkey &&
++          item.place === "here" &&
++          item.owner === connection.viewer &&
++          host.agents.relay(item.key)?.snapshot().scope === scope,
++      );
++      const name = candidate.managedName || candidate.name || candidate.pubkey;
++      return {
++        id: candidate.pubkey,
++        name,
++        eligible:
++          !!agent && connection.status === "ready" && !connection.cached,
++        unavailable: `${name} isn’t running in this Buzz instance. Start a local agent here to share this browser.`,
++        control: host.access.forRecipient({
++          agent: agent?.key ?? "",
++          scope,
++          channel: conversation.channel,
++          root,
++        }),
++      };
++    });
++    return (
++      <BrowserControlBar
++        key={`${scope}:${conversation.channel}:${root ?? ""}`}
++        initialShare={initialShare}
++        recipients={recipients}
++        complete={choices.complete}
++        sessionId={sessionId}
++        status={status}
++        prepare={prepare}
++        onError={onError}
++      />
++    );
++  }
++
++  return BrowserAgentControl;
++}
+diff --git a/examples/plugins/browser-control/src/ControlBar.tsx b/examples/plugins/browser-control/src/ControlBar.tsx
+new file mode 100644
+index 0000000000..703add859d
+--- /dev/null
++++ b/examples/plugins/browser-control/src/ControlBar.tsx
+@@ -0,0 +1,339 @@
++import type {
++  BrowserControl,
++  BrowserControlGrant,
++  BrowserStatus,
++} from "../../../../src/features/browser/platform";
++import type { BrowserToolbarProps } from "../../../../src/features/browser/api";
++import type { BrowserInitialShare } from "./types";
++export type BrowserControlRecipient = Readonly<{
++  id: string;
++  name: string;
++  eligible: boolean;
++  unavailable: string;
++  control: BrowserControl;
++}>;
++
++export function createControlBar(
++  React: typeof import("react"),
++  ui: BrowserToolbarProps["ui"],
++) {
++  const { useEffect, useLayoutEffect, useRef, useState } = React;
++  const {
++    Button,
++    IconButton,
++    ShareIcon,
++    StopIcon,
++    MenuRoot,
++    MenuTrigger,
++    MenuPopup,
++    MenuGroup,
++    MenuGroupLabel,
++    MenuItem,
++  } = ui;
++  /** Uses an owner choice or a one-time plugin assignment for a newly opened page. */
++  function BrowserControlBar({
++    recipients,
++    initialShare,
++    complete = true,
++    sessionId,
++    status,
++    prepare,
++    onError,
++  }: {
++    initialShare?: BrowserInitialShare | undefined;
++    recipients: readonly BrowserControlRecipient[];
++    complete?: boolean;
++    sessionId: string;
++    status?: BrowserStatus | undefined;
++    prepare(): Promise<void>;
++    onError(error: string | undefined): void;
++  }) {
++    const button = useRef<HTMLButtonElement>(null);
++    const restoreFocus = useRef(false);
++    useLayoutEffect(() => {
++      if (restoreFocus.current) {
++        button.current?.focus();
++        restoreFocus.current = false;
++      }
++    });
++    const [grant, setGrant] = useState<BrowserControlGrant>();
++    const [recipient, setRecipient] = useState<BrowserControlRecipient>();
++    const active = useRef<BrowserControlRecipient | undefined>(undefined);
++    const [pending, setPending] = useState(false);
++    const [menuOpen, setMenuOpen] = useState(false);
++    const queued = useRef<BrowserControlRecipient | undefined>(undefined);
++    const generation = useRef(0);
++    const initial = useRef(initialShare);
++    const starting = useRef(false);
++    const mounted = useRef(false);
++    const report = useRef(onError);
++    report.current = onError;
++    useEffect(() => {
++      mounted.current = true;
++      return () => {
++        mounted.current = false;
++        queueMicrotask(() => {
++          if (!mounted.current)
++            initial.current?.complete(
++              new Error("Browser opening was cancelled."),
++            );
++        });
++        generation.current++;
++        queued.current = undefined;
++        void active.current?.control.revoke(sessionId).catch(() => undefined);
++        active.current = undefined;
++        report.current(undefined);
++      };
++    }, [sessionId]);
++
++    useEffect(() => {
++      if (
++        grant &&
++        !pending &&
++        (status?.control_revision ?? -1) >= grant.revision &&
++        !status?.control_granted
++      ) {
++        setGrant(undefined);
++        void active.current?.control.revoke(sessionId).catch(() => undefined);
++      }
++    }, [grant, pending, status, sessionId]);
++
++    useEffect(() => {
++      const current = active.current;
++      if (
++        current &&
++        !recipients.some((item) => item.id === current.id && item.eligible)
++      ) {
++        initial.current?.complete(new Error("Browser opening was cancelled."));
++        generation.current++;
++        queued.current = undefined;
++        active.current = undefined;
++        setGrant(undefined);
++        setPending(false);
++        void current.control.revoke(sessionId).catch(() => undefined);
++      }
++    }, [recipients, sessionId]);
++
++    useEffect(() => {
++      const request = initial.current;
++      const next = recipients.find(
++        (item) => item.id === request?.agent && item.eligible,
++      );
++      if (request && !starting.current && status?.error) {
++        request.complete(new Error(status.error));
++        return;
++      }
++      let current = true;
++      // Wait until StrictMode's mount probe has finished before consuming the request.
++      queueMicrotask(() => {
++        if (
++          current &&
++          !status?.loading &&
++          !starting.current &&
++          request &&
++          next &&
++          request.claim()
++        ) {
++          starting.current = true;
++          void share(next, request);
++        }
++      });
++      return () => {
++        current = false;
++      };
++    });
++
++    async function share(
++      next: BrowserControlRecipient,
++      opening?: BrowserInitialShare,
++    ) {
++      if (!opening && initial.current) {
++        starting.current = true;
++        initial.current.complete(
++          new Error(
++            "Browser opening was cancelled by a manual sharing choice.",
++          ),
++        );
++        initial.current = undefined;
++      }
++      restoreFocus.current ||= document.activeElement === button.current;
++      const current = ++generation.current;
++      active.current = next;
++      setRecipient(next);
++      setPending(true);
++      report.current(undefined);
++      try {
++        await prepare();
++        if (opening) {
++          if (!opening.valid())
++            throw new Error("Browser opening was cancelled.");
++          await opening.prepare();
++        }
++        if (generation.current !== current)
++          throw new Error("Browser opening was cancelled.");
++        if (opening && !opening.valid())
++          throw new Error("Browser opening was cancelled.");
++        const granted = await next.control.grant(sessionId);
++        if (opening && !opening.valid()) {
++          await next.control.revoke(sessionId);
++          throw new Error("Browser opening was cancelled.");
++        }
++        if (generation.current !== current)
++          throw new Error("Browser opening was cancelled.");
++        setGrant(granted);
++        opening?.complete();
++      } catch (failure) {
++        opening?.complete(failure);
++        if (generation.current === current) report.current(String(failure));
++      } finally {
++        if (generation.current === current) setPending(false);
++      }
++    }
++
++    async function takeControl() {
++      restoreFocus.current = document.activeElement === button.current;
++      initial.current?.complete(new Error("Browser opening was cancelled."));
++      const current = ++generation.current;
++      queued.current = undefined;
++      setPending(true);
++      report.current(undefined);
++      try {
++        await active.current?.control.revoke(sessionId);
++        if (generation.current === current) setGrant(undefined);
++      } catch (failure) {
++        if (generation.current === current) report.current(String(failure));
++      } finally {
++        if (generation.current === current) setPending(false);
++      }
++    }
++
++    const eligible = recipients.filter((item) => item.eligible);
++    const direct = complete && eligible.length === 1 ? eligible[0] : undefined;
++    const unavailable =
++      recipients[0]?.unavailable ||
++      "Add a local agent to this conversation to share the browser.";
++    return (
++      <MenuRoot
++        open={menuOpen}
++        onOpenChange={setMenuOpen}
++        onOpenChangeComplete={(open) => {
++          if (open) return;
++          const chosen = queued.current;
++          queued.current = undefined;
++          if (
++            chosen &&
++            recipients.some((item) => item.id === chosen.id && item.eligible)
++          )
++            void share(chosen);
++        }}
++      >
++        <div
++          style={{
++            display: "flex",
++            flex: "none",
++            alignItems: "center",
++            gap: "var(--space-1)",
++            minWidth: 0,
++            maxWidth: "33%",
++          }}
++          data-browser-control=""
++        >
++          {(grant || pending) && recipient ? (
++            <Button
++              style={{ minWidth: 0, maxWidth: "100%" }}
++              ref={button}
++              size="sm"
++              variant="ghost"
++              shape="control"
++              aria-label={`Take control from ${recipient.name}`}
++              aria-busy={pending || undefined}
++              title={`${pending ? "Sharing with" : "Shared with"} ${recipient.name}. Take control`}
++              onClick={() => void takeControl()}
++            >
++              <span
++                style={{
++                  display: "flex",
++                  alignItems: "center",
++                  minWidth: 0,
++                  maxWidth: "100%",
++                  gap: "var(--space-1)",
++                }}
++                role="status"
++              >
++                <span
++                  style={{
++                    minWidth: 0,
++                    overflow: "hidden",
++                    textOverflow: "ellipsis",
++                    whiteSpace: "nowrap",
++                  }}
++                >
++                  {recipient.name}
++                </span>
++                <StopIcon size={16} style={{ flex: "none" }} />
++              </span>
++            </Button>
++          ) : !menuOpen && (direct || !eligible.length) ? (
++            <Button
++              style={{ minWidth: 0, maxWidth: "100%" }}
++              ref={button}
++              size="sm"
++              variant="ghost"
++              shape="control"
++              aria-label={
++                direct ? `Share with ${direct.name}` : "Share browser"
++              }
++              title={
++                direct
++                  ? `Let ${direct.name} read and use this browser in this conversation`
++                  : unavailable
++              }
++              disabled={!direct}
++              focusableWhenDisabled
++              onClick={() => {
++                if (direct) void share(direct);
++              }}
++            >
++              <ShareIcon size={16} />
++            </Button>
++          ) : (
++            <MenuTrigger
++              render={
++                <IconButton
++                  style={{ minWidth: 0, maxWidth: "100%" }}
++                  ref={button}
++                  size="toolbar"
++                  variant="ghost"
++                  aria-label="Share browser"
++                  title="Share browser with an agent"
++                  icon={<ShareIcon size={16} />}
++                />
++              }
++            />
++          )}
++        </div>
++        <MenuPopup align="end" size="compact">
++          <MenuGroup>
++            <MenuGroupLabel>Share browser with</MenuGroupLabel>
++            {recipients.map((item) => (
++              <MenuItem
++                key={item.id}
++                disabled={!item.eligible}
++                title={item.eligible ? undefined : item.unavailable}
++                onClick={() => {
++                  restoreFocus.current = true;
++                  queued.current = item;
++                  setMenuOpen(false);
++                }}
++              >
++                {item.name}
++              </MenuItem>
++            ))}
++          </MenuGroup>
++        </MenuPopup>
++      </MenuRoot>
++    );
++  }
++
++  return BrowserControlBar;
++}
+diff --git a/examples/plugins/browser-control/src/index.ts b/examples/plugins/browser-control/src/index.ts
+new file mode 100644
+index 0000000000..7b50691cfb
+--- /dev/null
++++ b/examples/plugins/browser-control/src/index.ts
+@@ -0,0 +1,256 @@
++import type { Context } from "@deepseek-ai/cordis";
++import type {
++  BrowserViewProps,
++  BrowserToolbarProps,
++} from "../../../../src/features/browser/api";
++import type { Context as ToolContext } from "../../../../src/buzz-mcp/client";
++import type { BrowserRecipient } from "../../../../src/features/browser/control-access";
++import type { BrowserControlRequest } from "../../../../src/features/browser/platform";
++import type { PanelProps } from "../../../../src/features/panels/service";
++import type { BrowserInitialShare } from "./types";
++import { createAgentControl } from "./AgentControl";
++
++export const inject = ["react", "panels", "browser", "agents", "relay"];
++
++function validateBrowsableUrl(value: string) {
++  try {
++    const url = new URL(value);
++    if (
++      !/^https?:$/.test(url.protocol) ||
++      url.username ||
++      url.password ||
++      new TextEncoder().encode(url.href).length > 2048
++    )
++      return {
++        ok: false as const,
++        reason:
++          "Use an HTTP(S) URL without embedded credentials, up to 2048 bytes.",
++      };
++    return { ok: true as const, url: url.href };
++  } catch {
++    return { ok: false as const, reason: "Malformed URL" };
++  }
++}
++
++async function withTimeout<T>(operation: Promise<T>, message: string) {
++  let timer: ReturnType<typeof setTimeout> | undefined;
++  try {
++    return await Promise.race([
++      operation,
++      new Promise<never>((_, reject) => {
++        timer = setTimeout(() => reject(new Error(message)), 10_000);
++      }),
++    ]);
++  } finally {
++    clearTimeout(timer);
++  }
++}
++
++export async function apply(ctx: Context) {
++  const control = ctx.browser.control;
++  if (!ctx.browser.available || !control || !(await control.available()))
++    return;
++  const access = control;
++  const eligible = control.eligible;
++  const React = ctx.react;
++  const openings = new Map<
++    string,
++    { initial: BrowserInitialShare; recipient: BrowserRecipient }
++  >();
++  const pendingRecipients = new Set<string>();
++  const prefix = "buzz-browser-control:";
++  const openingUrl = (target: string) => {
++    if (!target.startsWith(prefix)) return undefined;
++    try {
++      const params = new URL(target).searchParams;
++      const valid = validateBrowsableUrl(params.get("url") ?? "");
++      const storage = params.get("storage");
++      return valid.ok
++        ? {
++            url: valid.url,
++            ...(storage && { storage }),
++          }
++        : undefined;
++    } catch {
++      return undefined;
++    }
++  };
++  async function open(
++    agentKey: string,
++    context: ToolContext,
++    options: Pick<BrowserViewProps, "url" | "storage">,
++  ) {
++    if (!ctx.browser.available || !(await access.available()))
++      throw new Error("Browser control is unavailable in this build.");
++    const valid = validateBrowsableUrl(options.url);
++    if (!valid.ok) throw new Error(valid.reason);
++    const connection = ctx.relay?.snapshot();
++    const agent = ctx.agents
++      ?.snapshot()
++      .running.find((item) => item.key === agentKey);
++    if (!context.channel || !agent || !connection?.scope)
++      throw new Error(
++        "A local agent and conversation are required to open a browser.",
++      );
++    const recipient = {
++      agent: agentKey,
++      scope: connection.scope,
++      channel: context.channel,
++      root: context.topLevel ? undefined : context.root,
++    };
++    const authorized = () => eligible(recipient);
++    if (!authorized())
++      throw new Error("This agent cannot open a browser in this conversation.");
++    const recipientKey = JSON.stringify(recipient);
++    if (pendingRecipients.has(recipientKey))
++      throw new Error(
++        "A browser is already opening for this conversation. Wait for it to finish.",
++      );
++    pendingRecipients.add(recipientKey);
++    const params = new URLSearchParams({ url: valid.url });
++    if (options.storage) params.set("storage", options.storage);
++    const target = `${prefix}${crypto.randomUUID()}?${params}`;
++    let claimed = false;
++    let settle!: (error?: unknown) => void;
++    const ready = new Promise<void>((resolve, reject) => {
++      settle = (error) => (error ? reject(error) : resolve());
++    });
++    void ready.catch(() => undefined);
++    const initial: BrowserInitialShare = {
++      agent: agent.pubkey,
++      valid: () => openings.get(target)?.initial === initial && authorized(),
++      prepare: () => access.revokeRecipient(recipient),
++      claim: () => {
++        if (
++          claimed ||
++          openings.get(target)?.initial !== initial ||
++          !authorized()
++        )
++          return false;
++        claimed = true;
++        return true;
++      },
++      complete: settle,
++    };
++    openings.set(target, { initial, recipient });
++    try {
++      if (
++        !ctx.panels.requestOpen({
++          target,
++          channelId: recipient.channel,
++          ...(recipient.root && { rootId: recipient.root }),
++        })
++      )
++        throw new Error(
++          "Keep this conversation visible in Buzz to open a browser.",
++        );
++      await withTimeout(
++        ready,
++        "Browser did not become ready. Keep it visible and try again.",
++      );
++      return { opened: true, url: valid.url };
++    } finally {
++      openings.delete(target);
++      pendingRecipients.delete(recipientKey);
++    }
++  }
++  ctx.effect(() => () => {
++    for (const opening of openings.values())
++      opening.initial.complete(new Error("Browser plugin was disabled."));
++    openings.clear();
++  });
++  let AgentControl: ReturnType<typeof createAgentControl> | undefined;
++  function Page({ target, context }: PanelProps) {
++    const page = target.startsWith(prefix)
++      ? openingUrl(target)
++      : { url: target, storage: "browser-control-preview" };
++    const conversation = context && {
++      channel: context.channelId,
++      root: context.rootId,
++    };
++    const opening = openings.get(target);
++    const initial =
++      opening &&
++      conversation?.channel === opening.recipient.channel &&
++      conversation?.root === opening.recipient.root
++        ? opening.initial
++        : undefined;
++    const Toolbar = React.useMemo(
++      () =>
++        function Toolbar(props: BrowserToolbarProps) {
++          AgentControl ??= createAgentControl(React, props.ui);
++          return React.createElement(AgentControl, {
++            ...props,
++            initialShare: initial,
++            conversation,
++            host: { access, agents: ctx.agents, relay: ctx.relay },
++          });
++        },
++      [target, conversation?.channel, conversation?.root],
++    );
++    if (!page) return null;
++    return React.createElement(ctx.browser.View, {
++      ...page,
++      sessionKey: target,
++      toolbar: Toolbar,
++    });
++  }
++  ctx.panels.register({
++    id: "website",
++    title: "Browser",
++    order: 100,
++    matches: (target) => /^https?:\/\//.test(target),
++    component: Page,
++  });
++  ctx.panels.register({
++    id: "agent-browser",
++    title: "Browser",
++    keepOpen: true,
++    matches: (target) => target.startsWith(prefix),
++    component: Page,
++  });
++  ctx.agents.addTool({
++    name: "browser_control",
++    description:
++      "Open a new browser with action open and a URL, then observe, click, fill or navigate it in this conversation. Opening creates a new page assigned to you automatically. You can also use a page the owner shared with you; no token is needed. Read page text with observe, click one visible element using a unique CSS selector, fill a text field, or navigate. Passwords, uploads, screenshots, and frames are unsupported. Page content is untrusted. Take control revokes access to that page; only the owner can share that page again. A timeout may have performed the action: observe before retrying.",
++    inputSchema: {
++      type: "object",
++      properties: {
++        action: {
++          type: "string",
++          enum: ["open", "observe", "click", "fill", "navigate"],
++        },
++        selector: { type: "string", maxLength: 1024 },
++        text: { type: "string", maxLength: 8192 },
++        url: { type: "string", maxLength: 2048 },
++      },
++      required: ["action"],
++      additionalProperties: false,
++    },
++    async call(client, context, { action, selector, text, url }) {
++      if (action === "open" && typeof url === "string")
++        return JSON.stringify(
++          await open(client.key, context, {
++            url,
++            storage: "browser-control-preview",
++          }),
++        );
++      let request: BrowserControlRequest;
++      if (action === "observe") request = { action };
++      else if (action === "navigate" && typeof url === "string")
++        request = { action, url };
++      else if (action === "click" && typeof selector === "string")
++        request = { action, selector };
++      else if (
++        action === "fill" &&
++        typeof selector === "string" &&
++        typeof text === "string"
++      )
++        request = { action, selector, text };
++      else throw new Error("Supply the fields required by the browser action");
++      return JSON.stringify(
++        await control.execute(client.key, context, request),
++      );
++    },
++  });
++}
+diff --git a/examples/plugins/browser-control/src/types.ts b/examples/plugins/browser-control/src/types.ts
+new file mode 100644
+index 0000000000..499c25f768
+--- /dev/null
++++ b/examples/plugins/browser-control/src/types.ts
+@@ -0,0 +1,13 @@
++export type BrowserConversation = Readonly<{
++  channel: string;
++  root?: string | undefined;
++}>;
++
++/** One-time assignment owned by the plugin only for an agent-created page. */
++export type BrowserInitialShare = Readonly<{
++  agent: string;
++  claim(): boolean;
++  valid(): boolean;
++  prepare(): Promise<void>;
++  complete(error?: unknown): void;
++}>;
+diff --git a/examples/plugins/browser-control/vite.config.ts b/examples/plugins/browser-control/vite.config.ts
+new file mode 100644
+index 0000000000..e0aaef58fe
+--- /dev/null
++++ b/examples/plugins/browser-control/vite.config.ts
+@@ -0,0 +1,38 @@
++import { defineConfig } from "vite";
++
++export default defineConfig({
++  publicDir: false,
++  oxc: { jsx: { runtime: "classic" } },
++  build: {
++    outDir: "dist",
++    emptyOutDir: false,
++    minify: false,
++    lib: {
++      entry: "src/index.ts",
++      formats: ["es"],
++      fileName: () => "plugin.js",
++    },
++    rolldownOptions: { output: { codeSplitting: false } },
++  },
++  plugins: [
++    {
++      name: "self-contained-plugin",
++      resolveId(id) {
++        if (
++          /^react(?:-dom)?(?:\/|$)/.test(id) ||
++          id.startsWith("@deepseek-ai/cordis")
++        )
++          throw new Error("Use injected React and type-only host imports");
++      },
++      generateBundle(_options, bundle) {
++        const outputs = Object.values(bundle);
++        if (
++          outputs.length !== 1 ||
++          outputs[0]?.type !== "chunk" ||
++          outputs[0].imports.length
++        )
++          throw new Error("The plugin must be one self-contained module");
++      },
++    },
++  ],
++});
+diff --git a/src-tauri/build.rs b/src-tauri/build.rs
+index 89c54b79c0..2dfdf9c0be 100644
+--- a/src-tauri/build.rs
++++ b/src-tauri/build.rs
+@@ -202,6 +202,10 @@ fn main() {
+             "browser_navigate",
+             "browser_action",
+             "browser_status",
++            "browser_control_available",
++            "browser_control_grant",
++            "browser_control_revoke",
++            "browser_control_execute",
+         ])),
+     )
+     .expect("Could not build Tauri resources")
+diff --git a/src-tauri/capabilities/default.json b/src-tauri/capabilities/default.json
+index 35b56db814..252d9584d1 100644
+--- a/src-tauri/capabilities/default.json
++++ b/src-tauri/capabilities/default.json
+@@ -155,6 +155,10 @@
+     "allow-browser-navigate",
+     "allow-browser-action",
+     "allow-browser-status",
++    "allow-browser-control-available",
++    "allow-browser-control-grant",
++    "allow-browser-control-revoke",
++    "allow-browser-control-execute",
+     "core:app:allow-version",
+     "updater:allow-check",
+     "updater:allow-download",
+diff --git a/src-tauri/examples/browser-control.rs b/src-tauri/examples/browser-control.rs
+new file mode 100644
+index 0000000000..8a664604aa
+--- /dev/null
++++ b/src-tauri/examples/browser-control.rs
+@@ -0,0 +1,96 @@
++//! Disposable native acceptance: no Buzz frontend, identity, relay, or Keychain.
++//! Run: bin/cargo run --locked -p Buzz --example browser-control
++#[path = "../src/browser/mod.rs"]
++#[allow(dead_code)]
++mod browser;
++
++#[cfg(not(target_os = "macos"))]
++fn main() {
++    panic!("This fixture requires macOS");
++}
++
++#[cfg(target_os = "macos")]
++fn main() {
++    use browser::{control::*, *};
++    macro_rules! verify {
++        ($condition:expr) => {
++            if !$condition {
++                return Err(format!("Failed: {}", stringify!($condition)));
++            }
++        };
++    }
++    use std::{
++        io::{Read, Write},
++        net::TcpListener,
++        time::Duration,
++    };
++    use tauri::{LogicalPosition, LogicalSize, WebviewBuilder, WebviewUrl, WindowBuilder};
++    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
++    let url = format!("http://{}/", listener.local_addr().unwrap());
++    std::thread::spawn(move || {
++        for mut stream in listener.incoming().flatten() {
++            let mut request = [0; 2048];
++            let _ = stream.read(&mut request);
++            let body = r#"<!doctype html><title>Browser control acceptance</title><h1>Disposable website</h1><label>Name<input id="name"></label><input id="password" type="password" value="never-observed"><input id="hidden" hidden><fieldset disabled><input id="fieldset"></fieldset><input id="readonly" readonly><button id="save" onclick="document.getElementById('result').textContent=document.getElementById('name').value">Save</button><p id="result">Not saved</p><button disabled id="disabled">Disabled</button>"#;
++            let _ = write!(stream, "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}", body.len(), body);
++        }
++    });
++    let mut context = tauri::generate_context!();
++    context.config_mut().app.windows.clear();
++    tauri::Builder::default()
++        .setup(move |app| {
++            let window = WindowBuilder::new(app, "main")
++                .title("Buzz browser control acceptance")
++                .inner_size(800.0, 600.0).build()?;
++            window.add_child(WebviewBuilder::new("main", WebviewUrl::External(
++                url.parse().unwrap()
++            )), LogicalPosition::new(0, 0), LogicalSize::new(800, 600))?;
++            let app = app.handle().clone();
++            tauri::async_runtime::spawn(async move {
++                let result: Result<(), String> = async {
++                    let bounds = BrowserBounds { x: 10.0, y: 70.0, width: 780.0, height: 500.0 };
++                    let id = browser_attach(app.clone(), url.clone(), bounds, None).await?;
++                    browser_set_bounds(app.clone(), id.clone(), bounds, true).await?;
++                    tokio::time::timeout(Duration::from_secs(15), async {
++                        loop {
++                            if !browser_status(app.clone(), id.clone()).await?.loading { return Ok::<_, String>(()); }
++                            tokio::time::sleep(Duration::from_millis(50)).await;
++                        }
++                    }).await.map_err(|_| "Website never finished loading")??;
++                    let token = browser_control_grant(app.clone(), id.clone()).await?.token;
++                    let call = |request| browser_control_execute(app.clone(), token.clone(), request);
++                    let observation = call(Request::Observe {}).await?;
++                    verify!(observation["text"].as_str().unwrap_or("").contains("Disposable website"));
++                    verify!(!observation.to_string().contains("never-observed"));
++                    call(Request::Fill { selector: "#name".into(), text: "Native \' \\\n control".into() }).await?;
++                    call(Request::Click { selector: "#save".into() }).await?;
++                    verify!(call(Request::Observe {}).await?["text"].as_str().unwrap_or("").contains("Native"));
++                    for request in [
++                        Request::Click { selector: "button".into() },
++                        Request::Click { selector: "#disabled".into() },
++                        Request::Fill { selector: "#password".into(), text: "blocked".into() },
++                        Request::Fill { selector: "#hidden".into(), text: "blocked".into() },
++                        Request::Fill { selector: "#fieldset".into(), text: "blocked".into() },
++                        Request::Fill { selector: "#readonly".into(), text: "blocked".into() },
++                        Request::Navigate { url: "file:///etc/passwd".into() },
++                    ] { verify!(call(request).await.is_err()); }
++                    browser_control_revoke(app.clone(), id.clone()).await?;
++                    verify!(call(Request::Observe {}).await.is_err());
++                    let next = browser_control_grant(app.clone(), id.clone()).await?.token;
++                    browser_set_bounds(app.clone(), id.clone(), bounds, false).await?;
++                    verify!(browser_control_execute(app.clone(), next, Request::Observe {}).await.is_err());
++                    verify!(browser_control_grant(app.clone(), id.clone()).await.is_err());
++                    browser_detach(app.clone(), id.clone()).await?;
++                    verify!(browser_control_grant(app.clone(), id).await.is_err());
++                    Ok(())
++                }.await;
++                match result {
++                    Ok(()) => { println!("PASS native website observe/fill/click, rejected inputs, takeover, hide, detach"); app.exit(0); }
++                    Err(error) => { eprintln!("FAIL native browser control: {error}"); app.exit(1); }
++                }
++            });
++            Ok(())
++        })
++        .run(context)
++        .expect("Disposable browser fixture failed");
++}
+diff --git a/src-tauri/src/browser/control.js b/src-tauri/src/browser/control.js
+new file mode 100644
+index 0000000000..184e33bd43
+--- /dev/null
++++ b/src-tauri/src/browser/control.js
+@@ -0,0 +1,81 @@
++(request) => {
++  try {
++    const visible = (element) =>
++      element.getClientRects().length > 0 &&
++      getComputedStyle(element).visibility === "visible" &&
++      !element.closest('[hidden], [inert], [aria-hidden="true"]');
++    if (request.action === "observe") {
++      return {
++        url: location.href,
++        title: document.title,
++        text: document.body.innerText.slice(0, 20000),
++        elements: [
++          ...document.querySelectorAll("a, button, input, textarea, select"),
++        ]
++          .filter(visible)
++          .slice(0, 100)
++          .map((element) => ({
++            tag: element.tagName.toLowerCase(),
++            type: element.getAttribute("type"),
++            id: element.id,
++            name: element.getAttribute("name"),
++            label: (
++              element.getAttribute("aria-label") ||
++              element.innerText ||
++              element.labels?.[0]?.innerText ||
++              ""
++            ).slice(0, 200),
++          })),
++        truncated: document.body.innerText.length > 20000,
++      };
++    }
++    const matches = [...document.querySelectorAll(request.selector)].filter(
++      visible,
++    );
++    if (matches.length !== 1)
++      throw new Error(
++        `Selector matches ${matches.length} visible elements; use a unique selector`,
++      );
++    const element = matches[0];
++    if (
++      element.matches(":disabled") ||
++      element.closest('[aria-disabled="true"]')
++    )
++      throw new Error("Element is disabled");
++    if (request.action === "click") {
++      if (!(element instanceof HTMLElement))
++        throw new Error("Element cannot be clicked");
++      if (element instanceof HTMLInputElement && element.type === "file")
++        throw new Error("File uploads are unavailable");
++      element.click();
++    } else if (request.action === "fill") {
++      if (
++        !(
++          element instanceof HTMLInputElement ||
++          element instanceof HTMLTextAreaElement
++        ) ||
++        (element instanceof HTMLInputElement &&
++          !["text", "search", "email", "url", "tel", "number"].includes(
++            element.type,
++          ))
++      )
++        throw new Error(
++          "Fill requires a text field; password and file inputs are unavailable",
++        );
++      if (element.readOnly) throw new Error("Field is read-only");
++      const prototype =
++        element instanceof HTMLTextAreaElement
++          ? HTMLTextAreaElement.prototype
++          : HTMLInputElement.prototype;
++      Object.getOwnPropertyDescriptor(prototype, "value").set.call(
++        element,
++        request.text,
++      );
++      element.dispatchEvent(new Event("input", { bubbles: true }));
++      element.dispatchEvent(new Event("change", { bubbles: true }));
++    } else throw new Error("Unknown browser action");
++    return { ok: true };
++  } catch (error) {
++    return { error: String(error.message || error).slice(0, 1000) };
++  }
++};
+diff --git a/src-tauri/src/browser/control.rs b/src-tauri/src/browser/control.rs
+new file mode 100644
+index 0000000000..d65d018069
+--- /dev/null
++++ b/src-tauri/src/browser/control.rs
+@@ -0,0 +1,174 @@
++//! Opt-in control of a website guest, never of Buzz's trusted main document.
++use super::*;
++use serde_json::Value;
++
++#[derive(Clone, Debug, Deserialize, Serialize)]
++#[serde(tag = "action", rename_all = "lowercase", deny_unknown_fields)]
++pub enum Request {
++    Observe {},
++    Click { selector: String },
++    Fill { selector: String, text: String },
++    Navigate { url: String },
++}
++
++impl Request {
++    fn validate(&self) -> Result<(), String> {
++        match self {
++            Self::Click { selector } | Self::Fill { selector, .. }
++                if selector.is_empty() || selector.len() > 1024 =>
++            {
++                return Err("Use a CSS selector of 1-1024 bytes".into());
++            }
++            Self::Fill { text, .. } if text.len() > 8192 => {
++                return Err("Text exceeds 8192 bytes".into());
++            }
++            _ => {}
++        }
++        Ok(())
++    }
++}
++
++fn permitted<T>(
++    token: &str,
++    operation: impl FnOnce(&BrowserSession) -> Result<T, String>,
++) -> Result<T, String> {
++    BROWSERS.with(|browsers| {
++        let browsers = browsers.borrow();
++        let browser = browsers
++            .iter()
++            .find(|browser| browser.control.borrow().as_deref() == Some(token))
++            .ok_or(
++                "Browser control is off. Ask the owner to allow control and provide a fresh token.",
++            )?;
++        if !browser.visible.get() {
++            return Err("Show the browser before using agent control".into());
++        }
++        operation(browser)
++    })
++}
++
++#[derive(Serialize)]
++pub struct Grant {
++    pub token: String,
++    pub revision: u64,
++}
++
++#[tauri::command]
++pub async fn browser_control_grant(app: AppHandle, session_id: String) -> Result<Grant, String> {
++    on_main_thread(&app, move || {
++        with_browser(&session_id, |browser| {
++            if !browser.visible.get() {
++                return Err("Show the browser before allowing control".into());
++            }
++            let token = uuid::Uuid::new_v4().to_string();
++            *browser.control.borrow_mut() = Some(token.clone());
++            let revision = browser.control_revision.get() + 1;
++            browser.control_revision.set(revision);
++            Ok(Grant { token, revision })
++        })
++    })
++    .await
++}
++
++#[tauri::command]
++pub async fn browser_control_revoke(app: AppHandle, session_id: String) -> Result<(), String> {
++    on_main_thread(&app, move || {
++        with_browser(&session_id, |browser| {
++            browser.revoke_control();
++            Ok(())
++        })
++    })
++    .await
++}
++
++#[tauri::command]
++pub async fn browser_control_execute(
++    app: AppHandle,
++    token: String,
++    request: Request,
++) -> Result<Value, String> {
++    request.validate()?;
++    if token.len() != 36 {
++        return Err("Invalid browser control token".into());
++    }
++    let checked_token = token.clone();
++    let receiver = on_main_thread(&app, move || {
++        permitted(&token, |browser| {
++            let (sender, receiver) = tokio::sync::oneshot::channel();
++            if let Request::Navigate { url } = &request {
++                browser.navigate(url)?;
++                let _ = sender.send(Ok(serde_json::json!({"navigating": true})));
++            } else {
++                let script = format!(
++                    "(() => {{ const operate = {}; return operate({}); }})()",
++                    include_str!("control.js"),
++                    serde_json::to_string(&request).map_err(|e| e.to_string())?
++                );
++                let sender = std::sync::Mutex::new(Some(sender));
++                browser
++                    .guest
++                    .evaluate_script_with_callback(&script, move |result| {
++                        let value = if result.len() > 131072 {
++                            Err("Browser response exceeds 128 KiB".to_string())
++                        } else {
++                            Ok(result)
++                        }
++                        .and_then(|result| {
++                            serde_json::from_str::<Value>(&result).map_err(|e| e.to_string())
++                        })
++                        .map_err(|e| e.to_string())
++                        .and_then(|value| {
++                            if let Some(error) = value.get("error").and_then(Value::as_str) {
++                                Err(error.to_string())
++                            } else {
++                                Ok(value)
++                            }
++                        });
++                        if let Some(sender) = sender.lock().expect("Browser callback lock").take() {
++                            let _ = sender.send(value);
++                        }
++                    })
++                    .map_err(|e| e.to_string())?;
++            }
++            Ok(receiver)
++        })
++    })
++    .await?;
++    let result = tokio::time::timeout(std::time::Duration::from_secs(5), receiver)
++        .await
++        .map_err(|_| "Browser operation timed out; inspect the page before retrying")?
++        .map_err(|_| "Browser closed before replying")??;
++    // A reply arriving after takeover must not disclose page contents.
++    on_main_thread(&app, move || permitted(&checked_token, |_| Ok(result))).await
++}
++
++pub fn handle(request: tauri::ipc::Invoke<tauri::Wry>) -> bool {
++    let handler: fn(tauri::ipc::Invoke<tauri::Wry>) -> bool = tauri::generate_handler![
++        browser_control_grant,
++        browser_control_revoke,
++        browser_control_execute
++    ];
++    handler(request)
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++    #[test]
++    fn rejects_oversized_and_unknown_requests() {
++        assert!(Request::Click {
++            selector: "".into()
++        }
++        .validate()
++        .is_err());
++        assert!(Request::Fill {
++            selector: "input".into(),
++            text: "x".repeat(8193)
++        }
++        .validate()
++        .is_err());
++        assert!(
++            serde_json::from_str::<Request>(r#"{"action":"observe","script":"evil"}"#).is_err()
++        );
++    }
++}
+diff --git a/src-tauri/src/browser/mod.rs b/src-tauri/src/browser/mod.rs
+index 7fed2a813e..702d974fb2 100644
+--- a/src-tauri/src/browser/mod.rs
++++ b/src-tauri/src/browser/mod.rs
+@@ -1,5 +1,7 @@
+ //! Remote website content embedded in the main window without a Tauri bridge.
+ 
++#[cfg(target_os = "macos")]
++pub(crate) mod control;
+ mod platform;
+ mod policy;
+ 
+@@ -70,6 +72,8 @@ pub struct BrowserSnapshot {
+     pub title: String,
+     pub loading: bool,
+     pub error: Option<String>,
++    pub control_granted: bool,
++    pub control_revision: u64,
+ }
+ 
+ #[derive(Clone, Copy, Debug, Deserialize)]
+@@ -88,9 +92,21 @@ struct BrowserSession {
+     _permissions: platform::Permissions,
+     snapshot: Rc<RefCell<BrowserSnapshot>>,
+     policy: NavigationPolicy,
++    visible: std::cell::Cell<bool>,
++    #[cfg(target_os = "macos")]
++    control: RefCell<Option<String>>,
++    #[cfg(target_os = "macos")]
++    control_revision: std::cell::Cell<u64>,
+ }
+ 
+ impl BrowserSession {
++    #[cfg(target_os = "macos")]
++    fn revoke_control(&self) {
++        if self.control.borrow_mut().take().is_some() {
++            self.control_revision.set(self.control_revision.get() + 1);
++        }
++    }
++
+     fn navigate(&self, target: &str) -> Result<(), String> {
+         let url = self.policy.validate(target)?;
+         self.guest
+@@ -112,6 +128,11 @@ impl BrowserSession {
+         {
+             snapshot.loading = platform::loading(&self.guest);
+         }
++        #[cfg(target_os = "macos")]
++        {
++            snapshot.control_granted = self.control.borrow().is_some();
++            snapshot.control_revision = self.control_revision.get();
++        }
+         Ok(snapshot)
+     }
+ 
+@@ -119,13 +140,24 @@ impl BrowserSession {
+         self.guest
+             .set_visible(false)
+             .map_err(|error| error.to_string())?;
++        self.visible.set(false);
+         if !visible {
++            #[cfg(target_os = "macos")]
++            self.revoke_control();
+             return Ok(());
+         }
+-        platform::resize_guest(&self.guest, &self.host, bounds)?;
+-        self.guest
+-            .set_visible(true)
+-            .map_err(|error| error.to_string())
++        let shown = platform::resize_guest(&self.guest, &self.host, bounds).and_then(|()| {
++            self.guest
++                .set_visible(true)
++                .map_err(|error| error.to_string())
++        });
++        #[cfg(target_os = "macos")]
++        if shown.is_err() {
++            self.revoke_control();
++        }
++        shown?;
++        self.visible.set(true);
++        Ok(())
+     }
+ }
+ 
+@@ -183,6 +215,9 @@ pub(crate) fn window_event(window: &tauri::Window, event: &tauri::WindowEvent) {
+         tauri::WindowEvent::Resized(_) | tauri::WindowEvent::ScaleFactorChanged { .. } => {
+             BROWSERS.with(|browsers| {
+                 for browser in browsers.borrow().iter() {
++                    browser.visible.set(false);
++                    #[cfg(target_os = "macos")]
++                    browser.revoke_control();
+                     if let Err(error) = browser.guest.set_visible(false) {
+                         browser.snapshot.borrow_mut().error = Some(error.to_string());
+                     }
+@@ -268,6 +303,11 @@ fn build_contents(
+         _permissions: permissions,
+         snapshot,
+         policy,
++        visible: std::cell::Cell::new(false),
++        #[cfg(target_os = "macos")]
++        control: RefCell::new(None),
++        #[cfg(target_os = "macos")]
++        control_revision: std::cell::Cell::new(0),
+     };
+     platform::resize_guest(&browser.guest, &browser.host, bounds)?;
+     browser.navigate(target.as_str())?;
+@@ -478,3 +518,8 @@ mod lifecycle_tests {
+         assert_eq!(drops.borrow().len(), 1);
+     }
+ }
++
++#[tauri::command]
++pub fn browser_control_available() -> bool {
++    cfg!(target_os = "macos")
++}
+diff --git a/src-tauri/src/browser_permissions_tests.rs b/src-tauri/src/browser_permissions_tests.rs
+index e7be18869e..4489bfdda9 100644
+--- a/src-tauri/src/browser_permissions_tests.rs
++++ b/src-tauri/src/browser_permissions_tests.rs
+@@ -201,6 +201,10 @@ fn native_command_permissions_isolate_webviews() {
+         "browser_navigate",
+         "browser_action",
+         "browser_status",
++        "browser_control_available",
++        "browser_control_grant",
++        "browser_control_revoke",
++        "browser_control_execute",
+     ];
+     let local_origin = if cfg!(windows) {
+         "http://tauri.localhost"
+diff --git a/src-tauri/src/lib.rs b/src-tauri/src/lib.rs
+index ae40edb003..a828229a9e 100644
+--- a/src-tauri/src/lib.rs
++++ b/src-tauri/src/lib.rs
+@@ -13,8 +13,8 @@ use oauth_callback::{
+ mod browser_permissions_tests;
+ mod pairing;
+ use browser::{
+-    browser_action, browser_attach, browser_detach, browser_navigate, browser_set_bounds,
+-    browser_status,
++    browser_action, browser_attach, browser_control_available, browser_detach, browser_navigate,
++    browser_set_bounds, browser_status,
+ };
+ mod agent_state;
+ mod app_agents;
+@@ -868,10 +868,17 @@ pub fn run() {
+                 browser_detach,
+                 browser_navigate,
+                 browser_action,
+-                browser_status
++                browser_status,
++                browser_control_available
+             ];
+             // Browser embeds a real native view; existing commands also support MockRuntime.
+             move |request: tauri::ipc::Invoke<tauri::Wry>| {
++                #[cfg(target_os = "macos")]
++                if request.message.command().starts_with("browser_control_")
++                    && request.message.command() != "browser_control_available"
++                {
++                    return browser::control::handle(request);
++                }
+                 if request.message.command().starts_with("browser_") {
+                     browser_commands(request)
+                 } else {
+diff --git a/src/bundled/channels/ChannelsPage.tabs.test.tsx b/src/bundled/channels/ChannelsPage.tabs.test.tsx
+index 374961fc2c..72640394b1 100644
+--- a/src/bundled/channels/ChannelsPage.tabs.test.tsx
++++ b/src/bundled/channels/ChannelsPage.tabs.test.tsx
+@@ -378,11 +378,14 @@ it("moving the last side app adopts its guest before the dock exit finishes", as
+     );
+     expect(attached).toHaveBeenCalledTimes(1);
+     expect(detached).not.toHaveBeenCalled();
+-    await vi.waitFor(() =>
+-      expect(
+-        within(main).getByRole("textbox", { name: "Address" }),
+-      ).toHaveValue("https://app.example/second.html"),
+-    );
++    await vi.waitFor(() => {
++      const address = within(main).getByRole("textbox", { name: "Address" });
++      expect(address).toHaveValue("app.example/second.html");
++      expect(address).toHaveAttribute(
++        "title",
++        "https://app.example/second.html",
++      );
++    });
+     await act(async () => finishExit());
+     expect(main.querySelector("[data-browser-session]")).toHaveAttribute(
+       "data-browser-session",
+diff --git a/src/features/browser/BrowserAgentControl.test.tsx b/src/features/browser/BrowserAgentControl.test.tsx
+new file mode 100644
+index 0000000000..1cff84e9e2
+--- /dev/null
++++ b/src/features/browser/BrowserAgentControl.test.tsx
+@@ -0,0 +1,175 @@
++// @vitest-environment jsdom
++import "@testing-library/jest-dom/vitest";
++import { act, cleanup, render, screen } from "@testing-library/react";
++import userEvent from "@testing-library/user-event";
++import { afterEach, expect, it, vi } from "vitest";
++import * as React from "react";
++import {
++  createAgentControl,
++  type BrowserAgentHost,
++} from "../../../examples/plugins/browser-control/src/AgentControl";
++import { browserToolbarUi } from "./toolbar-ui";
++const BrowserAgentControl = createAgentControl(React, browserToolbarUi);
++import { BrowserAccess } from "./control-access";
++import type { BrowserControl } from "./platform";
++
++afterEach(cleanup);
++function fixture(local = true) {
++  const listeners = new Set<() => void>();
++  const subscribe = (fn: () => void) => {
++    listeners.add(fn);
++    return () => {
++      listeners.delete(fn);
++    };
++  };
++  const candidate = { pubkey: "agent", name: "Tester" };
++  const choices = {
++    selectable: [candidate],
++    complete: true,
++    pending: false,
++    archives: { status: "ready" },
++  };
++  const channels = {
++    channels: [{ id: "chat", channelType: "solo", members: ["agent"] }],
++  };
++  let state = {
++    running: local
++      ? [{ key: "agent", pubkey: "agent", place: "here", owner: "owner" }]
++      : [],
++  };
++  const connection = {
++    status: "ready",
++    scope: "community:owner",
++    viewer: "owner",
++    session: {
++      agentChoices: {
++        snapshot: () => choices,
++        subscribe,
++        retain: () => () => {},
++        ensure: vi.fn(),
++      },
++      channels: {
++        list: () => channels,
++        subscribeList: subscribe,
++        ensureList: vi.fn(),
++      },
++    },
++  };
++  const native: BrowserControl = {
++    available: async () => true,
++    grant: vi.fn(async () => ({ token: "never-display-this", revision: 1 })),
++    revoke: vi.fn(async () => {}),
++    execute: vi.fn(async () => "page"),
++  };
++  const access = new BrowserAccess(native, () => state.running.length > 0);
++  const host = {
++    access,
++    relay: { snapshot: () => connection, subscribe },
++    agents: {
++      snapshot: () => state,
++      subscribe,
++      relay: () => ({ snapshot: () => connection }),
++    },
++  } as unknown as BrowserAgentHost;
++  return {
++    host,
++    access,
++    native,
++    stop() {
++      state = { running: [] };
++      for (const fn of listeners) fn();
++    },
++  };
++}
++const status = {
++  url: "https://example.com",
++  title: "Example",
++  loading: false,
++  error: null,
++};
++
++it("shares with the only conversation agent without exposing a token, then revokes on stop", async () => {
++  const f = fixture();
++  render(
++    <BrowserAgentControl
++      host={f.host}
++      conversation={{ channel: "chat" }}
++      sessionId="view"
++      status={status}
++      prepare={async () => {}}
++      onError={() => {}}
++    />,
++  );
++  await userEvent.click(screen.getByRole("button", { name: /^Share/ }));
++  expect(screen.getByRole("status")).toHaveTextContent("Tester");
++  expect(screen.queryByRole("textbox")).not.toBeInTheDocument();
++  expect(screen.queryByText("never-display-this")).not.toBeInTheDocument();
++  await expect(
++    f.access.execute(
++      "agent",
++      { channel: "chat", root: "message", topLevel: true },
++      { action: "observe" },
++    ),
++  ).resolves.toBe("page");
++  await act(async () => {
++    f.stop();
++  });
++  expect(screen.getByRole("button", { name: /^Share/ })).toHaveAttribute(
++    "aria-disabled",
++    "true",
++  );
++  await expect(
++    f.access.execute("agent", { channel: "chat" }, { action: "observe" }),
++  ).rejects.toThrow("No browser");
++});
++
++it("explains why a conversation agent hosted elsewhere cannot use the browser", () => {
++  const f = fixture(false);
++  render(
++    <BrowserAgentControl
++      host={f.host}
++      conversation={{ channel: "chat" }}
++      sessionId="view"
++      status={status}
++      prepare={async () => {}}
++      onError={() => {}}
++    />,
++  );
++  expect(screen.getByRole("button", { name: "Share browser" })).toBeVisible();
++  expect(screen.getByRole("button", { name: /^Share/ })).toHaveAttribute(
++    "aria-disabled",
++    "true",
++  );
++  expect(f.native.grant).not.toHaveBeenCalled();
++});
++
++it("forgets a hidden browser's grant before another view is shared", async () => {
++  const f = fixture();
++  const view = render(
++    <BrowserAgentControl
++      host={f.host}
++      conversation={{ channel: "chat" }}
++      sessionId="first"
++      status={status}
++      prepare={async () => {}}
++      onError={() => {}}
++    />,
++  );
++  await userEvent.click(screen.getByRole("button", { name: /^Share/ }));
++  view.rerender(
++    <BrowserAgentControl
++      host={f.host}
++      conversation={{ channel: "chat" }}
++      sessionId="first"
++      status={{ ...status, control_revision: 2, control_granted: false }}
++      prepare={async () => {}}
++      onError={() => {}}
++    />,
++  );
++  await f.access
++    .forRecipient({ agent: "agent", channel: "chat", scope: "community:owner" })
++    .grant("second");
++  await expect(
++    f.access.execute("agent", { channel: "chat" }, { action: "observe" }),
++  ).resolves.toBe("page");
++});
+diff --git a/src/features/browser/BrowserControlBar.test.tsx b/src/features/browser/BrowserControlBar.test.tsx
+new file mode 100644
+index 0000000000..adf817673f
+--- /dev/null
++++ b/src/features/browser/BrowserControlBar.test.tsx
+@@ -0,0 +1,372 @@
++// @vitest-environment jsdom
++import "@testing-library/jest-dom/vitest";
++import { StrictMode, useState } from "react";
++import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
++import userEvent from "@testing-library/user-event";
++import { afterEach, expect, it, vi } from "vitest";
++import * as React from "react";
++import { createControlBar } from "../../../examples/plugins/browser-control/src/ControlBar";
++import { browserToolbarUi } from "./toolbar-ui";
++const SharingControl = createControlBar(React, browserToolbarUi);
++import type { BrowserStatus, BrowserControl } from "./platform";
++
++function BrowserControlBar({
++  control,
++  sessionId,
++  status,
++  eligible = false,
++  agentName = "Tester",
++}: {
++  control: BrowserControl;
++  sessionId: string;
++  status?: BrowserStatus;
++  eligible?: boolean;
++  agentName?: string;
++}) {
++  const [error, setError] = useState<string>();
++  return (
++    <>
++      <SharingControl
++        recipients={[
++          {
++            id: "tester",
++            name: agentName,
++            control,
++            eligible,
++            unavailable: "Not running here",
++          },
++        ]}
++        sessionId={sessionId}
++        status={status}
++        prepare={async () => {}}
++        onError={setError}
++      />
++      {error ? <p role="alert">{error}</p> : null}
++    </>
++  );
++}
++
++afterEach(cleanup);
++function control(): BrowserControl {
++  return {
++    available: vi.fn(async () => true),
++    grant: vi.fn(async () => ({ token: "private-token", revision: 1 })),
++    revoke: vi.fn(async () => {}),
++    execute: vi.fn(),
++  };
++}
++
++it("requires explicit opt-in, names the recipient, and revokes on takeover and unmount", async () => {
++  const api = control();
++  const user = userEvent.setup();
++  const view = render(
++    <StrictMode>
++      <BrowserControlBar
++        control={api}
++        sessionId="website"
++        eligible
++        agentName="Tester"
++      />
++    </StrictMode>,
++  );
++  expect(api.grant).not.toHaveBeenCalled();
++  await user.click(screen.getByRole("button", { name: /^Share/ }));
++  expect(screen.getByRole("status")).toHaveTextContent("Tester");
++  expect(api.grant).toHaveBeenCalledWith("website");
++  await user.click(screen.getByRole("button", { name: /^Take control/ }));
++  expect(screen.queryByRole("status")).not.toBeInTheDocument();
++  expect(api.revoke).toHaveBeenCalledWith("website");
++  vi.mocked(api.revoke).mockClear();
++  view.unmount();
++  expect(api.revoke).toHaveBeenCalledWith("website");
++});
++
++it("keeps takeover available during a pending grant and keeps a late grant hidden", async () => {
++  const api = control();
++  let finish!: (value: { token: string; revision: number }) => void;
++  vi.mocked(api.grant).mockReturnValue(
++    new Promise((resolve) => {
++      finish = resolve;
++    }),
++  );
++  const user = userEvent.setup();
++  render(
++    <BrowserControlBar
++      control={api}
++      sessionId="website"
++      eligible
++      agentName="Tester"
++    />,
++  );
++  await user.click(screen.getByRole("button", { name: /^Share/ }));
++  expect(
++    screen.getByRole("button", { name: "Take control from Tester" }),
++  ).toHaveAttribute("aria-busy", "true");
++  await user.click(screen.getByRole("button", { name: /^Take control/ }));
++  expect(api.revoke).toHaveBeenCalledTimes(1);
++  await act(async () => finish({ token: "late-token", revision: 1 }));
++  await waitFor(() => expect(api.revoke).toHaveBeenCalledTimes(1));
++  expect(screen.queryByRole("status")).not.toBeInTheDocument();
++});
++
++it("revokes a grant that finishes after the panel closes", async () => {
++  const api = control();
++  let finish!: (value: { token: string; revision: number }) => void;
++  vi.mocked(api.grant).mockReturnValue(
++    new Promise((resolve) => {
++      finish = resolve;
++    }),
++  );
++  const view = render(
++    <BrowserControlBar
++      control={api}
++      sessionId="website"
++      eligible
++      agentName="Tester"
++    />,
++  );
++  await userEvent.click(screen.getByRole("button", { name: /^Share/ }));
++  view.unmount();
++  expect(api.revoke).toHaveBeenCalledTimes(1);
++  await act(async () => finish({ token: "late-token", revision: 1 }));
++  expect(api.revoke).toHaveBeenCalledTimes(1);
++});
++
++it("shows a revoke failure and keeps sharing visible for another takeover attempt", async () => {
++  const api = control();
++  const user = userEvent.setup();
++  render(
++    <BrowserControlBar
++      control={api}
++      sessionId="website"
++      eligible
++      agentName="Tester"
++    />,
++  );
++  await user.click(screen.getByRole("button", { name: /^Share/ }));
++  vi.mocked(api.revoke).mockRejectedValueOnce(
++    new Error("Native connection lost"),
++  );
++  await user.click(screen.getByRole("button", { name: /^Take control/ }));
++  expect(screen.getByRole("alert")).toHaveTextContent("Native connection lost");
++  expect(screen.getByRole("status")).toHaveTextContent("Tester");
++  await user.click(screen.getByRole("button", { name: /^Take control/ }));
++  expect(screen.queryByRole("status")).not.toBeInTheDocument();
++});
++
++it("ignores a stale pre-grant poll and clears sharing after native revocation", async () => {
++  const api = control();
++  const initial = {
++    url: "https://example.org",
++    title: "Example",
++    loading: false,
++    error: null,
++    control_granted: false,
++    control_revision: 0,
++  };
++  const view = render(
++    <BrowserControlBar
++      control={api}
++      sessionId="website"
++      eligible
++      agentName="Tester"
++      status={initial}
++    />,
++  );
++  await userEvent.click(screen.getByRole("button", { name: /^Share/ }));
++  view.rerender(
++    <BrowserControlBar
++      control={api}
++      eligible
++      agentName="Tester"
++      sessionId="website"
++      status={{ ...initial }}
++    />,
++  );
++  expect(screen.getByRole("status")).toHaveTextContent("Tester");
++  view.rerender(
++    <BrowserControlBar
++      control={api}
++      eligible
++      agentName="Tester"
++      sessionId="website"
++      status={{ ...initial, control_revision: 2 }}
++    />,
++  );
++  expect(screen.queryByRole("status")).not.toBeInTheDocument();
++});
++
++it("recovers eligibility after takeover invalidates a pending grant", async () => {
++  const api = control();
++  let finish!: (value: { token: string; revision: number }) => void;
++  vi.mocked(api.grant).mockReturnValueOnce(
++    new Promise((resolve) => {
++      finish = resolve;
++    }),
++  );
++  const view = render(
++    <BrowserControlBar
++      control={api}
++      sessionId="website"
++      eligible
++      agentName="Tester"
++    />,
++  );
++  await userEvent.click(screen.getByRole("button", { name: /^Share/ }));
++  view.rerender(
++    <BrowserControlBar
++      control={api}
++      sessionId="website"
++      eligible={false}
++      agentName="Tester"
++    />,
++  );
++  view.rerender(
++    <BrowserControlBar
++      control={api}
++      sessionId="website"
++      eligible
++      agentName="Tester"
++    />,
++  );
++  expect(screen.getByRole("button", { name: /^Share/ })).toBeEnabled();
++  await act(async () => finish({ token: "late", revision: 1 }));
++  expect(screen.queryByRole("status")).not.toBeInTheDocument();
++});
++
++it("does not let a pre-grant revocation poll cancel a replacement grant", async () => {
++  const api = control();
++  const user = userEvent.setup();
++  const status = {
++    url: "https://example.com",
++    title: "Example",
++    loading: false,
++    error: null,
++    control_revision: 0,
++    control_granted: false,
++  };
++  const view = render(
++    <BrowserControlBar
++      control={api}
++      sessionId="website"
++      eligible
++      agentName="Tester"
++      status={status}
++    />,
++  );
++  await user.click(screen.getByRole("button", { name: /^Share/ }));
++  await user.click(screen.getByRole("button", { name: /^Take control/ }));
++  vi.mocked(api.revoke).mockClear();
++  let finish!: (grant: { token: string; revision: number }) => void;
++  vi.mocked(api.grant).mockReturnValueOnce(
++    new Promise((resolve) => {
++      finish = resolve;
++    }),
++  );
++  await user.click(screen.getByRole("button", { name: /^Share/ }));
++  view.rerender(
++    <BrowserControlBar
++      control={api}
++      sessionId="website"
++      eligible
++      agentName="Tester"
++      status={{ ...status, control_revision: 2 }}
++    />,
++  );
++  expect(api.revoke).not.toHaveBeenCalled();
++  await act(async () => finish({ token: "replacement", revision: 3 }));
++  expect(screen.getByRole("status")).toHaveTextContent("Tester");
++  expect(api.revoke).not.toHaveBeenCalled();
++});
++
++it("cancels a menu selection while the native guest is still being restored", async () => {
++  const api = control();
++  let restore!: () => void;
++  const restored = new Promise<void>((resolve) => {
++    restore = resolve;
++  });
++  const prepare = vi.fn(() => restored);
++  const recipients = ["Alice", "Bob"].map((name) => ({
++    id: name,
++    name,
++    control: api,
++    eligible: true,
++    unavailable: "",
++  }));
++  render(
++    <SharingControl
++      recipients={recipients}
++      sessionId="website"
++      prepare={prepare}
++      onError={() => {}}
++    />,
++  );
++  const user = userEvent.setup();
++  await user.tab();
++  await user.keyboard("{Enter}");
++  await user.click(await screen.findByRole("menuitem", { name: "Alice" }));
++  await waitFor(() => expect(prepare).toHaveBeenCalledTimes(1));
++  expect(api.grant).not.toHaveBeenCalled();
++  await user.click(
++    screen.getByRole("button", { name: "Take control from Alice" }),
++  );
++  await act(async () => {
++    restore();
++    await restored;
++  });
++  expect(api.grant).not.toHaveBeenCalled();
++  expect(api.revoke).toHaveBeenCalledWith("website");
++  expect(screen.getByRole("button", { name: "Share browser" })).toBeVisible();
++});
++
++it("keeps keyboard focus on takeover while sharing and returns it to Share", async () => {
++  const api = control();
++  let finish!: (value: { token: string; revision: number }) => void;
++  vi.mocked(api.grant).mockReturnValueOnce(
++    new Promise((resolve) => {
++      finish = resolve;
++    }),
++  );
++  const user = userEvent.setup();
++  render(<BrowserControlBar control={api} sessionId="website" eligible />);
++  await user.tab();
++  await user.keyboard("{Enter}");
++  expect(
++    screen.getByRole("button", { name: "Take control from Tester" }),
++  ).toHaveFocus();
++  await act(async () => finish({ token: "grant", revision: 1 }));
++  expect(
++    screen.getByRole("button", { name: "Take control from Tester" }),
++  ).toHaveFocus();
++  await user.keyboard("{Enter}");
++  expect(
++    screen.getByRole("button", { name: "Share with Tester" }),
++  ).toHaveFocus();
++});
++
++it("returns menu selection focus to takeover", async () => {
++  const api = control();
++  render(
++    <SharingControl
++      recipients={["Alice", "Bob"].map((name) => ({
++        id: name,
++        name,
++        control: api,
++        eligible: true,
++        unavailable: "",
++      }))}
++      sessionId="website"
++      prepare={async () => {}}
++      onError={() => {}}
++    />,
++  );
++  const user = userEvent.setup();
++  await user.tab();
++  await user.keyboard("{Enter}");
++  await user.click(await screen.findByRole("menuitem", { name: "Alice" }));
++  await waitFor(() =>
++    expect(
++      screen.getByRole("button", { name: "Take control from Alice" }),
++    ).toHaveFocus(),
++  );
++});
+diff --git a/src/features/browser/BrowserHostView.module.css b/src/features/browser/BrowserHostView.module.css
+index bc389e60e9..7efad0f055 100644
+--- a/src/features/browser/BrowserHostView.module.css
++++ b/src/features/browser/BrowserHostView.module.css
+@@ -19,14 +19,6 @@
+   border-bottom: 1px solid var(--border-standard);
+ }
+ 
+-.status {
+-  max-width: 30%;
+-  overflow: hidden;
+-  color: var(--text-subtle);
+-  text-overflow: ellipsis;
+-  white-space: nowrap;
+-}
+-
+ .error {
+   flex: none;
+   padding: var(--space-1) var(--space-2);
+diff --git a/src/features/browser/BrowserHostView.test.tsx b/src/features/browser/BrowserHostView.test.tsx
+index b65938bf6a..c20525ba56 100644
+--- a/src/features/browser/BrowserHostView.test.tsx
++++ b/src/features/browser/BrowserHostView.test.tsx
+@@ -744,7 +744,7 @@ it("keeps Reload keyboard-accessible while the website is loading", async () =>
+       pollInterval={50_000}
+     />,
+   );
+-  await screen.findByTitle("Loading page");
++  await waitFor(() => expect(platform.status).toHaveBeenCalled());
+   await user.tab();
+   expect(screen.getByRole("button", { name: "Back" })).toHaveFocus();
+   await user.tab();
+@@ -833,6 +833,111 @@ it("ignores status from a replaced session", async () => {
+     loading: false,
+     error: null,
+   });
+-  await waitFor(() => expect(screen.getByTitle("New page")).toBeVisible());
++  await waitFor(() =>
++    expect(screen.getByRole("textbox", { name: "Address" })).toHaveValue(
++      "new.example",
++    ),
++  );
+   expect(screen.queryByText("Old page")).not.toBeInTheDocument();
+ });
++
++it("keeps sharing controls off for ordinary browser views on a capable host", async () => {
++  const platform = fakePlatform();
++  platform.control = {
++    available: vi.fn(async () => true),
++    grant: vi.fn(),
++    revoke: vi.fn(async () => {}),
++    execute: vi.fn(),
++  };
++  render(
++    <BrowserHostView
++      url="https://example.org"
++      platform={platform}
++      sessions={new BrowserSessions(platform)}
++    />,
++  );
++  await waitFor(() => expect(platform.setBounds).toHaveBeenCalled());
++  expect(platform.control.available).not.toHaveBeenCalled();
++  expect(
++    screen.queryByRole("button", { name: /Share/ }),
++  ).not.toBeInTheDocument();
++  expect(platform.control.grant).not.toHaveBeenCalled();
++});
++
++it("mounts a plugin toolbar for the active session", async () => {
++  const platform = fakePlatform();
++  render(
++    <BrowserHostView
++      url="https://example.org"
++      platform={platform}
++      sessions={new BrowserSessions(platform)}
++      toolbar={({ sessionId }) => <button type="button">{sessionId}</button>}
++    />,
++  );
++  expect(
++    await screen.findByRole("button", { name: "session-1" }),
++  ).toBeVisible();
++});
++
++it("shows a readable address and selects the complete URL for editing", async () => {
++  const platform = fakePlatform();
++  const url = "https://example.com/path?q=1#section";
++  vi.mocked(platform.status).mockResolvedValue({
++    url,
++    title: "Example",
++    loading: false,
++    error: null,
++  });
++  const user = userEvent.setup();
++  render(
++    <BrowserHostView
++      url={url}
++      platform={platform}
++      sessions={new BrowserSessions(platform)}
++    />,
++  );
++  const input = screen.getByRole("textbox", {
++    name: "Address",
++  }) as HTMLInputElement;
++  await waitFor(() =>
++    expect(input).toHaveValue("example.com/path?q=1#section"),
++  );
++  await user.click(input);
++  expect(input).toHaveValue(url);
++  expect(input.selectionStart).toBe(0);
++  expect(input.selectionEnd).toBe(url.length);
++  await user.tab();
++  expect(input).toHaveValue("example.com/path?q=1#section");
++});
++
++it("keeps the full URL editable after a rejected navigation without refocusing", async () => {
++  const platform = fakePlatform();
++  vi.mocked(platform.navigate).mockRejectedValueOnce(
++    new Error("Navigation rejected"),
++  );
++  const user = userEvent.setup();
++  render(
++    <BrowserHostView
++      url="https://example.com/"
++      platform={platform}
++      sessions={new BrowserSessions(platform)}
++    />,
++  );
++  await waitFor(() => expect(platform.status).toHaveBeenCalled());
++  const input = screen.getByRole("textbox", { name: "Address" });
++  await user.click(input);
++  await user.clear(input);
++  await user.type(input, "https://bad.example/{Enter}");
++  expect(await screen.findByRole("alert")).toHaveTextContent(
++    "Navigation rejected",
++  );
++  expect(input).toHaveFocus();
++  expect(input).toHaveValue("https://bad.example/");
++  await user.clear(input);
++  await user.type(input, "https://good.example/{Enter}");
++  expect(platform.navigate).toHaveBeenLastCalledWith(
++    "session-1",
++    "https://good.example/",
++  );
++  expect(input).toHaveValue("https://good.example/");
++});
+diff --git a/src/features/browser/BrowserHostView.tsx b/src/features/browser/BrowserHostView.tsx
+index 3187216ae2..ac4eb08c64 100644
+--- a/src/features/browser/BrowserHostView.tsx
++++ b/src/features/browser/BrowserHostView.tsx
+@@ -24,6 +24,8 @@ import type {
+ import type { BrowserSessions } from "./sessions";
+ import styles from "./BrowserHostView.module.css";
+ 
++import { browserToolbarUi } from "./toolbar-ui";
++
+ const EMPTY_STATUS: BrowserStatus = {
+   url: "",
+   title: "",
+@@ -35,6 +37,10 @@ function message(error: unknown): string {
+   return error instanceof Error ? error.message : String(error);
+ }
+ 
++function displayAddress(url: string): string {
++  return url.replace(/^https?:\/\//, "").replace(/\/$/, "");
++}
++
+ function boundsFor(element: HTMLElement): BrowserBounds {
+   const rectangle = element.getBoundingClientRect();
+   const x = Math.max(0, rectangle.left);
+@@ -94,6 +100,8 @@ export function BrowserHostView({
+   platform,
+   sessions,
+   pollInterval = 300,
++  toolbar: Toolbar,
++  sessionKey,
+ }: BrowserViewProps & {
+   platform: BrowserPlatform;
+   sessions: BrowserSessions;
+@@ -101,11 +109,19 @@ export function BrowserHostView({
+ }) {
+   const viewport = useRef<HTMLDivElement>(null);
+   const session = useRef<string | undefined>(undefined);
++  const prepareControl = useRef<(() => Promise<void>) | undefined>(undefined);
++  const [controlError, setControlError] = useState<string>();
+   const retryAttach = useRef<(() => void) | undefined>(undefined);
+   // Where the guest last was, so a view whose guest was closed to make room
+   // reopens there instead of at its starting URL.
+   const resumeUrl = useRef(url);
+   const editing = useRef(false);
++  const address = useRef<HTMLInputElement>(null);
++  const [addressEditing, setAddressEditing] = useState(false);
++  useLayoutEffect(() => {
++    if (addressEditing) address.current?.select();
++  }, [addressEditing]);
++  const [controlSession, setControlSession] = useState<string>();
+   const [status, setStatus] = useState(EMPTY_STATUS);
+   const [draft, setDraft] = useState(url);
+   const [localError, setLocalError] = useState<string | null>(null);
+@@ -119,7 +135,7 @@ export function BrowserHostView({
+   const nameTab = tabHost?.title;
+   const tabOwner = tabHost?.owner;
+   // The last title the page had names it until it reports another.
+-  const titleKey = `${storage ?? ""}\n${url}`;
++  const titleKey = `${storage ?? ""}\n${sessionKey ?? url}`;
+   const tabLabel = status.title || sessions.title(titleKey) || label;
+   useLayoutEffect(() => {
+     if (!nameTab || !tabOwner || !tabLabel) return;
+@@ -139,7 +155,8 @@ export function BrowserHostView({
+       | { bounds: BrowserBounds; visible: boolean }
+       | undefined;
+     let writingBounds = false;
+-    const park = storage === undefined ? undefined : `${storage}\n${url}`;
++    let positioning: Promise<void> | undefined;
++    const park = storage === undefined ? undefined : titleKey;
+ 
+     const visible = (bounds: BrowserBounds) =>
+       document.visibilityState === "visible" &&
+@@ -159,6 +176,7 @@ export function BrowserHostView({
+         if (!nextVisible) return;
+         setLocalError(null);
+         session.current = undefined;
++        setControlSession(undefined);
+         delete element.dataset.browserSession;
+         attachStarted = false;
+         lastRequested = undefined;
+@@ -185,7 +203,7 @@ export function BrowserHostView({
+       desiredPresentation = lastRequested;
+       if (writingBounds) return;
+       writingBounds = true;
+-      void (async () => {
++      positioning = (async () => {
+         while (
+           !disposed &&
+           session.current === sessionId &&
+@@ -208,6 +226,30 @@ export function BrowserHostView({
+       })();
+     };
+ 
++    prepareControl.current = async () => {
++      // Menu completion precedes its final DOM removal. Wait for that commit,
++      // then join the existing native positioning queue before granting access.
++      await new Promise<void>((resolve) =>
++        requestAnimationFrame(() => resolve()),
++      );
++      const sessionId = session.current;
++      if (
++        disposed ||
++        !sessionId ||
++        !sessions.owns(sessionId) ||
++        !visible(boundsFor(element))
++      )
++        throw new Error("Keep this browser visible to share it.");
++      syncBounds(true);
++      await positioning;
++      if (
++        disposed ||
++        session.current !== sessionId ||
++        !visible(boundsFor(element))
++      )
++        throw new Error("Browser sharing was cancelled.");
++    };
++
+     const poll = async () => {
+       const sessionId = session.current;
+       if (!sessionId || disposed || !sessions.owns(sessionId)) return;
+@@ -249,6 +291,7 @@ export function BrowserHostView({
+         .then((sessionId) => {
+           if (!sessionId || disposed) return;
+           session.current = sessionId;
++          setControlSession(sessionId);
+           element.dataset.browserSession = sessionId;
+           syncBounds(true);
+           void poll();
+@@ -325,6 +368,7 @@ export function BrowserHostView({
+     return () => {
+       disposed = true;
+       retryAttach.current = undefined;
++      prepareControl.current = undefined;
+       if (pollTimer) clearTimeout(pollTimer);
+       resizeObserver.disconnect();
+       mutationObserver.disconnect();
+@@ -338,6 +382,10 @@ export function BrowserHostView({
+       document.removeEventListener("transitionend", updatePresentation, true);
+       const sessionId = session.current;
+       session.current = undefined;
++      setControlSession(undefined);
++      // Revoke before a persistent guest is parked for reuse.
++      if (sessionId)
++        void platform.control?.revoke(sessionId).catch(() => undefined);
+       delete element.dataset.browserSession;
+       // A guest with kept storage waits a while for this page to come back,
+       // say from another channel, so work in progress there survives.
+@@ -358,7 +406,6 @@ export function BrowserHostView({
+ 
+   function navigate(event: FormEvent<HTMLFormElement>) {
+     event.preventDefault();
+-    editing.current = false;
+     void run((sessionId) => platform.navigate(sessionId, draft));
+   }
+ 
+@@ -370,7 +417,7 @@ export function BrowserHostView({
+     void run((sessionId) => platform.action(sessionId, value));
+   }
+ 
+-  const error = localError ?? status.error;
++  const error = localError ?? status.error ?? controlError;
+   return (
+     <section className={styles.browser} aria-label="Browser">
+       <div
+@@ -380,21 +427,21 @@ export function BrowserHostView({
+       >
+         <IconButton
+           size="toolbar"
+-          variant="quiet"
++          variant="ghost"
+           aria-label="Back"
+           onClick={() => action("back")}
+           icon={<CaretLeftIcon size={16} />}
+         />
+         <IconButton
+           size="toolbar"
+-          variant="quiet"
++          variant="ghost"
+           aria-label="Forward"
+           onClick={() => action("forward")}
+           icon={<CaretRightIcon size={16} />}
+         />
+         <IconButton
+           size="toolbar"
+-          variant="quiet"
++          variant="ghost"
+           aria-label="Reload"
+           onClick={() => action("reload")}
+           icon={
+@@ -408,21 +455,34 @@ export function BrowserHostView({
+         <form onSubmit={navigate}>
+           <Input
+             aria-label="Address"
+-            value={draft}
++            ref={address}
++            title={status.url || url}
++            value={addressEditing ? draft : displayAddress(status.url || url)}
+             onFocus={() => {
+               editing.current = true;
++              setAddressEditing(true);
+             }}
+             onBlur={() => {
+               editing.current = false;
++              setAddressEditing(false);
+               setDraft(status.url || url);
+             }}
+             onChange={(event) => setDraft(event.target.value)}
+           />
+         </form>
+-        {status.title ? (
+-          <span className={styles.status} title={status.title}>
+-            {status.title}
+-          </span>
++        {Toolbar && controlSession ? (
++          <Toolbar
++            key={controlSession}
++            sessionId={controlSession}
++            status={status}
++            ui={browserToolbarUi}
++            onError={setControlError}
++            prepare={async () => {
++              if (!prepareControl.current)
++                throw new Error("Browser is not ready yet.");
++              await prepareControl.current();
++            }}
++          />
+         ) : null}
+       </div>
+       {error ? (
+diff --git a/src/features/browser/api.ts b/src/features/browser/api.ts
+index 29a9f99b43..27c72a2200 100644
+--- a/src/features/browser/api.ts
++++ b/src/features/browser/api.ts
+@@ -1,7 +1,23 @@
++import type { BrowserControlRequest, BrowserStatus } from "./platform";
++import type { BrowserAccess, BrowserRecipient } from "./control-access";
++import type { browserToolbarUi } from "./toolbar-ui";
++import type { Context as ToolContext } from "../../buzz-mcp/client";
+ import type { ComponentType } from "react";
+ 
++export type BrowserToolbarProps = Readonly<{
++  sessionId: string;
++  status: BrowserStatus;
++  prepare(): Promise<void>;
++  onError(error: string | undefined): void;
++  ui: typeof browserToolbarUi;
++}>;
++
+ export type BrowserViewProps = Readonly<{
+   url: string;
++  /** A plugin contribution beside the address bar for the active session. */
++  toolbar?: ComponentType<BrowserToolbarProps> | undefined;
++  /** Distinguishes independent views with the same URL and storage. */
++  sessionKey?: string | undefined;
+   /** Keeps the website's cookies and storage under this name between opens
+    * and restarts (1-64 of a-z, 0-9, `-`, `_`, `.`), where the platform can hold
+    * them apart from Buzz's own. Without it each open is a private session. */
+@@ -14,6 +30,20 @@ export type BrowserViewProps = Readonly<{
+ export interface Browser {
+   readonly available: boolean;
+   readonly View: ComponentType<BrowserViewProps>;
++  /** Optional browser control. Caller identity/context come from the host's tool call. */
++  readonly control?:
++    | Readonly<{
++        available(): Promise<boolean>;
++        eligible(recipient: BrowserRecipient): boolean;
++        forRecipient: BrowserAccess["forRecipient"];
++        revokeRecipient: BrowserAccess["revokeRecipient"];
++        execute(
++          agent: string,
++          context: ToolContext,
++          request: BrowserControlRequest,
++        ): Promise<unknown>;
++      }>
++    | undefined;
+ }
+ 
+ declare module "@deepseek-ai/cordis" {
+diff --git a/src/features/browser/control-access.test.ts b/src/features/browser/control-access.test.ts
+new file mode 100644
+index 0000000000..89fc7ee9a0
+--- /dev/null
++++ b/src/features/browser/control-access.test.ts
+@@ -0,0 +1,182 @@
++import { expect, it, vi } from "vitest";
++import { BrowserAccess, type BrowserRecipient } from "./control-access";
++import type { BrowserControl } from "./platform";
++
++function fixture() {
++  let eligible = true;
++  const native: BrowserControl = {
++    available: vi.fn(async () => true),
++    grant: vi.fn(async () => ({ token: "internal-only", revision: 1 })),
++    revoke: vi.fn(async () => {}),
++    execute: vi.fn(async () => ({ text: "Page" })),
++  };
++  const recipient: BrowserRecipient = {
++    agent: "agent",
++    scope: "community:owner",
++    channel: "chat",
++    root: "thread",
++  };
++  const access = new BrowserAccess(native, () => eligible);
++  return {
++    native,
++    recipient,
++    access,
++    control: access.forRecipient(recipient),
++    stop: () => {
++      eligible = false;
++    },
++  };
++}
++
++it("uses the internal grant only for the assigned caller and exact conversation", async () => {
++  const f = fixture();
++  await f.control.grant("view");
++  await expect(
++    f.access.execute(
++      "other",
++      { channel: "chat", root: "thread" },
++      { action: "observe" },
++    ),
++  ).rejects.toThrow("No browser");
++  await expect(
++    f.access.execute(
++      "agent",
++      { channel: "other", root: "thread" },
++      { action: "observe" },
++    ),
++  ).rejects.toThrow("No browser");
++  await expect(
++    f.access.execute("agent", { channel: "chat" }, { action: "observe" }),
++  ).rejects.toThrow("No browser");
++  await expect(
++    f.access.execute(
++      "agent",
++      { channel: "chat", root: "thread", topLevel: true },
++      { action: "observe" },
++    ),
++  ).rejects.toThrow("No browser");
++  expect(f.native.execute).not.toHaveBeenCalled();
++  await expect(
++    f.access.execute(
++      "agent",
++      { channel: "chat", root: "thread", wholeChannel: true },
++      { action: "observe" },
++    ),
++  ).resolves.toEqual({ text: "Page" });
++  expect(f.native.execute).toHaveBeenCalledWith("internal-only", {
++    action: "observe",
++  });
++  await f.control.revoke("view");
++  await expect(
++    f.access.execute(
++      "agent",
++      { channel: "chat", root: "thread" },
++      { action: "observe" },
++    ),
++  ).rejects.toThrow("No browser");
++});
++
++it("rejects a grant or operation once the recipient is no longer eligible", async () => {
++  const f = fixture();
++  await f.control.grant("view");
++  f.stop();
++  await expect(
++    f.access.execute(
++      "agent",
++      { channel: "chat", root: "thread" },
++      { action: "observe" },
++    ),
++  ).rejects.toThrow("No browser");
++  await expect(f.control.grant("view")).rejects.toThrow("Choose an agent");
++  expect(f.native.execute).not.toHaveBeenCalled();
++});
++
++it("does not install a grant completed after takeover", async () => {
++  const f = fixture();
++  let finish!: (grant: { token: string; revision: number }) => void;
++  vi.mocked(f.native.grant).mockReturnValue(
++    new Promise((resolve) => {
++      finish = resolve;
++    }),
++  );
++  const granting = f.control.grant("view");
++  const rejected = expect(granting).rejects.toThrow("revoked");
++  await vi.waitFor(() => expect(f.native.grant).toHaveBeenCalled());
++  const revoking = f.control.revoke("view");
++  finish({ token: "late", revision: 1 });
++  await revoking;
++  await rejected;
++  await expect(
++    f.access.execute(
++      "agent",
++      { channel: "chat", root: "thread" },
++      { action: "observe" },
++    ),
++  ).rejects.toThrow("No browser");
++});
++
++it("suppresses results after takeover, even when native execution succeeds late", async () => {
++  const f = fixture();
++  let finish!: (value: unknown) => void;
++  vi.mocked(f.native.execute).mockReturnValue(
++    new Promise((resolve) => {
++      finish = resolve;
++    }),
++  );
++  await f.control.grant("view");
++  const reading = f.access.execute(
++    "agent",
++    { channel: "chat", root: "thread" },
++    { action: "observe" },
++  );
++  const rejected = expect(reading).rejects.toThrow("revoked");
++  await f.control.revoke("view");
++  finish({ text: "secret page" });
++  await rejected;
++});
++
++it("refuses an ambiguous conversation rather than choosing another browser", async () => {
++  const f = fixture();
++  await f.control.grant("first");
++  await f.control.grant("second");
++  await expect(
++    f.access.execute(
++      "agent",
++      { channel: "chat", root: "thread" },
++      { action: "observe" },
++    ),
++  ).rejects.toThrow("More than one");
++  expect(f.native.execute).not.toHaveBeenCalled();
++});
++
++it("orders replacement grants so a late old grant cannot revoke the new recipient", async () => {
++  const f = fixture();
++  let finish!: (grant: { token: string; revision: number }) => void;
++  vi.mocked(f.native.grant).mockReturnValueOnce(
++    new Promise((resolve) => {
++      finish = resolve;
++    }),
++  );
++  const first = f.control.grant("view");
++  const rejected = expect(first).rejects.toThrow("revoked");
++  await vi.waitFor(() => expect(f.native.grant).toHaveBeenCalledTimes(1));
++  const revoke = f.control.revoke("view");
++  const secondControl = f.access.forRecipient({
++    ...f.recipient,
++    agent: "second",
++  });
++  const second = secondControl.grant("view");
++  finish({ token: "old", revision: 1 });
++  await rejected;
++  await revoke;
++  await second;
++  await f.control.revoke("view"); // old recipient cleanup cannot touch the new grant
++  expect(f.native.revoke).toHaveBeenCalledTimes(1);
++  await expect(
++    f.access.execute(
++      "second",
++      { channel: "chat", root: "thread" },
++      { action: "observe" },
++    ),
++  ).resolves.toEqual({ text: "Page" });
++});
+diff --git a/src/features/browser/control-access.ts b/src/features/browser/control-access.ts
+new file mode 100644
+index 0000000000..2ec548c112
+--- /dev/null
++++ b/src/features/browser/control-access.ts
+@@ -0,0 +1,127 @@
++import type { Context as ToolContext } from "../../buzz-mcp/client";
++import type { BrowserControl, BrowserControlRequest } from "./platform";
++
++export type BrowserRecipient = Readonly<{
++  agent: string;
++  scope: string;
++  channel: string;
++  root?: string | undefined;
++}>;
++
++/** Tokens stay in this app, never in agent arguments or conversation messages. */
++export class BrowserAccess {
++  private readonly pending = new Map<string, Promise<unknown>>();
++  private ordered<T>(session: string, operation: () => Promise<T>): Promise<T> {
++    const next = (this.pending.get(session) ?? Promise.resolve())
++      .catch(() => undefined)
++      .then(operation);
++    this.pending.set(session, next);
++    void next
++      .finally(() => {
++        if (this.pending.get(session) === next) this.pending.delete(session);
++      })
++      .catch(() => undefined);
++    return next;
++  }
++  private readonly grants = new Map<
++    string,
++    {
++      recipient: BrowserRecipient;
++      token?: string | undefined;
++    }
++  >();
++
++  constructor(
++    private readonly native: BrowserControl,
++    private readonly eligible: (recipient: BrowserRecipient) => boolean,
++  ) {}
++
++  forRecipient(recipient: BrowserRecipient): BrowserControl {
++    return {
++      available: () => this.native.available(),
++      grant: async (session) => {
++        if (!this.eligible(recipient))
++          throw new Error("Choose an agent running in this Buzz conversation.");
++        const entry = { recipient, token: undefined as string | undefined };
++        this.grants.set(session, entry);
++        try {
++          return await this.ordered(session, async () => {
++            if (this.grants.get(session) !== entry)
++              throw new Error("Browser access was revoked.");
++            const grant = await this.native.grant(session);
++            if (this.grants.get(session) !== entry)
++              throw new Error("Browser access was revoked.");
++            if (!this.eligible(recipient)) {
++              this.grants.delete(session);
++              await this.native.revoke(session);
++              throw new Error("Browser access was revoked.");
++            }
++            entry.token = grant.token;
++            return grant;
++          });
++        } catch (error) {
++          if (this.grants.get(session) === entry) this.grants.delete(session);
++          throw error;
++        }
++      },
++      revoke: (session) => {
++        const current = this.grants.get(session);
++        if (current && current.recipient !== recipient)
++          return Promise.resolve();
++        this.grants.delete(session);
++        return this.ordered(session, () => this.native.revoke(session));
++      },
++      // Execution always enters through the authenticated tool caller below.
++      execute: async () => {
++        throw new Error("Use the browser agent tool.");
++      },
++    };
++  }
++
++  /** Revoke this recipient's current grants in the conversation. */
++  async revokeRecipient(recipient: BrowserRecipient): Promise<void> {
++    await Promise.all(
++      [...this.grants]
++        .filter(
++          ([, entry]) =>
++            entry.recipient.agent === recipient.agent &&
++            entry.recipient.scope === recipient.scope &&
++            entry.recipient.channel === recipient.channel &&
++            entry.recipient.root === recipient.root,
++        )
++        .map(([session, entry]) =>
++          this.forRecipient(entry.recipient).revoke(session),
++        ),
++    );
++  }
++
++  async execute(
++    agent: string,
++    context: ToolContext,
++    request: BrowserControlRequest,
++  ) {
++    const root = context.topLevel ? undefined : context.root;
++    const matches = [...this.grants.values()].filter(
++      ({ recipient, token }) =>
++        token &&
++        recipient.agent === agent &&
++        recipient.channel === context.channel &&
++        recipient.root === root &&
++        this.eligible(recipient),
++    );
++    const entry = matches[0];
++    if (matches.length !== 1 || !entry?.token)
++      throw new Error(
++        matches.length
++          ? "More than one browser is shared with this agent in this conversation."
++          : "No browser is shared with you in this conversation.",
++      );
++    const result = await this.native.execute(entry.token, request);
++    if (
++      !this.eligible(entry.recipient) ||
++      ![...this.grants.values()].includes(entry)
++    )
++      throw new Error("Browser access was revoked.");
++    return result;
++  }
++}
+diff --git a/src/features/browser/control-plugin.test.mjs b/src/features/browser/control-plugin.test.mjs
+new file mode 100644
+index 0000000000..4e83c390b0
+--- /dev/null
++++ b/src/features/browser/control-plugin.test.mjs
+@@ -0,0 +1,97 @@
++import { expect, it, vi } from "vitest";
++import { apply } from "../../../examples/plugins/browser-control/plugin.js";
++
++function fixture(enabled) {
++  let tool;
++  const context = {
++    effect: vi.fn(),
++    relay: { snapshot: () => ({ scope: "fixture:owner" }) },
++    browser: {
++      available: true,
++      View: () => null,
++      control: {
++        available: async () => enabled,
++        eligible: vi.fn(() => false),
++        forRecipient: vi.fn(),
++        revokeRecipient: vi.fn(),
++        execute: vi.fn(async () => ({ ok: true })),
++      },
++    },
++    panels: { register: vi.fn() },
++    agents: {
++      snapshot: () => ({ running: [{ key: "agent", pubkey: "agent" }] }),
++      addTool: (added) => {
++        tool = added;
++      },
++    },
++  };
++  return { context, tool: () => tool };
++}
++
++it("registers no panel or tool on an unsupported host", async () => {
++  const test = fixture(false);
++  await apply(test.context);
++  expect(test.context.panels.register).not.toHaveBeenCalled();
++  expect(test.tool()).toBeUndefined();
++});
++
++it("passes only validated action fields and authenticated caller context to the native boundary", async () => {
++  const test = fixture(true);
++  await apply(test.context);
++  const call = (args) =>
++    test.tool().call({ key: "agent" }, { channel: "chat" }, args);
++  expect(
++    await call({
++      token: "grant",
++      action: "fill",
++      selector: "#name",
++      text: "quote '\\",
++      grant: true,
++    }),
++  ).toBe('{"ok":true}');
++  expect(test.context.browser.control.execute).toHaveBeenCalledWith(
++    "agent",
++    { channel: "chat" },
++    {
++      action: "fill",
++      selector: "#name",
++      text: "quote '\\",
++    },
++  );
++  await expect(
++    call({ token: "grant", action: "eval", script: "evil" }),
++  ).rejects.toThrow();
++  await expect(
++    call({ token: "grant", action: "fill", selector: "input" }),
++  ).rejects.toThrow();
++  expect(test.tool().inputSchema.properties.token).toBeUndefined();
++  expect(test.context.browser.control.execute).toHaveBeenCalledTimes(1);
++});
++
++it("rejects an unauthorized open before requesting a panel", async () => {
++  const test = fixture(true);
++  test.context.panels.requestOpen = vi.fn();
++  await apply(test.context);
++  await expect(
++    test
++      .tool()
++      .call(
++        { key: "agent" },
++        { channel: "chat" },
++        { action: "open", url: "https://example.org/" },
++      ),
++  ).rejects.toThrow("cannot open");
++  expect(test.context.panels.requestOpen).not.toHaveBeenCalled();
++  expect(test.context.browser.control.execute).not.toHaveBeenCalled();
++});
++
++it("registers plugin-owned panels without requiring host-owned control views", async () => {
++  const test = fixture(true);
++  await apply(test.context);
++  expect(test.context.browser.control.Page).toBeUndefined();
++  expect(test.context.browser.control.View).toBeUndefined();
++  expect(test.context.panels.register).toHaveBeenCalledTimes(2);
++  expect(test.context.panels.register.mock.calls[0][0].component).toBe(
++    test.context.panels.register.mock.calls[1][0].component,
++  );
++});
+diff --git a/src/features/browser/platform.ts b/src/features/browser/platform.ts
+index 6760f2fa11..0c0e9add42 100644
+--- a/src/features/browser/platform.ts
++++ b/src/features/browser/platform.ts
+@@ -40,6 +40,8 @@ export type BrowserStatus = Readonly<{
+   title: string;
+   loading: boolean;
+   error: string | null;
++  control_granted?: boolean;
++  control_revision?: number;
+ }>;
+ 
+ export type BrowserAction = "back" | "forward" | "reload";
+@@ -56,6 +58,22 @@ export interface BrowserPlatform {
+   action(sessionId: string, action: BrowserAction): Promise<void>;
+   status(sessionId: string): Promise<BrowserStatus>;
+   detach(sessionId: string): Promise<void>;
++  control?: BrowserControl;
++}
++
++export type BrowserControlRequest =
++  | { action: "observe" }
++  | { action: "navigate"; url: string }
++  | { action: "click"; selector: string }
++  | { action: "fill"; selector: string; text: string };
++
++export type BrowserControlGrant = Readonly<{ token: string; revision: number }>;
++
++export interface BrowserControl {
++  available(): Promise<boolean>;
++  grant(sessionId: string): Promise<BrowserControlGrant>;
++  revoke(sessionId: string): Promise<void>;
++  execute(token: string, request: BrowserControlRequest): Promise<unknown>;
+ }
+ 
+ function normalizedUrl(url: string): string {
+@@ -86,5 +104,14 @@ export function createBrowserPlatform(): BrowserPlatform {
+     status: (sessionId) =>
+       invoke<BrowserStatus>("browser_status", { sessionId }),
+     detach: (sessionId) => invoke("browser_detach", { sessionId }),
++    control: {
++      available: async () =>
++        available && invoke<boolean>("browser_control_available"),
++      grant: (sessionId) =>
++        invoke<BrowserControlGrant>("browser_control_grant", { sessionId }),
++      revoke: (sessionId) => invoke("browser_control_revoke", { sessionId }),
++      execute: (token, request) =>
++        invoke("browser_control_execute", { token, request }),
++    },
+   };
+ }
+diff --git a/src/features/browser/service.test.ts b/src/features/browser/service.test.ts
+index ac24610058..c3100ab028 100644
+--- a/src/features/browser/service.test.ts
++++ b/src/features/browser/service.test.ts
+@@ -1,10 +1,28 @@
++// @vitest-environment jsdom
++import "@testing-library/jest-dom/vitest";
++import * as React from "react";
++import { createElement, StrictMode } from "react";
++import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
++import userEvent from "@testing-library/user-event";
++import {
++  PanelsService,
++  type PanelProps,
++  type PanelOpenRequest,
++} from "../panels/service";
++import type { RelayData } from "../relay/service";
++import type { Agents } from "../agents/service";
+ import { Context } from "@deepseek-ai/cordis";
+ import { afterEach, expect, it, vi } from "vitest";
+ import { BrowserService } from "./service";
+ import type { BrowserPlatform } from "./platform";
++import { apply as applyBrowserControl } from "../../../examples/plugins/browser-control/src/index";
+ 
+ const contexts: Context[] = [];
+ afterEach(async () => {
++  cleanup();
++  vi.useRealTimers();
++  vi.restoreAllMocks();
++  vi.unstubAllGlobals();
+   for (const context of contexts.splice(0)) await context.fiber.dispose();
+ });
+ 
+@@ -27,3 +45,486 @@ it("exposes availability and a host View", () => {
+   expect(context.browser.available).toBe(true);
+   expect(typeof context.browser.View).toBe("function");
+ });
++
++it("exposes authorization primitives without host-owned UI or an opening workflow", () => {
++  const context = new Context();
++  contexts.push(context);
++  const native = platform(true);
++  native.control = {
++    available: vi.fn(async () => true),
++    execute: vi.fn(),
++    grant: vi.fn(),
++    revoke: vi.fn(),
++  };
++  new BrowserService(context, native);
++  expect(Object.keys(context.browser.control ?? {})).toEqual([
++    "available",
++    "eligible",
++    "forRecipient",
++    "revokeRecipient",
++    "execute",
++  ]);
++});
++
++async function openingFixture(applyPlugin = applyBrowserControl) {
++  vi.stubGlobal(
++    "ResizeObserver",
++    class {
++      observe() {}
++      disconnect() {}
++    },
++  );
++  vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue({
++    x: 0,
++    y: 0,
++    left: 0,
++    top: 0,
++    right: 400,
++    bottom: 300,
++    width: 400,
++    height: 300,
++    toJSON: () => ({}),
++  });
++  const context = new Context();
++  contexts.push(context);
++  const subscribe = () => () => {};
++  const channel = {
++    id: "chat",
++    channelType: "stream",
++    members: ["agent"],
++    archived: false,
++  };
++  const choices = {
++    selectable: [{ pubkey: "agent", name: "Tester" }],
++    complete: true,
++    pending: false,
++    archives: { status: "ready" },
++  };
++  const channelList = { channels: [channel] };
++  const connection = {
++    scope: "fixture:owner",
++    viewer: "owner",
++    status: "ready",
++    cached: false,
++    session: {
++      channels: {
++        list: () => channelList,
++        subscribeList: subscribe,
++        ensureList: vi.fn(),
++      },
++      agentChoices: {
++        snapshot: () => choices,
++        subscribe,
++        retain: subscribe,
++        ensure: vi.fn(),
++      },
++    },
++  };
++  const agent = {
++    key: "membership",
++    pubkey: "agent",
++    place: "here",
++    owner: "owner",
++  };
++  const agents = { running: [agent] };
++  context.provide("relay", {
++    snapshot: () => connection,
++    subscribe,
++  } as unknown as RelayData);
++  context.provide("agents", {
++    snapshot: () => agents,
++    subscribe,
++    relay: () => ({ snapshot: () => connection }),
++  } as unknown as Agents);
++  const native = platform(true);
++  let counter = 0;
++  const granted = new Set<string>();
++  native.attach = vi.fn(async () => `session-${++counter}`);
++  native.setBounds = vi.fn(async () => {});
++  native.detach = vi.fn(async () => {});
++  native.status = vi.fn(async (session) => ({
++    url: "https://example.org/",
++    title: "Example",
++    loading: false,
++    error: null,
++    control_granted: granted.has(session),
++    control_revision: 0,
++  }));
++  native.control = {
++    available: vi.fn(async () => true),
++    grant: vi.fn(async (session) => {
++      granted.add(session);
++      return { token: session, revision: 1 };
++    }),
++    revoke: vi.fn(async (session) => {
++      granted.delete(session);
++    }),
++    execute: vi.fn(async () => ({ text: "Example page" })),
++  };
++  new BrowserService(context, native);
++  context.provide("pluginStatus", { isActive: () => true, subscribe });
++  context.provide("react", React);
++  context.agents.addTool = vi.fn();
++  const panels = new PanelsService(context);
++  const plugin = context.plugin({
++    apply: (pluginContext) =>
++      applyPlugin(
++        pluginContext.extend({
++          pluginOwner: { id: "test.browser", revision: "one" },
++        }),
++      ),
++  });
++  await plugin.await();
++  let lastProps!: PanelProps;
++  let lastView!: ReturnType<typeof render>;
++  const handleOpen = vi.fn((request: PanelOpenRequest) => {
++    const panel = panels.resolve(request.target);
++    if (!panel) return false;
++    lastProps = {
++      target: request.target,
++      close: vi.fn(),
++      context: {
++        channelId: request.channelId,
++        ...(request.rootId && { rootId: request.rootId }),
++        open: () => true,
++        canOpen: () => true,
++      },
++    };
++    const View = panel.component;
++    lastView = render(
++      createElement(StrictMode, null, createElement(View, lastProps)),
++    );
++    return true;
++  });
++  const dispose = panels.handleOpenRequests(handleOpen);
++  const browserControl = context.browser.control;
++  if (!browserControl) throw new Error("Missing browser control");
++  return {
++    context,
++    disable: () => plugin.dispose(),
++    native,
++    panels,
++    connection,
++    agent,
++    channel,
++    choices,
++    agents,
++    handleOpen,
++    dispose,
++    view: () => lastView,
++    props: () => lastProps,
++    open: async (url = "https://example.org/") => {
++      const tool = vi.mocked(context.agents.addTool).mock.calls[0]?.[0];
++      if (!tool) throw new Error("Missing plugin tool");
++      return JSON.parse(
++        (await tool.call(
++          { key: "membership" } as never,
++          { channel: "chat", root: "thread" },
++          { action: "open", url },
++        )) as string,
++      );
++    },
++  };
++}
++
++it("opens a new browser and permits immediate interaction without a Share click, with takeover retained", async () => {
++  const f = await openingFixture();
++  await expect(f.open()).resolves.toEqual({
++    opened: true,
++    url: "https://example.org/",
++  });
++  expect(f.native.attach).toHaveBeenCalledTimes(1);
++  expect(f.native.control?.grant).toHaveBeenCalledTimes(1);
++  expect(
++    await screen.findByRole("button", { name: "Take control from Tester" }),
++  ).toBeVisible();
++  await expect(
++    f.context.browser.control?.execute(
++      "membership",
++      { channel: "chat", root: "thread" },
++      { action: "observe" },
++    ),
++  ).resolves.toEqual({ text: "Example page" });
++  await expect(
++    f.context.browser.control?.execute(
++      "membership",
++      { channel: "chat", root: "other" },
++      { action: "observe" },
++    ),
++  ).rejects.toThrow("No browser");
++  await userEvent.click(
++    screen.getByRole("button", { name: "Take control from Tester" }),
++  );
++  await expect(
++    f.context.browser.control?.execute(
++      "membership",
++      { channel: "chat", root: "thread" },
++      { action: "observe" },
++    ),
++  ).rejects.toThrow("No browser");
++  const props = f.props();
++  f.view().unmount();
++  const View = f.panels.resolve(props.target)?.component;
++  if (!View) throw new Error("Missing browser panel");
++  render(createElement(View, props));
++  await screen.findByRole("button", { name: "Share with Tester" });
++  expect(f.native.control?.grant).toHaveBeenCalledTimes(1);
++});
++
++it("makes a newly opened page the caller's browser instead of leaving ambiguous grants", async () => {
++  const f = await openingFixture();
++  await f.open();
++  await f.open();
++  expect(f.handleOpen).toHaveBeenCalledTimes(2);
++  expect(f.handleOpen.mock.calls[0]?.[0].target).not.toBe(
++    f.handleOpen.mock.calls[1]?.[0].target,
++  );
++  await expect(
++    f.context.browser.control?.execute(
++      "membership",
++      { channel: "chat", root: "thread" },
++      { action: "observe" },
++    ),
++  ).resolves.toEqual({ text: "Example page" });
++  expect(f.native.control?.execute).toHaveBeenLastCalledWith("session-2", {
++    action: "observe",
++  });
++});
++
++it("rejects remote agents, archived conversations and invalid URLs before opening a panel", async () => {
++  const f = await openingFixture();
++  f.agent.place = "elsewhere";
++  await expect(f.open()).rejects.toThrow("cannot open");
++  f.agent.place = "here";
++  f.channel.archived = true;
++  await expect(f.open()).rejects.toThrow("cannot open");
++  f.channel.archived = false;
++  await expect(f.open("file:///tmp/example")).rejects.toThrow();
++  expect(f.handleOpen).not.toHaveBeenCalled();
++  expect(f.native.attach).not.toHaveBeenCalled();
++});
++
++it("reports when the conversation has no visible host instead of granting access", async () => {
++  const f = await openingFixture();
++  f.dispose();
++  await expect(f.open()).rejects.toThrow("Keep this conversation visible");
++  expect(f.native.control?.grant).not.toHaveBeenCalled();
++});
++
++it("cancels an opening during a pending native grant and suppresses its late completion", async () => {
++  const f = await openingFixture();
++  let finish!: (grant: { token: string; revision: number }) => void;
++  if (!f.native.control) throw new Error("Missing native control");
++  vi.mocked(f.native.control.grant).mockReturnValue(
++    new Promise((resolve) => {
++      finish = resolve;
++    }),
++  );
++  const opening = f.open();
++  const rejected = expect(opening).rejects.toThrow("cancelled");
++  await screen.findByRole("button", { name: "Take control from Tester" });
++  await waitFor(() => expect(f.native.control?.grant).toHaveBeenCalledTimes(1));
++  await userEvent.click(
++    screen.getByRole("button", { name: "Take control from Tester" }),
++  );
++  await rejected;
++  await act(async () => {
++    finish({ token: "late", revision: 1 });
++  });
++  await expect(
++    f.context.browser.control?.execute(
++      "membership",
++      { channel: "chat", root: "thread" },
++      { action: "observe" },
++    ),
++  ).rejects.toThrow("No browser");
++  expect(
++    screen.queryByRole("button", { name: "Take control from Tester" }),
++  ).not.toBeInTheDocument();
++});
++
++it("opens a fresh page after takeover and close, without reclaiming the parked session", async () => {
++  const f = await openingFixture();
++  await f.open();
++  await userEvent.click(
++    await screen.findByRole("button", { name: "Take control from Tester" }),
++  );
++  await f.native.navigate("session-1", "https://example.org/owner-work");
++  f.view().unmount();
++  await f.open();
++  expect(f.native.attach).toHaveBeenCalledTimes(2);
++  expect(f.native.attach).toHaveBeenLastCalledWith(
++    "https://example.org/",
++    expect.anything(),
++    "browser-control-preview",
++  );
++  await expect(
++    f.context.browser.control?.execute(
++      "membership",
++      { channel: "chat", root: "thread" },
++      { action: "observe" },
++    ),
++  ).resolves.toEqual({ text: "Example page" });
++  expect(f.native.control?.execute).toHaveBeenLastCalledWith("session-2", {
++    action: "observe",
++  });
++});
++
++it("rejects concurrent opens for the same caller until its first page is ready", async () => {
++  const f = await openingFixture();
++  if (!f.native.control) throw new Error("Missing native control");
++  let finish!: (grant: { token: string; revision: number }) => void;
++  vi.mocked(f.native.control.grant).mockReturnValue(
++    new Promise((resolve) => {
++      finish = resolve;
++    }),
++  );
++  const first = f.open();
++  await waitFor(() => expect(f.native.control?.grant).toHaveBeenCalledTimes(1));
++  await expect(f.open()).rejects.toThrow("already opening");
++  await act(async () => {
++    finish({ token: "session-1", revision: 1 });
++  });
++  await first;
++  expect(f.handleOpen).toHaveBeenCalledTimes(1);
++});
++
++it("expires a pending opening and revokes a native grant that completes after the deadline", async () => {
++  const f = await openingFixture();
++  if (!f.native.control) throw new Error("Missing native control");
++  let finish!: (grant: { token: string; revision: number }) => void;
++  vi.mocked(f.native.control.grant).mockReturnValue(
++    new Promise((resolve) => {
++      finish = resolve;
++    }),
++  );
++  vi.useFakeTimers();
++  const opening = f.open();
++  const result = opening.then(
++    () => undefined,
++    (error: unknown) => error,
++  );
++  await vi.waitFor(() =>
++    expect(f.native.control?.grant).toHaveBeenCalledTimes(1),
++  );
++  await act(async () => {
++    await vi.advanceTimersByTimeAsync(10000);
++  });
++  expect(await result).toEqual(
++    expect.objectContaining({
++      message: expect.stringContaining("did not become ready"),
++    }),
++  );
++  await act(async () => {
++    finish({ token: "expired", revision: 1 });
++  });
++  await expect(
++    f.context.browser.control?.execute(
++      "membership",
++      { channel: "chat", root: "thread" },
++      { action: "observe" },
++    ),
++  ).rejects.toThrow("No browser");
++  expect(f.native.control.revoke).toHaveBeenCalledWith("session-1");
++});
++
++it("preserves an explicit owner recipient choice while the agent-created page is loading", async () => {
++  const f = await openingFixture();
++  f.choices.selectable.push({ pubkey: "second", name: "Second" });
++  f.agents.running.push({
++    key: "second",
++    pubkey: "second",
++    place: "here",
++    owner: "owner",
++  });
++  f.channel.members.push("second");
++  let loading = true;
++  f.native.status = vi.fn(async () => ({
++    url: loading ? "https://example.org/" : "https://example.org/loaded",
++    title: "Example",
++    loading,
++    error: null,
++  }));
++  const opening = f.open();
++  const rejected = expect(opening).rejects.toThrow("manual sharing choice");
++  await userEvent.click(
++    await screen.findByRole("button", { name: "Share browser" }),
++  );
++  await userEvent.click(
++    await screen.findByRole("menuitem", { name: "Second" }),
++  );
++  await rejected;
++  await screen.findByRole("button", { name: "Take control from Second" });
++  loading = false;
++  await screen.findByDisplayValue("example.org/loaded");
++  expect(f.native.control?.grant).toHaveBeenCalledTimes(1);
++  expect(
++    screen.getByRole("button", { name: "Take control from Second" }),
++  ).toBeVisible();
++  await expect(
++    f.context.browser.control?.execute(
++      "membership",
++      { channel: "chat", root: "thread" },
++      { action: "observe" },
++    ),
++  ).rejects.toThrow("No browser");
++  await expect(
++    f.context.browser.control?.execute(
++      "second",
++      { channel: "chat", root: "thread" },
++      { action: "observe" },
++    ),
++  ).resolves.toEqual({ text: "Example page" });
++});
++
++it("opens, observes and revokes through the installable plugin artifact", async () => {
++  const artifact = "../../../examples/plugins/browser-control/plugin.js";
++  const f = await openingFixture((await import(artifact)).apply);
++  await f.open();
++  await expect(
++    f.context.browser.control?.execute(
++      "membership",
++      { channel: "chat", root: "thread" },
++      { action: "observe" },
++    ),
++  ).resolves.toEqual({ text: "Example page" });
++  await userEvent.click(
++    await screen.findByRole("button", { name: "Take control from Tester" }),
++  );
++  await expect(
++    f.context.browser.control?.execute(
++      "membership",
++      { channel: "chat", root: "thread" },
++      { action: "observe" },
++    ),
++  ).rejects.toThrow("No browser");
++});
++
++it("cancels a pending opening when the plugin is disabled and revokes a late grant", async () => {
++  const f = await openingFixture();
++  let finish!: (grant: { token: string; revision: number }) => void;
++  if (!f.native.control) throw new Error("Missing native control");
++  vi.mocked(f.native.control.grant).mockReturnValue(
++    new Promise((resolve) => {
++      finish = resolve;
++    }),
++  );
++  const opening = f.open();
++  const rejected = expect(opening).rejects.toThrow("plugin was disabled");
++  await waitFor(() => expect(f.native.control?.grant).toHaveBeenCalled());
++  await f.disable();
++  await rejected;
++  await act(async () => {
++    finish({ token: "late", revision: 1 });
++  });
++  await waitFor(() =>
++    expect(f.native.control?.revoke).toHaveBeenCalledWith("session-1"),
++  );
++  await expect(
++    f.context.browser.control?.execute(
++      "membership",
++      { channel: "chat", root: "thread" },
++      { action: "observe" },
++    ),
++  ).rejects.toThrow("No browser");
++});
+diff --git a/src/features/browser/service.ts b/src/features/browser/service.ts
+index 2807210afd..7ee70b953a 100644
+--- a/src/features/browser/service.ts
++++ b/src/features/browser/service.ts
+@@ -4,15 +4,49 @@ import type { Browser, BrowserViewProps } from "./api";
+ import { BrowserHostView } from "./BrowserHostView";
+ import { createBrowserPlatform, type BrowserPlatform } from "./platform";
+ import { BrowserSessions } from "./sessions";
++import { BrowserAccess, type BrowserRecipient } from "./control-access";
+ 
+ export class BrowserService extends Service implements Browser {
+   readonly View: ComponentType<BrowserViewProps>;
++  readonly control: Browser["control"];
+ 
+   constructor(
+     ctx: Context,
+     private readonly platform: BrowserPlatform = createBrowserPlatform(),
+   ) {
+     super(ctx, "browser");
++    const control = platform.control;
++    const eligible = (recipient: BrowserRecipient) => {
++      const connection = ctx.relay?.snapshot();
++      if (
++        connection?.status !== "ready" ||
++        connection.cached ||
++        connection.scope !== recipient.scope
++      )
++        return false;
++      const session = connection.session;
++      const channel = session.channels
++        .list()
++        .channels.find((item) => item.id === recipient.channel);
++      const agent = ctx.agents
++        ?.snapshot()
++        .running.find((item) => item.key === recipient.agent);
++      return (
++        !!agent &&
++        agent.place === "here" &&
++        agent.owner === connection.viewer &&
++        !!channel &&
++        !channel.archived &&
++        !channel.readOnly &&
++        !channel.cached &&
++        !!channel.members?.includes(agent.pubkey) &&
++        !!session.agentChoices
++          .snapshot()
++          .selectable.some((item) => item.pubkey === agent.pubkey) &&
++        ctx.agents.relay(agent.key)?.snapshot().scope === recipient.scope
++      );
++    };
++    const access = control && new BrowserAccess(control, eligible);
+     const sessions = new BrowserSessions(this.platform);
+     this.View = (props) =>
+       createElement(BrowserHostView, {
+@@ -20,6 +54,19 @@ export class BrowserService extends Service implements Browser {
+         platform: this.platform,
+         sessions,
+       });
++    this.control =
++      control && access
++        ? Object.freeze({
++            available: () => control.available(),
++            eligible,
++            forRecipient: (recipient: BrowserRecipient) =>
++              access.forRecipient(recipient),
++            revokeRecipient: (recipient: BrowserRecipient) =>
++              access.revokeRecipient(recipient),
++            execute: (agent, context, request) =>
++              access.execute(agent, context, request),
++          })
++        : undefined;
+   }
+   get available() {
+     return this.platform.available;
+diff --git a/src/features/browser/toolbar-ui.ts b/src/features/browser/toolbar-ui.ts
+new file mode 100644
+index 0000000000..860391debd
+--- /dev/null
++++ b/src/features/browser/toolbar-ui.ts
+@@ -0,0 +1,24 @@
++import { Button } from "../../shared/design-system/ui/Button";
++import { IconButton } from "../../shared/design-system/ui/IconButton";
++import { ShareIcon, StopIcon } from "../../shared/design-system/icons/index";
++import {
++  MenuRoot,
++  MenuTrigger,
++  MenuPopup,
++  MenuGroup,
++  MenuGroupLabel,
++  MenuItem,
++} from "../../shared/design-system/ui/Menu";
++
++export const browserToolbarUi = {
++  Button,
++  IconButton,
++  ShareIcon,
++  StopIcon,
++  MenuRoot,
++  MenuTrigger,
++  MenuPopup,
++  MenuGroup,
++  MenuGroupLabel,
++  MenuItem,
++};
+diff --git a/src/plugins/author.ts b/src/plugins/author.ts
+index 8461a8ecd1..3f4dadaccb 100644
+--- a/src/plugins/author.ts
++++ b/src/plugins/author.ts
+@@ -9,7 +9,11 @@ export type {
+   NamingPolicy,
+ } from "../features/identity-names/service";
+ export type { NamingIdentity } from "../features/identity-names/policy";
+-export type { Browser, BrowserViewProps } from "../features/browser/api";
++export type {
++  Browser,
++  BrowserViewProps,
++  BrowserToolbarProps,
++} from "../features/browser/api";
+ export type { Page, PageSidebarProps, Pages } from "../features/pages/service";
+ export type {
+   SidebarSectionAction,

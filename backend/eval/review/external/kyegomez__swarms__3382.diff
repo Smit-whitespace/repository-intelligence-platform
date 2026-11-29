@@ -1,0 +1,145 @@
+diff --git a/swarms/structs/agent.py b/swarms/structs/agent.py
+index b4ecb2a84e..7f130b3ba3 100644
+--- a/swarms/structs/agent.py
++++ b/swarms/structs/agent.py
+@@ -3100,6 +3100,12 @@ def _prepare_run(
+                 for m in posted
+                 if m != task_row
+             ]
++            for message in messages:
++                if message["role"] not in (
++                    self.agent_name,
++                    self.user_name,
++                ):
++                    message["speaker"] = message["role"]
+         return task, streaming_callback, messages
+ 
+     def _dispatch(
+diff --git a/swarms/structs/conversation.py b/swarms/structs/conversation.py
+index efd8dcba37..90506988d9 100644
+--- a/swarms/structs/conversation.py
++++ b/swarms/structs/conversation.py
+@@ -663,6 +663,8 @@ def to_messages(
+ 
+         Returns:
+             List[Dict[str, Any]]: Chat messages, each tool call followed by its result.
++                A row whose speaker is set, on the row or in its metadata, starts
++                with "<speaker>: "; Agent sets it on channel posts from other speakers.
+         """
+         messages = []
+         for row in [*prefix, *self.conversation_history[start:]]:
+@@ -706,6 +708,9 @@ def to_messages(
+                 "System",
+                 "Tool Executor",
+             ):
++                speaker = {**(row.get("metadata") or {}), **row}.get(
++                    "speaker"
++                )
+                 messages.append(
+                     {
+                         "role": (
+@@ -713,7 +718,11 @@ def to_messages(
+                             if role == agent_name
+                             else "user"
+                         ),
+-                        "content": str(content),
++                        "content": (
++                            f"{speaker}: {content}"
++                            if speaker
++                            else str(content)
++                        ),
+                     }
+                 )
+         return messages
+diff --git a/tests/structs/test_agent.py b/tests/structs/test_agent.py
+index 96589f175c..e84271b59a 100644
+--- a/tests/structs/test_agent.py
++++ b/tests/structs/test_agent.py
+@@ -2663,7 +2663,10 @@ def test_reads_prior_turns_and_posts_the_task_and_answer(
+         agent.run("Write the report.")
+ 
+         sent = [m["content"] for m in agent.requests[0]]
+-        assert sent[-2:] == ["Growth was 31%.", "Write the report."]
++        assert sent[-2:] == [
++            "Researcher: Growth was 31%.",
++            "Write the report.",
++        ]
+         assert channel.messages() == [
+             {
+                 "agent_name": "Researcher",
+@@ -2694,7 +2697,7 @@ def test_agents_sharing_a_channel_post_the_task_once(
+         # The second agent saw the first's answer, and the task only as its own turn.
+         sent = [m["content"] for m in second.requests[0]]
+         assert sent.count("Discuss.") == 1
+-        assert "one" in sent
++        assert "First: one" in sent
+ 
+     def test_given_messages_skip_the_channel_and_only_the_answer_is_posted(
+         self, tmp_path
+@@ -2709,7 +2712,7 @@ def test_given_messages_skip_the_channel_and_only_the_answer_is_posted(
+         )
+ 
+         sent = [m["content"] for m in agent.requests[0]]
+-        assert "Growth was 31%." not in sent
++        assert not any("Growth was 31%." in str(c) for c in sent)
+         assert "Only this." in sent
+         assert channel.messages() == [
+             {
+diff --git a/tests/structs/test_conversation.py b/tests/structs/test_conversation.py
+index 5778341b5a..7f09902cad 100644
+--- a/tests/structs/test_conversation.py
++++ b/tests/structs/test_conversation.py
+@@ -1646,6 +1646,25 @@ def test_to_messages_maps_roles_and_pairs_results():
+     ]
+ 
+ 
++def test_to_messages_names_a_channel_post_and_no_other_role():
++    conv = Conversation(user="Human")
++    conv.add_messages(
++        [
++            {
++                "role": "Alice",
++                "content": "code is 471",
++                "speaker": "Alice",
++            }
++        ]
++    )
++    conv.add("Harness", '{"notice": "1 unread"}')
++
++    assert conv.to_messages("Carol") == [
++        {"role": "user", "content": "Alice: code is 471"},
++        {"role": "user", "content": '{"notice": "1 unread"}'},
++    ]
++
++
+ def test_record_assistant_sends_a_non_text_reply_as_text():
+     conv = Conversation()
+     conv.record_assistant({"answer": 1})
+diff --git a/tests/structs/test_http_channel.py b/tests/structs/test_http_channel.py
+index c060f1e0dd..debe52dc47 100644
+--- a/tests/structs/test_http_channel.py
++++ b/tests/structs/test_http_channel.py
+@@ -149,4 +149,4 @@ def call_llm(task=None, *args, **kwargs):
+             m["agent_name"] for m in HttpChannel(url).messages()
+         ] == [researcher.user_name, "Researcher", "Writer"]
+         sent = [m["content"] for m in writer.requests[0]]
+-        assert "Growth was 31%." in sent
++        assert "Researcher: Growth was 31%." in sent
+diff --git a/tests/structs/test_smtp_channel.py b/tests/structs/test_smtp_channel.py
+index 3057b4961f..73e699289c 100644
+--- a/tests/structs/test_smtp_channel.py
++++ b/tests/structs/test_smtp_channel.py
+@@ -199,9 +199,10 @@ def agent(name, answer):
+     writer.run("Write the report.")
+ 
+     request = writer.call_llm.call_args.kwargs["messages"]
+-    assert {"Growth was 31%.", "Add charts."} <= {
+-        m["content"] for m in request
+-    }
++    assert {
++        "Researcher: Growth was 31%.",
++        "a@x.com: Add charts.",
++    } <= {m["content"] for m in request}
+     speakers = [researcher.user_name, "Researcher", "Writer"]
+     assert [m["X-Swarms-Agent"] for m, _ in server.sent] == speakers
+     for message, _ in server.sent:

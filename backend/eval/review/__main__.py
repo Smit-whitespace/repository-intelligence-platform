@@ -4,8 +4,9 @@
     python -m eval.review [--history-repo PATH] [--limit N] [--external DIR] [--json PATH]
 
 Always runs the planted cases. Runs this repository's history when
-``--history-repo`` is given. The external set is collected separately;
-without a directory it is reported as not collected. Offline.
+``--history-repo`` is given, and the external set of AI-written diffs when
+``--external`` names its folder (collected separately; without it the set is
+reported as not collected). Offline.
 """
 
 import argparse
@@ -20,6 +21,7 @@ from eval.review.history import (
     run_history,
     unlabelled,
 )
+from eval.review.external import LIMITATION, load_external_labels, run_external
 from eval.review.planted import PlantedResult, run_planted
 
 
@@ -48,6 +50,27 @@ def _print_history(result: HistoryResult) -> tuple[float | None, int]:
     for sha, finding in missing:
         print(f"    unlabelled: {sha} {finding.key}")
     print(f"  seconds per commit: median {result.median_seconds:.4f}, slowest {result.max_seconds:.4f}")
+    return rate, len(missing)
+
+
+def _print_external(
+    result: HistoryResult, labels: dict[str, dict[str, str]]
+) -> tuple[float | None, int]:
+    print(f"External set ({LIMITATION})")
+    print(f"  diffs measured: {result.commit_count}")
+    counts = result.counts_by_check
+    print(f"  findings by check: {counts if counts else 'none'}")
+    print(f"  total findings: {len(result.findings)}")
+    rate = false_alarms_per_commit(result, labels)
+    missing = unlabelled(result, labels)
+    if rate is None:
+        print("  false alarms per diff: n/a")
+    else:
+        print(f"  false alarms per diff (hand-labelled): {rate:.3f}")
+    print(f"  unlabelled findings: {len(missing)}")
+    for name, finding in missing:
+        print(f"    unlabelled: {name} {finding.key}")
+    print(f"  seconds per diff: median {result.median_seconds:.4f}, slowest {result.max_seconds:.4f}")
     return rate, len(missing)
 
 
@@ -103,9 +126,19 @@ def main() -> None:
     else:
         print("History: not run (pass --history-repo)")
 
+    external_unlabelled = 0
     if args.external is not None and args.external.is_dir():
-        print(f"External set: found at {args.external}; not measured by this task")
-        output["external"] = "found"
+        ext_labels = load_external_labels(args.external)
+        external = run_external(args.external)
+        ext_rate, external_unlabelled = _print_external(external, ext_labels)
+        output["external"] = {
+            "diffs": external.commit_count,
+            "findings_by_check": external.counts_by_check,
+            "false_alarms_per_diff": ext_rate,
+            "median_seconds": external.median_seconds,
+            "max_seconds": external.max_seconds,
+            "limitation": LIMITATION,
+        }
     else:
         print("External set: not collected")
         output["external"] = "not collected"
@@ -116,6 +149,9 @@ def main() -> None:
 
     if unlabelled_count:
         print(f"FAILED: {unlabelled_count} history findings have no label in history_labels.json")
+    if external_unlabelled:
+        print(f"FAILED: {external_unlabelled} external findings have no label in labels.json")
+    if unlabelled_count or external_unlabelled:
         sys.exit(1)
 
 

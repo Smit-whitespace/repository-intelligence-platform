@@ -1,0 +1,338 @@
+diff --git a/CHANGELOG.md b/CHANGELOG.md
+index 0450a86e7f..f769fef110 100644
+--- a/CHANGELOG.md
++++ b/CHANGELOG.md
+@@ -16,6 +16,7 @@ Complete list:
+ - Add eccodes alias convention of time-mean 10 metre wind speed (`228005`, `avg_10ws`) to `10si` (#3328)
+ - Port `push_analysis.sh` to Python and add `aqua push`; remove the legacy Git repository update and `updated.txt` write, accept named log levels (INFO by default) (#3219).
+ Unreleased in the current development version (target v1.2.4):
++- Resolve FDB engines in order: explicit Reader/backend argument, catalog source engine, then `gsv`; preserve this precedence through DROP and analysis collections (#3383).
+ - CI: the reusable failure report workflow also runs on successful scheduled/manual runs on the default branch and closes the open failure issue of that suite; the nightly, release, PyPI and Conda workflows pass their result (#3367)
+ - Split agent instructions into a small `AGENTS.md` entry point, shared ecosystem rules in `AGENTS.common.md`, and AQUA-core-specific rules in `AGENTS.repo.md` (#3357).
+ - Share agent rules for attribute reuse, isolated test outputs, dependency and `environment*.yml` synchronization, usage documentation updates, and precedence of the current implementation over stale documentation (#3357).
+diff --git a/aqua/core/backend/backend_intake_fdb.py b/aqua/core/backend/backend_intake_fdb.py
+index 2f58d79353..05fe51b27d 100644
+--- a/aqua/core/backend/backend_intake_fdb.py
++++ b/aqua/core/backend/backend_intake_fdb.py
+@@ -4,6 +4,7 @@
+ 
+ from aqua.core.configurer import ConfigCatalog
+ from aqua.core.data_model import DataModel
++from aqua.core.default import DEFAULT_ENGINE
+ from aqua.core.fixer import Fixer
+ from aqua.core.logger import log_history
+ from aqua.core.util import to_list
+@@ -46,7 +47,7 @@ def __init__(
+         chunks: str | dict = None,
+         fixer: Fixer = None,
+         datamodel: DataModel = None,
+-        engine: str = "gsv",
++        engine: str = None,
+         databridge: str = None,
+         loglevel: str = "WARNING",
+         **kwargs,
+@@ -64,18 +65,25 @@ def __init__(
+                                            Defaults to None (use the catalog default).
+             fixer (Fixer, optional): An instance of Fixer to apply data fixes. Defaults to None.
+             datamodel (DataModel, optional): An instance of DataModel to standardize coordinates. Defaults to None.
+-            engine (str, optional): Engine used for GSV retrieval, 'gsv', 'polytope' or 'z3fdb'. Defaults to 'gsv'.
++            engine (str, optional): Engine used for FDB retrieval, 'gsv', 'polytope' or 'z3fdb'.
++                Defaults to None (use the catalog engine, falling back to 'gsv'). Explicit values override the catalog.
+             databridge (str, optional): Only for the polytope engine: 'lumi' or 'mn5'. Defaults to None.
+             loglevel (str, optional): Logging level. Defaults to 'WARNING'.
+             kwargs: Additional intake parameters forwarded to the catalog source entry.
+         """
+         super().__init__(fixer=fixer, datamodel=datamodel, loglevel=loglevel)
+         self.loglevel = loglevel
+-        self.engine = engine
+         self.databridge = databridge
+ 
+         self.setup_catalog(model, exp, source, configurer_catalog, catalog, chunks, **kwargs)
+ 
++        if engine is None:
++            # Intake's resolved constructor arguments preserve aliases such as 'polytope-gsv'.
++            engine = self.esmcat._captured_init_kwargs.get("engine")
++        if engine is None:
++            engine = DEFAULT_ENGINE
++        self.engine = engine
++
+         # Check machine compatibility
+         self.machine_from_catalog = self.expcat.metadata.get("machine")
+         if engine != "polytope" and engine != "polytope-gsv":
+@@ -88,13 +96,12 @@ def __init__(
+                 )
+ 
+         # Inject engine and databridge into kwargs for GSV/FDB sources.
+-        # CatalogMixin._filter_kwargs is source-agnostic and does not add these;
+-        # we mirror the legacy Reader._filter_kwargs GSV logic here.
++        # Explicit engine choices must also override catalog parameter defaults.
+         # Use the catalog 'machine' metadata as the polytope databridge target when
+         # the caller has not supplied one explicitly (mirrors Reader.machine_from_catalog).
+         # The machine name is striped of any partition info (e.g. "lumi-44" -> "lumi").
+         needs_rebuild = False
+-        if "engine" not in self.kwargs:
++        if self.kwargs.get("engine") != engine:
+             self.kwargs["engine"] = engine
+             self.logger.debug("Adding engine=%s to filtered kwargs", engine)
+             needs_rebuild = True
+diff --git a/aqua/core/console/drop.py b/aqua/core/console/drop.py
+index a56e9bc4ce..c2cc4f24d4 100755
+--- a/aqua/core/console/drop.py
++++ b/aqua/core/console/drop.py
+@@ -80,7 +80,7 @@ def drop_parser(parser=None):
+     parser.add_argument('--level', type=str,
+                         help="Level(s) to be included in the filename. Can be a single level (int or float) or a list of levels separated by commas (e.g. '1000,850,500').") # noqa: E501
+     parser.add_argument('--engine', type=str,
+-                        help="Engine to be used for GSV retrieval: 'polytope', 'z3fdb' or 'gsv'. Defaults to 'gsv'.")
++                        help="FDB retrieval engine: 'polytope', 'z3fdb' or 'gsv'. Defaults to the catalog engine, then 'gsv'.")
+     parser.add_argument('--driver', type=str, choices=['netcdf', 'zarr', 'icechunk'],
+                         help='Output format for DROP files [default: netcdf, or options.driver from config]: '
+                              'netcdf, zarr or icechunk '
+@@ -172,7 +172,7 @@ def drop_execute(args):
+         level = [float(lev) if "." in lev else int(lev) for lev in level.split(",")]
+ 
+     # options
+-    engine = get_arg(args, "engine", _cfg(config, "options", "engine", "gsv"))
++    engine = get_arg(args, "engine", _cfg(config, "options", "engine"))
+     loglevel = get_arg(args, "loglevel", _cfg(config, "options", "loglevel", "WARNING"))
+     compact = _cfg(config, "options", "compact", "cdo")
+     chunk_target = _cfg(config, "options", "chunk_target", DEFAULT_DROP_CHUNK_TARGET)
+@@ -261,7 +261,7 @@ def drop_cli(
+     rebuild=False,
+     no_validate=False,
+     monitoring=False,
+-    engine="gsv",
++    engine=None,
+     default_nworkers=1,
+     default_nthreads=1,
+     driver="netcdf",
+diff --git a/aqua/core/drop/drop.py b/aqua/core/drop/drop.py
+index 3fd6c2d057..7fcc7e79d0 100644
+--- a/aqua/core/drop/drop.py
++++ b/aqua/core/drop/drop.py
+@@ -82,7 +82,7 @@ def __init__(
+         stat="mean",
+         stat_kwargs={},
+         compact="xarray",
+-        engine="gsv",
++        engine=None,
+         output_format="netcdf",
+         chunk_target=DEFAULT_DROP_CHUNK_TARGET,
+         **kwargs,
+@@ -139,7 +139,7 @@ def __init__(
+             compact (string, opt):   Compact data into yearly files. NetCDF supports "xarray" or "cdo";
+                                      Zarr supports "xarray" only. If set to None, no compacting is performed.
+                                      Default is "xarray"
+-            engine (string, opt):    Engine to be used by the Reader. Default is 'gsv'.
++            engine (string, opt):    Engine to be used by the Reader. Defaults to the catalog engine, then 'gsv'.
+             output_format (string, opt): Output format: 'netcdf', 'zarr' or 'icechunk'.
+                                          Default is 'netcdf'. When set to 'icechunk',
+                                          catalog entry generation is skipped.
+diff --git a/aqua/core/reader/reader.py b/aqua/core/reader/reader.py
+index b8fad2e30f..9c3b7bd161 100644
+--- a/aqua/core/reader/reader.py
++++ b/aqua/core/reader/reader.py
+@@ -11,7 +11,7 @@
+ from aqua.core.data_model import DataModel, counter_reverse_coordinate
+ 
+ # set default data model
+-from aqua.core.default import DEFAULT_ENGINE, DEFAULT_NPROC
++from aqua.core.default import DEFAULT_NPROC
+ from aqua.core.exceptions import NoRegridError
+ from aqua.core.fixer import Fixer
+ from aqua.core.fldstat import FldStat
+@@ -50,7 +50,7 @@ def __init__(
+         nproc=DEFAULT_NPROC,
+         chunks=None,
+         preproc=None,
+-        engine=DEFAULT_ENGINE,
++        engine=None,
+         collection=None,
+         item=None,
+         asset=None,
+@@ -95,7 +95,7 @@ def __init__(
+             preproc (callable, optional): Preprocessing function to apply to the dataset upon retrieval.
+                 Defaults to None.
+             engine (str, optional): Engine to be used for FDB/GSV retrieval: 'polytope', 'z3fdb' or 'gsv'.
+-                Defaults to DEFAULT_ENGINE ('gsv').
++                Defaults to None (use the catalog engine, falling back to 'gsv'). Explicit values override the catalog.
+             collection (str, optional): Synonym for `model` (e.g. in STAC catalogs). Defaults to None.
+             item (str, optional): Synonym for `exp` (e.g. in STAC catalogs). Defaults to None.
+             asset (str, optional): Synonym for `source` (e.g. in STAC catalogs). Defaults to None.
+diff --git a/aqua/core/templates/drop/config_drop.tmpl b/aqua/core/templates/drop/config_drop.tmpl
+index 72afc624ef..d784743d84 100644
+--- a/aqua/core/templates/drop/config_drop.tmpl
++++ b/aqua/core/templates/drop/config_drop.tmpl
+@@ -37,8 +37,8 @@ paths:
+ # Processing options
+ options:
+ 
+-  # The engine used for the GSV retrieval, options are 'gsv' (default), 'polytope' and 'z3fdb'.
+-  engine: 'gsv'
++  # FDB retrieval engine: null uses the catalog engine, falling back to 'gsv'; alternatives: 'polytope', 'z3fdb'.
++  engine: null
+ 
+   loglevel: INFO
+ 
+diff --git a/docs/sphinx/source/adding_data.rst b/docs/sphinx/source/adding_data.rst
+index f6692ccb49..4eaa2b61b8 100644
+--- a/docs/sphinx/source/adding_data.rst
++++ b/docs/sphinx/source/adding_data.rst
+@@ -344,6 +344,9 @@ Some of the parameters are here described:
+     The default is ``gsv``. Alternatives are ``polytope`` (see :ref:`polytope`), ``polytope-gsv`` (functionally identical to ``polytope``at the moment) and ``z3fdb``.
+     To use the ``z3fdb`` alternative access method, you must specify ``engine="z3fdb"``
+     when instantiating the ``Reader`` class, or configure it as ``engine: z3fdb`` in the intake catalog source entry.
++    An explicit ``Reader(engine=...)`` overrides the catalog engine. Omitting the argument
++    or passing ``None`` uses the engine from the catalog's ``args`` (including templated parameters),
++    falling back to ``gsv`` when neither specifies one.
+ 
+ .. option:: config_fdb
+ 
+diff --git a/docs/sphinx/source/aqua-analysis.rst b/docs/sphinx/source/aqua-analysis.rst
+index a5899792b2..0af22907e2 100644
+--- a/docs/sphinx/source/aqua-analysis.rst
++++ b/docs/sphinx/source/aqua-analysis.rst
+@@ -24,6 +24,11 @@ Inside each diagnostic folder, the output will be saved in a subfolder named wit
+ The exact list of diagnostics to run and technical details of the analysis
+ (such as the number of workers/thread/memory to use for the dask cluster) are specified in the configuration file ``config.aqua-analysis.yaml``.
+ 
++For FDB sources, set ``engine: z3fdb`` (or another retrieval engine) under ``args``
++in the Intake catalog source entry to use it across collections. Readers use the catalog
++engine unless explicitly overridden through ``reader_kwargs``; when neither specifies
++an engine, they use ``gsv``.
++
+ .. note::
+     The ``config.aqua-analysis.yaml`` file is available in the `aqua-diagnostic <https://aqua-diagnostics.readthedocs.io/en/latest/>`_ package
+     in the ``aqua/diagnostics/config/analysis`` folder and it is installed
+diff --git a/docs/sphinx/source/drop.rst b/docs/sphinx/source/drop.rst
+index 301bbe504b..73554a676e 100644
+--- a/docs/sphinx/source/drop.rst
++++ b/docs/sphinx/source/drop.rst
+@@ -184,7 +184,7 @@ Key configuration options include:
+ - ``frequency``: target temporal frequency (e.g., ``monthly``, ``daily``, ``3hourly``)
+ - ``stat``: statistic to compute (``mean``, ``std``, ``max``, ``min``)
+ - ``region``: spatial subsetting configuration
+-- ``engine``: The engine used for the GSV retrieval, options are 'fdb', 'polytope' and 'z3fdb'.
++- ``engine``: The FDB retrieval engine, options are 'gsv', 'polytope' and 'z3fdb'.
+ 
+ .. warning::
+     Catalog detection is automatic, but specify the catalog name explicitly in the configuration
+@@ -302,7 +302,7 @@ Controls processing behavior and performance settings:
+ .. code-block:: yaml
+ 
+     options:
+-      engine: fdb
++      engine: null
+       loglevel: INFO
+       driver: netcdf
+       overwrite: False
+@@ -311,10 +311,10 @@ Controls processing behavior and performance settings:
+       chunk_target: 128MiB
+       performance_reporting: False
+ 
+-- **engine** (string, optional): Data retrieval engine. Default: ``fdb``
++- **engine** (string, optional): Data retrieval engine. Default: ``null`` (use the catalog engine, then ``gsv``).
+ 
+-  - needed only for GSV retrieval, options are 'fdb', 'polytope' and 'z3fdb'
+-  - ``fdb``: Fields DataBase, you should be on the same machine where the database is located
++  - needed only for FDB retrieval, options are 'gsv', 'polytope' and 'z3fdb'
++  - ``gsv``: Fields DataBase, you should be on the same machine where the database is located
+   - ``polytope``: Polytope service (remote access). Be sure to have the correct credentials and network access to use this option.
+   - ``z3fdb``: Alternative FDB engine wrapping FDB GRIB messages into a lazy zarr-like interface.
+ 
+@@ -609,7 +609,9 @@ Usage
+ 
+ .. option:: --engine
+ 
+-    The engine used for the GSV retrieval, options are 'fdb' (default), 'polytope' and 'z3fdb'.
++    The FDB retrieval engine, options are 'gsv', 'polytope' and 'z3fdb'.
++    Overrides ``options.engine`` from the DROP configuration. If neither is set,
++    the catalog engine is used, falling back to ``gsv``.
+ 
+ .. option:: --driver
+ 
+diff --git a/tests/test_kwargs.py b/tests/test_kwargs.py
+index 57398537aa..ed977ad969 100644
+--- a/tests/test_kwargs.py
++++ b/tests/test_kwargs.py
+@@ -2,6 +2,9 @@
+ from utils_tests import LOGLEVEL
+ 
+ from aqua import Reader
++from aqua.core.backend.backend_intake_fdb import BackendIntakeFDB
++from aqua.core.configurer import ConfigCatalog, ConfigContext
++from aqua.core.util import dump_yaml
+ 
+ 
+ @pytest.mark.aqua
+@@ -24,3 +27,70 @@ def test_kwargs(self, kwargs, variable, year):
+         data = reader.retrieve()
+         assert list(data.data_vars) == [variable]
+         assert data.time.dt.year == year
++
++
++@pytest.mark.aqua
++@pytest.mark.parametrize("entry_point", ["reader", "backend"])
++@pytest.mark.parametrize(
++    "catalog_engine,parameterized,kwargs,expected",
++    [
++        (None, False, {}, "gsv"),
++        (None, False, {"engine": None}, "gsv"),
++        (None, False, {"engine": "z3fdb"}, "z3fdb"),
++        ("z3fdb", False, {}, "z3fdb"),
++        ("z3fdb", False, {"engine": None}, "z3fdb"),
++        ("z3fdb", False, {"engine": "gsv"}, "gsv"),
++        ("z3fdb", True, {}, "z3fdb"),
++        ("z3fdb", True, {"engine": "gsv"}, "gsv"),
++        ("gsv", True, {"engine": "z3fdb"}, "z3fdb"),
++        ("polytope", False, {}, "polytope"),
++        ("z3fdb", False, {"engine": "polytope"}, "polytope"),
++        ("polytope-gsv", False, {}, "polytope-gsv"),
++    ],
++)
++def test_fdb_engine_precedence(tmp_path, monkeypatch, entry_point, catalog_engine, parameterized, kwargs, expected):
++    """An implicit default must not override the catalog, or a catalog parameter an explicit engine."""
++    context = ConfigContext()
++    config = dict(context.config_dict)
++    config["catalog"] = ["engine-test"]
++    fixer, regrid = context.get_reader_folders()
++    config["reader"] = {
++        "catalog": str(tmp_path / "catalog.yaml"),
++        "machine": str(tmp_path / "machine.yaml"),
++        "fixer": fixer,
++        "regrid": regrid,
++    }
++    dump_yaml(str(tmp_path / "config-aqua.yaml"), config)
++    dump_yaml(str(tmp_path / "machine.yaml"), {"default": {}})
++    for filename, name, child in [("catalog", "IFS", "model"), ("model", "test", "experiment")]:
++        dump_yaml(
++            str(tmp_path / f"{filename}.yaml"),
++            {"sources": {name: {"driver": "yaml_file_cat", "args": {"path": str(tmp_path / f"{child}.yaml")}}}},
++        )
++    source = {"driver": "gsv", "args": {"request": {}}}
++    if catalog_engine is not None:
++        source["args"]["engine"] = catalog_engine
++    if parameterized:
++        source["parameters"] = {"engine": {"description": "Engine", "type": "str", "default": catalog_engine}}
++        source["args"]["engine"] = "{{ engine }}"
++    dump_yaml(str(tmp_path / "experiment.yaml"), {"metadata": {"machine": "lumi-44"}, "sources": {"fdb": source}})
++    monkeypatch.setenv("AQUA_CONFIG", str(tmp_path))
++
++    if entry_point == "reader":
++        backend = Reader(model="IFS", exp="test", source="fdb", fix=False, datamodel=False, areas=False, **kwargs).backend
++    else:
++        backend = BackendIntakeFDB(model="IFS", exp="test", source="fdb", configurer_catalog=ConfigCatalog(), **kwargs)
++
++    assert backend.engine == expected
++    assert backend.kwargs["engine"] == expected
++    assert (
++        backend.esmcat.reader.func
++        == {
++            "gsv": "open_gsv",
++            "z3fdb": "open_z3fdb",
++            "polytope": "open_polytope",
++            "polytope-gsv": "open_gsv",
++        }[expected]
++    )
++    if expected == "polytope":
++        assert backend.esmcat.reader.data.databridge == "lumi"

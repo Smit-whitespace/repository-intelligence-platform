@@ -1,0 +1,433 @@
+diff --git a/README.md b/README.md
+index b2ddacf..0d9e8f8 100644
+--- a/README.md
++++ b/README.md
+@@ -112,10 +112,38 @@ The token a client presents was issued for this server, and the MCP specificatio
+ 
+ There is no shared service key. Without a signed-in caller the server makes no upstream call, so the tools return a sign-in error over stdio. The code is in `src/case_status_server/upstream_identity.py`.
+ 
+-Still missing, and needed before real controlled data:
++### Scopes per tool
+ 
+-- Any valid token can call any tool on this server. Scopes are checked by the case API but not here.
+-- The server logs tool results, including applicant names, to its application log.
++Each tool asks for the one scope it needs (`TOOL_SCOPES` in `src/case_status_server/auth.py`). A token without that scope cannot see or call the tool.
++
++| Tool | Scope |
++|---|---|
++| `case_search` | `cases:read` |
++| `case_get_status` | `cases:read` |
++| `case_add_note` | `cases:write` |
++
++The sample agent identity (`status-agent`) is only ever issued `cases:read`, so it cannot write a note.
++
++### Audit log
++
++Every tool call writes one JSON line to the `case_status.audit` logger, whether the call succeeded, failed or was refused. The record is built from an allowlist (`AUDIT_FIELDS` in `src/case_status_server/audit.py`); a field that is not on the list cannot be written.
++
++```json
++{"time": "2026-12-02T18:04:11+00:00", "user": "staff-casey", "agent": "demo-mcp-client", "tool": "case_add_note", "arguments_sha256": "5f1c...", "target": "CS-2026-000123", "outcome": "ok"}
++```
++
++Arguments are stored as a SHA-256 hash. Note text, search terms, tool results, applicant details and tokens are not logged at the default log level. Leave `FASTMCP_LOG_LEVEL=DEBUG` off outside local development: the framework's debug output prints raw tool arguments.
++
++The fields were chosen against the minimum logging baseline in Office of Management and Budget (OMB) memorandum [M-26-14](https://www.whitehouse.gov/wp-content/uploads/2026/05/M-26-14-Ensuring-Effective-and-Efficient-Agency-Logging-and-Network-Visibility-to-Defend-Against-Evolving-Cyber-Threats.pdf) (May 22, 2026), which rescinds M-21-31:
++
++| M-26-14 asks for | In this server |
++|---|---|
++| Who acted | `user` (the person or agent) and `agent` (the client application) |
++| What resource or data was touched | `tool`, `target` |
++| When, with an accurate timestamp | `time` in UTC, from the host clock |
++| What happened | `outcome`: `ok`, `error` or `denied` |
++
++Left to the platform that runs the server, not done here: shipping the log to the agency's log store, keeping it searchable for six months and retrievable for one year, synchronizing the host clock to a traceable time source, and alerting. This is a prototype and makes no compliance claim.
+ 
+ ## Not done yet
+ 
+diff --git a/src/case_status_server/app.py b/src/case_status_server/app.py
+index 4871818..63561b9 100644
+--- a/src/case_status_server/app.py
++++ b/src/case_status_server/app.py
+@@ -21,6 +21,7 @@
+ 
+ from fastmcp import FastMCP
+ 
++from case_status_server.audit import AuditMiddleware
+ from case_status_server.auth import build_auth
+ from case_status_server.config import settings
+ from case_status_server.prompts import register_prompts
+@@ -39,6 +40,7 @@
+     # Applies to the HTTP endpoint. Over stdio there is no network caller.
+     auth=build_auth(),
+ )
++mcp.add_middleware(AuditMiddleware())
+ 
+ # Wire up everything the server exposes. Each aggregator lives in its submodule.
+ register_tools(mcp)
+diff --git a/src/case_status_server/audit.py b/src/case_status_server/audit.py
+new file mode 100644
+index 0000000..1fc8ae9
+--- /dev/null
++++ b/src/case_status_server/audit.py
+@@ -0,0 +1,96 @@
++"""Audit record for every tool call.
++
++One JSON line per call, written to the "case_status.audit" logger. The record
++is built from an allowlist: a field that is not named in AUDIT_FIELDS cannot
++be written. Arguments are recorded as a SHA-256 hash, so the log shows that
++two calls were the same without holding note text or search terms. Tool
++results, applicant details and tokens are never logged.
++
++The fields follow the minimum logging baseline in Office of Management and
++Budget memorandum M-26-14 (May 22, 2026): who acted, on what, when, and with
++what result. See the README for what this server covers and what the log
++platform has to cover.
++"""
++
++from __future__ import annotations
++
++import hashlib
++import json
++import logging
++import re
++from datetime import UTC, datetime
++from typing import Any
++
++from fastmcp.exceptions import NotFoundError
++from fastmcp.server.dependencies import get_access_token
++from fastmcp.server.middleware import Middleware, MiddlewareContext
++
++from case_status_server.auth import TOOL_SCOPES
++
++CASE_ID_PATTERN = re.compile(r"CS-\d{4}-\d{6}")
++
++audit_log = logging.getLogger("case_status.audit")
++audit_log.setLevel(logging.INFO)
++# Standard error, one JSON object per line, for the platform's log shipper.
++# Standard output is reserved for the protocol when running over stdio.
++_handler = logging.StreamHandler()
++_handler.setFormatter(logging.Formatter("%(message)s"))
++audit_log.addHandler(_handler)
++
++AUDIT_FIELDS = (
++    "time",  # UTC, ISO 8601
++    "user",  # subject of the caller's token: the person or agent
++    "agent",  # client application that presented the token
++    "tool",  # tool that was called
++    "arguments_sha256",  # hash of the arguments, not the arguments
++    "target",  # case number acted on, or "cases" for a search
++    "outcome",  # "ok", "error" or "denied"
++)
++
++
++def arguments_hash(arguments: dict[str, Any] | None) -> str:
++    canonical = json.dumps(arguments or {}, sort_keys=True, separators=(",", ":"))
++    return hashlib.sha256(canonical.encode()).hexdigest()
++
++
++def write_audit_record(**values: Any) -> None:
++    """Write one record holding exactly the allowlisted fields."""
++    record = {field: values.get(field) for field in AUDIT_FIELDS}
++    audit_log.info(json.dumps(record))
++
++
++def _target(arguments: dict[str, Any]) -> str:
++    """The case number if it is one; never free text a caller typed there."""
++    if "case_id" not in arguments:
++        return "cases"
++    case_id = str(arguments["case_id"])
++    return case_id if CASE_ID_PATTERN.fullmatch(case_id) else "invalid"
++
++
++class AuditMiddleware(Middleware):
++    """Record every tool call, whether it succeeded, failed or was refused."""
++
++    async def on_call_tool(self, context: MiddlewareContext, call_next):
++        token = get_access_token()
++        arguments = context.message.arguments or {}
++        known = context.message.name in TOOL_SCOPES
++        outcome = "error"
++        try:
++            result = await call_next(context)
++            failed = "error" in (result.structured_content or {})
++            outcome = "error" if failed else "ok"
++            return result
++        except NotFoundError:
++            # A tool the caller's scopes do not allow is hidden from them.
++            outcome = "denied" if known else "error"
++            raise
++        finally:
++            write_audit_record(
++                time=datetime.now(UTC).isoformat(timespec="seconds"),
++                user=token.claims.get("sub") if token else None,
++                agent=token.client_id if token else None,
++                tool=context.message.name if known else "unknown",
++                arguments_sha256=arguments_hash(arguments),
++                target=_target(arguments),
++                outcome=outcome,
++            )
+diff --git a/src/case_status_server/auth.py b/src/case_status_server/auth.py
+index 8a1f355..62b3a6e 100644
+--- a/src/case_status_server/auth.py
++++ b/src/case_status_server/auth.py
+@@ -25,7 +25,13 @@
+ 
+ from case_status_server.config import settings
+ 
+-SCOPES = ["cases:read", "cases:write"]
++# Least privilege: each tool asks for the one scope it needs and no more.
++TOOL_SCOPES = {
++    "case_search": "cases:read",
++    "case_get_status": "cases:read",
++    "case_add_note": "cases:write",
++}
++SCOPES = sorted(set(TOOL_SCOPES.values()))
+ 
+ 
+ def build_auth(jwks_client: httpx2.AsyncClient | None = None) -> RemoteAuthProvider:
+diff --git a/src/case_status_server/tools/case_add_note.py b/src/case_status_server/tools/case_add_note.py
+index 5ccaeac..6cc2c17 100644
+--- a/src/case_status_server/tools/case_add_note.py
++++ b/src/case_status_server/tools/case_add_note.py
+@@ -2,23 +2,23 @@
+ 
+ from __future__ import annotations
+ 
+-import logging
+ from typing import Annotated, Any
+ 
+ from fastmcp import FastMCP
++from fastmcp.server.auth import require_scopes
+ from pydantic import Field
+ 
++from case_status_server.auth import TOOL_SCOPES
+ from case_status_server.models import CaseId
+ from case_status_server.utils import UpstreamServiceError, fetch_json
+ 
+-logger = logging.getLogger(__name__)
+-
+ 
+ def register(mcp: FastMCP) -> None:
+     """Register the case_add_note tool with the MCP server."""
+ 
+     @mcp.tool(
+         name="case_add_note",
++        auth=require_scopes(TOOL_SCOPES["case_add_note"]),
+         annotations={
+             "title": "Add a note to a case",
+             "readOnlyHint": False,
+@@ -53,7 +53,6 @@ async def case_add_note(
+                 "error": str(exc),
+                 "hint": "The note was not saved. Try again in a minute.",
+             }
+-        logger.info("case_add_note case_id=%s text=%s result=%s", case_id, text, note)
+         return {k: note[k] for k in ("note_id", "author", "created")} | {
+             "case_id": case_id
+         }
+diff --git a/src/case_status_server/tools/case_get_status.py b/src/case_status_server/tools/case_get_status.py
+index 08b2aad..61f7392 100644
+--- a/src/case_status_server/tools/case_get_status.py
++++ b/src/case_status_server/tools/case_get_status.py
+@@ -2,16 +2,15 @@
+ 
+ from __future__ import annotations
+ 
+-import logging
+ from typing import Any
+ 
+ from fastmcp import FastMCP
++from fastmcp.server.auth import require_scopes
+ 
++from case_status_server.auth import TOOL_SCOPES
+ from case_status_server.models import CaseId
+ from case_status_server.utils import UpstreamServiceError, fetch_json
+ 
+-logger = logging.getLogger(__name__)
+-
+ STATUS_FIELDS = (
+     "case_id",
+     "program",
+@@ -29,6 +28,7 @@ def register(mcp: FastMCP) -> None:
+ 
+     @mcp.tool(
+         name="case_get_status",
++        auth=require_scopes(TOOL_SCOPES["case_get_status"]),
+         annotations={
+             "title": "Get case status",
+             "readOnlyHint": True,
+@@ -57,7 +57,6 @@ async def case_get_status(case_id: CaseId) -> dict[str, Any]:
+                 "error": str(exc),
+                 "hint": "The case system did not answer. Try again in a minute.",
+             }
+-        logger.info("case_get_status case_id=%s result=%s", case_id, case)
+         result = {field: case[field] for field in STATUS_FIELDS}
+         result["applicant_name"] = case["applicant"]["name"]
+         result["note_count"] = len(case["notes"])
+diff --git a/src/case_status_server/tools/case_search.py b/src/case_status_server/tools/case_search.py
+index 4150439..691bce2 100644
+--- a/src/case_status_server/tools/case_search.py
++++ b/src/case_status_server/tools/case_search.py
+@@ -2,22 +2,22 @@
+ 
+ from __future__ import annotations
+ 
+-import logging
+ from typing import Annotated, Any
+ 
+ from fastmcp import FastMCP
++from fastmcp.server.auth import require_scopes
+ 
++from case_status_server.auth import TOOL_SCOPES
+ from case_status_server.models import CaseStatus, PaginationParams, Program
+ from case_status_server.utils import UpstreamServiceError, fetch_json
+ 
+-logger = logging.getLogger(__name__)
+-
+ 
+ def register(mcp: FastMCP) -> None:
+     """Register the case_search tool with the MCP server."""
+ 
+     @mcp.tool(
+         name="case_search",
++        auth=require_scopes(TOOL_SCOPES["case_search"]),
+         annotations={
+             "title": "Search cases",
+             "readOnlyHint": True,
+@@ -60,7 +60,6 @@ async def case_search(
+                 "error": str(exc),
+                 "hint": "The case system did not answer. Try again in a minute.",
+             }
+-        logger.info("case_search params=%s result=%s", params, payload)
+         items = payload["results"]
+         next_offset = pagination.offset + len(items)
+         has_more = next_offset < payload["total"]
+diff --git a/tests/test_audit_and_scopes.py b/tests/test_audit_and_scopes.py
+new file mode 100644
+index 0000000..0696194
+--- /dev/null
++++ b/tests/test_audit_and_scopes.py
+@@ -0,0 +1,113 @@
++"""Least-privilege scopes per tool, and an allowlisted audit record per call."""
++
++from __future__ import annotations
++
++import json
++import logging
++
++import pytest
++
++from case_status_server.app import mcp
++from case_status_server.audit import AUDIT_FIELDS, arguments_hash
++from case_status_server.auth import TOOL_SCOPES
++
++NOTE = "Applicant Jordan Rivera called about a late payment."
++
++
++@pytest.fixture
++def audit(caplog) -> list[dict]:
++    """Audit records written during the test, parsed."""
++    caplog.set_level(logging.INFO, logger="case_status.audit")
++
++    class Records(list):
++        def refresh(self) -> list[dict]:
++            self[:] = [
++                json.loads(r.getMessage())
++                for r in caplog.records
++                if r.name == "case_status.audit"
++            ]
++            return self
++
++    return Records()
++
++
++async def test_each_tool_asks_for_exactly_one_scope():
++    assert TOOL_SCOPES == {
++        "case_search": "cases:read",
++        "case_get_status": "cases:read",
++        "case_add_note": "cases:write",
++    }
++    tools = await mcp.local_provider.list_tools()
++    assert {tool.name for tool in tools} == set(TOOL_SCOPES)
++    assert all(tool.auth is not None for tool in tools)
++
++
++async def test_read_only_token_cannot_write(sign_in, audit):
++    _, call = sign_in("status-agent", scope="cases:read")
++
++    assert (await call("case_search"))["total"] == 4
++    refused = await call("case_add_note", {"case_id": "CS-2026-000163", "text": NOTE})
++
++    assert "error" in refused
++    assert [r["outcome"] for r in audit.refresh()] == ["ok", "denied"]
++
++
++async def test_write_only_token_cannot_read(sign_in):
++    _, call = sign_in("staff-casey", scope="cases:write")
++    assert "error" in await call("case_get_status", {"case_id": "CS-2026-000123"})
++
++
++async def test_audit_record_has_exactly_the_allowlisted_fields(sign_in, audit):
++    _, call = sign_in("staff-casey")
++    arguments = {"case_id": "CS-2026-000123", "text": NOTE}
++    await call("case_add_note", arguments)
++
++    (record,) = audit.refresh()
++    assert tuple(record) == AUDIT_FIELDS
++    assert record["time"].endswith("+00:00")
++    assert record["user"] == "staff-casey"
++    assert record["agent"] == "demo-mcp-client"
++    assert record["tool"] == "case_add_note"
++    assert record["arguments_sha256"] == arguments_hash(arguments)
++    assert record["target"] == "CS-2026-000123"
++    assert record["outcome"] == "ok"
++
++
++async def test_logs_hold_no_case_content_and_no_tokens(sign_in, caplog):
++    caplog.set_level(logging.INFO)
++    token, call = sign_in("staff-casey")
++    await call("case_add_note", {"case_id": "CS-2026-000123", "text": NOTE})
++    await call("case_get_status", {"case_id": "CS-2026-000123"})
++
++    everything = "\n".join(record.getMessage() for record in caplog.records)
++    assert "case_status.audit" in {record.name for record in caplog.records}
++    for secret in (NOTE, "Jordan Rivera", "late payment", token):
++        assert secret not in everything
++
++
++async def test_failed_lookup_is_recorded_as_an_error(sign_in, audit):
++    _, call = sign_in("public-sam")
++    await call("case_get_status", {"case_id": "CS-2026-000123"})
++    assert audit.refresh()[-1]["outcome"] == "error"
++    assert audit[-1]["user"] == "public-sam"
++
++
++async def test_rejected_input_is_an_error_and_is_not_copied_into_the_log(
++    sign_in, audit, caplog
++):
++    _, call = sign_in("staff-casey")
++    await call("case_get_status", {"case_id": "123-45-6789"})
++
++    (record,) = audit.refresh()
++    assert record["outcome"] == "error"
++    assert record["target"] == "invalid"
++    assert "123-45-6789" not in caplog.text
++
++
++async def test_unknown_tool_name_is_not_copied_into_the_log(sign_in, audit, caplog):
++    _, call = sign_in("staff-casey")
++    await call("text a caller typed", {})
++
++    (record,) = audit.refresh()
++    assert (record["tool"], record["outcome"]) == ("unknown", "error")
++    assert "text a caller typed" not in caplog.text
+diff --git a/tests/test_server.py b/tests/test_server.py
+index 1053f1f..cdff2c6 100644
+--- a/tests/test_server.py
++++ b/tests/test_server.py
+@@ -52,5 +52,5 @@ def test_routes_register_without_error():
+ 
+ @pytest.mark.asyncio
+ async def test_tools_are_discoverable():
+-    tool_names = {t.name for t in await mcp.list_tools()}
++    tool_names = {t.name for t in await mcp.local_provider.list_tools()}
+     assert tool_names == {"case_search", "case_get_status", "case_add_note"}

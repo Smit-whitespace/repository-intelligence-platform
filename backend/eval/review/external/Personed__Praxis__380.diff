@@ -1,0 +1,1526 @@
+diff --git a/apps/desktop/src-tauri/src/lib.rs b/apps/desktop/src-tauri/src/lib.rs
+index 640143ac..0e22b22a 100644
+--- a/apps/desktop/src-tauri/src/lib.rs
++++ b/apps/desktop/src-tauri/src/lib.rs
+@@ -12,7 +12,8 @@ use plugins::ui_language::{
+ };
+ use plugins::updater::{
+   CAPABILITY_CHECK, CAPABILITY_DISMISS, CAPABILITY_GET_STATE, CAPABILITY_INSTALL,
+-  CAPABILITY_OPEN_RELEASE, CAPABILITY_RESTART, UPDATE_PLUGIN_ID, UpdaterPlugin,
++  CAPABILITY_OPEN_RELEASE, CAPABILITY_RESTART, CAPABILITY_SAVE_UI_STATE,
++  CAPABILITY_TAKE_RESTORED_UI_STATE, UPDATE_PLUGIN_ID, UpdateRuntime, UpdaterPlugin,
+ };
+ use std::io::{BufRead, BufReader};
+ use std::process::{Child, Command, Stdio};
+@@ -84,6 +85,21 @@ async fn modus_update_open_release(
+   execute_update_capability(host.inner(), CAPABILITY_OPEN_RELEASE).await
+ }
+ 
++#[tauri::command]
++async fn modus_update_save_ui_state(
++  host: tauri::State<'_, PluginHost>,
++  input: serde_json::Value,
++) -> Result<serde_json::Value, String> {
++  execute_plugin_capability(host.inner(), CAPABILITY_SAVE_UI_STATE, input).await
++}
++
++#[tauri::command]
++async fn modus_update_take_restored_ui_state(
++  host: tauri::State<'_, PluginHost>,
++) -> Result<serde_json::Value, String> {
++  execute_update_capability(host.inner(), CAPABILITY_TAKE_RESTORED_UI_STATE).await
++}
++
+ #[tauri::command]
+ async fn modus_ui_language_get(
+   host: tauri::State<'_, PluginHost>,
+@@ -299,6 +315,7 @@ pub fn run() {
+ 
+       let plugin_host = PluginHost::default();
+       let updater_plugin = Arc::new(UpdaterPlugin::new(app.handle().clone()));
++      let updater_runtime = updater_plugin.runtime();
+       let ui_language_plugin = UiLanguagePlugin::new(app.handle().clone());
+       let ui_language_runtime = ui_language_plugin.runtime();
+       let appearance_plugin = Arc::new(AppearancePlugin::new(app.handle().clone()));
+@@ -313,6 +330,7 @@ pub fn run() {
+       })
+       .map_err(|error| std::io::Error::other(error.to_string()))?;
+       app.manage(plugin_host);
++      app.manage(updater_runtime);
+ 
+       let (child, port, token) = spawn_sidecar(app)
+         .map_err(|e| std::io::Error::other(e.to_string()))?;
+@@ -391,6 +409,8 @@ pub fn run() {
+       modus_update_dismiss,
+       modus_update_restart,
+       modus_update_open_release,
++      modus_update_save_ui_state,
++      modus_update_take_restored_ui_state,
+       modus_ui_language_get,
+       modus_ui_language_set,
+       modus_appearance_get,
+@@ -399,7 +419,12 @@ pub fn run() {
+     .build(tauri::generate_context!())
+     .expect("error while building tauri application")
+     .run(|app_handle, event| {
+-      if matches!(event, tauri::RunEvent::Exit)
++      if matches!(&event, tauri::RunEvent::ExitRequested { .. })
++        && let Some(runtime) = app_handle.try_state::<UpdateRuntime>()
++      {
++        runtime.write_restore_snapshot_on_quit();
++      }
++      if matches!(&event, tauri::RunEvent::Exit)
+         && let Some(state) = app_handle.try_state::<SidecarState>()
+         && let Some(mut child) = state.child.lock().unwrap().take()
+       {
+diff --git a/apps/desktop/src-tauri/src/plugins/updater.rs b/apps/desktop/src-tauri/src/plugins/updater.rs
+index 47a40127..30bf045a 100644
+--- a/apps/desktop/src-tauri/src/plugins/updater.rs
++++ b/apps/desktop/src-tauri/src/plugins/updater.rs
+@@ -3,8 +3,11 @@ use modus_plugin_core::{
+     PluginManifest, PluginPermissions, PluginRequirements, Result as PluginResult, TrustLevel,
+ };
+ use serde_json::Value;
++use std::fs;
++use std::path::{Path, PathBuf};
+ use std::process::Command;
+ use std::sync::{Arc, Mutex};
++use std::time::{SystemTime, UNIX_EPOCH};
+ use tauri::{AppHandle, Emitter};
+ use tauri_plugin_updater::UpdaterExt;
+ 
+@@ -17,27 +20,327 @@ pub const CAPABILITY_INSTALL: &str = "update.install";
+ pub const CAPABILITY_DISMISS: &str = "update.dismiss";
+ pub const CAPABILITY_RESTART: &str = "update.restart";
+ pub const CAPABILITY_OPEN_RELEASE: &str = "update.open-release";
++pub const CAPABILITY_SAVE_UI_STATE: &str = "update.save-ui-state";
++pub const CAPABILITY_TAKE_RESTORED_UI_STATE: &str = "update.take-restored-ui-state";
+ 
+-const CAPABILITIES: [&str; 6] = [
++const CAPABILITIES: [&str; 8] = [
+     CAPABILITY_GET_STATE,
+     CAPABILITY_CHECK,
+     CAPABILITY_INSTALL,
+     CAPABILITY_DISMISS,
+     CAPABILITY_RESTART,
+     CAPABILITY_OPEN_RELEASE,
++    CAPABILITY_SAVE_UI_STATE,
++    CAPABILITY_TAKE_RESTORED_UI_STATE,
+ ];
+ 
++const MAX_RESTORE_UI_STATE_BYTES: usize = 512 * 1024;
++const MAX_RESTORE_SNAPSHOT_FILE_BYTES: usize = MAX_RESTORE_UI_STATE_BYTES + 4 * 1024;
++const MAX_RESTORE_DRAFTS: usize = 200;
++const MAX_RESTORE_DRAFT_CHARS: usize = 100_000;
++const RESTORE_SNAPSHOT_SCHEMA_VERSION: u64 = 1;
++const RESTORE_SNAPSHOT_MAX_AGE_MS: i64 = 24 * 60 * 60_000;
++const RESTORE_SNAPSHOT_FILE_NAME: &str = "restore-snapshot.json";
++
++fn now_ms() -> i64 {
++    SystemTime::now()
++        .duration_since(UNIX_EPOCH)
++        .map(|duration| duration.as_millis() as i64)
++        .unwrap_or(0)
++}
++
++fn json_byte_length(value: &Value) -> usize {
++    serde_json::to_string(value)
++        .map(|json| json.len())
++        .unwrap_or(usize::MAX)
++}
++
++fn valid_restore_id(value: &str) -> bool {
++    !value.is_empty() && value.encode_utf16().count() <= 256
++}
++
++fn validate_restore_draft(value: &Value) -> Option<Value> {
++    let object = value.as_object()?;
++    if object.len() != 2 {
++        return None;
++    }
++    let text = object.get("text")?.as_str()?;
++    if text.encode_utf16().count() > MAX_RESTORE_DRAFT_CHARS {
++        return None;
++    }
++    let mode = object.get("mode")?.as_str()?;
++    if !matches!(mode, "build" | "plan" | "spec") {
++        return None;
++    }
++    // "spec" is the legacy renderer spelling of the current plan mode.
++    let mode = if mode == "spec" { "plan" } else { mode };
++    Some(serde_json::json!({ "text": text, "mode": mode }))
++}
++
++fn validate_restore_panel(value: &Value, inspector: bool) -> Option<Value> {
++    let object = value.as_object()?;
++    if object.len() != if inspector { 3 } else { 2 } {
++        return None;
++    }
++    let open = object.get("open")?.as_bool()?;
++    let width_value = object.get("width")?;
++    let width = width_value.as_f64()?;
++    if !width.is_finite() || !(0.0..=4096.0).contains(&width) {
++        return None;
++    }
++    if inspector {
++        let tab = object.get("tab")?.as_str()?;
++        if !matches!(
++            tab,
++            "changes" | "plan" | "files" | "subagents" | "browser" | "terminal" | "security"
++        ) {
++            return None;
++        }
++        Some(serde_json::json!({ "open": open, "width": width_value, "tab": tab }))
++    } else {
++        Some(serde_json::json!({ "open": open, "width": width_value }))
++    }
++}
++
++fn validate_restore_ui_state(value: &Value) -> Option<Value> {
++    let object = value.as_object()?;
++    const KEYS: [&str; 7] = [
++        "activeWorkspaceId",
++        "activeSessionId",
++        "drafts",
++        "hero",
++        "sidebar",
++        "inspector",
++        "settingsOpen",
++    ];
++    if object.len() != KEYS.len() || object.keys().any(|key| !KEYS.contains(&key.as_str())) {
++        return None;
++    }
++    let active_workspace_id = object.get("activeWorkspaceId")?;
++    if !active_workspace_id.is_null()
++        && !active_workspace_id.as_str().is_some_and(valid_restore_id)
++    {
++        return None;
++    }
++    let active_session_id = object.get("activeSessionId")?;
++    if !active_session_id.is_null() && !active_session_id.as_str().is_some_and(valid_restore_id) {
++        return None;
++    }
++
++    let drafts_value = object.get("drafts")?.as_object()?;
++    if drafts_value.len() > MAX_RESTORE_DRAFTS {
++        return None;
++    }
++    let mut drafts = serde_json::Map::new();
++    for (id, draft) in drafts_value {
++        if !valid_restore_id(id) {
++            return None;
++        }
++        drafts.insert(id.clone(), validate_restore_draft(draft)?);
++    }
++
++    let hero = validate_restore_draft(object.get("hero")?)?;
++    let sidebar = validate_restore_panel(object.get("sidebar")?, false)?;
++    let inspector = validate_restore_panel(object.get("inspector")?, true)?;
++    let settings_open = object.get("settingsOpen")?.as_bool()?;
++
++    Some(serde_json::json!({
++      "activeWorkspaceId": active_workspace_id,
++      "activeSessionId": active_session_id,
++      "drafts": Value::Object(drafts),
++      "hero": hero,
++      "sidebar": sidebar,
++      "inspector": inspector,
++      "settingsOpen": settings_open,
++    }))
++}
++
++fn validate_save_ui_state(value: &Value) -> Result<Value, &'static str> {
++    if json_byte_length(value) > MAX_RESTORE_UI_STATE_BYTES {
++        return Err("UI state too large");
++    }
++    validate_restore_ui_state(value).ok_or("invalid UI restore state")
++}
++
++fn parse_version_component(component: &str) -> Option<u64> {
++    if component.is_empty() || (component.len() > 1 && component.starts_with('0')) {
++        return None;
++    }
++    component.parse().ok()
++}
++
++fn parse_stable_version(version: &str) -> Option<[u64; 3]> {
++    let mut parts = version.split('.');
++    let version = [
++        parse_version_component(parts.next()?)?,
++        parse_version_component(parts.next()?)?,
++        parse_version_component(parts.next()?)?,
++    ];
++    if parts.next().is_some() {
++        return None;
++    }
++    Some(version)
++}
++
++fn is_newer_stable_version(candidate: &str, current: &str) -> bool {
++    let Some(next) = parse_stable_version(candidate) else {
++        return false;
++    };
++    let Some(now) = parse_stable_version(current) else {
++        return false;
++    };
++    for index in 0..3 {
++        if next[index] != now[index] {
++            return next[index] > now[index];
++        }
++    }
++    false
++}
++
++fn days_from_civil(year: i64, month: i64, day: i64) -> i64 {
++    let year = if month <= 2 { year - 1 } else { year };
++    let era = if year >= 0 { year } else { year - 399 } / 400;
++    let year_of_era = year - era * 400;
++    let month_prime = (month + 9) % 12;
++    let day_of_year = (153 * month_prime + 2) / 5 + day - 1;
++    let day_of_era = year_of_era * 365 + year_of_era / 4 - year_of_era / 100 + day_of_year;
++    era * 146_097 + day_of_era - 719_468
++}
++
++fn civil_from_days(days: i64) -> (i64, i64, i64) {
++    let days = days + 719_468;
++    let era = if days >= 0 { days } else { days - 146_096 } / 146_097;
++    let day_of_era = days - era * 146_097;
++    let year_of_era =
++        (day_of_era - day_of_era / 1_460 + day_of_era / 36_524 - day_of_era / 146_096) / 365;
++    let mut year = year_of_era + era * 400;
++    let day_of_year = day_of_era - (365 * year_of_era + year_of_era / 4 - year_of_era / 100);
++    let month_prime = (5 * day_of_year + 2) / 153;
++    let day = day_of_year - (153 * month_prime + 2) / 5 + 1;
++    let month = month_prime + if month_prime < 10 { 3 } else { -9 };
++    if month <= 2 {
++        year += 1;
++    }
++    (year, month, day)
++}
++
++fn parse_fixed_i64(text: &str) -> Option<i64> {
++    if text.is_empty() || !text.bytes().all(|byte| byte.is_ascii_digit()) {
++        return None;
++    }
++    text.parse().ok()
++}
++
++/// Parses the ISO shape written by JavaScript's `Date#toISOString()`:
++/// `YYYY-MM-DDTHH:MM:SS.sssZ`.
++fn parse_iso8601_millis(value: &str) -> Option<i64> {
++    if value.len() != 24 {
++        return None;
++    }
++    let year = parse_fixed_i64(value.get(0..4)?)?;
++    let month = parse_fixed_i64(value.get(5..7)?)?;
++    let day = parse_fixed_i64(value.get(8..10)?)?;
++    let hour = parse_fixed_i64(value.get(11..13)?)?;
++    let minute = parse_fixed_i64(value.get(14..16)?)?;
++    let second = parse_fixed_i64(value.get(17..19)?)?;
++    let millis = parse_fixed_i64(value.get(20..23)?)?;
++    if value.get(4..5) != Some("-")
++        || value.get(7..8) != Some("-")
++        || value.get(10..11) != Some("T")
++        || value.get(13..14) != Some(":")
++        || value.get(16..17) != Some(":")
++        || value.get(19..20) != Some(".")
++        || value.get(23..24) != Some("Z")
++        || !(1..=12).contains(&month)
++        || !(1..=31).contains(&day)
++        || hour > 23
++        || minute > 59
++        || second > 59
++    {
++        return None;
++    }
++    let days = days_from_civil(year, month, day);
++    Some((((days * 24 + hour) * 60 + minute) * 60 + second) * 1_000 + millis)
++}
++
++fn format_iso8601_millis(timestamp: i64) -> String {
++    let days = timestamp.div_euclid(86_400_000);
++    let day_ms = timestamp.rem_euclid(86_400_000);
++    let (year, month, day) = civil_from_days(days);
++    let hour = day_ms / 3_600_000;
++    let minute = day_ms % 3_600_000 / 60_000;
++    let second = day_ms % 60_000 / 1_000;
++    let millis = day_ms % 1_000;
++    format!("{year:04}-{month:02}-{day:02}T{hour:02}:{minute:02}:{second:02}.{millis:03}Z")
++}
++
++fn restore_snapshot_path(work_dir: &Path) -> PathBuf {
++    work_dir.join(RESTORE_SNAPSHOT_FILE_NAME)
++}
++
++fn take_restore_snapshot(work_dir: &Path, current_version: &str, now: i64) -> Option<Value> {
++    let path = restore_snapshot_path(work_dir);
++    let raw = fs::read_to_string(&path).ok()?;
++    if let Err(error) = fs::remove_file(&path) {
++        log::info!("[modus-updater] could not remove {}: {error}", path.display());
++    }
++    if raw.len() > MAX_RESTORE_SNAPSHOT_FILE_BYTES {
++        log::debug!("[modus-updater] discarding UI restore snapshot: too large");
++        return None;
++    }
++    let parsed = serde_json::from_str::<Value>(&raw).ok()?;
++    let object = parsed.as_object()?;
++    if object.get("schemaVersion")?.as_u64()? != RESTORE_SNAPSHOT_SCHEMA_VERSION {
++        log::debug!("[modus-updater] discarding UI restore snapshot: unknown schema");
++        return None;
++    }
++    let from_version = object.get("fromVersion")?.as_str()?;
++    if !is_newer_stable_version(current_version, from_version) {
++        log::debug!("[modus-updater] discarding UI restore snapshot: not an upgrade");
++        return None;
++    }
++    let created_at = parse_iso8601_millis(object.get("createdAt")?.as_str()?)?;
++    let age = now - created_at;
++    if !(0..RESTORE_SNAPSHOT_MAX_AGE_MS).contains(&age) {
++        log::debug!("[modus-updater] discarding UI restore snapshot: stale");
++        return None;
++    }
++    validate_save_ui_state(object.get("state")?).ok()
++}
++
++fn has_pending_downloaded_update(state: &Value) -> bool {
++    match state.get("status").and_then(Value::as_str) {
++        Some("ready" | "waiting-for-agents" | "installing") => true,
++        Some("failed") => state
++            .get("appliesOnQuit")
++            .and_then(Value::as_bool)
++            .unwrap_or(false),
++        _ => false,
++    }
++}
++
+ #[derive(Clone)]
+-struct UpdateRuntime {
++pub struct UpdateRuntime {
+     app: AppHandle,
+     state: Arc<Mutex<Value>>,
++    work_dir: PathBuf,
++    current_version: String,
++    latest_ui_state: Arc<Mutex<Option<Value>>>,
++    restored_ui_state: Arc<Mutex<Option<Value>>>,
+ }
+ 
+ impl UpdateRuntime {
+     fn new(app: AppHandle) -> Self {
++        let work_dir = crate::plugins::ui_language::user_data_dir().join("updater");
++        let current_version = app.package_info().version.to_string();
++        let restored_ui_state = take_restore_snapshot(&work_dir, &current_version, now_ms());
+         Self {
+             app,
+             state: Arc::new(Mutex::new(serde_json::json!({ "status": "idle" }))),
++            work_dir,
++            current_version,
++            latest_ui_state: Arc::new(Mutex::new(None)),
++            restored_ui_state: Arc::new(Mutex::new(restored_ui_state)),
+         }
+     }
+ 
+@@ -144,6 +447,81 @@ impl UpdateRuntime {
+         Ok(Value::Null)
+     }
+ 
++    fn save_ui_state(&self, context: Value) -> PluginResult<Value> {
++        match validate_save_ui_state(&context) {
++            Ok(state) => {
++                if let Ok(mut latest) = self.latest_ui_state.lock() {
++                    *latest = Some(state);
++                }
++                Ok(Value::Null)
++            }
++            Err(error) => {
++                // A malformed push must not leave an older state eligible for restore.
++                if let Ok(mut latest) = self.latest_ui_state.lock() {
++                    *latest = None;
++                }
++                Err(modus_plugin_core::PluginError::execution(format!(
++                    "Invalid IPC payload for update:save-ui-state: {error}"
++                )))
++            }
++        }
++    }
++
++    fn take_restored_ui_state(&self) -> PluginResult<Value> {
++        let state = self
++            .restored_ui_state
++            .lock()
++            .map_err(|_| modus_plugin_core::PluginError::execution("update restore state lock poisoned"))?
++            .take();
++        Ok(state.unwrap_or(Value::Null))
++    }
++
++    pub fn write_restore_snapshot_on_quit(&self) -> bool {
++        let latest = self
++            .latest_ui_state
++            .lock()
++            .ok()
++            .and_then(|latest| latest.clone());
++        let Some(state) = latest else {
++            return false;
++        };
++        if !has_pending_downloaded_update(&self.current_state()) {
++            return false;
++        }
++        let file = serde_json::json!({
++          "schemaVersion": RESTORE_SNAPSHOT_SCHEMA_VERSION,
++          "fromVersion": self.current_version,
++          "createdAt": format_iso8601_millis(now_ms()),
++          "state": state,
++        });
++        let path = restore_snapshot_path(&self.work_dir);
++        let temp = path.with_extension("json.tmp");
++        let write_result = (|| -> std::io::Result<()> {
++            fs::create_dir_all(&self.work_dir)?;
++            let mut options = fs::OpenOptions::new();
++            options.write(true).create(true).truncate(true);
++            #[cfg(unix)]
++            {
++                use std::os::unix::fs::OpenOptionsExt;
++                options.mode(0o600);
++            }
++            {
++                use std::io::Write;
++                let mut output = options.open(&temp)?;
++                output.write_all(serde_json::to_string(&file).unwrap_or_default().as_bytes())?;
++            }
++            fs::rename(&temp, &path)
++        })();
++        match write_result {
++            Ok(()) => true,
++            Err(error) => {
++                log::warn!("[modus-updater] could not save the UI state for the restart: {error}");
++                let _ = fs::remove_file(&temp);
++                false
++            }
++        }
++    }
++
+     fn dismiss(&self) -> PluginResult<Value> {
+         let mut state = self
+             .state
+@@ -184,6 +562,8 @@ enum UpdateCapabilityKind {
+     Dismiss,
+     Restart,
+     OpenRelease,
++    SaveUiState,
++    TakeRestoredUiState,
+ }
+ 
+ struct UpdateCapability {
+@@ -201,6 +581,8 @@ impl CapabilityImplementation for UpdateCapability {
+                 UpdateCapabilityKind::Dismiss => self.runtime.dismiss(),
+                 UpdateCapabilityKind::Restart => self.runtime.restart(),
+                 UpdateCapabilityKind::OpenRelease => self.runtime.open_release(),
++                UpdateCapabilityKind::SaveUiState => self.runtime.save_ui_state(_context),
++                UpdateCapabilityKind::TakeRestoredUiState => self.runtime.take_restored_ui_state(),
+             }
+         })
+     }
+@@ -221,6 +603,10 @@ impl UpdaterPlugin {
+             runtime: UpdateRuntime::new(app),
+         }
+     }
++
++    pub fn runtime(&self) -> UpdateRuntime {
++        self.runtime.clone()
++    }
+ }
+ 
+ impl ModusPlugin for UpdaterPlugin {
+@@ -247,6 +633,10 @@ impl ModusPlugin for UpdaterPlugin {
+                 plugins: Vec::new(),
+             },
+             permissions: PluginPermissions {
++                filesystem: Some(modus_plugin_core::FilesystemPermissions {
++                    read: vec!["$USER_DATA/updater/restore-snapshot.json".to_string()],
++                    write: vec!["$USER_DATA/updater/restore-snapshot.json".to_string()],
++                }),
+                 network: Some(modus_plugin_core::NetworkPermissions {
+                     domains: vec![
+                         "github.com".to_string(),
+@@ -270,6 +660,8 @@ impl ModusPlugin for UpdaterPlugin {
+                     CAPABILITY_DISMISS => UpdateCapabilityKind::Dismiss,
+                     CAPABILITY_RESTART => UpdateCapabilityKind::Restart,
+                     CAPABILITY_OPEN_RELEASE => UpdateCapabilityKind::OpenRelease,
++                    CAPABILITY_SAVE_UI_STATE => UpdateCapabilityKind::SaveUiState,
++                    CAPABILITY_TAKE_RESTORED_UI_STATE => UpdateCapabilityKind::TakeRestoredUiState,
+                     _ => unreachable!("unmapped updater capability"),
+                 };
+                 PluginCapabilityProvider {
+@@ -284,3 +676,183 @@ impl ModusPlugin for UpdaterPlugin {
+             .collect()
+     }
+ }
++
++#[cfg(test)]
++mod tests {
++  use super::*;
++  use std::fs;
++
++  fn valid_state() -> Value {
++    serde_json::json!({
++      "activeWorkspaceId": "ws-1",
++      "activeSessionId": "s-1",
++      "drafts": {
++        "s-1": { "text": "half-written prompt", "mode": "plan" }
++      },
++      "hero": { "text": "", "mode": "build" },
++      "sidebar": { "open": true, "width": 300 },
++      "inspector": { "open": false, "width": 384, "tab": "changes" },
++      "settingsOpen": false
++    })
++  }
++
++  #[test]
++  fn accepts_valid_state_and_normalizes_legacy_spec_mode() {
++    let mut state = valid_state();
++    state["hero"]["mode"] = Value::String("spec".into());
++    let normalized = validate_save_ui_state(&state).expect("valid state");
++    assert_eq!(normalized["hero"]["mode"], "plan");
++    assert_eq!(normalized["drafts"]["s-1"]["text"], "half-written prompt");
++  }
++
++  #[test]
++  fn rejects_strict_shape_numeric_and_size_violations() {
++    let extra = {
++      let mut state = valid_state();
++      state["extra"] = Value::Bool(true);
++      state
++    };
++    assert!(validate_save_ui_state(&extra).is_err());
++
++    let bad_tab = {
++      let mut state = valid_state();
++      state["inspector"]["tab"] = Value::String("unknown".into());
++      state
++    };
++    assert!(validate_save_ui_state(&bad_tab).is_err());
++
++    let negative_width = {
++      let mut state = valid_state();
++      state["sidebar"]["width"] = serde_json::json!(-1);
++      state
++    };
++    assert!(validate_save_ui_state(&negative_width).is_err());
++
++    let too_many_drafts = {
++      let mut state = valid_state();
++      let drafts = (0..=MAX_RESTORE_DRAFTS)
++        .map(|index| {
++          (
++            format!("s-{index}"),
++            serde_json::json!({ "text": "a", "mode": "build" }),
++          )
++        })
++        .collect::<serde_json::Map<_, _>>();
++      state["drafts"] = Value::Object(drafts);
++      state
++    };
++    assert!(validate_save_ui_state(&too_many_drafts).is_err());
++  }
++
++  #[test]
++  fn byte_cap_counts_utf8_bytes() {
++    let mut state = valid_state();
++    let drafts = (0..10)
++      .map(|index| {
++        (
++          format!("s-{index}"),
++          serde_json::json!({ "text": "é".repeat(60_000), "mode": "build" }),
++        )
++      })
++      .collect::<serde_json::Map<_, _>>();
++    state["drafts"] = Value::Object(drafts);
++    assert_eq!(validate_save_ui_state(&state).unwrap_err(), "UI state too large");
++  }
++
++  #[test]
++  fn stable_version_comparison_is_strict_and_never_downgrades() {
++    assert!(is_newer_stable_version("1.3.0", "1.2.9"));
++    assert!(is_newer_stable_version("2.0.0", "1.99.99"));
++    assert!(!is_newer_stable_version("1.2.0", "1.2.0"));
++    assert!(!is_newer_stable_version("1.2.0", "1.2.1"));
++    assert!(!is_newer_stable_version("1.2.0-beta", "1.2.0"));
++    assert!(!is_newer_stable_version("1.02.0", "1.2.0"));
++  }
++
++  #[test]
++  fn iso_timestamp_round_trips() {
++    for timestamp in [0, 1_704_067_200_123, -62_135_596_800_000] {
++      let formatted = format_iso8601_millis(timestamp);
++      assert_eq!(parse_iso8601_millis(&formatted), Some(timestamp));
++    }
++    assert_eq!(
++      parse_iso8601_millis("2024-01-01T00:00:00.123Z"),
++      Some(1_704_067_200_123)
++    );
++  }
++
++  fn temp_work_dir(name: &str) -> PathBuf {
++    let path = std::env::temp_dir().join(format!(
++      "modus-updater-test-{name}-{}-{}",
++      std::process::id(),
++      now_ms()
++    ));
++    fs::create_dir_all(&path).unwrap();
++    path
++  }
++
++  fn write_snapshot(path: &Path, state: Value, from_version: &str, created_at: &str) {
++    fs::write(
++      restore_snapshot_path(path),
++      serde_json::to_string(&serde_json::json!({
++        "schemaVersion": 1,
++        "fromVersion": from_version,
++        "createdAt": created_at,
++        "state": state,
++      }))
++      .unwrap(),
++    )
++    .unwrap();
++  }
++
++  #[test]
++  fn restore_snapshot_is_read_once_deleted_and_returned_for_upgrades() {
++    let dir = temp_work_dir("upgrade");
++    write_snapshot(&dir, valid_state(), "1.2.0", "2024-01-01T00:00:00.000Z");
++    let now = parse_iso8601_millis("2024-01-01T01:00:00.000Z").unwrap();
++    let state = take_restore_snapshot(&dir, "1.3.0", now).expect("snapshot applies");
++    assert_eq!(state["activeWorkspaceId"], "ws-1");
++    assert!(!restore_snapshot_path(&dir).exists());
++    assert!(take_restore_snapshot(&dir, "1.3.0", now).is_none());
++    let _ = fs::remove_dir_all(&dir);
++  }
++
++  #[test]
++  fn restore_snapshot_is_discarded_for_downgrade_stale_or_invalid_state() {
++    for (name, from_version, created_at, mutate_state) in [
++      ("downgrade", "1.3.0", "2024-01-01T00:00:00.000Z", false),
++      ("stale", "1.2.0", "2023-12-30T00:00:00.000Z", false),
++      ("invalid", "1.2.0", "2024-01-01T00:00:00.000Z", true),
++    ] {
++      let dir = temp_work_dir(name);
++      let state = if mutate_state {
++        let mut state = valid_state();
++        state["settingsOpen"] = Value::String("yes".into());
++        state
++      } else {
++        valid_state()
++      };
++      write_snapshot(&dir, state, from_version, created_at);
++      let now = parse_iso8601_millis("2024-01-01T01:00:00.000Z").unwrap();
++      assert!(take_restore_snapshot(&dir, "1.3.0", now).is_none(), "{name}");
++      assert!(!restore_snapshot_path(&dir).exists());
++      let _ = fs::remove_dir_all(&dir);
++    }
++  }
++
++  #[test]
++  fn pending_update_detection_matches_restore_contract() {
++    assert!(has_pending_downloaded_update(&serde_json::json!({ "status": "ready" })));
++    assert!(has_pending_downloaded_update(
++      &serde_json::json!({ "status": "waiting-for-agents" })
++    ));
++    assert!(has_pending_downloaded_update(&serde_json::json!({ "status": "installing" })));
++    assert!(has_pending_downloaded_update(
++      &serde_json::json!({ "status": "failed", "appliesOnQuit": true })
++    ));
++    assert!(!has_pending_downloaded_update(
++      &serde_json::json!({ "status": "failed", "appliesOnQuit": false })
++    ));
++    assert!(!has_pending_downloaded_update(&serde_json::json!({ "status": "idle" })));
++  }
++}
+diff --git a/apps/desktop/src/main/ipc/update-ipc.test.ts b/apps/desktop/src/main/ipc/update-ipc.test.ts
+index cefdef65..ccda92fd 100644
+--- a/apps/desktop/src/main/ipc/update-ipc.test.ts
++++ b/apps/desktop/src/main/ipc/update-ipc.test.ts
+@@ -8,20 +8,8 @@ const UPDATE_CHANNELS = [
+   "update:restart-now",
+   "update:dismiss",
+   "update:open-release-page",
+-  "update:save-ui-state",
+-  "update:take-restored-ui-state",
+ ];
+ 
+-const UI_STATE = {
+-  activeWorkspaceId: "ws-1",
+-  activeSessionId: "s-1",
+-  drafts: { "s-1": { text: "half-written prompt", mode: "plan" as const } },
+-  hero: { text: "", mode: "build" as const },
+-  sidebar: { open: true, width: 300 },
+-  inspector: { open: false, width: 384, tab: "changes" as const },
+-  settingsOpen: false,
+-};
+-
+ async function register() {
+   const { registerUpdateIpcHandlers } = await import("./update-ipc");
+   const { assertTrustedSender } = await import("./trusted-sender");
+@@ -39,8 +27,6 @@ async function register() {
+     restartNow: vi.fn(async () => undefined),
+     dismiss: vi.fn(),
+     openReleasePage: vi.fn(async () => undefined),
+-    saveUiState: vi.fn(),
+-    takeRestoredUiState: vi.fn(() => null),
+   };
+   registerUpdateIpcHandlers(ipcMain, assertTrustedSender, service);
+   return { handlers, service };
+@@ -56,8 +42,7 @@ describe("update IPC registration", () => {
+     const { handlers, service } = await register();
+     const event = { senderFrame: { url: "https://attacker.invalid/" } };
+     for (const channel of UPDATE_CHANNELS) {
+-      const input = channel === "update:save-ui-state" ? UI_STATE : undefined;
+-      expect(() => handlers.get(channel)?.(event, input)).toThrow(
++      expect(() => handlers.get(channel)?.(event, undefined)).toThrow(
+         "Blocked IPC call from untrusted renderer frame.",
+       );
+     }
+@@ -90,112 +75,4 @@ describe("update IPC registration", () => {
+       unregister();
+     }
+   });
+-
+-  it("validates the UI state payload before keeping it", async () => {
+-    const { handlers, service } = await register();
+-    const { registerTrustedSender } = await import("./trusted-sender");
+-    const sender = { mainFrame: { url: "file:///index.html" } };
+-    const unregister = registerTrustedSender(sender, "file:///index.html");
+-    const trusted = { sender, senderFrame: sender.mainFrame };
+-    const save = (input: unknown) => handlers.get("update:save-ui-state")?.(trusted, input);
+-    try {
+-      save(UI_STATE);
+-      expect(service.saveUiState).toHaveBeenCalledWith(UI_STATE);
+-      expect(() => save(undefined)).toThrow();
+-      expect(() => save({ ...UI_STATE, extra: true })).toThrow();
+-      expect(() => save({ ...UI_STATE, inspector: { ...UI_STATE.inspector, tab: "x" } })).toThrow();
+-      expect(() => save({ ...UI_STATE, sidebar: { open: true, width: Number.NaN } })).toThrow();
+-      const huge = { ...UI_STATE, drafts: { "s-1": { text: "x".repeat(100_001), mode: "build" } } };
+-      expect(() => save(huge)).toThrow();
+-      expect(() =>
+-        save({ ...UI_STATE, hero: { text: "x".repeat(100_001), mode: "build" } }),
+-      ).toThrow();
+-      expect(() =>
+-        save({ ...UI_STATE, hero: { text: "x", mode: "build", contextItems: [] } }),
+-      ).toThrow();
+-      const tooMany = Object.fromEntries(
+-        Array.from({ length: 201 }, (_, i) => [`s-${i}`, { text: "a", mode: "build" }]),
+-      );
+-      expect(() => save({ ...UI_STATE, drafts: tooMany })).toThrow();
+-      // Within the per-draft limit but over the overall byte cap.
+-      const heavy = Object.fromEntries(
+-        Array.from({ length: 10 }, (_, i) => [
+-          `s-${i}`,
+-          { text: "é".repeat(60_000), mode: "build" },
+-        ]),
+-      );
+-      expect(() => save({ ...UI_STATE, drafts: heavy })).toThrow("UI state too large");
+-      // Every rejected push clears main's copy instead of keeping an older one.
+-      expect(service.saveUiState).toHaveBeenCalledTimes(10);
+-      expect(service.saveUiState.mock.calls.slice(1)).toEqual(Array(9).fill([null]));
+-      expect(handlers.get("update:take-restored-ui-state")?.(trusted, undefined)).toBeNull();
+-      expect(() => handlers.get("update:take-restored-ui-state")?.(trusted, {})).toThrow();
+-    } finally {
+-      unregister();
+-    }
+-  });
+-
+-  it("writes nothing on quit after a push fails validation", async () => {
+-    const { mkdtempSync, existsSync, rmSync } = await import("node:fs");
+-    const { tmpdir } = await import("node:os");
+-    const { join } = await import("node:path");
+-    const { createRestoreSnapshotKeeper, restoreSnapshotPath } = await import(
+-      "../updater/restore-snapshot"
+-    );
+-    const { registerUpdateIpcHandlers } = await import("./update-ipc");
+-    const { assertTrustedSender, registerTrustedSender } = await import("./trusted-sender");
+-    const workDir = join(mkdtempSync(join(tmpdir(), "modus-restore-ipc-")), "updater");
+-    const keeper = createRestoreSnapshotKeeper({
+-      workDir,
+-      currentVersion: "1.2.0",
+-      hasPendingUpdate: () => true,
+-      now: () => 0,
+-      logger: { debug: vi.fn(), info: vi.fn(), warn: vi.fn() },
+-    });
+-    const handlers = new Map<string, (event: TrustedSenderEvent, input?: unknown) => unknown>();
+-    registerUpdateIpcHandlers(
+-      { handle: (channel, handler) => void handlers.set(channel, handler) },
+-      assertTrustedSender,
+-      {
+-        getState: () => ({ status: "ready", version: "1.3.0" }),
+-        install: async () => undefined,
+-        retry: async () => undefined,
+-        restartNow: async () => undefined,
+-        dismiss: () => undefined,
+-        openReleasePage: async () => undefined,
+-        saveUiState: (state) => keeper.remember(state),
+-        takeRestoredUiState: () => null,
+-      },
+-    );
+-    const sender = { mainFrame: { url: "file:///index.html" } };
+-    const unregister = registerTrustedSender(sender, "file:///index.html");
+-    const trusted = { sender, senderFrame: sender.mainFrame };
+-    const save = (input: unknown) => handlers.get("update:save-ui-state")?.(trusted, input);
+-    try {
+-      save(UI_STATE);
+-      expect(() => save({ ...UI_STATE, settingsOpen: "yes" })).toThrow();
+-      expect(keeper.writeOnQuit()).toBe(false);
+-      expect(existsSync(restoreSnapshotPath(workDir))).toBe(false);
+-
+-      save(UI_STATE);
+-      const oversized = {
+-        ...UI_STATE,
+-        drafts: Object.fromEntries(
+-          Array.from({ length: 10 }, (_, i) => [
+-            `s-${i}`,
+-            { text: "é".repeat(60_000), mode: "build" },
+-          ]),
+-        ),
+-      };
+-      expect(() => save(oversized)).toThrow("UI state too large");
+-      expect(keeper.writeOnQuit()).toBe(false);
+-      expect(existsSync(restoreSnapshotPath(workDir))).toBe(false);
+-
+-      save(UI_STATE);
+-      expect(keeper.writeOnQuit()).toBe(true);
+-    } finally {
+-      unregister();
+-      rmSync(join(workDir, ".."), { recursive: true, force: true });
+-    }
+-  });
+ });
+diff --git a/apps/desktop/src/main/ipc/update-ipc.ts b/apps/desktop/src/main/ipc/update-ipc.ts
+index 74b04a48..05b8db97 100644
+--- a/apps/desktop/src/main/ipc/update-ipc.ts
++++ b/apps/desktop/src/main/ipc/update-ipc.ts
+@@ -1,6 +1,6 @@
+-import type { UpdateRestoreUiState, UpdateState } from "../../shared/contracts";
++import type { UpdateState } from "../../shared/contracts";
+ import { IPC_CHANNELS } from "./channels";
+-import { parseIpcInput, updateNoInputSchema, updateSaveUiStateSchema } from "./schemas";
++import { parseIpcInput, updateNoInputSchema } from "./schemas";
+ import type { TrustedSenderEvent } from "./trusted-sender";
+ 
+ export type UpdateIpcService = {
+@@ -10,13 +10,6 @@ export type UpdateIpcService = {
+   restartNow(): Promise<void>;
+   dismiss(): void;
+   openReleasePage(): Promise<void>;
+-  /**
+-   * Latest UI state while an update is pending (kept in memory, written on quit). null
+-   * clears it: a push that fails validation must not leave an older state to restore.
+-   */
+-  saveUiState(state: UpdateRestoreUiState | null): void;
+-  /** The snapshot taken at startup, once; null afterwards or when none applies. */
+-  takeRestoredUiState(): UpdateRestoreUiState | null;
+ };
+ 
+ type HandlerRegistration = {
+@@ -52,16 +45,4 @@ export function registerUpdateIpcHandlers(
+     service.dismiss();
+   });
+   handle(IPC_CHANNELS.updateOpenReleasePage, () => service.openReleasePage());
+-  handle(IPC_CHANNELS.updateTakeRestoredUiState, () => service.takeRestoredUiState());
+-  ipcMain.handle(IPC_CHANNELS.updateSaveUiState, (event, input) => {
+-    assertTrustedSender(event);
+-    let state: UpdateRestoreUiState;
+-    try {
+-      state = parseIpcInput(updateSaveUiStateSchema, input, IPC_CHANNELS.updateSaveUiState);
+-    } catch (error) {
+-      service.saveUiState(null);
+-      throw error;
+-    }
+-    service.saveUiState(state);
+-  });
+ }
+diff --git a/apps/desktop/src/main/updater/restore-snapshot.test.ts b/apps/desktop/src/main/updater/restore-snapshot.test.ts
+deleted file mode 100644
+index 439d8d3a..00000000
+--- a/apps/desktop/src/main/updater/restore-snapshot.test.ts
++++ /dev/null
+@@ -1,251 +0,0 @@
+-import {
+-  existsSync,
+-  mkdirSync,
+-  mkdtempSync,
+-  readFileSync,
+-  rmSync,
+-  statSync,
+-  writeFileSync,
+-} from "node:fs";
+-import { tmpdir } from "node:os";
+-import { join } from "node:path";
+-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+-import type { UpdateRestoreUiState } from "../../shared/contracts";
+-import { MAX_RESTORE_UI_STATE_BYTES } from "../../shared/update-restore";
+-import { updateSaveUiStateSchema } from "../ipc/schemas";
+-import {
+-  createRestoreSnapshotKeeper,
+-  MAX_RESTORE_SNAPSHOT_FILE_BYTES,
+-  RESTORE_SNAPSHOT_MAX_AGE_MS,
+-  RESTORE_SNAPSHOT_SCHEMA_VERSION,
+-  restoreSnapshotPath,
+-  takeRestoreSnapshot,
+-} from "./restore-snapshot";
+-
+-const NOW = Date.parse("2026-09-29T12:00:00.000Z");
+-const logger = () => ({ debug: vi.fn(), info: vi.fn(), warn: vi.fn() });
+-
+-const UI_STATE: UpdateRestoreUiState = {
+-  activeWorkspaceId: "ws-1",
+-  activeSessionId: "s-1",
+-  drafts: { "s-1": { text: "half-written prompt", mode: "plan" } },
+-  hero: { text: "new idea", mode: "plan" },
+-  sidebar: { open: false, width: 280 },
+-  inspector: { open: true, width: 520, tab: "files" },
+-  settingsOpen: false,
+-};
+-
+-let root: string;
+-let workDir: string;
+-
+-beforeEach(() => {
+-  root = mkdtempSync(join(tmpdir(), "modus-restore-"));
+-  workDir = join(root, "updater");
+-});
+-
+-afterEach(() => {
+-  rmSync(root, { recursive: true, force: true });
+-});
+-
+-function keeper(pending: boolean) {
+-  return createRestoreSnapshotKeeper({
+-    workDir,
+-    currentVersion: "1.2.0",
+-    hasPendingUpdate: () => pending,
+-    now: () => NOW,
+-    logger: logger(),
+-  });
+-}
+-
+-function writeFile(content: unknown) {
+-  const path = restoreSnapshotPath(workDir);
+-  mkdirSync(workDir, { recursive: true });
+-  writeFileSync(path, typeof content === "string" ? content : JSON.stringify(content));
+-  return path;
+-}
+-
+-function file(overrides: Record<string, unknown> = {}) {
+-  return {
+-    schemaVersion: RESTORE_SNAPSHOT_SCHEMA_VERSION,
+-    fromVersion: "1.2.0",
+-    createdAt: new Date(NOW - 60_000).toISOString(),
+-    state: UI_STATE,
+-    ...overrides,
+-  };
+-}
+-
+-function take(currentVersion = "1.3.0", now = NOW) {
+-  const log = logger();
+-  return {
+-    state: takeRestoreSnapshot({ workDir, currentVersion, now: () => now, logger: log }),
+-    log,
+-  };
+-}
+-
+-describe("restore snapshot write on quit", () => {
+-  it("writes the latest state synchronously while an update is pending", () => {
+-    const k = keeper(true);
+-    k.remember({ ...UI_STATE, settingsOpen: true });
+-    k.remember(UI_STATE);
+-    expect(k.writeOnQuit()).toBe(true);
+-    const written = JSON.parse(readFileSync(restoreSnapshotPath(workDir), "utf8"));
+-    expect(written).toEqual({
+-      schemaVersion: 1,
+-      fromVersion: "1.2.0",
+-      createdAt: "2026-09-29T12:00:00.000Z",
+-      state: UI_STATE,
+-    });
+-    expect(existsSync(`${restoreSnapshotPath(workDir)}.tmp`)).toBe(false);
+-    if (process.platform !== "win32") {
+-      expect(statSync(restoreSnapshotPath(workDir)).mode & 0o777).toBe(0o600);
+-    }
+-  });
+-
+-  it("writes nothing without a pending downloaded update", () => {
+-    const k = keeper(false);
+-    k.remember(UI_STATE);
+-    expect(k.writeOnQuit()).toBe(false);
+-    expect(existsSync(restoreSnapshotPath(workDir))).toBe(false);
+-  });
+-
+-  it("writes nothing once the kept state was cleared", () => {
+-    const k = keeper(true);
+-    k.remember(UI_STATE);
+-    k.remember(null);
+-    expect(k.writeOnQuit()).toBe(false);
+-    expect(existsSync(restoreSnapshotPath(workDir))).toBe(false);
+-  });
+-
+-  it("writes nothing when the renderer never pushed a state", () => {
+-    expect(keeper(true).writeOnQuit()).toBe(false);
+-    expect(existsSync(restoreSnapshotPath(workDir))).toBe(false);
+-  });
+-
+-  it("never throws at quit when the directory cannot be written", () => {
+-    writeFileSync(join(root, "blocker"), "");
+-    const log = logger();
+-    const k = createRestoreSnapshotKeeper({
+-      workDir: join(root, "blocker", "updater"),
+-      currentVersion: "1.2.0",
+-      hasPendingUpdate: () => true,
+-      now: () => NOW,
+-      logger: log,
+-    });
+-    k.remember(UI_STATE);
+-    expect(k.writeOnQuit()).toBe(false);
+-    expect(log.warn).toHaveBeenCalled();
+-  });
+-});
+-
+-describe("restore snapshot take at startup", () => {
+-  it("restores after a version change and deletes the file once read", () => {
+-    const k = keeper(true);
+-    k.remember(UI_STATE);
+-    k.writeOnQuit();
+-    expect(take("1.3.0").state).toEqual(UI_STATE);
+-    expect(existsSync(restoreSnapshotPath(workDir))).toBe(false);
+-    expect(take("1.3.0").state).toBeNull();
+-  });
+-
+-  it("restores legacy Spec drafts as Plan without losing their text", () => {
+-    writeFile(
+-      file({
+-        state: {
+-          ...UI_STATE,
+-          hero: { text: "Old specification", mode: "spec" },
+-          drafts: { "s-1": { text: "Pending plan", mode: "spec" } },
+-        },
+-      }),
+-    );
+-    expect(take().state).toMatchObject({
+-      hero: { text: "Old specification", mode: "plan" },
+-      drafts: { "s-1": { text: "Pending plan", mode: "plan" } },
+-    });
+-  });
+-
+-  it("restores on any semver upgrade (numeric, not string, comparison)", () => {
+-    for (const [from, current] of [
+-      ["1.2.0", "1.2.1"],
+-      ["1.9.0", "1.10.0"],
+-      ["0.9.9", "1.0.0"],
+-    ]) {
+-      writeFile(file({ fromVersion: from }));
+-      expect(take(current).state).toEqual(UI_STATE);
+-    }
+-  });
+-
+-  it("discards when the running version is not stable", () => {
+-    writeFile(file());
+-    expect(take("1.3.0-beta.1").state).toBeNull();
+-  });
+-
+-  it("returns null when there is no file", () => {
+-    expect(take().state).toBeNull();
+-  });
+-
+-  it.each([
+-    ["invalid JSON", "{not json"],
+-    ["a JSON null", "null"],
+-    ["the same version", file({ fromVersion: "1.3.0" })],
+-    ["a downgrade", file({ fromVersion: "1.4.0" })],
+-    ["a downgrade by patch", file({ fromVersion: "1.3.1" })],
+-    ["a non-stable from version", file({ fromVersion: "1.2.0-beta.1" })],
+-    ["a missing from version", file({ fromVersion: undefined })],
+-    ["an unknown schema", file({ schemaVersion: 2 })],
+-    ["a missing schema", file({ schemaVersion: undefined })],
+-    [
+-      "a snapshot older than 24 h",
+-      file({ createdAt: new Date(NOW - RESTORE_SNAPSHOT_MAX_AGE_MS).toISOString() }),
+-    ],
+-    ["a snapshot from the future", file({ createdAt: new Date(NOW + 60_000).toISOString() })],
+-    ["an unreadable date", file({ createdAt: "yesterday" })],
+-    ["an invalid state", file({ state: { ...UI_STATE, activeSessionId: 42 } })],
+-    ["an extra state field", file({ state: { ...UI_STATE, attachments: [] } })],
+-    ["an oversized file", file({ padding: "x".repeat(600 * 1024) })],
+-    [
+-      "a file just over the file cap",
+-      file({ padding: "x".repeat(MAX_RESTORE_SNAPSHOT_FILE_BYTES) }),
+-    ],
+-  ])("discards %s silently and deletes the file", (_label, content) => {
+-    const path = writeFile(content);
+-    const { state, log } = take("1.3.0");
+-    expect(state).toBeNull();
+-    expect(existsSync(path)).toBe(false);
+-    expect(log.warn).not.toHaveBeenCalled();
+-  });
+-
+-  it("restores a state of exactly the IPC byte cap written through the real path", () => {
+-    // Measured like the IPC cap: UTF-8 bytes of JSON.stringify(state).
+-    const size = (value: unknown) => Buffer.byteLength(JSON.stringify(value), "utf8");
+-    const drafts: UpdateRestoreUiState["drafts"] = {};
+-    for (let i = 0; i < 7; i += 1) drafts[`s-${i}`] = { text: "x".repeat(74_000), mode: "build" };
+-    const base = { ...UI_STATE, drafts };
+-    const missing = MAX_RESTORE_UI_STATE_BYTES - size(base);
+-    expect(missing).toBeGreaterThan(0);
+-    drafts["s-6"] = { text: "x".repeat(74_000 + missing), mode: "build" };
+-    const state = { ...UI_STATE, drafts };
+-    expect(size(state)).toBe(MAX_RESTORE_UI_STATE_BYTES);
+-
+-    // Passes the IPC check at the cap; one byte more does not.
+-    const accepted = updateSaveUiStateSchema.safeParse(state);
+-    expect(accepted.success).toBe(true);
+-    const over = {
+-      ...state,
+-      drafts: { ...drafts, "s-0": { text: "x".repeat(74_001), mode: "build" } },
+-    };
+-    expect(updateSaveUiStateSchema.safeParse(over).success).toBe(false);
+-
+-    const k = keeper(true);
+-    k.remember(accepted.success ? accepted.data : null);
+-    expect(k.writeOnQuit()).toBe(true);
+-    const fileBytes = statSync(restoreSnapshotPath(workDir)).size;
+-    expect(fileBytes).toBeGreaterThan(MAX_RESTORE_UI_STATE_BYTES);
+-    expect(fileBytes).toBeLessThanOrEqual(MAX_RESTORE_SNAPSHOT_FILE_BYTES);
+-    expect(take("1.3.0").state).toEqual(state);
+-  });
+-
+-  it("keeps a snapshot just under 24 h old", () => {
+-    writeFile(file({ createdAt: new Date(NOW - RESTORE_SNAPSHOT_MAX_AGE_MS + 1).toISOString() }));
+-    expect(take("1.3.0").state).toEqual(UI_STATE);
+-  });
+-});
+diff --git a/apps/desktop/src/main/updater/restore-snapshot.ts b/apps/desktop/src/main/updater/restore-snapshot.ts
+deleted file mode 100644
+index 1aecc2c2..00000000
+--- a/apps/desktop/src/main/updater/restore-snapshot.ts
++++ /dev/null
+@@ -1,135 +0,0 @@
+-import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+-import { join } from "node:path";
+-import type { UpdateRestoreUiState } from "../../shared/contracts";
+-import { MAX_RESTORE_UI_STATE_BYTES } from "../../shared/update-restore";
+-import { updateSaveUiStateSchema } from "../ipc/schemas";
+-import type { UpdateLogger } from "./update-controller";
+-import { isNewerStableVersion } from "./update-policy";
+-
+-/**
+- * UI state carried across an update restart. While a downloaded update is pending the
+- * renderer pushes its state (debounced); main keeps the latest in memory and writes it
+- * synchronously in `before-quit`. The next start takes the file once (read + delete) and
+- * hands it to the renderer only after an upgrade and while it is fresh.
+- */
+-export const RESTORE_SNAPSHOT_SCHEMA_VERSION = 1;
+-export const RESTORE_SNAPSHOT_MAX_AGE_MS = 24 * 60 * 60_000;
+-
+-export type RestoreSnapshotFile = {
+-  schemaVersion: number;
+-  fromVersion: string;
+-  createdAt: string;
+-  state: UpdateRestoreUiState;
+-};
+-
+-/**
+- * Cap for the whole file on disk: the state (capped at MAX_RESTORE_UI_STATE_BYTES by the
+- * schema after parse) plus the envelope (schemaVersion, fromVersion, createdAt, keys),
+- * so a state right at the IPC cap still restores.
+- */
+-export const MAX_RESTORE_SNAPSHOT_FILE_BYTES = MAX_RESTORE_UI_STATE_BYTES + 4 * 1024;
+-
+-export function restoreSnapshotPath(workDir: string): string {
+-  return join(workDir, "restore-snapshot.json");
+-}
+-
+-export type RestoreSnapshotKeeper = {
+-  /** Keeps only the latest state (validated at the IPC boundary); null clears it. */
+-  remember(state: UpdateRestoreUiState | null): void;
+-  /** Synchronous: runs in `before-quit`. Writes only while an update is pending. */
+-  writeOnQuit(): boolean;
+-};
+-
+-export function createRestoreSnapshotKeeper(deps: {
+-  workDir: string;
+-  currentVersion: string;
+-  hasPendingUpdate: () => boolean;
+-  now: () => number;
+-  logger: UpdateLogger;
+-}): RestoreSnapshotKeeper {
+-  let latest: UpdateRestoreUiState | null = null;
+-  return {
+-    remember(state) {
+-      latest = state;
+-    },
+-    writeOnQuit() {
+-      if (!latest || !deps.hasPendingUpdate()) return false;
+-      const file: RestoreSnapshotFile = {
+-        schemaVersion: RESTORE_SNAPSHOT_SCHEMA_VERSION,
+-        fromVersion: deps.currentVersion,
+-        createdAt: new Date(deps.now()).toISOString(),
+-        state: latest,
+-      };
+-      const path = restoreSnapshotPath(deps.workDir);
+-      const temp = `${path}.tmp`;
+-      try {
+-        mkdirSync(deps.workDir, { recursive: true });
+-        writeFileSync(temp, JSON.stringify(file), { mode: 0o600 });
+-        renameSync(temp, path);
+-        return true;
+-      } catch (error) {
+-        deps.logger.warn(`could not save the UI state for the restart: ${String(error)}`);
+-        try {
+-          rmSync(temp, { force: true });
+-        } catch {
+-          // nothing was written
+-        }
+-        return false;
+-      }
+-    },
+-  };
+-}
+-
+-/**
+- * Reads and deletes the snapshot (once per start, before anything cleans the updater
+- * dir). Returns the state only when it came from an older version, is under 24 h old and
+- * matches the known schema; everything else is discarded silently (debug log only).
+- */
+-export function takeRestoreSnapshot(deps: {
+-  workDir: string;
+-  currentVersion: string;
+-  now: () => number;
+-  logger: UpdateLogger;
+-}): UpdateRestoreUiState | null {
+-  const path = restoreSnapshotPath(deps.workDir);
+-  let raw: string;
+-  try {
+-    raw = readFileSync(path, "utf8");
+-  } catch {
+-    return null;
+-  }
+-  try {
+-    rmSync(path, { force: true });
+-  } catch (error) {
+-    deps.logger.info(`could not remove ${path}: ${String(error)}`);
+-  }
+-  const discard = (reason: string) => {
+-    deps.logger.debug(`discarding the UI restore snapshot: ${reason}`);
+-    return null;
+-  };
+-  if (Buffer.byteLength(raw, "utf8") > MAX_RESTORE_SNAPSHOT_FILE_BYTES) return discard("too large");
+-  let parsed: Partial<RestoreSnapshotFile> | null;
+-  try {
+-    parsed = JSON.parse(raw) as Partial<RestoreSnapshotFile> | null;
+-  } catch {
+-    return discard("invalid JSON");
+-  }
+-  if (!parsed || typeof parsed !== "object") return discard("not an object");
+-  if (parsed.schemaVersion !== RESTORE_SNAPSHOT_SCHEMA_VERSION) return discard("unknown schema");
+-  // Upgrades only, with the updater's own comparison: same version, downgrade or a
+-  // non-stable version on either side is discarded.
+-  if (
+-    typeof parsed.fromVersion !== "string" ||
+-    !isNewerStableVersion(deps.currentVersion, parsed.fromVersion)
+-  ) {
+-    return discard("not an upgrade");
+-  }
+-  const createdAt = typeof parsed.createdAt === "string" ? Date.parse(parsed.createdAt) : NaN;
+-  const age = deps.now() - createdAt;
+-  if (!Number.isFinite(age) || age < 0 || age >= RESTORE_SNAPSHOT_MAX_AGE_MS) {
+-    return discard("stale");
+-  }
+-  // Same size cap and strict shape as the IPC payload: the file is untrusted too.
+-  const state = updateSaveUiStateSchema.safeParse(parsed.state);
+-  return state.success ? state.data : discard("invalid state");
+-}
+diff --git a/apps/desktop/src/main/updater/update-service.ts b/apps/desktop/src/main/updater/update-service.ts
+index b7aab2f8..17145acc 100644
+--- a/apps/desktop/src/main/updater/update-service.ts
++++ b/apps/desktop/src/main/updater/update-service.ts
+@@ -1,71 +1,12 @@
+-import { join } from "node:path";
+-import { app, shell } from "electron";
+-import type { UpdateRestoreUiState } from "../../shared/contracts";
+-import { hasPendingDownloadedUpdate } from "../../shared/update-restore";
++import { shell } from "electron";
+ import type { UpdateIpcService } from "../ipc/update-ipc";
+-import {
+-  createRestoreSnapshotKeeper,
+-  type RestoreSnapshotKeeper,
+-  takeRestoreSnapshot,
+-} from "./restore-snapshot";
+-import type { UpdateLogger } from "./update-controller";
+ import { releasePageUrl } from "./update-policy";
+ import { IDLE } from "./update-state-machine";
+ 
+-const updaterLogger: UpdateLogger = {
+-  debug(message) {
+-    if (process.env.MODUS_UPDATER_DEBUG === "1") console.info(`[modus-updater] ${message}`);
+-  },
+-  info(message) {
+-    console.info(`[modus-updater] ${message}`);
+-  },
+-  warn(message) {
+-    console.warn(`[modus-updater] ${message}`);
+-  },
+-};
+-
+-let restoreKeeper: RestoreSnapshotKeeper | null = null;
+-let restoredUiState: UpdateRestoreUiState | null = null;
+-
+-function updaterWorkDir(): string {
+-  return join(app.getPath("userData"), "updater");
+-}
+-
+-function getRestoreKeeper(): RestoreSnapshotKeeper {
+-  restoreKeeper ??= createRestoreSnapshotKeeper({
+-    workDir: updaterWorkDir(),
+-    currentVersion: app.getVersion(),
+-    // The Tauri shell owns the update engine; a pending download is reported
+-    // through update:state-event, so the sidecar never sees one here.
+-    hasPendingUpdate: () => hasPendingDownloadedUpdate(IDLE),
+-    now: () => Date.now(),
+-    logger: updaterLogger,
+-  });
+-  return restoreKeeper;
+-}
+-
+ /**
+- * Takes the UI snapshot left by the previous version (read + delete). Call once at
+- * startup, before the window loads.
+- */
+-export function takeRestoreSnapshotAtStartup(): void {
+-  restoredUiState = takeRestoreSnapshot({
+-    workDir: updaterWorkDir(),
+-    currentVersion: app.getVersion(),
+-    now: () => Date.now(),
+-    logger: updaterLogger,
+-  });
+-}
+-
+-/** Synchronous; call from `before-quit`. Writes the latest UI state. */
+-export function saveRestoreSnapshotOnQuit(): void {
+-  restoreKeeper?.writeOnQuit();
+-}
+-
+-/**
+- * IPC facade kept for the update:* channel surface. The real engine lives in the
+- * Tauri shell (tauri-plugin-updater); the ws-transport routes update:* channels
+- * to it, so this sidecar facade is an idle fallback.
++ * IPC facade kept for the update:* engine channel surface. The real engine and
++ * UI restore snapshots live in the Tauri shell; the ws-transport routes all
++ * update:* channels to it, so this sidecar facade is an idle fallback.
+  */
+ export function getUpdateService(): UpdateIpcService {
+   return {
+@@ -77,11 +18,5 @@ export function getUpdateService(): UpdateIpcService {
+     openReleasePage: async () => {
+       await shell.openExternal(releasePageUrl());
+     },
+-    saveUiState: (state) => getRestoreKeeper().remember(state),
+-    takeRestoredUiState: () => {
+-      const state = restoredUiState;
+-      restoredUiState = null;
+-      return state;
+-    },
+   };
+ }
+diff --git a/apps/desktop/src/renderer/src/tauri/ws-transport.test.ts b/apps/desktop/src/renderer/src/tauri/ws-transport.test.ts
+index ed321617..687838d4 100644
+--- a/apps/desktop/src/renderer/src/tauri/ws-transport.test.ts
++++ b/apps/desktop/src/renderer/src/tauri/ws-transport.test.ts
+@@ -49,4 +49,23 @@ describe("createWsTransport Tauri-owned channels", () => {
+ 
+     expect(invoke).toHaveBeenCalledWith("modus_appearance_set", { input });
+   });
++
++  it("invokes update:take-restored-ui-state without an input payload", async () => {
++    window.__MODUS_RPC__ = { port: 1, token: "token" };
++    vi.mocked(invoke).mockResolvedValue(null);
++
++    await createWsTransport()?.invoke("update:take-restored-ui-state");
++
++    expect(invoke).toHaveBeenCalledWith("modus_update_take_restored_ui_state", undefined);
++  });
++
++  it("wraps the single update:save-ui-state argument as the command input", async () => {
++    window.__MODUS_RPC__ = { port: 1, token: "token" };
++    const input = { activeWorkspaceId: "ws-1", settingsOpen: false };
++    vi.mocked(invoke).mockResolvedValue(null);
++
++    await createWsTransport()?.invoke("update:save-ui-state", input);
++
++    expect(invoke).toHaveBeenCalledWith("modus_update_save_ui_state", { input });
++  });
+ });
+diff --git a/apps/desktop/src/renderer/src/tauri/ws-transport.ts b/apps/desktop/src/renderer/src/tauri/ws-transport.ts
+index c657a5f3..b062a198 100644
+--- a/apps/desktop/src/renderer/src/tauri/ws-transport.ts
++++ b/apps/desktop/src/renderer/src/tauri/ws-transport.ts
+@@ -72,8 +72,8 @@ export function createWsTransport(): ModusTransport | null {
+     argv: [],
+   };
+ 
+-  // Channels the Tauri shell owns (updater engine). Everything else goes to
+-  // the sidecar over the WebSocket.
++  // Channels the Tauri shell owns (updater engine, UI restore snapshots, and
++  // shell services). Everything else goes to the sidecar over the WebSocket.
+   const tauriCommands: Record<string, string> = {
+     "update:get-state": "modus_update_get_state",
+     "update:install": "modus_update_install",
+@@ -81,6 +81,8 @@ export function createWsTransport(): ModusTransport | null {
+     "update:restart-now": "modus_update_restart",
+     "update:open-release-page": "modus_update_open_release",
+     "update:dismiss": "modus_update_dismiss",
++    "update:save-ui-state": "modus_update_save_ui_state",
++    "update:take-restored-ui-state": "modus_update_take_restored_ui_state",
+     "ui-language:get": "modus_ui_language_get",
+     "ui-language:set": "modus_ui_language_set",
+     "appearance:get": "modus_appearance_get",
+diff --git a/apps/desktop/src/sidecar/index.ts b/apps/desktop/src/sidecar/index.ts
+index 7aa6bdf4..54417af9 100644
+--- a/apps/desktop/src/sidecar/index.ts
++++ b/apps/desktop/src/sidecar/index.ts
+@@ -35,10 +35,6 @@ import {
+ import { disposeAllMcp } from "../main/mcp/mcp-service";
+ import { createStartupTimeline } from "../main/startup/startup-timeline";
+ import { shutdownTerminals } from "../main/terminal/terminal-service";
+-import {
+-  saveRestoreSnapshotOnQuit,
+-  takeRestoreSnapshotAtStartup,
+-} from "../main/updater/update-service";
+ import { app, BrowserWindow, mainWebContents, powerMonitor } from "./electron-shim";
+ import { startRpcServer } from "./rpc";
+ 
+@@ -92,7 +88,6 @@ async function main(): Promise<void> {
+   });
+   startupTimeline.mark("sidecar.ipc-registered");
+ 
+-  takeRestoreSnapshotAtStartup();
+   const notifyModelCatalogChanged = () => {
+     for (const window of BrowserWindow.getAllWindows()) {
+       window.webContents.send(IPC_CHANNELS.modelCatalogChanged);
+@@ -113,7 +108,6 @@ async function main(): Promise<void> {
+   async function shutdown(): Promise<void> {
+     if (shutdownStarted) return;
+     shutdownStarted = true;
+-    saveRestoreSnapshotOnQuit();
+     stopLocalModels();
+     stopRemoteModelCatalog();
+     shutdownTerminals();
+diff --git a/docs/tauri-migration.md b/docs/tauri-migration.md
+index 3b9d2183..d591a030 100644
+--- a/docs/tauri-migration.md
++++ b/docs/tauri-migration.md
+@@ -57,9 +57,9 @@ Decisions and migration rules:
+ - **End-to-end working**: renderer → ws://127.0.0.1/?token → sidecar → real services (agent:list, workspaces, model settings all resolve).
+ - **Remote browser working**: `src/sidecar/chromium.ts` (ChromiumManager: finds chrome/chromium binary or `MODUS_CHROMIUM_PATH`, spawns `--headless=new --remote-debugging-port=0`, one `Target.createBrowserContext` per workspace partition); `src/sidecar/remote-view.ts` (`RemoteWebContentsView`/`RemoteWebContents`/`RemoteDebugger`/`RemoteSession` over `src/sidecar/cdp-client.ts`); shim `WebContentsView` = the remote view. Pixels: `Page.startScreencast` → `browser:frame` WS events → `RemoteBrowserSurface` canvas in `BrowserPanel`. Input: `browser:input` channel → `dispatchBrowserInput` → `Input.dispatchMouseEvent/dispatchKeyEvent`. Verified end-to-end via `apps/desktop/scripts/smoke-remote-browser.mjs` (create-tab → show → JPEG frames arrive).
+ - **Sidecar OS services real**: `dialog.showOpenDialog`/`showSaveDialog` via zenity/osascript; `Notification` via notify-send/osascript/PowerShell; `shell.open*` via xdg-open/open/explorer; `safeStorage` AES-GCM keyed by a machine key in userData; `net.fetch` → global fetch; `utilityProcess.fork` → `spawn(node, [worker], {ipc})`.
+-- **Updater moved to the shell**: `tauri-plugin-updater` 3.0.0-alpha.3 + `tauri-plugin-process` registered in `src-tauri`; commands `modus_update_{get_state,check,install,dismiss,restart,open_release}` emit `update:state-event` to the webview (same UpdateState contract). `ws-transport` routes `update:*` invoke/event channels to `@tauri-apps/api` (everything else still goes to the sidecar). Signing keypair generated at `~/.tauri/modus-updater.key[.pub]` — pubkey committed in `tauri.conf.json`; **private key + password must go to CI secrets (`TAURI_SIGNING_PRIVATE_KEY`, `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`) before releases ship**. Endpoint: `releases/latest/download/latest.json` on Personed/Praxis.
++- **Updater moved to the shell**: `tauri-plugin-updater` 3.0.0-alpha.3 + `tauri-plugin-process` registered in `src-tauri`; commands `modus_update_{get_state,check,install,dismiss,restart,open_release}` emit `update:state-event` to the webview (same UpdateState contract). The Rust updater plugin also owns `update:save-ui-state`/`update:take-restored-ui-state`: it validates the strict restore payload and byte cap, consumes `updater/restore-snapshot.json` once at startup, writes it atomically on quit only while a downloaded update is pending, and preserves the one-shot restart contract. `ws-transport` routes `update:*` invoke/event channels to `@tauri-apps/api` (everything else still goes to the sidecar). Signing keypair generated at `~/.tauri/modus-updater.key[.pub]` — pubkey committed in `tauri.conf.json`; **private key + password must go to CI secrets (`TAURI_SIGNING_PRIVATE_KEY`, `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`) before releases ship**. Endpoint: `releases/latest/download/latest.json` on Personed/Praxis.
+ 
+-- **Electron removed from runtime + build** (`e001a899`): `src/main/index.ts`, `src/preload/index.ts`, `electron.vite.config.ts`, `electron-builder.config.ts`, package-mac/package-win/release workflows, and the whole electron-updater engine (`electron-updater-source`, `mac-zip-installer`, `mac-install-*`) deleted. `update-service.ts` reduced to the UI snapshot save/restore + an idle `UpdateIpcService` facade (channels route to the Tauri shell). `electron` stays in devDependencies **for types only** — ~57 main files `import ... from "electron"`; the sidecar esbuild aliases them to `electron-shim.ts` at runtime. Full removal needs porting the main process's `Electron.*` type usages to shim types.
++- **Electron removed from runtime + build** (`e001a899`): `src/main/index.ts`, `src/preload/index.ts`, `electron.vite.config.ts`, `electron-builder.config.ts`, package-mac/package-win/release workflows, and the whole electron-updater engine (`electron-updater-source`, `mac-zip-installer`, `mac-install-*`) deleted. `update-service.ts` reduced to an idle updater-engine facade (channels route to the Tauri shell); the TypeScript UI snapshot keeper was deleted after the Rust updater plugin took ownership. `electron` stays in devDependencies **for types only** — ~57 main files `import ... from "electron"`; the sidecar esbuild aliases them to `electron-shim.ts` at runtime. Full removal needs porting the main process's `Electron.*` type usages to shim types.
+ - `RELEASE_REPO` now `{owner:"Personed", repo:"Praxis"}` (the fork); `release-repo.test.ts` validates it against `tauri.conf.json`'s updater endpoint.
+ 
+ - **Packaged layout verified**: `tauri.conf.json` maps `out/sidecar`→`sidecar`, `out/renderer-web`→`renderer`, `out/bundle-bin`→`bin`. `lib.rs` resolves resource dir (dev fallback), sets `MODUS_RESOURCES_PATH`; shim sets `isPackaged`/`process.resourcesPath` from it. `scripts/stage-bundle-bin.mjs` stages node binary + modus-* cargo binaries + codegraph + onnxruntime-node (platform binaries only, under `sidecar/node_modules`). Sidecar now bundles all JS deps (esbuild externals: onnxruntime-node, vite, vitest) with a `createRequire` banner for CJS deps. Verified: extracted .deb boots, RPC ready, ONNX rerank03 loads. Remote-browser profile locks: sidecar adopts a live Chromium via `DevToolsActivePort`, clears dead-PID Singleton locks.

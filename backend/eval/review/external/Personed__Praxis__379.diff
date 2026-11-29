@@ -1,0 +1,487 @@
+diff --git a/.github/workflows/ci.yml b/.github/workflows/ci.yml
+index 29d42e4c..e94da1d8 100644
+--- a/.github/workflows/ci.yml
++++ b/.github/workflows/ci.yml
+@@ -154,6 +154,23 @@ jobs:
+       - name: Test managed PTY process-tree cancellation
+         run: cargo test --locked -p modus-pty-host
+ 
++  ui-contracts-tests:
++    name: Rust UI contract conformance
++    runs-on: ubuntu-latest
++    timeout-minutes: 10
++    steps:
++      - uses: actions/checkout@v7
++
++      - uses: dtolnay/rust-toolchain@stable
++        with:
++          components: rustfmt
++
++      - name: Check UI contracts formatting
++        run: cargo fmt --manifest-path crates/modus-ui-contracts/Cargo.toml -- --check
++
++      - name: Test shared TypeScript/Rust UI behavior fixtures
++        run: cargo test --locked -p modus-ui-contracts
++
+   plugin-core-tests:
+     name: Rust plugin core tests
+     runs-on: ubuntu-latest
+diff --git a/Cargo.lock b/Cargo.lock
+index a76f3dcd..15c74524 100644
+--- a/Cargo.lock
++++ b/Cargo.lock
+@@ -2304,6 +2304,14 @@ dependencies = [
+  "tokenizers",
+ ]
+ 
++[[package]]
++name = "modus-ui-contracts"
++version = "0.1.0"
++dependencies = [
++ "serde",
++ "serde_json",
++]
++
+ [[package]]
+ name = "monostate"
+ version = "0.1.18"
+diff --git a/Cargo.toml b/Cargo.toml
+index 806df210..6b3dce78 100644
+--- a/Cargo.toml
++++ b/Cargo.toml
+@@ -8,6 +8,7 @@ members = [
+     "crates/modus-rea-process-supervisor",
+     "crates/modus-tool-filter",
+     "crates/modus-plugin-core",
++    "crates/modus-ui-contracts",
+     "apps/desktop/src-tauri",
+ ]
+ resolver = "3"
+diff --git a/apps/desktop/src/renderer/src/features/composer/composerKeyboardModel.contract.test.ts b/apps/desktop/src/renderer/src/features/composer/composerKeyboardModel.contract.test.ts
+new file mode 100644
+index 00000000..e598ed84
+--- /dev/null
++++ b/apps/desktop/src/renderer/src/features/composer/composerKeyboardModel.contract.test.ts
+@@ -0,0 +1,37 @@
++import { readFileSync } from "node:fs";
++import { join } from "node:path";
++import { describe, expect, it } from "vitest";
++import {
++  type ComposerKeyboardAction,
++  type ComposerKeyboardInput,
++  resolveComposerKeyboardAction,
++} from "./composerKeyboardModel";
++
++type KeyboardFixture = {
++  version: number;
++  defaults: ComposerKeyboardInput;
++  cases: Array<{
++    name: string;
++    input: Partial<ComposerKeyboardInput>;
++    expected: ComposerKeyboardAction;
++  }>;
++};
++
++const fixture = JSON.parse(
++  readFileSync(join(__dirname, "../../../../../ui-contracts/composer/keyboard.cases.json"), "utf8"),
++) as KeyboardFixture;
++
++describe("composer keyboard cross-language contract", () => {
++  it("uses the versioned fixture format", () => {
++    expect(fixture.version).toBe(1);
++    expect(fixture.cases.length).toBeGreaterThan(0);
++  });
++
++  for (const testCase of fixture.cases) {
++    it(testCase.name, () => {
++      expect(resolveComposerKeyboardAction({ ...fixture.defaults, ...testCase.input })).toEqual(
++        testCase.expected,
++      );
++    });
++  }
++});
+diff --git a/apps/desktop/ui-contracts/composer/keyboard.cases.json b/apps/desktop/ui-contracts/composer/keyboard.cases.json
+new file mode 100644
+index 00000000..9489c4d4
+--- /dev/null
++++ b/apps/desktop/ui-contracts/composer/keyboard.cases.json
+@@ -0,0 +1,147 @@
++{
++  "version": 1,
++  "defaults": {
++    "key": "",
++    "ctrlKey": false,
++    "metaKey": false,
++    "altKey": false,
++    "shiftKey": false,
++    "composing": false,
++    "slashOpen": false,
++    "slashSelectionAvailable": false,
++    "mentionOpen": false,
++    "mentionSelectionAvailable": false,
++    "atMentionCategoryRoot": false,
++    "valueEmpty": false,
++    "hasSelectedSkills": false,
++    "hasContextItems": false,
++    "canCancel": false,
++    "canAbort": false,
++    "isRunning": false,
++    "submitting": false
++  },
++  "cases": [
++    {
++      "name": "IME composition suppresses Enter",
++      "input": { "key": "Enter", "composing": true },
++      "expected": { "type": "none" }
++    },
++    {
++      "name": "Shift Tab cycles mode when menus are closed",
++      "input": { "key": "Tab", "shiftKey": true },
++      "expected": { "type": "cycle-mode" }
++    },
++    {
++      "name": "open slash menu owns Shift Tab selection",
++      "input": {
++        "key": "Tab",
++        "shiftKey": true,
++        "slashOpen": true,
++        "slashSelectionAvailable": true
++      },
++      "expected": { "type": "slash-select" }
++    },
++    {
++      "name": "slash ArrowDown moves forward before mention navigation",
++      "input": { "key": "ArrowDown", "slashOpen": true, "mentionOpen": true },
++      "expected": { "type": "slash-move", "delta": 1 }
++    },
++    {
++      "name": "slash ArrowUp moves backward before mention navigation",
++      "input": { "key": "ArrowUp", "slashOpen": true, "mentionOpen": true },
++      "expected": { "type": "slash-move", "delta": -1 }
++    },
++    {
++      "name": "Backspace removes skill before context and menu routes",
++      "input": {
++        "key": "Backspace",
++        "valueEmpty": true,
++        "hasSelectedSkills": true,
++        "hasContextItems": true,
++        "slashOpen": true
++      },
++      "expected": { "type": "remove-last-skill" }
++    },
++    {
++      "name": "Backspace removes context when no skill remains",
++      "input": {
++        "key": "Backspace",
++        "valueEmpty": true,
++        "hasContextItems": true,
++        "slashOpen": true
++      },
++      "expected": { "type": "remove-last-context" }
++    },
++    {
++      "name": "slash Enter falls through to send without selection",
++      "input": { "key": "Enter", "slashOpen": true, "slashSelectionAvailable": false },
++      "expected": { "type": "send", "steer": false }
++    },
++    {
++      "name": "mention ArrowDown moves forward",
++      "input": { "key": "ArrowDown", "mentionOpen": true },
++      "expected": { "type": "mention-move", "delta": 1 }
++    },
++    {
++      "name": "mention category root Backspace returns to root",
++      "input": { "key": "Backspace", "mentionOpen": true, "atMentionCategoryRoot": true },
++      "expected": { "type": "mention-back-to-root" }
++    },
++    {
++      "name": "mention Escape dismisses menu",
++      "input": { "key": "Escape", "mentionOpen": true },
++      "expected": { "type": "mention-dismiss" }
++    },
++    {
++      "name": "mention Enter selects active row",
++      "input": { "key": "Enter", "mentionOpen": true, "mentionSelectionAvailable": true },
++      "expected": { "type": "mention-select" }
++    },
++    {
++      "name": "inline cancel wins over abort",
++      "input": {
++        "key": "Escape",
++        "canCancel": true,
++        "canAbort": true,
++        "isRunning": true
++      },
++      "expected": { "type": "cancel" }
++    },
++    {
++      "name": "Escape aborts a running turn when cancel is absent",
++      "input": { "key": "Escape", "canAbort": true, "isRunning": true },
++      "expected": { "type": "abort" }
++    },
++    {
++      "name": "Ctrl G aborts a running turn",
++      "input": { "key": "g", "ctrlKey": true, "canAbort": true, "isRunning": true },
++      "expected": { "type": "abort" }
++    },
++    {
++      "name": "Ctrl Alt G does not abort",
++      "input": {
++        "key": "g",
++        "ctrlKey": true,
++        "altKey": true,
++        "canAbort": true,
++        "isRunning": true
++      },
++      "expected": { "type": "none" }
++    },
++    {
++      "name": "Enter sends normally",
++      "input": { "key": "Enter" },
++      "expected": { "type": "send", "steer": false }
++    },
++    {
++      "name": "Ctrl Enter steers while running",
++      "input": { "key": "Enter", "ctrlKey": true, "isRunning": true },
++      "expected": { "type": "send", "steer": true }
++    },
++    {
++      "name": "Shift Enter inserts a newline",
++      "input": { "key": "Enter", "shiftKey": true },
++      "expected": { "type": "none" }
++    }
++  ]
++}
+diff --git a/crates/modus-ui-contracts/Cargo.toml b/crates/modus-ui-contracts/Cargo.toml
+new file mode 100644
+index 00000000..f3038610
+--- /dev/null
++++ b/crates/modus-ui-contracts/Cargo.toml
+@@ -0,0 +1,11 @@
++[package]
++name = "modus-ui-contracts"
++version = "0.1.0"
++edition = "2024"
++publish = false
++
++[dependencies]
++serde = { version = "1.0", features = ["derive"] }
++
++[dev-dependencies]
++serde_json = "1.0"
+diff --git a/crates/modus-ui-contracts/src/lib.rs b/crates/modus-ui-contracts/src/lib.rs
+new file mode 100644
+index 00000000..5a3b21e7
+--- /dev/null
++++ b/crates/modus-ui-contracts/src/lib.rs
+@@ -0,0 +1,140 @@
++//! Pure UI behavior contracts shared by the TypeScript renderer and Rust UI plugins.
++//!
++//! The first ported contract is the composer keyboard decision machine. It has
++//! no DOM, React, Dioxus, or platform dependency; host shells translate their
++//! native key events into [`ComposerKeyboardInput`] and execute the returned
++//! [`ComposerKeyboardAction`].
++
++use serde::{Deserialize, Serialize};
++
++#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
++#[serde(rename_all = "camelCase")]
++pub struct ComposerKeyboardInput {
++    pub key: String,
++    pub ctrl_key: bool,
++    pub meta_key: bool,
++    pub alt_key: bool,
++    pub shift_key: bool,
++    pub composing: bool,
++    pub slash_open: bool,
++    pub slash_selection_available: bool,
++    pub mention_open: bool,
++    pub mention_selection_available: bool,
++    pub at_mention_category_root: bool,
++    pub value_empty: bool,
++    pub has_selected_skills: bool,
++    pub has_context_items: bool,
++    pub can_cancel: bool,
++    pub can_abort: bool,
++    pub is_running: bool,
++    pub submitting: bool,
++}
++
++#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
++#[serde(tag = "type", rename_all = "kebab-case")]
++pub enum ComposerKeyboardAction {
++    None,
++    CycleMode,
++    SlashMove { delta: i8 },
++    RemoveLastSkill,
++    RemoveLastContext,
++    SlashDismiss,
++    SlashSelect,
++    MentionMove { delta: i8 },
++    MentionBackToRoot,
++    MentionDismiss,
++    MentionSelect,
++    Cancel,
++    Abort,
++    Send { steer: bool },
++}
++
++pub fn resolve_composer_keyboard_action(input: &ComposerKeyboardInput) -> ComposerKeyboardAction {
++    if input.composing {
++        return ComposerKeyboardAction::None;
++    }
++
++    // Shift+Tab rotates Build and Plan only while no completion menu owns Tab.
++    if input.key == "Tab" && input.shift_key && !input.slash_open && !input.mention_open {
++        return ComposerKeyboardAction::CycleMode;
++    }
++
++    if input.slash_open && input.key == "ArrowDown" {
++        return ComposerKeyboardAction::SlashMove { delta: 1 };
++    }
++
++    // Token removal wins over the remaining slash/mention keyboard routes.
++    if input.value_empty && input.key == "Backspace" {
++        if input.has_selected_skills {
++            return ComposerKeyboardAction::RemoveLastSkill;
++        }
++        if input.has_context_items {
++            return ComposerKeyboardAction::RemoveLastContext;
++        }
++    }
++
++    if input.slash_open && input.key == "ArrowUp" {
++        return ComposerKeyboardAction::SlashMove { delta: -1 };
++    }
++
++    if input.slash_open && input.key == "Escape" {
++        return ComposerKeyboardAction::SlashDismiss;
++    }
++
++    if input.slash_open
++        && (input.key == "Enter" || input.key == "Tab")
++        && input.slash_selection_available
++    {
++        return ComposerKeyboardAction::SlashSelect;
++    }
++
++    if input.mention_open && input.key == "ArrowDown" {
++        return ComposerKeyboardAction::MentionMove { delta: 1 };
++    }
++
++    if input.mention_open && input.key == "ArrowUp" {
++        return ComposerKeyboardAction::MentionMove { delta: -1 };
++    }
++
++    if input.mention_open && input.at_mention_category_root && input.key == "Backspace" {
++        return ComposerKeyboardAction::MentionBackToRoot;
++    }
++
++    if input.mention_open && input.key == "Escape" {
++        return ComposerKeyboardAction::MentionDismiss;
++    }
++
++    if input.mention_open
++        && (input.key == "Enter" || input.key == "Tab")
++        && input.mention_selection_available
++    {
++        return ComposerKeyboardAction::MentionSelect;
++    }
++
++    if input.key == "Escape" && input.can_cancel && !input.submitting {
++        return ComposerKeyboardAction::Cancel;
++    }
++
++    if input.key == "Escape" && input.is_running && input.can_abort {
++        return ComposerKeyboardAction::Abort;
++    }
++
++    if input.ctrl_key
++        && !input.meta_key
++        && !input.alt_key
++        && !input.shift_key
++        && input.key.eq_ignore_ascii_case("g")
++        && input.is_running
++        && input.can_abort
++    {
++        return ComposerKeyboardAction::Abort;
++    }
++
++    if input.key == "Enter" && !input.shift_key {
++        return ComposerKeyboardAction::Send {
++            steer: input.ctrl_key && input.is_running,
++        };
++    }
++
++    ComposerKeyboardAction::None
++}
+diff --git a/crates/modus-ui-contracts/tests/composer_keyboard.rs b/crates/modus-ui-contracts/tests/composer_keyboard.rs
+new file mode 100644
+index 00000000..66cc0d48
+--- /dev/null
++++ b/crates/modus-ui-contracts/tests/composer_keyboard.rs
+@@ -0,0 +1,51 @@
++use modus_ui_contracts::{
++    ComposerKeyboardAction, ComposerKeyboardInput, resolve_composer_keyboard_action,
++};
++use serde::Deserialize;
++use serde_json::Value;
++use std::path::Path;
++
++#[derive(Debug, Deserialize)]
++struct KeyboardFixture {
++    version: u32,
++    defaults: ComposerKeyboardInput,
++    cases: Vec<KeyboardCase>,
++}
++
++#[derive(Debug, Deserialize)]
++struct KeyboardCase {
++    name: String,
++    input: Value,
++    expected: ComposerKeyboardAction,
++}
++
++fn merged_input(defaults: &ComposerKeyboardInput, patch: &Value) -> ComposerKeyboardInput {
++    let mut value = serde_json::to_value(defaults).expect("defaults serialize");
++    let merged = value.as_object_mut().expect("input object");
++    for (key, patch_value) in patch.as_object().expect("case input object") {
++        merged.insert(key.clone(), patch_value.clone());
++    }
++    serde_json::from_value(value).expect("merged input matches contract")
++}
++
++#[test]
++fn composer_keyboard_matches_shared_fixture() {
++    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
++        .join("../../apps/desktop/ui-contracts/composer/keyboard.cases.json");
++    let fixture: KeyboardFixture =
++        serde_json::from_str(&std::fs::read_to_string(path).expect("keyboard fixture exists"))
++            .expect("keyboard fixture parses");
++
++    assert_eq!(fixture.version, 1);
++    assert!(!fixture.cases.is_empty());
++
++    for case in fixture.cases {
++        let input = merged_input(&fixture.defaults, &case.input);
++        assert_eq!(
++            resolve_composer_keyboard_action(&input),
++            case.expected,
++            "{}",
++            case.name
++        );
++    }
++}
+diff --git a/docs/rust-ui-migration.md b/docs/rust-ui-migration.md
+index da3f3840..d2852208 100644
+--- a/docs/rust-ui-migration.md
++++ b/docs/rust-ui-migration.md
+@@ -53,6 +53,7 @@ No `framer-motion` dependency was added; the repository already standardizes on
+ - `features/composer/mentionMenuModel.ts`: pure parsing, row projection, pagination, and cyclic keyboard navigation for the composer `@` menu. React still owns workspace search, focus, and event delivery; this model is the portable contract for a future Dioxus composer plugin.
+ - `features/composer/slashMenuModel.ts`: pure slash-token parsing plus filtering/order projection for actions, workspace skills, and built-in commands. It keeps host-specific action rendering out of the model so Rust can reuse the same ordering and filtering semantics.
+ - `features/composer/composerKeyboardModel.ts`: pure keyboard decision machine for mode cycling, menu navigation/selection, token removal, cancellation, abort, and send/steer priority. React only maps the returned action to editor and host side effects.
++- `crates/modus-ui-contracts`: first Rust port of renderer UI logic. It implements the same composer keyboard decision machine and validates it against `apps/desktop/ui-contracts/composer/keyboard.cases.json`, a versioned cross-language conformance fixture also executed by the TypeScript renderer tests.
+ 
+ ## Acceptance checks for each migrated UI plugin
+ 

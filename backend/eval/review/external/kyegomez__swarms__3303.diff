@@ -1,0 +1,95 @@
+diff --git a/swarms/structs/conversation.py b/swarms/structs/conversation.py
+index efd8dcba37..8891af1861 100644
+--- a/swarms/structs/conversation.py
++++ b/swarms/structs/conversation.py
+@@ -219,10 +219,16 @@ def _initialize_new_conversation(self):
+             self.add("System", self.system_prompt)
+ 
+         if self.rules is not None:
+-            self.add(self.user or "User", self.rules)
++            self.add(
++                self.user or "User", self.rules, category="rules"
++            )
+ 
+         if self.custom_rules_prompt is not None:
+-            self.add(self.user or "User", self.custom_rules_prompt)
++            self.add(
++                self.user or "User",
++                self.custom_rules_prompt,
++                category="rules",
++            )
+ 
+     def _autosave(self):
+         """Automatically save the conversation if autosave is enabled."""
+@@ -319,6 +325,7 @@ def compact(
+                     {
+                         "role": self.user or "User",
+                         "content": self.rules,
++                        "category": "rules",
+                     }
+                 )
+             if self.custom_rules_prompt is not None:
+@@ -326,6 +333,7 @@ def compact(
+                     {
+                         "role": self.user or "User",
+                         "content": self.custom_rules_prompt,
++                        "category": "rules",
+                     }
+                 )
+         finally:
+@@ -658,14 +666,23 @@ def to_messages(
+ 
+         Args:
+             agent_name (Optional[str]): The role whose rows become assistant turns.
+-            start (int): Index of the first row to include.
++            start (int): Index of the first row to include. Earlier rules rows are sent first.
+             prefix (Sequence[Dict[str, Any]]): Rows sent ahead of the history from start.
+ 
+         Returns:
+             List[Dict[str, Any]]: Chat messages, each tool call followed by its result.
+         """
++        rules = [
++            row
++            for row in self.conversation_history[:start]
++            if row.get("category") == "rules"
++        ]
+         messages = []
+-        for row in [*prefix, *self.conversation_history[start:]]:
++        for row in [
++            *rules,
++            *prefix,
++            *self.conversation_history[start:],
++        ]:
+             role, content = row.get("role"), row.get("content")
+             if "tool_results" in row:
+                 messages.append(
+diff --git a/tests/structs/test_agent.py b/tests/structs/test_agent.py
+index 8ff83b6d43..8baa135149 100644
+--- a/tests/structs/test_agent.py
++++ b/tests/structs/test_agent.py
+@@ -2277,6 +2277,25 @@ def fake_call_llm(task=None, *args, **kwargs):
+         assert "My project is called Helios." in recorded
+         assert "Noted: Helios." in recorded
+ 
++    @pytest.mark.parametrize("with_messages", [False, True])
++    def test_rules_are_sent_once_and_first(self, with_messages):
++        agent = _patched_agent("SeedAgent", rules="Answer in French.")
++        sent = {}
++
++        def fake_call_llm(task=None, *args, **kwargs):
++            sent["messages"] = kwargs.get("messages")
++            return "Bonjour"
++
++        agent.call_llm = fake_call_llm
++        agent.run(
++            "Say hello.",
++            messages=self.PRIOR if with_messages else None,
++        )
++
++        contents = [m["content"] for m in sent["messages"]]
++        assert contents[0] == "Answer in French."
++        assert contents.count("Answer in French.") == 1
++
+ 
+ class TestLLMFailureRaises:
+     """#2408: once its retries ran out, _run broke out of the loop and

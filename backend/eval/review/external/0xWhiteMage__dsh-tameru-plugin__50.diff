@@ -1,0 +1,78 @@
+diff --git a/CHANGELOG.md b/CHANGELOG.md
+index 5215c1b..a635020 100644
+--- a/CHANGELOG.md
++++ b/CHANGELOG.md
+@@ -8,6 +8,7 @@
+ - **CI now exercises the pinned Harness on pushes and pull requests**, downloads the private Harness artifact with `gh release download`, names the asset after the pin it expects, and cancels superseded pull-request runs.
+ 
+ ### Fixed
++- **The grep pattern guard counts a `?` on an escaped or literal character.** The lazy-modifier skip treated any `?` after `?`, `+`, `*` or `}` as a modifier, so `(\}?\}?)+x` — an escaped `}` made optional twice inside a repeated group — passed while partitioning one line exponentially (measured hanging at 25 `}`s), and `\??`, `\+?`, `a}?` optionals went uncounted. A `?` now counts unless the previous quantifier is real: unescaped `?`/`+`/`*`, or a `}` closing a `{n,m}`.
+ - **The grep pattern guard also refuses optional parts that can stall one match.** `riskyPattern` tracked `+`, `*` and `{n,m}` inside a group but not `?`, so `(a?b?)+x` — which partitions one line exponentially many ways and hangs the search — reached `new RegExp`, and a top-level run like `a?a?a?a?b` partitioned a long line polynomially inside a single `test` the deadline cannot interrupt. A `?` or `{0,1}` now marks the group's body variable-length and counts toward a cap of three optional parts (the `?` in `(?:`/`(?<name>` is group syntax and a trailing `?` after a quantifier is a lazy modifier, so fixed-length repeats and lazy quantifiers still pass).
+ - **Malformed runtime message content fails open.** A state row whose `content` is not an array of typed block objects is ignored by the plan pass, query building, keep/restore labels and the Artifact Trail instead of throwing inside the host.
+ - **Worker input hardening is aligned with the engine contract.** A newline-terminated request over the 16 MiB line cap is `too_large`, `min_savings_ratio >= 1` is rejected as `bad_min_savings_ratio`, and the decision vocabulary keeps the engine's `malformed` and `negative_ev` reasons.
+diff --git a/src/host/grep.ts b/src/host/grep.ts
+index 5897c3e..ffa08b4 100644
+--- a/src/host/grep.ts
++++ b/src/host/grep.ts
+@@ -18,12 +18,16 @@ const OPEN_REPEAT = /^\{\d+,\}/
+  * `test`). The pattern comes from the model and the search runs inside the Harness, so the check is conservative; a refused
+  * pattern can be written as a literal.
+  */
+-/** True when `pattern[at]` is an unescaped `(` — an odd run of backslashes in front of it escapes it instead. */
+-function opensGroup(pattern: string, at: number): boolean {
+-  if (pattern[at] !== '(') return false
++/** True when `pattern[at]` is escaped — an odd run of backslashes in front of it. */
++function escaped(pattern: string, at: number): boolean {
+   let backslashes = 0
+   for (let j = at - 1; j >= 0 && pattern[j] === '\\'; j--) backslashes++
+-  return backslashes % 2 === 0
++  return backslashes % 2 === 1
++}
++
++/** True when `pattern[at]` is an unescaped `(`. */
++function opensGroup(pattern: string, at: number): boolean {
++  return pattern[at] === '(' && !escaped(pattern, at)
+ }
+ 
+ /** A brace quantifier that can match a group more than once: `{n,m}` repeats when `m` is open or `> 1`, `{n}` when `n > 1`. `{0,1}` and `{1}` are single-use, like `?`. */
+@@ -74,9 +78,17 @@ export function riskyPattern(pattern: string): boolean {
+       unbounded++
+     } else if (ch === '?') {
+       // `?` straight after an unescaped `(` is group syntax (`(?:`, `(?<name>`), not a quantifier, and a `?` straight
+-      // after another quantifier is a lazy modifier (`a??`, `x+?`, `a{0,1}?`), not a second optional part
++      // after another quantifier is a lazy modifier (`a??`, `x+?`, `a{0,1}?`), not a second optional part — but only
++      // a real quantifier takes the modifier: `\??`, `\+?` and `a}?` are a `?` on an escaped or literal character
+       const prev = pattern[i - 1]!
+-      if (opensGroup(pattern, i - 1) || prev === '?' || prev === '+' || prev === '*' || prev === '}') continue
++      if (opensGroup(pattern, i - 1)) continue
++      if ((prev === '?' || prev === '+' || prev === '*') && !escaped(pattern, i - 1)) continue
++      if (prev === '}' && !escaped(pattern, i - 1)) {
++        // `}` closes a `{n,m}` quantifier only when the matching `{` is unescaped — `a{0,1}?` is lazy,
++        // `a\{0,1}?` is a `?` on a literal `}`
++        const brace = /\{\d+(?:,\d*)?\}$/.exec(pattern.slice(0, i))
++        if (brace && !escaped(pattern, brace.index)) continue
++      }
+       // an optional part makes a group's iterations variable-length too (`(a?b?)+` partitions one string
+       // exponentially many ways), and a run of them stalls one match even without a group (`a?a?a?a?b`)
+       cur.repeated = true
+diff --git a/test/grep.test.ts b/test/grep.test.ts
+index 3ee39a7..d6b569b 100644
+--- a/test/grep.test.ts
++++ b/test/grep.test.ts
+@@ -37,9 +37,14 @@ test('riskyPattern refuses a repeated group with an optional part and allows fix
+ 
+ test('riskyPattern refuses a long run of optional parts, which partitions a line polynomially in its length', () => {
+   // each `?` or `{0,1}` doubles the ways a run of matching characters splits, and the deadline cannot interrupt one `test`
+-  for (const risky of ['a?a?a?a?b', 'a{0,1}a{0,1}a{0,1}a{0,1}b', '(a?a?a?a?){0,1}x', 'colou?r?s?x?']) assert.equal(riskyPattern(risky), true, risky)
++  for (const risky of ['a?a?a?a?b', 'a{0,1}a{0,1}a{0,1}a{0,1}b', '(a?a?a?a?){0,1}x', 'colou?r?s?x?',
++    // `?` on an escaped or literal character is a real optional, not a lazy modifier: `(\}?\}?)+` partitions a run
++    // of `}`s exponentially and `\??\??\??\??\??\??\??\??x` spreads one `?` run over eight optional slots
++    '(\\}?\\}?)+x', '(\\??\\??)+x', '(a}?b}?)+x', '\\??\\??\\??\\??\\??\\??\\??\\??x',
++    // an escaped `{` leaves `{0,1}` literal, so the `?` after its `}` is a real optional, not a lazy modifier
++    'a\\{0,1}?b\\{0,1}?c\\{0,1}?d\\{0,1}?e', '(a\\{0,1}?b\\{0,1}?)+x']) assert.equal(riskyPattern(risky), true, risky)
+   // a lazy `?` is a modifier, not another optional; three or fewer optional parts stay cheap
+-  for (const fine of ['a?a?a?b', 'a{0,1}bc{0,1}', 'https?://colou?r', 'a??b??c??d']) assert.equal(riskyPattern(fine), false, fine)
++  for (const fine of ['a?a?a?b', 'a{0,1}bc{0,1}', 'https?://colou?r', 'a??b??c??d', 'a{0,1}?b']) assert.equal(riskyPattern(fine), false, fine)
+ })
+ 
+ test('grep returns the matching lines of the original with their line numbers', { skip }, async () => {

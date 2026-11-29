@@ -1,0 +1,1527 @@
+diff --git a/.github/workflows/lint-infrastructure.yaml b/.github/workflows/lint-infrastructure.yaml
+index 6881b3c..06e6d75 100644
+--- a/.github/workflows/lint-infrastructure.yaml
++++ b/.github/workflows/lint-infrastructure.yaml
+@@ -53,3 +53,6 @@ jobs:
+ 
+       - name: Check homelab bootstrap
+         run: ruby clusters/homelab/test_bootstrap.rb
++
++      - name: Check dev identity manifests
++        run: ruby clusters/dev/identity/test_manifests.rb
+diff --git a/apps/webapp-django-vite/webapp-django-vite.backend-deployment.yaml b/apps/webapp-django-vite/webapp-django-vite.backend-deployment.yaml
+index bcc2cfc..e989262 100644
+--- a/apps/webapp-django-vite/webapp-django-vite.backend-deployment.yaml
++++ b/apps/webapp-django-vite/webapp-django-vite.backend-deployment.yaml
+@@ -11,6 +11,8 @@ spec:
+     metadata:
+       labels:
+         app: webapp-django-vite-backend
++      annotations:
++        reloader.stakater.com/auto: "true"
+     spec:
+       securityContext:
+         runAsNonRoot: true
+@@ -28,6 +30,14 @@ spec:
+               drop: ["ALL"]
+           ports:
+             - containerPort: 8000
++          envFrom:
++            - secretRef:
++                name: campfire-oidc
++                optional: true
++          volumeMounts:
++            - name: identity-ca
++              mountPath: /etc/identity-ca
++              readOnly: true
+           env:
+             - name: DJANGO_SECRET_KEY
+               valueFrom:
+@@ -55,7 +65,7 @@ spec:
+             - name: ALLOWED_HOSTS
+               value: campfire.localhost
+             - name: CSRF_TRUSTED_ORIGINS
+-              value: https://campfire.localhost
++              value: https://campfire.localhost,https://campfire.localhost:8443
+             - name: AGENTGATEWAY_BASE_URL
+               value: http://agentgateway-proxy.agentgateway.svc.cluster.local:4000/v1
+             - name: AGENTGATEWAY_CLIENT_CREDENTIALS
+@@ -98,3 +108,8 @@ spec:
+               memory: 128Mi
+             limits:
+               memory: 512Mi
++      volumes:
++        - name: identity-ca
++          configMap:
++            name: identity-ca
++            optional: true
+diff --git a/clusters/dev/identity/keycloak/certificate.yaml b/clusters/dev/identity/keycloak/certificate.yaml
+new file mode 100644
+index 0000000..0ebe24f
+--- /dev/null
++++ b/clusters/dev/identity/keycloak/certificate.yaml
+@@ -0,0 +1,13 @@
++apiVersion: cert-manager.io/v1
++kind: Certificate
++metadata:
++  name: keycloak-backchannel
++spec:
++  secretName: keycloak-backchannel-tls
++  duration: 2160h
++  renewBefore: 360h
++  dnsNames:
++    - keycloak-service.keycloak.svc.cluster.local
++  issuerRef:
++    name: identity-ca
++    kind: Issuer
+diff --git a/clusters/dev/identity/keycloak/database.cluster.yaml b/clusters/dev/identity/keycloak/database.cluster.yaml
+new file mode 100644
+index 0000000..17fe93d
+--- /dev/null
++++ b/clusters/dev/identity/keycloak/database.cluster.yaml
+@@ -0,0 +1,13 @@
++apiVersion: postgresql.cnpg.io/v1
++kind: Cluster
++metadata:
++  name: keycloak-db
++spec:
++  instances: 1
++  imageName: ghcr.io/cloudnative-pg/postgresql:17.6
++  bootstrap:
++    initdb:
++      database: keycloak
++      owner: keycloak
++  storage:
++    size: 2Gi
+diff --git a/clusters/dev/identity/keycloak/database.networkpolicy.yaml b/clusters/dev/identity/keycloak/database.networkpolicy.yaml
+new file mode 100644
+index 0000000..f8ba531
+--- /dev/null
++++ b/clusters/dev/identity/keycloak/database.networkpolicy.yaml
+@@ -0,0 +1,15 @@
++apiVersion: networking.k8s.io/v1
++kind: NetworkPolicy
++metadata:
++  name: keycloak-db-ingress
++spec:
++  podSelector:
++    matchLabels:
++      cnpg.io/cluster: keycloak-db
++  policyTypes: [Ingress]
++  ingress:
++    - from:
++        - podSelector: {}
++        - namespaceSelector:
++            matchLabels:
++              kubernetes.io/metadata.name: postgres-operator
+diff --git a/clusters/dev/identity/keycloak/issuer.yaml b/clusters/dev/identity/keycloak/issuer.yaml
+new file mode 100644
+index 0000000..20e49f2
+--- /dev/null
++++ b/clusters/dev/identity/keycloak/issuer.yaml
+@@ -0,0 +1,7 @@
++apiVersion: cert-manager.io/v1
++kind: Issuer
++metadata:
++  name: identity-ca
++spec:
++  ca:
++    secretName: identity-ca
+diff --git a/clusters/dev/identity/keycloak/keycloak.yaml b/clusters/dev/identity/keycloak/keycloak.yaml
+new file mode 100644
+index 0000000..022e5e9
+--- /dev/null
++++ b/clusters/dev/identity/keycloak/keycloak.yaml
+@@ -0,0 +1,41 @@
++apiVersion: k8s.keycloak.org/v2beta1
++kind: Keycloak
++metadata:
++  name: keycloak
++spec:
++  instances: 1
++  db:
++    vendor: postgres
++    host: keycloak-db-rw
++    database: keycloak
++    usernameSecret:
++      name: keycloak-db-app
++      key: username
++    passwordSecret:
++      name: keycloak-db-app
++      key: password
++  http:
++    httpEnabled: true
++    tlsSecret: keycloak-backchannel-tls
++  hostname:
++    hostname: https://identity.localhost:8443
++  proxy:
++    headers: xforwarded
++  ingress:
++    enabled: false
++  networkPolicy:
++    enabled: true
++    http:
++      - namespaceSelector:
++          matchLabels:
++            kubernetes.io/metadata.name: gateway
++    https:
++      - namespaceSelector:
++          matchLabels:
++            kubernetes.io/metadata.name: monitoring
++      - namespaceSelector:
++          matchLabels:
++            kubernetes.io/metadata.name: webapp-django-vite
++      - namespaceSelector:
++          matchLabels:
++            kubernetes.io/metadata.name: keycloak
+diff --git a/clusters/dev/identity/keycloak/kustomization.yaml b/clusters/dev/identity/keycloak/kustomization.yaml
+new file mode 100644
+index 0000000..6564633
+--- /dev/null
++++ b/clusters/dev/identity/keycloak/kustomization.yaml
+@@ -0,0 +1,11 @@
++apiVersion: kustomize.config.k8s.io/v1beta1
++kind: Kustomization
++namespace: keycloak
++resources:
++  - database.cluster.yaml
++  - database.networkpolicy.yaml
++  - issuer.yaml
++  - certificate.yaml
++  - keycloak.yaml
++  - realm.yaml
++  - route.yaml
+diff --git a/clusters/dev/identity/keycloak/realm.yaml b/clusters/dev/identity/keycloak/realm.yaml
+new file mode 100644
+index 0000000..cb69b54
+--- /dev/null
++++ b/clusters/dev/identity/keycloak/realm.yaml
+@@ -0,0 +1,55 @@
++apiVersion: k8s.keycloak.org/v2beta1
++kind: KeycloakRealmImport
++metadata:
++  name: homelab
++spec:
++  keycloakCRName: keycloak
++  placeholders:
++    GRAFANA_CLIENT_SECRET:
++      secret:
++        name: grafana-oidc
++        key: GF_AUTH_GENERIC_OAUTH_CLIENT_SECRET
++    CAMPFIRE_CLIENT_SECRET:
++      secret:
++        name: campfire-oidc
++        key: OIDC_CLIENT_SECRET
++  realm:
++    realm: homelab
++    enabled: true
++    registrationAllowed: false
++    roles:
++      realm:
++        - name: grafana-admin
++    clients:
++      - clientId: grafana
++        enabled: true
++        protocol: openid-connect
++        publicClient: false
++        secret: ${GRAFANA_CLIENT_SECRET}
++        standardFlowEnabled: true
++        directAccessGrantsEnabled: false
++        redirectUris:
++          - https://grafana.localhost:8443/login/generic_oauth
++        protocolMappers:
++          - name: realm-roles
++            protocol: openid-connect
++            protocolMapper: oidc-usermodel-realm-role-mapper
++            consentRequired: false
++            config:
++              multivalued: "true"
++              userinfo.token.claim: "true"
++              id.token.claim: "true"
++              access.token.claim: "true"
++              claim.name: roles
++              jsonType.label: String
++      - clientId: campfire
++        enabled: true
++        protocol: openid-connect
++        publicClient: false
++        secret: ${CAMPFIRE_CLIENT_SECRET}
++        standardFlowEnabled: true
++        directAccessGrantsEnabled: false
++        redirectUris:
++          - https://campfire.localhost:8443/api/oidc/callback/
++        attributes:
++          pkce.code.challenge.method: S256
+diff --git a/clusters/dev/identity/keycloak/route.yaml b/clusters/dev/identity/keycloak/route.yaml
+new file mode 100644
+index 0000000..28c6207
+--- /dev/null
++++ b/clusters/dev/identity/keycloak/route.yaml
+@@ -0,0 +1,15 @@
++apiVersion: gateway.networking.k8s.io/v1
++kind: HTTPRoute
++metadata:
++  name: keycloak
++spec:
++  parentRefs:
++    - name: external
++      namespace: gateway
++      sectionName: https-wildcard
++  hostnames:
++    - identity.localhost
++  rules:
++    - backendRefs:
++        - name: keycloak-service
++          port: 8080
+diff --git a/clusters/dev/identity/operator/kustomization.yaml b/clusters/dev/identity/operator/kustomization.yaml
+new file mode 100644
+index 0000000..f55a769
+--- /dev/null
++++ b/clusters/dev/identity/operator/kustomization.yaml
+@@ -0,0 +1,6 @@
++apiVersion: kustomize.config.k8s.io/v1beta1
++kind: Kustomization
++namespace: keycloak
++resources:
++  - https://github.com/keycloak/keycloak-k8s-resources//kubernetes?ref=26.8.1
++  - networkpolicy.yaml
+diff --git a/clusters/dev/identity/operator/networkpolicy.yaml b/clusters/dev/identity/operator/networkpolicy.yaml
+new file mode 100644
+index 0000000..0dac102
+--- /dev/null
++++ b/clusters/dev/identity/operator/networkpolicy.yaml
+@@ -0,0 +1,14 @@
++apiVersion: networking.k8s.io/v1
++kind: NetworkPolicy
++metadata:
++  name: keycloak-operator-ingress
++spec:
++  podSelector:
++    matchLabels:
++      app.kubernetes.io/name: keycloak-operator
++  policyTypes: [Ingress]
++  ingress:
++    - from:
++        - namespaceSelector:
++            matchLabels:
++              kubernetes.io/metadata.name: monitoring
+diff --git a/clusters/dev/identity/registration/keycloak.ks.yaml b/clusters/dev/identity/registration/keycloak.ks.yaml
+new file mode 100644
+index 0000000..554b3d8
+--- /dev/null
++++ b/clusters/dev/identity/registration/keycloak.ks.yaml
+@@ -0,0 +1,29 @@
++apiVersion: kustomize.toolkit.fluxcd.io/v1
++kind: Kustomization
++metadata:
++  name: keycloak
++  namespace: keycloak
++spec:
++  dependsOn:
++    - name: keycloak-operator
++      namespace: keycloak
++    - name: cloudnative-pg
++      namespace: postgres-operator
++    - name: gateway
++      namespace: gateway
++    - name: secrets
++      namespace: flux-system
++    - name: cert-manager-issuers
++      namespace: cert-manager
++    - name: identity-trust
++      namespace: flux-system
++  interval: 1h
++  retryInterval: 1m
++  timeout: 20m
++  path: ./clusters/dev/identity/keycloak
++  prune: true
++  wait: true
++  sourceRef:
++    kind: GitRepository
++    name: homelab-infrastructure
++    namespace: flux-system
+diff --git a/clusters/dev/identity/registration/kustomization.yaml b/clusters/dev/identity/registration/kustomization.yaml
+new file mode 100644
+index 0000000..1a2487d
+--- /dev/null
++++ b/clusters/dev/identity/registration/kustomization.yaml
+@@ -0,0 +1,7 @@
++apiVersion: kustomize.config.k8s.io/v1beta1
++kind: Kustomization
++resources:
++  - namespace.yaml
++  - operator.ks.yaml
++  - keycloak.ks.yaml
++  - trust.ks.yaml
+diff --git a/clusters/dev/identity/registration/namespace.yaml b/clusters/dev/identity/registration/namespace.yaml
+new file mode 100644
+index 0000000..8b6b00e
+--- /dev/null
++++ b/clusters/dev/identity/registration/namespace.yaml
+@@ -0,0 +1,7 @@
++apiVersion: v1
++kind: Namespace
++metadata:
++  name: keycloak
++  annotations:
++    kustomize.toolkit.fluxcd.io/prune: disabled
++    linkerd.io/inject: enabled
+diff --git a/clusters/dev/identity/registration/operator.ks.yaml b/clusters/dev/identity/registration/operator.ks.yaml
+new file mode 100644
+index 0000000..f7d21d6
+--- /dev/null
++++ b/clusters/dev/identity/registration/operator.ks.yaml
+@@ -0,0 +1,16 @@
++apiVersion: kustomize.toolkit.fluxcd.io/v1
++kind: Kustomization
++metadata:
++  name: keycloak-operator
++  namespace: keycloak
++spec:
++  interval: 1h
++  retryInterval: 1m
++  timeout: 10m
++  path: ./clusters/dev/identity/operator
++  prune: false
++  wait: true
++  sourceRef:
++    kind: GitRepository
++    name: homelab-infrastructure
++    namespace: flux-system
+diff --git a/clusters/dev/identity/registration/trust.ks.yaml b/clusters/dev/identity/registration/trust.ks.yaml
+new file mode 100644
+index 0000000..7d5a735
+--- /dev/null
++++ b/clusters/dev/identity/registration/trust.ks.yaml
+@@ -0,0 +1,15 @@
++apiVersion: kustomize.toolkit.fluxcd.io/v1
++kind: Kustomization
++metadata:
++  name: identity-trust
++  namespace: flux-system
++spec:
++  interval: 1h
++  retryInterval: 1m
++  timeout: 5m
++  path: ./clusters/dev/identity/trust
++  prune: true
++  sourceRef:
++    kind: GitRepository
++    name: homelab-infrastructure
++    namespace: flux-system
+diff --git a/clusters/dev/identity/test_manifests.rb b/clusters/dev/identity/test_manifests.rb
+new file mode 100644
+index 0000000..b2a8727
+--- /dev/null
++++ b/clusters/dev/identity/test_manifests.rb
+@@ -0,0 +1,83 @@
++require "open3"
++require "openssl"
++require "yaml"
++
++ROOT = File.expand_path("../../..", __dir__)
++
++def build(path)
++  command = ENV["KUSTOMIZE"] ? [ENV["KUSTOMIZE"], "build", path] : ["kubectl", "kustomize", path]
++  output, status = Open3.capture2e(*command, chdir: ROOT)
++  abort output unless status.success?
++  YAML.load_stream(output).compact
++end
++
++def resource(resources, kind, name)
++  resources.find { |item| item["kind"] == kind && item.dig("metadata", "name") == name } ||
++    abort("Missing #{kind}/#{name}")
++end
++
++def assert(condition, message)
++  abort message unless condition
++end
++
++registration = build("clusters/dev/identity/registration")
++identity = build("clusters/dev/identity/keycloak")
++trust = build("clusters/dev/identity/trust")
++secrets = build("clusters/dev/init-manifests/secrets")
++apps = build("apps/webapp-django-vite")
++monitoring = build("infrastructure/components/monitoring")
++
++operator = resource(registration, "Kustomization", "keycloak-operator")
++assert(operator.dig("spec", "prune") == false, "Operator CRDs must not be pruned")
++assert(resource(registration, "Namespace", "keycloak").dig("metadata", "annotations",
++  "kustomize.toolkit.fluxcd.io/prune") == "disabled", "Identity namespace must not be pruned")
++
++server = resource(identity, "Keycloak", "keycloak")
++realm = resource(identity, "KeycloakRealmImport", "homelab")
++assert(server.dig("spec", "hostname", "hostname") == "https://identity.localhost:8443",
++  "Wrong public Keycloak hostname")
++assert(server.dig("spec", "http", "tlsSecret") == "keycloak-backchannel-tls",
++  "Backchannel TLS must remain enabled")
++assert(server.dig("spec", "networkPolicy", "http").map { |peer| peer.dig("namespaceSelector", "matchLabels", "kubernetes.io/metadata.name") } == ["gateway"],
++  "Forwarded HTTP must be restricted to the gateway")
++clients = realm.dig("spec", "realm", "clients").to_h { |client| [client["clientId"], client] }
++assert(clients.keys.sort == %w[campfire grafana], "Unexpected OIDC clients")
++assert(clients["campfire"]["redirectUris"] == ["https://campfire.localhost:8443/api/oidc/callback/"],
++  "Wrong Campfire callback")
++assert(clients["grafana"]["redirectUris"] == ["https://grafana.localhost:8443/login/generic_oauth"],
++  "Wrong Grafana callback")
++assert(clients.values.all? { |client| client["publicClient"] == false && client["directAccessGrantsEnabled"] == false },
++  "OIDC clients must be confidential and disallow password grants")
++
++bundles = trust.select { |item| item["kind"] == "ConfigMap" && item.dig("metadata", "name") == "identity-ca" }
++assert(bundles.map { |item| item.dig("metadata", "namespace") }.sort == %w[monitoring webapp-django-vite],
++  "Identity CA must be available to both clients")
++assert(bundles.map { |item| item.dig("data", "ca.crt") }.uniq.size == 1, "CA bundles differ")
++certificate = OpenSSL::X509::Certificate.new(bundles.first.dig("data", "ca.crt"))
++assert(certificate.verify(certificate.public_key) && certificate.not_after > Time.now, "Invalid identity CA")
++
++values = YAML.safe_load(resource(trust, "ConfigMap", "grafana-oidc-values").dig("data", "values.yaml"))
++oauth = values.dig("grafana", "grafana.ini", "auth.generic_oauth")
++assert(oauth["validate_id_token"] && oauth["tls_client_ca"] == "/etc/identity-ca/ca.crt",
++  "Grafana must validate ID tokens and backchannel TLS")
++assert(values.dig("grafana", "env", "SSL_CERT_FILE") == "/etc/identity-ca/ca.crt",
++  "Grafana's JWKS client must trust the backchannel CA")
++assert(oauth["auth_url"].start_with?("https://identity.localhost:8443/realms/homelab/") &&
++  oauth["token_url"].start_with?("https://keycloak-service.keycloak.svc.cluster.local:8443/"),
++  "Grafana issuer/backchannel mismatch")
++release = resource(monitoring, "HelmRelease", "monitoring")
++assert(release.dig("spec", "valuesFrom").any? { |entry| entry["name"] == "grafana-oidc-values" && entry["optional"] },
++  "Grafana values must be optional outside dev")
++deployment = resource(apps, "Deployment", "webapp-django-vite-backend")
++assert(deployment.dig("spec", "template", "spec", "containers", 0, "envFrom").any? { |entry|
++  entry.dig("secretRef", "name") == "campfire-oidc" && entry.dig("secretRef", "optional")
++}, "Campfire OIDC must be opt-in outside dev")
++
++%w[identity-ca campfire-oidc grafana-oidc].each do |name|
++  secret = resource(secrets, "Secret", name)
++  assert(secret.fetch("stringData").values.all? { |value| value.start_with?("ENC[AES256_GCM,") },
++    "#{name} contains unencrypted values")
++  assert(secret.dig("sops", "encrypted_regex") == "^(data|stringData)$", "#{name} is not SOPS-protected")
++end
++
++puts "Dev identity manifest checks passed"
+diff --git a/clusters/dev/identity/trust/grafana-oidc-values.configmap.yaml b/clusters/dev/identity/trust/grafana-oidc-values.configmap.yaml
+new file mode 100644
+index 0000000..457f29b
+--- /dev/null
++++ b/clusters/dev/identity/trust/grafana-oidc-values.configmap.yaml
+@@ -0,0 +1,41 @@
++apiVersion: v1
++kind: ConfigMap
++metadata:
++  name: grafana-oidc-values
++  namespace: monitoring
++  labels:
++    reconcile.fluxcd.io/watch: Enabled
++data:
++  values.yaml: |
++    grafana:
++      podAnnotations:
++        reloader.stakater.com/auto: "true"
++      env:
++        SSL_CERT_FILE: /etc/identity-ca/ca.crt
++      envValueFrom:
++        GF_AUTH_GENERIC_OAUTH_CLIENT_SECRET:
++          secretKeyRef:
++            name: grafana-oidc
++            key: GF_AUTH_GENERIC_OAUTH_CLIENT_SECRET
++      extraConfigmapMounts:
++        - name: identity-ca
++          mountPath: /etc/identity-ca
++          configMap: identity-ca
++          readOnly: true
++      grafana.ini:
++        server:
++          root_url: https://grafana.localhost:8443/
++        auth.generic_oauth:
++          enabled: true
++          name: Keycloak
++          allow_sign_up: true
++          client_id: grafana
++          scopes: openid profile email
++          auth_url: https://identity.localhost:8443/realms/homelab/protocol/openid-connect/auth
++          token_url: https://keycloak-service.keycloak.svc.cluster.local:8443/realms/homelab/protocol/openid-connect/token
++          api_url: https://keycloak-service.keycloak.svc.cluster.local:8443/realms/homelab/protocol/openid-connect/userinfo
++          validate_id_token: true
++          jwk_set_url: https://keycloak-service.keycloak.svc.cluster.local:8443/realms/homelab/protocol/openid-connect/certs
++          tls_client_ca: /etc/identity-ca/ca.crt
++          use_pkce: true
++          role_attribute_path: "contains(roles || `[]`, 'grafana-admin') && 'Admin' || 'Viewer'"
+diff --git a/clusters/dev/identity/trust/kustomization.yaml b/clusters/dev/identity/trust/kustomization.yaml
+new file mode 100644
+index 0000000..69df96a
+--- /dev/null
++++ b/clusters/dev/identity/trust/kustomization.yaml
+@@ -0,0 +1,6 @@
++apiVersion: kustomize.config.k8s.io/v1beta1
++kind: Kustomization
++resources:
++  - monitoring.configmap.yaml
++  - webapp-django-vite.configmap.yaml
++  - grafana-oidc-values.configmap.yaml
+diff --git a/clusters/dev/identity/trust/monitoring.configmap.yaml b/clusters/dev/identity/trust/monitoring.configmap.yaml
+new file mode 100644
+index 0000000..3170d41
+--- /dev/null
++++ b/clusters/dev/identity/trust/monitoring.configmap.yaml
+@@ -0,0 +1,19 @@
++apiVersion: v1
++kind: ConfigMap
++metadata:
++  name: identity-ca
++  namespace: monitoring
++data:
++  ca.crt: |
++    -----BEGIN CERTIFICATE-----
++    MIIB0TCCAVagAwIBAgIUIwDOvSdSPOJGMo9mjafSNArHuZswCgYIKoZIzj0EAwMw
++    JjEkMCIGA1UEAwwbZGV2LWtleWNsb2FrLWJhY2tjaGFubmVsLWNhMB4XDTI2MTAz
++    MDIxMTIwMFoXDTM2MTAyODIxMTIwMFowJjEkMCIGA1UEAwwbZGV2LWtleWNsb2Fr
++    LWJhY2tjaGFubmVsLWNhMHYwEAYHKoZIzj0CAQYFK4EEACIDYgAEauCcSXUIRoRb
++    FEuPjTvb83EBXPF/AEQuJLUraQTAv3sviSe/l0AxRVd8k+x4/9XtNqME4yHdcpa2
++    YTc3Fvf22HjXjbUU+HNfDNEl4S85BtmqX0gBpinq/ZlVenybRWUKo0UwQzASBgNV
++    HRMBAf8ECDAGAQH/AgEAMA4GA1UdDwEB/wQEAwIBhjAdBgNVHQ4EFgQUR3dWBjyS
++    yrIeOfgKyppVGxjzLuIwCgYIKoZIzj0EAwMDaQAwZgIxALtj1tQdsH/9yuHhfNTN
++    WFylc9zkpmr0N8aMx0rycink+Pn94b//FuUSEs3zm27+wgIxAK3WfwvAJdDNPTf/
++    J6P+rsdsoULaJ3jQV1+uu35LjpqomiYKhQhBLpPvW5TTPMYz8g==
++    -----END CERTIFICATE-----
+diff --git a/clusters/dev/identity/trust/webapp-django-vite.configmap.yaml b/clusters/dev/identity/trust/webapp-django-vite.configmap.yaml
+new file mode 100644
+index 0000000..145466e
+--- /dev/null
++++ b/clusters/dev/identity/trust/webapp-django-vite.configmap.yaml
+@@ -0,0 +1,19 @@
++apiVersion: v1
++kind: ConfigMap
++metadata:
++  name: identity-ca
++  namespace: webapp-django-vite
++data:
++  ca.crt: |
++    -----BEGIN CERTIFICATE-----
++    MIIB0TCCAVagAwIBAgIUIwDOvSdSPOJGMo9mjafSNArHuZswCgYIKoZIzj0EAwMw
++    JjEkMCIGA1UEAwwbZGV2LWtleWNsb2FrLWJhY2tjaGFubmVsLWNhMB4XDTI2MTAz
++    MDIxMTIwMFoXDTM2MTAyODIxMTIwMFowJjEkMCIGA1UEAwwbZGV2LWtleWNsb2Fr
++    LWJhY2tjaGFubmVsLWNhMHYwEAYHKoZIzj0CAQYFK4EEACIDYgAEauCcSXUIRoRb
++    FEuPjTvb83EBXPF/AEQuJLUraQTAv3sviSe/l0AxRVd8k+x4/9XtNqME4yHdcpa2
++    YTc3Fvf22HjXjbUU+HNfDNEl4S85BtmqX0gBpinq/ZlVenybRWUKo0UwQzASBgNV
++    HRMBAf8ECDAGAQH/AgEAMA4GA1UdDwEB/wQEAwIBhjAdBgNVHQ4EFgQUR3dWBjyS
++    yrIeOfgKyppVGxjzLuIwCgYIKoZIzj0EAwMDaQAwZgIxALtj1tQdsH/9yuHhfNTN
++    WFylc9zkpmr0N8aMx0rycink+Pn94b//FuUSEs3zm27+wgIxAK3WfwvAJdDNPTf/
++    J6P+rsdsoULaJ3jQV1+uu35LjpqomiYKhQhBLpPvW5TTPMYz8g==
++    -----END CERTIFICATE-----
+diff --git a/clusters/dev/init-manifests/identity-registration.ks.yaml b/clusters/dev/init-manifests/identity-registration.ks.yaml
+new file mode 100644
+index 0000000..7af14c8
+--- /dev/null
++++ b/clusters/dev/init-manifests/identity-registration.ks.yaml
+@@ -0,0 +1,17 @@
++apiVersion: kustomize.toolkit.fluxcd.io/v1
++kind: Kustomization
++metadata:
++  name: identity-registration
++spec:
++  dependsOn:
++    - name: infrastructure
++    - name: secrets
++  interval: 1h
++  retryInterval: 1m
++  timeout: 10m
++  path: ./clusters/dev/identity/registration
++  prune: true
++  sourceRef:
++    kind: GitRepository
++    name: homelab-infrastructure
++    namespace: flux-system
+diff --git a/clusters/dev/init-manifests/kustomization.yaml b/clusters/dev/init-manifests/kustomization.yaml
+index 36f4843..8c48464 100644
+--- a/clusters/dev/init-manifests/kustomization.yaml
++++ b/clusters/dev/init-manifests/kustomization.yaml
+@@ -7,3 +7,4 @@ resources:
+   - infrastructure.ks.yaml
+   - apps.ks.yaml
+   - secrets.ks.yaml
++  - identity-registration.ks.yaml
+diff --git a/clusters/dev/init-manifests/secrets/campfire-oidc.secret.yaml b/clusters/dev/init-manifests/secrets/campfire-oidc.secret.yaml
+new file mode 100644
+index 0000000..fa403bd
+--- /dev/null
++++ b/clusters/dev/init-manifests/secrets/campfire-oidc.secret.yaml
+@@ -0,0 +1,32 @@
++apiVersion: v1
++kind: Secret
++metadata:
++    name: campfire-oidc
++    annotations:
++        reflector.v1.k8s.emberstack.com/reflection-allowed: "true"
++        reflector.v1.k8s.emberstack.com/reflection-allowed-namespaces: keycloak,webapp-django-vite
++        reflector.v1.k8s.emberstack.com/reflection-auto-enabled: "true"
++        reflector.v1.k8s.emberstack.com/reflection-auto-namespaces: keycloak,webapp-django-vite
++type: Opaque
++stringData:
++    OIDC_ENABLED: ENC[AES256_GCM,data:2D6f9A==,iv:MUrhzTZEddQI4t+xBhmuhK6cnBfpGMkX8dfz3Iq2YsY=,tag:IKiHDKcwCWFMUfJNM7W+rQ==,type:str]
++    OIDC_CLIENT_ID: ENC[AES256_GCM,data:u6wq7ZHGgKU=,iv:rLu0edNe+HHKu9Segc3Id+COsVZ2wtxEFhF2DSYkDUo=,tag:Yns8SwQ3HlYC/269aPaXVw==,type:str]
++    OIDC_CLIENT_SECRET: ENC[AES256_GCM,data:/S4hYtGXGS6PtER/xX4WEW//VJRZDx313c/m0ssRIKsPhEewmLs+e7fxscTE/vGT3yng9yWPFLmZ6BUp2kgNEA==,iv:WIV6K35+3IUykodd/sME0SnulHofZCeI3fAv4FKFNqs=,tag:8Cn1ckmbjoYprK9Tw+5rpw==,type:str]
++    OIDC_ISSUER: ENC[AES256_GCM,data:jpSvIqnX3B8WD9T/ajtlNY9N3rlGJ6YePtynsX0w+lBb4Et3p90je6zOr+HZfg==,iv:VJ3SyzSHWvnNGpJcU4MTrqv4D7WtmE5lj7QCDZrSHWE=,tag:wPj62syYfvj49dRQAGeoyw==,type:str]
++    OIDC_BACKCHANNEL: ENC[AES256_GCM,data:33Me/AvHkjdSl1rPDu+Plo8lGaPKfz0e110ZDlST1AsGXV3Ihet/35YWLKd6jcTy7TJBrSmiqpn/bBhR0F6yXPS6fDwDVUE=,iv:/UypGpNMiMvyyFEND40/g+PYve5JhUkFkMUjyA/QYdw=,tag:aGWGps42bptZrRWBrYf6aw==,type:str]
++    OIDC_CA_FILE: ENC[AES256_GCM,data:SqJ7yU2waX3kY5fmfXAKShy4SnzL8dY=,iv:OUyv9yMRjdhJGHprxsfLercSmRA3rkyg4Y+RjZ1oj5s=,tag:iTc7Gcw5TXPElatUPXESyQ==,type:str]
++sops:
++    age:
++        - enc: |
++            -----BEGIN AGE ENCRYPTED FILE-----
++            YWdlLWVuY3J5cHRpb24ub3JnL3YxCi0+IFgyNTUxOSBubGM2Z2NJT0RSZXd4M2tY
++            YVdXcXMyelN4NHhiSFhNK1BGd2hlUnBZWjFzCkJEcCtkNHM4ekVrY3dBcng3cnhV
++            MUNYZ253WE0zS3MwMHRibDhyWS9oRGMKLS0tIG5oZHpKL1M3NkY4WFpUQW9CeWZU
++            Mm5OV1RXWStyYjNyMFFEdzZDSG9idkkKuDCSnxnOqJFpHoEEHFnzqIySJZgsDR9P
++            u/25PJqo5gi7wZeJBaJyOaNUCkMaGncXv05pikVq+9SYp9iBJ3/fUg==
++            -----END AGE ENCRYPTED FILE-----
++          recipient: age1x4zvv324m49ca3xwmv7ukknrnxkcthzf780nu8hkuykfdn0h4upqger5a3
++    encrypted_regex: ^(data|stringData)$
++    lastmodified: "2026-10-31T21:12:00Z"
++    mac: ENC[AES256_GCM,data:RjyAXyvw7uCpGlyeSIAEIP9boVWtr3R8++NQy7pJpHd6tNEEzHdv21DeCKdEh5ZyAoGjAptz8J+H6VKSkrZt9F/CsYllqiQhj1YQQtdePenufW4OyGH59GK0gl6x9lICauquodoyMoXC1GX2Q5bZ6BlcOuNTjjW+WnLThxgKHJU=,iv:cbU+XObPxcixvm0EfICRZElfbmnq2UMrWXqh6MW2w3k=,tag:qR/2FiDMjSQG4tF6dOp7zg==,type:str]
++    version: 3.13.3
+diff --git a/clusters/dev/init-manifests/secrets/grafana-oidc.secret.yaml b/clusters/dev/init-manifests/secrets/grafana-oidc.secret.yaml
+new file mode 100644
+index 0000000..566ef4e
+--- /dev/null
++++ b/clusters/dev/init-manifests/secrets/grafana-oidc.secret.yaml
+@@ -0,0 +1,27 @@
++apiVersion: v1
++kind: Secret
++metadata:
++    name: grafana-oidc
++    annotations:
++        reflector.v1.k8s.emberstack.com/reflection-allowed: "true"
++        reflector.v1.k8s.emberstack.com/reflection-allowed-namespaces: keycloak,monitoring
++        reflector.v1.k8s.emberstack.com/reflection-auto-enabled: "true"
++        reflector.v1.k8s.emberstack.com/reflection-auto-namespaces: keycloak,monitoring
++type: Opaque
++stringData:
++    GF_AUTH_GENERIC_OAUTH_CLIENT_SECRET: ENC[AES256_GCM,data:Ax0mBn6FbDKRJWmN0sxWBsgAXxoiz0aVMM9Pm1BWse39fNXyINyIVojOhU9d7blZD3HiwoRQJS1ILU1verKpLw==,iv:SOC8c9dXAtsR3zmiJJj4cfat+L7MFMoqd41uQwf3+VU=,tag:+RJgEOZkojeIiuOOnNcPrQ==,type:str]
++sops:
++    age:
++        - enc: |
++            -----BEGIN AGE ENCRYPTED FILE-----
++            YWdlLWVuY3J5cHRpb24ub3JnL3YxCi0+IFgyNTUxOSBFc2lURnVYdFAxakpVUFZn
++            d1pvaGJQWTdQSlFGTSt3Vk1QOTUrMEt2Smd3ClhhN2NLdkZvcmg3SkE0cmVBUkly
++            bmpIYldXeTVIekpXQUg4b29TM3JKU3MKLS0tIG5MZ2VPZS91SkYvWDd6SDBwL0ZB
++            TEMrdkQ5emZSd0hCS2ZZdXQxVXVwUGMKPSnyy3CzDEdOj6s2kgOtvATj1ws8/gt+
++            ilXNy8JUaS2HGSq8N69wdFTq2cyG8WRx4WvkKyOidbPNnSjKbacurw==
++            -----END AGE ENCRYPTED FILE-----
++          recipient: age1x4zvv324m49ca3xwmv7ukknrnxkcthzf780nu8hkuykfdn0h4upqger5a3
++    encrypted_regex: ^(data|stringData)$
++    lastmodified: "2026-10-31T21:12:00Z"
++    mac: ENC[AES256_GCM,data:gMoi4yLHIkiBcV99nxBg7u1I+5LESbu9aQG/C5JLZnSnPjbg5mRKN8kH6rhNASDkbLd60gX6/x6vPvkmlcztB8v64ghTPYoBnVBH5z/rPsp7T2Tj+0/yQ2Eliu0YUoDOjvOqwDQUVpEjmwKAj3JpmLSEoPFtSz/lFUbJbDDV8u0=,iv:7ELVtsS87tqY2YiGivDi6BUY9xzmVzaAOmZJ8tbRaI4=,tag:nmwRkc/M3q7gV/H/0VYjhg==,type:str]
++    version: 3.13.3
+diff --git a/clusters/dev/init-manifests/secrets/identity-ca.secret.yaml b/clusters/dev/init-manifests/secrets/identity-ca.secret.yaml
+new file mode 100644
+index 0000000..347087f
+--- /dev/null
++++ b/clusters/dev/init-manifests/secrets/identity-ca.secret.yaml
+@@ -0,0 +1,28 @@
++apiVersion: v1
++kind: Secret
++metadata:
++    name: identity-ca
++    annotations:
++        reflector.v1.k8s.emberstack.com/reflection-allowed: "true"
++        reflector.v1.k8s.emberstack.com/reflection-allowed-namespaces: keycloak
++        reflector.v1.k8s.emberstack.com/reflection-auto-enabled: "true"
++        reflector.v1.k8s.emberstack.com/reflection-auto-namespaces: keycloak
++type: kubernetes.io/tls
++stringData:
++    tls.crt: ENC[AES256_GCM,data:kwGvOz8gZZHd1Wu4qA1EX8L/f1gVdWpKKLucV7N2kWluEHwZ3HN/FKfPBgGdxnLiYHPvmEVgRHNjOyOgd5q+a+STmtewAbMOW3ju+lHLEtCM7KXe3oQdzmBXvNjE0D5dD+fiZDF4DBsb1cn912lkp4nRxhuLYVvQsAljeZgEPIxg6dg9gUgI+WWrhMga6/2j31K+208kSdkDaw7N+kRbPK4Jdj+yZRyXtMBV6+Uj1R2kt9wCjDPzI16ufiTsMet4PqAq3zTaadAMqa3kloriGzeCutwRUPJvVsJunmPpxLNVvgTT0qPQjpZL/k7sU0be6HWymM9ToOTgb5UWqUzHv9rguI0ur4DYMj+3aPWM4FR7fZ56TQumB8aiCxeM6f70mBuZ9n4lLVp7C0hgemNu3NhOa58Q6LqLbprum6grQIMCEG8EqS6YahfvhEg1m9i6dGmeYWc1UD+ttAuG1C5dbD24h/iX+5AExygvO/7hov5SgB7MNwV0bwbf3pJZNB8kA/cGtBtVnBHD4LcGaFVBK7lA4cCvUhd2Z6mdL7UZjPAfxjtwbzbZ3MYAi/LoSx5vEP5hb/lkNa9OFkIgeEeKCZuWwJNxa7jfVGqN0O6o9TGRsAlENDN/DnXJHzdPwODaHOFRT7/XU10fXAN7I9PHKMtpnztUk5MfF9cdCkgEDltiLJa/NVxqGBW1wdXwr2itJXgoU7lDuO52GSoWkiTl9rOU5R6UT/KO9C196y43GhcJx2dmJqVqgOkhn1OLUBDvo5fXqA3nOhHFPOqMlCgjgj/USNzznW1gD/83BnVyKPm8lt+e193FFKfD0lNYCvFWE0cNtGr/096zHNSVRQay/e2EmaIeLI9qVkwufsIpjQ7AtyWNKydFfWZuV1rhHcVapIIhrvChhD9Z7D9cNxclQ55X8qw=,iv:m+3IO69BpblHyUu/Nf4yfbLqCb7gO9aA6ATamhvYnno=,tag:DHW+cN5TujCiJrRZy7yWgQ==,type:str]
++    tls.key: ENC[AES256_GCM,data:D4s4T6rY7mXH8hdRK+gDoErXrNxiD4ADX83abEvas99HbPZ5g2W0QpmxUKSRK9G/5yWQG2DmUZ2yxHoELEHo1ShS2l7GSJVxahRvcohFya26dHgZ5nnZ5OIYorQHthZFh7s/5UGwNp0sKluyWtpgcqwToH0+ofVTvZsocU7zBSWyKfRVYhJd7Q8xaeq9pilxPZV3BX7KA6nsVSUPkOeuSjxV+X+4j8YNHpAXOTdpfF19+xCviZDRyOwdwOsbHi5EwC5aiCEHUl4ANF3BcCx1ApOzNzIbh767KRGtXMtWSF+9J4OurzU671SHjZ7G6guq5NLUrEP/MM5CVykUs6y8z8M6Llagg2eQoubJOQM3jwaHk2dAAm/3thiusEgB5r3eM1PbvImvtyVRzW5XRaeR5Yed,iv:bcZPwPjgn1GBVenP8Ui3M1k6DelVdPUbm+rAiqUnciM=,tag:g0B1N0DBH0h45/ednXQXFw==,type:str]
++sops:
++    age:
++        - enc: |
++            -----BEGIN AGE ENCRYPTED FILE-----
++            YWdlLWVuY3J5cHRpb24ub3JnL3YxCi0+IFgyNTUxOSBLY1NvMmU0cXBZMVVVR3Nj
++            aG5sTUMvaGVFUUI3K0RrOTZGWGl0T1A5MTNzCjhJdUZ5N21JK0lDT3YzVDkreWlw
++            eEhFRS93QU5BdGtlanhIVDNPM2JCRjQKLS0tIHBNVG82U1pUSXI3Y3d1RmY5QVVM
++            RXVIeFpjUjc2Y0VBUTNkRjZ0Q0FQNVkKa+MZ1M7uYqGD6Wx7oNt0XX5pHJQCuqVS
++            aiSE9N5GoFhURRopa2t/ASyfpkuh7BMP9cPwmRkz9pV3pFlv3uZBrw==
++            -----END AGE ENCRYPTED FILE-----
++          recipient: age1x4zvv324m49ca3xwmv7ukknrnxkcthzf780nu8hkuykfdn0h4upqger5a3
++    encrypted_regex: ^(data|stringData)$
++    lastmodified: "2026-10-31T21:12:00Z"
++    mac: ENC[AES256_GCM,data:kgQWOgDnUlFTMNZW8G7CwcZBn+y8c8XzehbTusFPlXThnbXRYfnrMmmFhJZKMPI0d9JZy/nDr3d8I/E2zkjnrpU2ssIoTjViv7NkTKp/VUg3PGqjHeQmM4b/6zOTAij0wlS2FksqBNH5xtHHTp2u7IwcwpoDucKHBHh3fwCTM3s=,iv:JafoDB6Mr0g36VYhXEdXLldosPCZOyglhP9ATYLG0lQ=,tag:pePFU2GXuPIOSTtMFrB7gA==,type:str]
++    version: 3.13.3
+diff --git a/clusters/dev/init-manifests/secrets/kustomization.yaml b/clusters/dev/init-manifests/secrets/kustomization.yaml
+index 850e0d0..08aaafd 100644
+--- a/clusters/dev/init-manifests/secrets/kustomization.yaml
++++ b/clusters/dev/init-manifests/secrets/kustomization.yaml
+@@ -8,3 +8,6 @@ resources:
+   - copilot-token.secret.yaml
+   - agentgateway-client-keys.secret.yaml
+   - webapp-django-vite.secret.yaml
++  - identity-ca.secret.yaml
++  - campfire-oidc.secret.yaml
++  - grafana-oidc.secret.yaml
+diff --git a/docs/README.md b/docs/README.md
+index f4804bb..f955d43 100644
+--- a/docs/README.md
++++ b/docs/README.md
+@@ -26,6 +26,7 @@ Paths in the guides are relative to the repository root unless stated otherwise.
+ - [Linkerd](components/linkerd.md).
+ - [KEDA autoscaling and high availability](components/keda.md).
+ - [Monitoring](components/monitoring.md).
++- [Keycloak and central sign-in](components/keycloak.md).
+ - [Reloader](components/reloader.md).
+ 
+ Keep application and infrastructure documentation under `docs/`, not beside
+diff --git a/docs/apps/webapp-django-vite.md b/docs/apps/webapp-django-vite.md
+index 053a8e2..9c8890f 100644
+--- a/docs/apps/webapp-django-vite.md
++++ b/docs/apps/webapp-django-vite.md
+@@ -46,6 +46,12 @@ Local **Ask Campfire** also needs a running RAG service, a PostgreSQL forum
+ database, and a pgvector-enabled embeddings database. Its local URL is
+ configurable with `RAG_SERVICE_URL`.
+ 
++Local development defaults to Django accounts. The dev cluster is configured
++for Keycloak sign-in once the backend and frontend images containing the OIDC
++changes are deployed. Existing accounts must be linked explicitly; see
++[Keycloak and central sign-in](../components/keycloak.md). The source change
++alone does not update the image digests pinned in the Kubernetes manifests.
++
+ ### Agentgateway
+ 
+ Forum summaries and drafts use `chat/llm.py`; the separate RAG service uses the
+@@ -200,8 +206,9 @@ The `chat-db` and `chat-vectors` CloudNativePG clusters run three instances
+ (one primary, two streaming replicas). The backend and MCP server define two
+ Django connections: `default` (`DATABASE_HOST=chat-db-rw`, the primary) and
+ `replica` (`DATABASE_REPLICA_HOST=chat-db-ro`, the read-only replicas).
+-`config.db_router.PrimaryReplicaRouter` sends reads to `replica` and writes and
+-migrations to `default`. Leaving `DATABASE_REPLICA_HOST` unset (local SQLite
++`config.db_router.PrimaryReplicaRouter` sends ordinary reads to `replica`, and
++authentication, identity and session reads, writes and migrations to `default`
++to keep sign-in state consistent. Leaving `DATABASE_REPLICA_HOST` unset (local SQLite
+ development) keeps a single connection. Reads can briefly lag writes; code that
+ must read its own write immediately should use `.using("default")`.
+ 
+diff --git a/docs/architecture.md b/docs/architecture.md
+index 1809f3a..974c22f 100644
+--- a/docs/architecture.md
++++ b/docs/architecture.md
+@@ -31,6 +31,11 @@ two infrastructure roots; individual Flux Kustomizations can add their own
+ dependencies. The imported root and its existing components disable pruning,
+ whereas apps and ordinary infrastructure use pruning.
+ 
++Dev also reconciles a cluster-specific Keycloak operator and instance for
++Grafana and Campfire sign-in. Its operator and CRDs are not pruned, and its
++namespace is protected from Flux pruning. Homelab does not inherit this
++identity deployment or its credentials; see [Keycloak](components/keycloak.md).
++
+ Homelab is a planned single control-plane, single worker Talos cluster; the
+ repository cannot provision its hardware without operator-supplied addresses and
+ disks. Its Flux entry point adopts a Talos-specific Cilium overlay and the
+diff --git a/docs/components/keycloak.md b/docs/components/keycloak.md
+new file mode 100644
+index 0000000..31803a2
+--- /dev/null
++++ b/docs/components/keycloak.md
+@@ -0,0 +1,116 @@
++# Keycloak and central sign-in
++
++The dev cluster deploys the upstream Keycloak operator, a single Keycloak
++instance, and a single CloudNativePG database in `keycloak`. This is a
++development configuration, not a highly available or production-ready
++identity service. The homelab cluster remains unchanged and needs its own
++storage, DNS, issuer, PKI, SOPS recipient, secrets and deployment before using
++central sign-in.
++
++The `homelab` realm supplies OIDC accounts for Grafana and Campfire. The
++operator's one-time RealmImport creates both confidential clients; it does
++not reconcile subsequent realm or client changes. User self-registration and
++password grants are disabled. The operator creates its initial administrator
++Secret as `keycloak/keycloak-initial-admin`. Access the admin console at
++`https://identity.localhost:8443/admin/` after trusting the dev gateway CA.
++Retrieve the bootstrap credentials securely with Kubernetes access, replace
++the temporary administrator with a managed administrator, and enable MFA.
++Do not store or share the credentials.
++
++Create users in the `homelab` realm, including an email address for Grafana.
++Assign the `grafana-admin` realm role only to administrators; other users
++receive Grafana Viewer. Grafana retains its chart-generated local administrator
++as a break-glass account. Its Secret is `monitoring/monitoring-grafana`.
++Keycloak account creation does not automatically grant Django staff or
++superuser permissions.
++
++## Endpoints and trust
++
++Browsers use the gateway at `https://identity.localhost:8443`. Its wildcard
++certificate uses the dev cert-manager root CA, which must be trusted by the
++browser. The operator's internal HTTPS service uses a separate CA and the
++DNS name `keycloak-service.keycloak.svc.cluster.local`. Grafana and Campfire
++trust the public certificate in their `identity-ca` ConfigMaps; neither
++disables TLS verification. Grafana's OAuth HTTP client and its separate JWKS
++HTTP client both use that CA. This avoids resolving `*.localhost` inside pods.
++The signing key and OIDC client secrets are SOPS-encrypted for dev and
++reflected only to the namespaces that need them.
++
++The gateway sends HTTP to Keycloak after external TLS termination. Keycloak
++accepts forwarded headers, so its operator-managed HTTP policy permits only
++the gateway namespace. Internal HTTPS is limited to the Keycloak, monitoring,
++and Campfire namespaces. Those namespaces are trusted: a compromised pod
++there can reach Keycloak and send forwarded headers. Review this boundary,
++gateway host-network behavior, RBAC, and network policies before any
++multi-node or production deployment.
++
++## Campfire rollout and account migration
++
++The dev `campfire-oidc` Secret enables OIDC when the new application image
++reads it. Existing pinned images do not contain this code. After the
++application release is built, update **both** backend and frontend image tags
++and digests together, following the normal Renovate release process. Until
++then, the existing application continues to use local accounts.
++
++OIDC identities are bound by the exact issuer and immutable Keycloak user ID
++(`sub`), never by username or email. New identities create separate Django
++users; existing forum posts remain attached to their original users. To
++preserve an existing account, before its first OIDC login an administrator
++must verify the user's Keycloak ID in the admin console and explicitly link it
++to the existing Django username. With the new backend image deployed:
++
++```sh
++kubectl -n webapp-django-vite exec deploy/webapp-django-vite-backend -- \
++  python manage.py link_oidc_user --username EXISTING_DJANGO_USERNAME \
++  --issuer https://identity.localhost:8443/realms/homelab --subject KEYCLOAK_USER_ID
++```
++
++The command refuses an already-linked user or subject. If a user already
++signed in and a new Django account was created, investigate and migrate the
++data deliberately; the command will not merge accounts. New OIDC users use the
++Keycloak preferred username if it is valid and available, otherwise an opaque
++identifier, and have no usable local password. Usernames are not automatically
++changed if the Keycloak username changes. In OIDC mode the local
++login and registration APIs are disabled, and Django sessions expire after
++one hour. Signing out of Campfire ends its local session, not the Keycloak
++session; disabling a Keycloak account does not immediately revoke an existing
++Campfire session. MCP's bearer token and agentgateway API keys remain
++separate machine credentials.
++
++## Operations
++
++The database has one instance and no configured backup. Establish and test
++database backups, restore procedures, storage capacity and recovery of the
++dev SOPS age key before depending on these accounts. Protect the age key:
++losing it prevents recovery of the encrypted client secrets and internal CA
++private key. Do not copy the dev identity CA or credentials to homelab.
++
++The internal CA certificate is committed as public ConfigMaps and expires
++after ten years; its private key is in `identity-ca.secret.yaml`. Rotate the
++CA before expiry by securely creating a new CA and encrypted Secret, updating
++both public ConfigMaps, and coordinating certificate reissuance and client
++rollouts. Keep old and new trust during transition. The server certificate is
++renewed by cert-manager. Do not expose the CA private key to application
++namespaces.
++
++Client secrets are in `campfire-oidc.secret.yaml` and
++`grafana-oidc.secret.yaml`. Since RealmImport is creation-only, editing an
++encrypted Secret does **not** rotate the corresponding Keycloak client.
++Coordinate client secret changes in the Keycloak admin console and the SOPS
++Secret, restart consumers as needed, and verify login; plan for a brief outage.
++Do not re-run the import expecting it to update an existing realm.
++
++The operator bundle is pinned in the dev operator Kustomization and is
++Renovate-managed with manual review. Its matching Keycloak image is selected
++by the upstream operator bundle. Before upgrading, review Keycloak migration
++notes, check database compatibility, and verify backups. CRDs and operator
++resources use `prune: false`; deleting the registration does not uninstall
++them automatically. The Keycloak namespace is also protected from Flux
++pruning, but deleting it manually destroys namespaced workloads and may
++destroy database storage depending on its storage class.
++
++After reconciliation, verify the `keycloak-operator`, `keycloak`, and
++`identity-trust` Flux Kustomizations; the database, Keycloak and RealmImport
++conditions; the browser certificate; both OIDC logins; Grafana role mapping;
++and Campfire account linking and logout. Do not assume rendered YAML alone
++proves that sign-in works.
+diff --git a/docs/components/monitoring.md b/docs/components/monitoring.md
+index d7a4660..d4801f6 100644
+--- a/docs/components/monitoring.md
++++ b/docs/components/monitoring.md
+@@ -2,6 +2,11 @@
+ 
+ The kube-prometheus-stack provides Prometheus, Grafana, Alertmanager, Kubernetes dashboards, and its default alert rules for pod crash loops, node readiness, and filesystem capacity. Additional rules alert when a container is OOM-killed or a pod's readiness or liveness probe fails. Alerts are labeled with `cluster: dev`, which is included in the Slack message title.
+ 
+-Grafana is available at `https://grafana.localhost`. The chart generates an admin password on installation and stores it in the `monitoring-grafana` Secret in the `monitoring` namespace.
++In dev, Grafana is available at `https://grafana.localhost:8443` and offers
++Keycloak sign-in when the identity resources are ready. See
++[Keycloak and central sign-in](keycloak.md) for user provisioning and roles.
++The chart-generated local administrator remains available for recovery; its
++password is stored in the `monitoring-grafana` Secret in the `monitoring`
++namespace. Homelab does not yet have OIDC configured.
+ 
+ Before Slack notifications can be delivered, edit `stringData.slack_api_url` in `clusters/dev/init-manifests/secrets/alertmanager-slack.secret.yaml` with SOPS and set it to the incoming webhook URL for the desired Slack channel. Do not commit the webhook URL in plaintext.
+diff --git a/infrastructure/components/monitoring/kube-prometheus-stack.helmrelease.yaml b/infrastructure/components/monitoring/kube-prometheus-stack.helmrelease.yaml
+index d6e373d..5659b16 100644
+--- a/infrastructure/components/monitoring/kube-prometheus-stack.helmrelease.yaml
++++ b/infrastructure/components/monitoring/kube-prometheus-stack.helmrelease.yaml
+@@ -16,6 +16,11 @@ spec:
+     crds: CreateReplace
+     remediation:
+       retries: 3
++  valuesFrom:
++    - kind: ConfigMap
++      name: grafana-oidc-values
++      valuesKey: values.yaml
++      optional: true
+   values:
+     alertmanager:
+       config:
+diff --git a/renovate.json b/renovate.json
+index eb577ad..43dbb7f 100644
+--- a/renovate.json
++++ b/renovate.json
+@@ -32,6 +32,12 @@
+       "matchDepNames": ["siderolabs/talos", "kubernetes/kubernetes"],
+       "automerge": false
+     },
++    {
++      "description": "Review Keycloak operator and server upgrades together",
++      "matchManagers": ["custom.regex"],
++      "matchDepNames": ["keycloak/keycloak-k8s-resources"],
++      "automerge": false
++    },
+     {
+       "description": "Review Cilium bootstrap and Flux adoption upgrades together",
+       "matchPackageNames": ["quay.io/cilium/charts/cilium"],
+@@ -137,6 +143,16 @@
+     }
+   ],
+   "customManagers": [
++    {
++      "customType": "regex",
++      "description": "Update the pinned Keycloak operator bundle",
++      "managerFilePatterns": ["/^clusters\\/dev\\/identity\\/operator\\/kustomization\\.yaml$/"],
++      "matchStrings": [
++        "https://github\\.com/keycloak/keycloak-k8s-resources//kubernetes\\?ref=(?<currentValue>[^\\s]+)"
++      ],
++      "datasourceTemplate": "github-tags",
++      "depNameTemplate": "keycloak/keycloak-k8s-resources"
++    },
+     {
+       "customType": "regex",
+       "description": "Update the Dragonfly operator's remote manifest tag",
+diff --git a/src/webapp-django-vite/backend/chat/management/commands/link_oidc_user.py b/src/webapp-django-vite/backend/chat/management/commands/link_oidc_user.py
+new file mode 100644
+index 0000000..68775c8
+--- /dev/null
++++ b/src/webapp-django-vite/backend/chat/management/commands/link_oidc_user.py
+@@ -0,0 +1,33 @@
++from django.contrib.auth import get_user_model
++from django.core.management.base import BaseCommand, CommandError
++from django.db import IntegrityError, transaction
++
++from chat.models import OIDCIdentity
++
++
++class Command(BaseCommand):
++    help = "Link an existing Campfire account to a verified OIDC issuer and subject."
++
++    def add_arguments(self, parser):
++        parser.add_argument("--username", required=True)
++        parser.add_argument("--issuer", required=True)
++        parser.add_argument("--subject", required=True)
++
++    def handle(self, *args, **options):
++        issuer = options["issuer"]
++        subject = options["subject"]
++        if not issuer or not subject or len(issuer) > 255 or len(subject) > 255:
++            raise CommandError("Issuer and subject must be nonempty and at most 255 characters.")
++        user = get_user_model().objects.using("default").filter(
++            username=options["username"]
++        ).first()
++        if user is None:
++            raise CommandError("Campfire user not found.")
++        try:
++            with transaction.atomic(using="default"):
++                OIDCIdentity.objects.using("default").create(
++                    user=user, issuer=issuer, subject=subject
++                )
++        except IntegrityError as error:
++            raise CommandError("This user or identity is already linked.") from error
++        self.stdout.write(self.style.SUCCESS("OIDC identity linked."))
+diff --git a/src/webapp-django-vite/backend/chat/migrations/0002_oidcidentity.py b/src/webapp-django-vite/backend/chat/migrations/0002_oidcidentity.py
+new file mode 100644
+index 0000000..74f42fd
+--- /dev/null
++++ b/src/webapp-django-vite/backend/chat/migrations/0002_oidcidentity.py
+@@ -0,0 +1,27 @@
++from typing import ClassVar
++
++import django.db.models.deletion
++from django.conf import settings
++from django.db import migrations, models
++
++
++class Migration(migrations.Migration):
++    dependencies: ClassVar[list] = [
++        ("chat", "0001_initial"),
++        migrations.swappable_dependency(settings.AUTH_USER_MODEL),
++    ]
++
++    operations: ClassVar[list] = [
++        migrations.CreateModel(
++            name="OIDCIdentity",
++            fields=[
++                ("id", models.BigAutoField(auto_created=True, primary_key=True, serialize=False, verbose_name="ID")),
++                ("issuer", models.CharField(max_length=255)),
++                ("subject", models.CharField(max_length=255)),
++                ("user", models.OneToOneField(on_delete=django.db.models.deletion.CASCADE, to=settings.AUTH_USER_MODEL)),
++            ],
++            options={
++                "constraints": [models.UniqueConstraint(fields=("issuer", "subject"), name="oidc_issuer_subject")],
++            },
++        ),
++    ]
+diff --git a/src/webapp-django-vite/backend/chat/models.py b/src/webapp-django-vite/backend/chat/models.py
+index 80ab73b..4a5c890 100644
+--- a/src/webapp-django-vite/backend/chat/models.py
++++ b/src/webapp-django-vite/backend/chat/models.py
+@@ -11,3 +11,14 @@ class ChatMessage(models.Model):
+ 
+     class Meta:
+         ordering: ClassVar[list[str]] = ["created_at", "id"]
++
++
++class OIDCIdentity(models.Model):
++    user = models.OneToOneField(settings.AUTH_USER_MODEL, on_delete=models.CASCADE)
++    issuer = models.CharField(max_length=255)
++    subject = models.CharField(max_length=255)
++
++    class Meta:
++        constraints: ClassVar[list[models.BaseConstraint]] = [
++            models.UniqueConstraint(fields=["issuer", "subject"], name="oidc_issuer_subject")
++        ]
+diff --git a/src/webapp-django-vite/backend/chat/oidc.py b/src/webapp-django-vite/backend/chat/oidc.py
+new file mode 100644
+index 0000000..1c856f1
+--- /dev/null
++++ b/src/webapp-django-vite/backend/chat/oidc.py
+@@ -0,0 +1,78 @@
++import hashlib
++
++from django.conf import settings
++from django.contrib.auth import get_user_model
++from django.core.exceptions import SuspiciousOperation, ValidationError
++from django.db import IntegrityError, transaction
++from mozilla_django_oidc.auth import OIDCAuthenticationBackend
++
++from .models import OIDCIdentity
++
++
++class CampfireOIDCBackend(OIDCAuthenticationBackend):
++    def verify_token(self, token, **kwargs):
++        claims = super().verify_token(token, **kwargs)
++        audience = claims.get("aud")
++        audiences = [audience] if isinstance(audience, str) else audience
++        if (
++            claims.get("iss") != settings.OIDC_ISSUER
++            or not isinstance(claims.get("sub"), str)
++            or not claims["sub"]
++            or not isinstance(claims.get("exp"), (int, float))
++            or not isinstance(claims.get("iat"), (int, float))
++            or not isinstance(audiences, list)
++            or not all(isinstance(item, str) and item for item in audiences)
++            or settings.OIDC_RP_CLIENT_ID not in audiences
++            or (len(audiences) > 1 and claims.get("azp") != settings.OIDC_RP_CLIENT_ID)
++            or (claims.get("azp") is not None and claims["azp"] != settings.OIDC_RP_CLIENT_ID)
++        ):
++            raise SuspiciousOperation("Invalid OIDC issuer, subject, audience or token lifetime.")
++        return claims
++
++    def get_or_create_user(self, access_token, id_token, payload):
++        claims = self.get_userinfo(access_token, id_token, payload)
++        if claims.get("sub") != payload["sub"]:
++            raise SuspiciousOperation("OIDC userinfo subject does not match the ID token.")
++        issuer, subject = payload["iss"], payload["sub"]
++        if len(issuer) > 255 or len(subject) > 255:
++            raise SuspiciousOperation("OIDC identity is too long.")
++        identities = OIDCIdentity.objects.using("default").select_related("user")
++        identity = identities.filter(issuer=issuer, subject=subject).first()
++        if identity:
++            return identity.user if identity.user.is_active else None
++        digest = hashlib.sha256(f"{issuer}\0{subject}".encode()).hexdigest()
++        user_model = get_user_model()
++        fallback = f"oidc_{digest}"
++        preferred = claims.get("preferred_username")
++        if isinstance(preferred, str):
++            preferred = preferred.strip()
++            try:
++                preferred = user_model._meta.get_field("username").clean(preferred, None)
++            except ValidationError:
++                preferred = None
++        else:
++            preferred = None
++        candidates = [preferred, fallback] if preferred and preferred != fallback else [fallback]
++        for username in candidates:
++            if username != fallback and user_model.objects.using("default").filter(username=username).exists():
++                continue
++            try:
++                with transaction.atomic(using="default"):
++                    user = user_model.objects.db_manager("default").create_user(
++                        username=username, password=None
++                    )
++                    OIDCIdentity.objects.using("default").create(
++                        user=user, issuer=issuer, subject=subject
++                    )
++                    return user
++            except IntegrityError:
++                identity = identities.filter(issuer=issuer, subject=subject).first()
++                if identity:
++                    return identity.user if identity.user.is_active else None
++                if username == fallback or not user_model.objects.using("default").filter(username=username).exists():
++                    raise
++
++    def get_user(self, user_id):
++        return get_user_model().objects.using("default").filter(
++            pk=user_id, is_active=True
++        ).first()
+diff --git a/src/webapp-django-vite/backend/chat/test_oidc.py b/src/webapp-django-vite/backend/chat/test_oidc.py
+new file mode 100644
+index 0000000..41c4041
+--- /dev/null
++++ b/src/webapp-django-vite/backend/chat/test_oidc.py
+@@ -0,0 +1,164 @@
++import time
++from unittest.mock import patch
++from urllib.parse import parse_qs, urlparse
++
++import jwt
++from cryptography.hazmat.primitives.asymmetric import rsa
++from django.contrib.auth import get_user_model
++from django.contrib.sessions.models import Session
++from django.core.exceptions import SuspiciousOperation
++from django.core.management import call_command
++from django.core.management.base import CommandError
++from django.test import TestCase, override_settings
++
++from config.db_router import PrimaryReplicaRouter
++
++from .models import OIDCIdentity
++from .oidc import CampfireOIDCBackend
++
++ISSUER = "https://identity.example/realms/homelab"
++
++
++@override_settings(
++    OIDC_ENABLED=True,
++    OIDC_ISSUER=ISSUER,
++    OIDC_RP_CLIENT_ID="campfire",
++    OIDC_RP_CLIENT_SECRET="client-secret",
++    OIDC_RP_SIGN_ALGO="RS256",
++    OIDC_OP_TOKEN_ENDPOINT="https://internal/token",
++    OIDC_OP_USER_ENDPOINT="https://internal/userinfo",
++    OIDC_OP_JWKS_ENDPOINT="https://internal/certs",
++    OIDC_OP_AUTHORIZATION_ENDPOINT="https://identity.example/auth",
++    OIDC_USE_PKCE=True,
++)
++class OIDCBackendTests(TestCase):
++    @classmethod
++    def setUpTestData(cls):
++        cls.key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
++
++    def setUp(self):
++        self.backend = CampfireOIDCBackend()
++        self.claims = {
++            "iss": ISSUER,
++            "sub": "subject-1",
++            "aud": "campfire",
++            "exp": int(time.time()) + 300,
++            "iat": int(time.time()),
++            "nonce": "nonce-1",
++        }
++
++    def verify(self, changes=None, key=None, nonce="nonce-1"):
++        token = jwt.encode({**self.claims, **(changes or {})}, key or self.key, algorithm="RS256")
++        with patch.object(self.backend, "retrieve_matching_jwk", return_value=self.key.public_key()):
++            return self.backend.verify_token(token, nonce=nonce)
++
++    def test_signed_token_requires_expected_issuer_audience_lifetime_and_nonce(self):
++        self.assertEqual(self.verify()["sub"], "subject-1")
++        for changes in [
++            {"iss": "https://wrong.example"},
++            {"aud": "another-client"},
++            {"aud": ["campfire", "another-client"]},
++            {"azp": "another-client"},
++            {"sub": ""},
++            {"exp": None},
++            {"iat": None},
++        ]:
++            with self.subTest(changes=changes), self.assertRaises((SuspiciousOperation, jwt.PyJWTError, TypeError)):
++                self.verify(changes)
++        with self.assertRaises(SuspiciousOperation):
++            self.verify(nonce="wrong")
++        with self.assertRaises(jwt.PyJWTError):
++            self.verify({"exp": int(time.time()) - 60})
++        with self.assertRaises(SuspiciousOperation):
++            self.verify(key=rsa.generate_private_key(public_exponent=65537, key_size=2048))
++
++    def test_stable_subject_creates_one_user_without_linking_existing_name_or_email(self):
++        local = get_user_model().objects.create_user("camper", email="camper@example.com")
++        claims = {"sub": "subject-1", "preferred_username": "camper", "email": local.email}
++        with patch.object(self.backend, "get_userinfo", return_value=claims):
++            user = self.backend.get_or_create_user("access", "id", self.claims)
++            self.assertNotEqual(user.pk, local.pk)
++            self.assertFalse(user.has_usable_password())
++            self.assertEqual(self.backend.get_or_create_user("access", "id", self.claims), user)
++        self.assertEqual(OIDCIdentity.objects.count(), 1)
++
++    def test_new_user_uses_available_valid_preferred_username(self):
++        with patch.object(self.backend, "get_userinfo", return_value={
++            "sub": "subject-1", "preferred_username": "new-camper"
++        }):
++            user = self.backend.get_or_create_user("access", "id", self.claims)
++        self.assertEqual(user.username, "new-camper")
++
++    def test_subject_mismatch_and_disabled_user_are_rejected(self):
++        with (
++            patch.object(self.backend, "get_userinfo", return_value={"sub": "other"}),
++            self.assertRaises(SuspiciousOperation),
++        ):
++            self.backend.get_or_create_user("access", "id", self.claims)
++        user = get_user_model().objects.create_user("disabled", is_active=False)
++        OIDCIdentity.objects.create(user=user, issuer=ISSUER, subject="subject-1")
++        with patch.object(self.backend, "get_userinfo", return_value={"sub": "subject-1"}):
++            self.assertIsNone(self.backend.get_or_create_user("access", "id", self.claims))
++        self.assertIsNone(self.backend.get_user(user.pk))
++
++    def test_local_credentials_are_disabled(self):
++        self.assertEqual(self.client.post("/api/login/").status_code, 403)
++        self.assertEqual(self.client.post("/api/register/").status_code, 403)
++        self.assertTrue(self.client.get("/api/auth-config/").json()["oidc"])
++
++    def test_explicit_migration_links_existing_account_only_once(self):
++        user = get_user_model().objects.create_user("existing")
++        call_command("link_oidc_user", username="existing", issuer=ISSUER, subject="subject-1")
++        with patch.object(self.backend, "get_userinfo", return_value={"sub": "subject-1"}):
++            self.assertEqual(self.backend.get_or_create_user("access", "id", self.claims), user)
++        with self.assertRaises(CommandError):
++            call_command("link_oidc_user", username="existing", issuer=ISSUER, subject="other")
++
++    @override_settings(ROOT_URLCONF="chat.test_urls")
++    def test_authorization_uses_state_nonce_and_pkce_and_rejects_bad_state(self):
++        response = self.client.get("/api/oidc/authenticate/")
++        self.assertEqual(response.status_code, 302)
++        params = parse_qs(urlparse(response["Location"]).query)
++        self.assertEqual(params["client_id"], ["campfire"])
++        self.assertEqual(params["code_challenge_method"], ["S256"])
++        self.assertTrue(params["state"][0])
++        self.assertTrue(params["nonce"][0])
++        self.assertEqual(
++            self.client.get("/api/oidc/callback/?code=code&state=bad").status_code,
++            400,
++        )
++
++    @override_settings(
++        ROOT_URLCONF="chat.test_urls",
++        AUTHENTICATION_BACKENDS=["chat.oidc.CampfireOIDCBackend"],
++    )
++    def test_authorization_callback_creates_session_and_cannot_replay_state(self):
++        response = self.client.get("/api/oidc/authenticate/")
++        params = parse_qs(urlparse(response["Location"]).query)
++        state = params["state"][0]
++        token = jwt.encode(
++            {**self.claims, "nonce": params["nonce"][0]}, self.key, algorithm="RS256"
++        )
++        with (
++            patch.object(CampfireOIDCBackend, "get_token", return_value={
++                "id_token": token, "access_token": "access"
++            }) as exchange,
++            patch.object(CampfireOIDCBackend, "retrieve_matching_jwk", return_value=self.key.public_key()),
++            patch.object(CampfireOIDCBackend, "get_userinfo", return_value={
++                "sub": "subject-1", "preferred_username": "new-camper"
++            }),
++        ):
++            callback = f"/api/oidc/callback/?code=code&state={state}"
++            self.assertEqual(self.client.get(callback).status_code, 302)
++            self.assertTrue(exchange.call_args.args[0]["code_verifier"])
++            self.assertEqual(
++                self.client.session["_auth_user_id"],
++                str(get_user_model().objects.get(username="new-camper").pk),
++            )
++            self.assertEqual(self.client.get(callback).status_code, 400)
++
++    def test_identity_and_sessions_read_from_primary(self):
++        router = PrimaryReplicaRouter()
++        self.assertEqual(router.db_for_read(Session), "default")
++        self.assertEqual(router.db_for_read(get_user_model()), "default")
++        self.assertEqual(router.db_for_read(OIDCIdentity), "default")
+diff --git a/src/webapp-django-vite/backend/chat/test_urls.py b/src/webapp-django-vite/backend/chat/test_urls.py
+new file mode 100644
+index 0000000..eb1f066
+--- /dev/null
++++ b/src/webapp-django-vite/backend/chat/test_urls.py
+@@ -0,0 +1,3 @@
++from django.urls import include, path
++
++urlpatterns = [path("api/oidc/", include("mozilla_django_oidc.urls"))]
+diff --git a/src/webapp-django-vite/backend/chat/views.py b/src/webapp-django-vite/backend/chat/views.py
+index d73daf7..90e880d 100644
+--- a/src/webapp-django-vite/backend/chat/views.py
++++ b/src/webapp-django-vite/backend/chat/views.py
+@@ -1,5 +1,6 @@
+ import json
+ 
++from django.conf import settings
+ from django.contrib.auth import authenticate, get_user_model, login, logout
+ from django.contrib.auth.password_validation import validate_password
+ from django.core.exceptions import ValidationError
+@@ -47,8 +48,15 @@ def current_user(request):
+     return JsonResponse({"username": request.user.get_username()})
+ 
+ 
++@require_GET
++def auth_config(request):
++    return JsonResponse({"oidc": settings.OIDC_ENABLED})
++
++
+ @require_POST
+ def register(request):
++    if settings.OIDC_ENABLED:
++        return JsonResponse({"error": "Use the central sign-in."}, status=403)
+     data = _json_body(request)
+     if data is not None and (
+         not isinstance(data.get("username"), str)
+@@ -82,6 +90,8 @@ def register(request):
+ 
+ @require_POST
+ def login_user(request):
++    if settings.OIDC_ENABLED:
++        return JsonResponse({"error": "Use the central sign-in."}, status=403)
+     data = _json_body(request)
+     if data is not None and (
+         not isinstance(data.get("username"), str)
+diff --git a/src/webapp-django-vite/backend/config/db_router.py b/src/webapp-django-vite/backend/config/db_router.py
+index 7ed018f..a9024b6 100644
+--- a/src/webapp-django-vite/backend/config/db_router.py
++++ b/src/webapp-django-vite/backend/config/db_router.py
+@@ -2,6 +2,8 @@ class PrimaryReplicaRouter:
+     """Send reads to the read-only replica and writes to the primary."""
+ 
+     def db_for_read(self, model, **hints):
++        if model._meta.app_label in {"auth", "sessions"} or model._meta.label_lower == "chat.oidcidentity":
++            return "default"
+         return "replica"
+ 
+     def db_for_write(self, model, **hints):
+diff --git a/src/webapp-django-vite/backend/config/settings.py b/src/webapp-django-vite/backend/config/settings.py
+index bc50b31..8d52d45 100644
+--- a/src/webapp-django-vite/backend/config/settings.py
++++ b/src/webapp-django-vite/backend/config/settings.py
+@@ -109,6 +109,27 @@
+ X_FRAME_OPTIONS = "DENY"
+ DATA_UPLOAD_MAX_MEMORY_SIZE = 65536
+ 
++OIDC_ENABLED = os.environ.get("OIDC_ENABLED", "false").lower() == "true"
++if OIDC_ENABLED:
++    INSTALLED_APPS += ["mozilla_django_oidc"]
++    AUTHENTICATION_BACKENDS = ["chat.oidc.CampfireOIDCBackend"]
++    OIDC_RP_CLIENT_ID = os.environ["OIDC_CLIENT_ID"]
++    OIDC_RP_CLIENT_SECRET = os.environ["OIDC_CLIENT_SECRET"]
++    OIDC_ISSUER = os.environ["OIDC_ISSUER"].rstrip("/")
++    OIDC_OP_AUTHORIZATION_ENDPOINT = f"{OIDC_ISSUER}/protocol/openid-connect/auth"
++    OIDC_BACKCHANNEL = os.environ["OIDC_BACKCHANNEL"].rstrip("/")
++    OIDC_OP_TOKEN_ENDPOINT = f"{OIDC_BACKCHANNEL}/protocol/openid-connect/token"
++    OIDC_OP_USER_ENDPOINT = f"{OIDC_BACKCHANNEL}/protocol/openid-connect/userinfo"
++    OIDC_OP_JWKS_ENDPOINT = f"{OIDC_BACKCHANNEL}/protocol/openid-connect/certs"
++    OIDC_RP_SIGN_ALGO = "RS256"
++    OIDC_VERIFY_SSL = os.environ.get("OIDC_CA_FILE") or True
++    OIDC_RP_SCOPES = "openid profile"
++    OIDC_USE_PKCE = True
++    OIDC_TIMEOUT = 10
++    SESSION_COOKIE_AGE = 3600
++    LOGIN_REDIRECT_URL = "/"
++    LOGIN_REDIRECT_URL_FAILURE = "/?login=failed"
++
+ AGENTGATEWAY_BASE_URL = os.environ.get(
+     "AGENTGATEWAY_BASE_URL", "http://agentgateway-proxy.agentgateway.svc.cluster.local:4000/v1"
+ )
+diff --git a/src/webapp-django-vite/backend/config/urls.py b/src/webapp-django-vite/backend/config/urls.py
+index e940707..b2d7f36 100644
+--- a/src/webapp-django-vite/backend/config/urls.py
++++ b/src/webapp-django-vite/backend/config/urls.py
+@@ -1,5 +1,6 @@
++from django.conf import settings
+ from django.contrib import admin
+-from django.urls import path
++from django.urls import include, path
+ 
+ from chat import views
+ 
+@@ -7,6 +8,7 @@
+     path("admin/", admin.site.urls),
+     path("api/health/", views.health, name="health"),
+     path("api/csrf/", views.csrf_token, name="csrf"),
++    path("api/auth-config/", views.auth_config, name="auth-config"),
+     path("api/me/", views.current_user, name="current-user"),
+     path("api/register/", views.register, name="register"),
+     path("api/login/", views.login_user, name="login"),
+@@ -17,3 +19,6 @@
+     path("api/tools/", views.tool_catalog, name="tool-catalog"),
+     path("api/tools/<str:name>/", views.execute_tool, name="execute-tool"),
+ ]
++
++if settings.OIDC_ENABLED:
++    urlpatterns += [path("api/oidc/", include("mozilla_django_oidc.urls"))]
+diff --git a/src/webapp-django-vite/backend/requirements.txt b/src/webapp-django-vite/backend/requirements.txt
+index f681a19..f150c2d 100644
+--- a/src/webapp-django-vite/backend/requirements.txt
++++ b/src/webapp-django-vite/backend/requirements.txt
+@@ -3,3 +3,4 @@ gunicorn==26.2.0
+ psycopg[binary]==3.3.6
+ mcp==2.3.0
+ whitenoise==6.12.0
++mozilla-django-oidc==5.0.2
+diff --git a/src/webapp-django-vite/frontend/index.html b/src/webapp-django-vite/frontend/index.html
+index 14078e3..064e4df 100644
+--- a/src/webapp-django-vite/frontend/index.html
++++ b/src/webapp-django-vite/frontend/index.html
+@@ -21,6 +21,7 @@ <h1>Campfire</h1>
+         <p class="eyebrow">The community channel</p>
+         <h2 id="welcome-title">Pull up a chair.</h2>
+         <p class="muted">Sign in or create an account to join the conversation.</p>
++        <p id="oidc-signin" hidden><a href="/api/oidc/authenticate/">Sign in with Keycloak</a></p>
+         <form id="auth-form">
+           <label for="username">Username</label>
+           <input id="username" name="username" autocomplete="username" maxlength="150" required />
+diff --git a/src/webapp-django-vite/frontend/src/main.js b/src/webapp-django-vite/frontend/src/main.js
+index 41fb3a4..cead8fb 100644
+--- a/src/webapp-django-vite/frontend/src/main.js
++++ b/src/webapp-django-vite/frontend/src/main.js
+@@ -20,6 +20,7 @@ let loadingMessages = false;
+ let toolsBusy = false;
+ let lastMessages = "";
+ let draft = "";
++let oidcEnabled = false;
+ 
+ function showStatus(message) {
+   status.textContent = message;
+@@ -346,7 +347,9 @@ document.querySelector("#logout-button").addEventListener("click", async (event)
+   try {
+     await request("/api/logout/", { method: "POST" });
+     setAnonymous();
+-    showStatus("Signed out.");
++    showStatus(oidcEnabled
++      ? "Signed out of Campfire. Your Keycloak session may still be active."
++      : "Signed out.");
+     await refreshCsrfToken();
+   } catch (error) {
+     showStatus(error.message);
+@@ -357,10 +360,17 @@ document.querySelector("#logout-button").addEventListener("click", async (event)
+ 
+ async function initialize() {
+   try {
++    const config = await request("/api/auth-config/");
++    oidcEnabled = config.oidc;
++    authForm.hidden = oidcEnabled;
++    document.querySelector("#oidc-signin").hidden = !oidcEnabled;
+     await refreshCsrfToken();
+     const response = await fetch("/api/me/", { credentials: "same-origin" });
+     if (response.status === 401) {
+       setAnonymous();
++      if (new URLSearchParams(window.location.search).get("login") === "failed") {
++        showStatus("Central sign-in failed. Please try again.");
++      }
+       return;
+     }
+     if (!response.ok) throw new Error("Could not load your session. Please reload.");

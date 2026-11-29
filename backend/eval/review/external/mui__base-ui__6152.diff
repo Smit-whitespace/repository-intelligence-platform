@@ -1,0 +1,191 @@
+diff --git a/packages/react/src/internals/composite/composite.ts b/packages/react/src/internals/composite/composite.ts
+index 8ab03e02614..e5c01e4e1c0 100644
+--- a/packages/react/src/internals/composite/composite.ts
++++ b/packages/react/src/internals/composite/composite.ts
+@@ -41,6 +41,16 @@ export function isNativeInput(
+   return false;
+ }
+ 
++// `email` and `number` inputs take typed text but have no selection API, so the caret position
++// can't be read.
++export function isTextInputWithoutCaret(element: EventTarget): element is HTMLInputElement {
++  return (
++    isInputElement(element) &&
++    element.selectionStart == null &&
++    (element.type === 'email' || element.type === 'number')
++  );
++}
++
+ export function scrollIntoViewIfNeeded(
+   scrollContainer: HTMLElement | null,
+   element: HTMLElement | null,
+diff --git a/packages/react/src/internals/composite/root/useCompositeRoot.ts b/packages/react/src/internals/composite/root/useCompositeRoot.ts
+index c171530fcd5..add0f7d924c 100644
+--- a/packages/react/src/internals/composite/root/useCompositeRoot.ts
++++ b/packages/react/src/internals/composite/root/useCompositeRoot.ts
+@@ -22,6 +22,7 @@ import {
+   isListIndexDisabled,
+   isIndexOutOfListBounds,
+   isNativeInput,
++  isTextInputWithoutCaret,
+   scrollIntoViewIfNeeded,
+ } from '../composite';
+ import type { ModifierKey } from '../composite';
+@@ -226,6 +227,17 @@ export function useCompositeRoot(params: UseCompositeRootParameters) {
+     const backwardKey = orientation === 'vertical' ? ARROW_UP : horizontalBackwardKey;
+ 
+     const target = getTarget(event.nativeEvent);
++    // Home and End move the caret natively, so keep them in a field that has text when the caret
++    // position can't be read.
++    if (
++      (event.key === HOME || event.key === END) &&
++      target != null &&
++      isTextInputWithoutCaret(target) &&
++      target.value !== '' &&
++      !isElementDisabled(target)
++    ) {
++      return;
++    }
+     if (target != null && isNativeInput(target) && !isElementDisabled(target)) {
+       const selectionStart = target.selectionStart;
+       const selectionEnd = target.selectionEnd;
+diff --git a/packages/react/src/toolbar/root/ToolbarRoot.test.tsx b/packages/react/src/toolbar/root/ToolbarRoot.test.tsx
+index 0a6cf9c903c..fd3ba6b61a5 100644
+--- a/packages/react/src/toolbar/root/ToolbarRoot.test.tsx
++++ b/packages/react/src/toolbar/root/ToolbarRoot.test.tsx
+@@ -102,6 +102,123 @@ describe('<Toolbar.Root />', () => {
+       },
+     );
+ 
++    it.each<{ orientation: Orientation }>([
++      { orientation: 'horizontal' },
++      { orientation: 'vertical' },
++    ])(
++      'moves focus to the first and last items with Home and End, orientation: $orientation',
++      async ({ orientation }) => {
++        const { user } = await render(
++          <Toolbar.Root orientation={orientation}>
++            <Toolbar.Button />
++            <Toolbar.Link href="https://base-ui.com">Link</Toolbar.Link>
++            <Toolbar.Group>
++              <Toolbar.Button />
++              <Toolbar.Button />
++            </Toolbar.Group>
++          </Toolbar.Root>,
++        );
++        const [button1, , groupedButton2] = screen.getAllByRole('button');
++
++        await user.keyboard('[Tab]');
++        expect(button1).toHaveFocus();
++
++        await user.keyboard('[End]');
++        expect(groupedButton2).toHaveFocus();
++
++        await user.keyboard('[Home]');
++        expect(button1).toHaveFocus();
++      },
++    );
++
++    it('skips disabled, non-focusable items with Home and End', async () => {
++      const { user } = await render(
++        <Toolbar.Root>
++          <Toolbar.Button disabled focusableWhenDisabled={false} />
++          <Toolbar.Button />
++          <Toolbar.Button />
++          <Toolbar.Button disabled focusableWhenDisabled={false} />
++        </Toolbar.Root>,
++      );
++      const [, button2, button3] = screen.getAllByRole('button');
++
++      await user.keyboard('[Tab]');
++      expect(button2).toHaveFocus();
++
++      await user.keyboard('[End]');
++      expect(button3).toHaveFocus();
++
++      await user.keyboard('[Home]');
++      expect(button2).toHaveFocus();
++    });
++
++    it('keeps Home and End inside a Toolbar.Input that has text', async () => {
++      const { user } = await render(
++        <Toolbar.Root>
++          <Toolbar.Button />
++          <Toolbar.Input defaultValue="text" />
++          <Toolbar.Button />
++        </Toolbar.Root>,
++      );
++      const input = screen.getByRole<HTMLInputElement>('textbox');
++
++      await user.keyboard('[Tab]');
++      await user.keyboard('[ArrowRight]');
++      expect(input).toHaveFocus();
++      input.setSelectionRange(2, 2);
++
++      await user.keyboard('[End]');
++      expect(input).toHaveFocus();
++      expect(input.selectionStart).toBe(4);
++
++      await user.keyboard('[Home]');
++      expect(input).toHaveFocus();
++      expect(input.selectionStart).toBe(0);
++    });
++
++    it('keeps Home and End inside a Toolbar.Input type="email" that has text', async () => {
++      const { user } = await render(
++        <Toolbar.Root>
++          <Toolbar.Button />
++          <Toolbar.Input type="email" defaultValue="hello@example.com" />
++          <Toolbar.Button />
++        </Toolbar.Root>,
++      );
++      const input = screen.getByRole('textbox');
++
++      await user.keyboard('[Tab]');
++      await user.keyboard('[ArrowRight]');
++      expect(input).toHaveFocus();
++
++      await user.keyboard('[Home]');
++      expect(input).toHaveFocus();
++
++      await user.keyboard('[End]');
++      expect(input).toHaveFocus();
++    });
++
++    it('moves focus with Home and End from an empty Toolbar.Input type="email"', async () => {
++      const { user } = await render(
++        <Toolbar.Root>
++          <Toolbar.Button />
++          <Toolbar.Input type="email" />
++          <Toolbar.Button />
++        </Toolbar.Root>,
++      );
++      const [button1, button2] = screen.getAllByRole('button');
++
++      await user.keyboard('[Tab]');
++      await user.keyboard('[ArrowRight]');
++      expect(screen.getByRole('textbox')).toHaveFocus();
++
++      await user.keyboard('[End]');
++      expect(button2).toHaveFocus();
++
++      await user.keyboard('[ArrowLeft]');
++      await user.keyboard('[Home]');
++      expect(button1).toHaveFocus();
++    });
++
+     it('does not wrap focus when loopFocus is false', async () => {
+       const { user } = await render(
+         <Toolbar.Root loopFocus={false}>
+diff --git a/packages/react/src/toolbar/root/ToolbarRoot.tsx b/packages/react/src/toolbar/root/ToolbarRoot.tsx
+index 35e325e37fe..0e6cdfe4940 100644
+--- a/packages/react/src/toolbar/root/ToolbarRoot.tsx
++++ b/packages/react/src/toolbar/root/ToolbarRoot.tsx
+@@ -71,6 +71,7 @@ export const ToolbarRoot = React.forwardRef(function ToolbarRoot(
+         props={[defaultProps, elementProps]}
+         disabledIndices={disabledIndices}
+         loopFocus={loopFocus}
++        enableHomeAndEndKeys
+         onMapChange={setItemMap}
+         orientation={orientation}
+       />

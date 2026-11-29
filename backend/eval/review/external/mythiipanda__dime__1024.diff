@@ -1,0 +1,618 @@
+diff --git a/frontend/app/board/page.tsx b/frontend/app/board/page.tsx
+new file mode 100644
+index 00000000..e904f5aa
+--- /dev/null
++++ b/frontend/app/board/page.tsx
+@@ -0,0 +1,7 @@
++import { BoardClient } from "@/components/dime/BoardClient";
++
++export const dynamic = "force-dynamic";
++
++export default function BoardPage() {
++  return <BoardClient />;
++}
+diff --git a/frontend/app/s/[token]/page.tsx b/frontend/app/s/[token]/page.tsx
+index c77a3a10..2c6ec928 100644
+--- a/frontend/app/s/[token]/page.tsx
++++ b/frontend/app/s/[token]/page.tsx
+@@ -3,6 +3,7 @@ import { BACKEND } from "@/lib/chat";
+ import { loadSharedScenario } from "@/lib/shared";
+ import { SharedArtifactView, SharedReportView, SharedScenarioNotice, SharedScenarioView, SharedThreadView, SharedTradeView } from "@/components/dime/views/SharedScenarioView";
+ import { SharedBoardView } from "@/components/dime/views/SharedBoardView";
++import { SharedRankedBoardView } from "@/components/dime/views/SharedRankedBoardView";
+ 
+ export const dynamic = "force-dynamic";
+ 
+@@ -21,8 +22,8 @@ export async function generateMetadata({ params }: Params): Promise<Metadata> {
+   const state = await loadSharedScenario(BACKEND, token);
+   const siteUrl = process.env.NEXT_PUBLIC_SITE_URL;
+   const metadataBase = siteUrl ? { metadataBase: new URL(siteUrl) } : {};
+-  if (state.status === "ok" || state.status === "ok-trade" || state.status === "ok-thread" || state.status === "ok-board" || state.status === "ok-artifact" || state.status === "archived") {
+-    const label = state.status === "ok-trade" ? "trade construction" : state.status === "ok-thread" ? "analysis thread" : state.status === "ok-board" ? "board" : state.status === "ok-artifact" ? "artifact" : "cap scenario";
++  if (state.status === "ok" || state.status === "ok-trade" || state.status === "ok-thread" || state.status === "ok-board" || state.status === "ok-ranked-board" || state.status === "ok-artifact" || state.status === "archived") {
++    const label = state.status === "ok-trade" ? "trade construction" : state.status === "ok-thread" ? "analysis thread" : state.status === "ok-board" || state.status === "ok-ranked-board" ? "board" : state.status === "ok-artifact" ? "artifact" : "cap scenario";
+     const title = `${state.object.title} — dime shared ${label}`;
+     const description = OG_DESCRIPTIONS[label] ?? "Shared from dime — an AI analyst workbench for NBA data.";
+     return {
+@@ -59,6 +60,8 @@ export default async function SharedScenarioPage({ params }: Params) {
+       return <SharedThreadView object={state.object} transcript={state.transcript} />;
+     case "ok-board":
+       return <SharedBoardView object={state.object} board={state.board} metrics={state.metrics} pins={state.pins} />;
++    case "ok-ranked-board":
++      return <SharedRankedBoardView object={state.object} token={token} />;
+     case "ok-artifact":
+       return <SharedArtifactView object={state.object} artifact={state.artifact} evidence={state.evidence} capturedAt={state.captured_at} unavailable={state.unavailable} />;
+     case "archived":
+diff --git a/frontend/components/dime/BoardClient.tsx b/frontend/components/dime/BoardClient.tsx
+new file mode 100644
+index 00000000..7859ec8d
+--- /dev/null
++++ b/frontend/components/dime/BoardClient.tsx
+@@ -0,0 +1,272 @@
++"use client";
++
++import { useEffect, useRef, useState } from "react";
++import { useSearchParams } from "next/navigation";
++import { loadRankedBoard, syncRankedBoard, mintRankedBoard, moveEntry, POPULATION_LABELS, type RankedBoardPayload, type RankedBoardEntry } from "@/lib/ranked-board-client";
++import { pinShare, shareLink, readTokenFor, fetchOwnedObject } from "@/lib/objects-client";
++import { copyToClipboard } from "@/components/dime/MintedLink";
++import { Button } from "@/components/ds/Button";
++import { ChevronUp, ChevronDown, X, Plus } from "lucide-react";
++
++type LoadState =
++  | { phase: "loading" }
++  | { phase: "create" }
++  | { phase: "ready"; objectId: string; title: string; payload: RankedBoardPayload }
++  | { phase: "error"; reason: string };
++
++export function BoardClient() {
++  const params = useSearchParams();
++  const objectId = params.get("id") ?? "";
++  const [state, setState] = useState<LoadState>({ phase: objectId ? "loading" : "create" });
++  const [title, setTitle] = useState("");
++  const [share, setShare] = useState<{ phase: "idle" } | { phase: "minting" } | { phase: "minted"; link: string; copied: boolean } | { phase: "error" }>({ phase: "idle" });
++  const [syncNote, setSyncNote] = useState("");
++  const dirty = useRef(false);
++  const stateRef = useRef(state);
++  stateRef.current = state;
++
++  useEffect(() => {
++    if (!objectId) return;
++    setState({ phase: "loading" });
++    loadRankedBoard(objectId).then((loaded) => {
++      if (!loaded) {
++        setState({ phase: "error", reason: "This board could not be loaded. It may belong to another browser, or the link is incomplete." });
++        return;
++      }
++      setTitle(loaded.title);
++      setState({ phase: "ready", objectId, title: loaded.title, payload: loaded.payload });
++    });
++  }, [objectId]);
++
++  useEffect(() => {
++    if (state.phase !== "ready" || !dirty.current) return;
++    const handle = setTimeout(() => {
++      const current = stateRef.current;
++      if (current.phase !== "ready") return;
++      void syncRankedBoard(current.objectId, current.payload).then((ok) => {
++        setSyncNote(ok ? "" : "sync failed. Your edits are in this browser but did not reach the server");
++        if (ok) dirty.current = false;
++      });
++    }, 600);
++    return () => clearTimeout(handle);
++  }, [state]);
++
++  function commit(next: RankedBoardPayload) {
++    if (state.phase !== "ready") return;
++    dirty.current = true;
++    setShare((current) => current.phase === "minted" ? { phase: "idle" } : current);
++    setState({ ...state, payload: next });
++  }
++
++  async function shareBoard() {
++    if (state.phase !== "ready" || share.phase === "minting") return;
++    setShare({ phase: "minting" });
++    const synced = await syncRankedBoard(state.objectId, state.payload);
++    if (!synced) { setShare({ phase: "error" }); return; }
++    const pinned = await pinShare(state.objectId);
++    if (!pinned) { setShare({ phase: "error" }); return; }
++    let token = readTokenFor(state.objectId);
++    if (!token) {
++      const owned = await fetchOwnedObject(state.objectId);
++      token = owned?.read_token ?? null;
++    }
++    if (!token) { setShare({ phase: "error" }); return; }
++    setShare({ phase: "minted", link: shareLink(token), copied: false });
++  }
++
++  if (state.phase === "loading")
++    return <main className="mx-auto max-w-[760px] px-5 py-10 text-[13px] text-ink-3">Loading the board…</main>;
++  if (state.phase === "error")
++    return (
++      <main className="mx-auto max-w-[760px] px-5 py-10">
++        <h1 className="text-[17px] font-semibold text-ink">This board can&apos;t be edited here</h1>
++        <p className="mt-2 text-[13px] leading-[1.6] text-ink-2">{state.reason}</p>
++        <a href="/" className="mt-4 inline-block text-[12.5px] text-ink-3 underline decoration-line underline-offset-2 hover:text-ink">Back to the workbench</a>
++      </main>
++    );
++  if (state.phase === "create")
++    return <CreateBoard onCreated={(id, boardTitle, payload) => {
++      setTitle(boardTitle);
++      setState({ phase: "ready", objectId: id, title: boardTitle, payload });
++      window.history.replaceState(null, "", `/board?id=${encodeURIComponent(id)}`);
++    }} />;
++
++  const { payload } = state;
++  const tierLabels = payload.tiers ?? [];
++
++  function updateEntry(index: number, patch: Partial<RankedBoardEntry>) {
++    commit({ ...payload, entries: payload.entries.map((entry, i) => i === index ? { ...entry, ...patch } : entry) });
++  }
++
++  return (
++    <main className="mx-auto max-w-[760px] px-5 py-8">
++      <div className="flex items-baseline justify-between gap-4">
++        <div className="min-w-0">
++          <p className="text-[11px] uppercase tracking-wide text-ink-3">{POPULATION_LABELS[payload.population]} · {payload.season}</p>
++          <input
++            value={title}
++            onChange={(event) => { setTitle(event.target.value); dirty.current = true; }}
++            className="mt-1 w-full bg-transparent text-[19px] font-semibold text-ink outline-none"
++            aria-label="Board title"
++          />
++        </div>
++        <div className="flex shrink-0 items-center gap-2">
++          {syncNote ? <span className="text-[11.5px] text-red">{syncNote}</span> : null}
++          <Button size="sm" variant="secondary" onClick={() => void shareBoard()} disabled={share.phase === "minting"}>
++            {share.phase === "minting" ? "Sharing…" : "Share board"}
++          </Button>
++        </div>
++      </div>
++      {share.phase === "minted" ? (
++        <div className="mt-3 flex items-center gap-2 rounded-[10px] bg-surface px-4 py-3 shadow-hairline">
++          <span className="min-w-0 flex-1 truncate text-[12.5px] text-ink-2">{share.link}</span>
++          <button
++            className="shrink-0 text-[12px] text-ink-3 transition-colors hover:text-ink"
++            onClick={() => copyToClipboard(share.link, () => setShare((current) => current.phase === "minted" ? { ...current, copied: true } : current))}
++          >{share.copied ? "Copied" : "Copy link"}</button>
++        </div>
++      ) : null}
++      {share.phase === "error" ? <p className="mt-3 text-[12px] text-red">The share link could not be created. Try again.</p> : null}
++
++      <ol className="mt-6 space-y-1.5">
++        {payload.entries.map((entry, index) => (
++          <li key={index} className="flex flex-wrap items-center gap-2.5 rounded-[10px] bg-surface px-3 py-2 shadow-hairline">
++            <span className="w-7 shrink-0 text-right text-[13px] font-medium tabular-nums text-ink-3">{index + 1}</span>
++            <input
++              value={entry.name}
++              onChange={(event) => updateEntry(index, { name: event.target.value })}
++              className="min-w-0 flex-1 bg-transparent text-[13.5px] font-medium text-ink outline-none"
++              aria-label={`Player at rank ${index + 1}`}
++            />
++            <input
++              value={entry.note ?? ""}
++              placeholder="note"
++              onChange={(event) => updateEntry(index, { note: event.target.value || undefined })}
++              className="w-24 shrink-0 bg-transparent text-[12px] text-ink-2 outline-none placeholder:text-ink-3 sm:w-40"
++              aria-label={`Note for rank ${index + 1}`}
++            />
++            <select
++              value={entry.tier}
++              onChange={(event) => updateEntry(index, { tier: Number(event.target.value) })}
++              className="shrink-0 rounded-[6px] bg-transparent px-1 py-0.5 text-[11px] text-ink-3 outline-none transition-colors hover:text-ink"
++              aria-label={`Tier for rank ${index + 1}`}
++            >
++              {Array.from({ length: 12 }, (_, t) => t + 1).map((tier) => (
++                <option key={tier} value={tier}>T{tier}{tierLabels[tier - 1]?.label ? ` · ${tierLabels[tier - 1].label}` : ""}</option>
++              ))}
++            </select>
++            <div className="flex shrink-0 flex-col">
++              <button aria-label={`Move rank ${index + 1} up`} disabled={index === 0} onClick={() => commit({ ...payload, entries: moveEntry(payload.entries, index, -1) })} className="px-1 py-0.5 text-ink-3 transition-colors hover:text-ink disabled:opacity-30">
++                <ChevronUp width={13} height={13} />
++              </button>
++              <button aria-label={`Move rank ${index + 1} down`} disabled={index === payload.entries.length - 1} onClick={() => commit({ ...payload, entries: moveEntry(payload.entries, index, 1) })} className="px-1 py-0.5 text-ink-3 transition-colors hover:text-ink disabled:opacity-30">
++                <ChevronDown width={13} height={13} />
++              </button>
++            </div>
++            <button aria-label={`Remove rank ${index + 1}`} disabled={payload.entries.length <= 1} title={payload.entries.length <= 1 ? "A board needs at least one entry" : undefined} onClick={() => commit({ ...payload, entries: payload.entries.filter((_, i) => i !== index) })} className="shrink-0 p-1 text-ink-3 transition-colors hover:text-ink disabled:opacity-30 disabled:hover:text-ink-3">
++              <X width={13} height={13} />
++            </button>
++          </li>
++        ))}
++      </ol>
++      <AddEntry onAdd={(name) => commit({ ...payload, entries: [...payload.entries, { name, tier: 1 }] })} />
++
++      {tierLabels.length > 0 ? (
++        <section className="mt-8">
++          <h2 className="text-[11px] uppercase tracking-wide text-ink-3">Tier labels</h2>
++          <ol className="mt-2 space-y-1">
++            {tierLabels.map((tier, index) => (
++              <li key={index} className="flex items-center gap-2 text-[12.5px] text-ink-2">
++                <span className="w-8 text-ink-3">T{index + 1}</span>
++                <input
++                  value={tier.label}
++                  onChange={(event) => commit({ ...payload, tiers: tierLabels.map((t, i) => i === index ? { label: event.target.value } : t) })}
++                  className="bg-transparent text-ink-2 outline-none"
++                  aria-label={`Tier ${index + 1} label`}
++                />
++              </li>
++            ))}
++          </ol>
++        </section>
++      ) : null}
++    </main>
++  );
++}
++
++function AddEntry({ onAdd }: { onAdd: (name: string) => void }) {
++  const [name, setName] = useState("");
++  return (
++    <form
++      className="mt-3 flex items-center gap-2"
++      onSubmit={(event) => {
++        event.preventDefault();
++        const trimmed = name.trim();
++        if (!trimmed) return;
++        onAdd(trimmed);
++        setName("");
++      }}
++    >
++      <Plus width={13} height={13} className="shrink-0 text-ink-3" aria-hidden="true" />
++      <input
++        value={name}
++        onChange={(event) => setName(event.target.value)}
++        placeholder="Add a player to the board"
++        className="min-w-0 flex-1 bg-transparent text-[13px] text-ink outline-none placeholder:text-ink-3"
++        aria-label="Add a player to the board"
++      />
++    </form>
++  );
++}
++
++function CreateBoard({ onCreated }: { onCreated: (objectId: string, title: string, payload: RankedBoardPayload) => void }) {
++  const [population, setPopulation] = useState<RankedBoardPayload["population"]>("draft");
++  const [season, setSeason] = useState("2026");
++  const [boardTitle, setBoardTitle] = useState("");
++  const [busy, setBusy] = useState(false);
++  const [error, setError] = useState("");
++
++  async function create() {
++    if (busy) return;
++    setBusy(true);
++    const finalTitle = boardTitle.trim() || `${POPULATION_LABELS[population]} ${season}`;
++    const payload: RankedBoardPayload = {
++      population,
++      season: season.trim() || "2026",
++      entries: [{ name: "First entry — rename me", tier: 1 }],
++      tiers: [{ label: "franchise" }, { label: "starter" }, { label: "rotation" }],
++    };
++    const minted = await mintRankedBoard(finalTitle, payload);
++    if (!minted) {
++      setError("The board could not be created. Try again.");
++      setBusy(false);
++      return;
++    }
++    onCreated(minted.object_id, finalTitle, payload);
++  }
++
++  return (
++    <main className="mx-auto max-w-[560px] px-5 py-10">
++      <h1 className="text-[19px] font-semibold text-ink">New board</h1>
++      <p className="mt-2 text-[13px] leading-[1.6] text-ink-2">A ranked board is yours: order is rank, tiers carry your labels, notes carry the why. It versions itself as you edit and shares as a pinned capture.</p>
++      <div className="mt-6 space-y-4">
++        <label className="block text-[12.5px] text-ink-2">
++          Population
++          <select value={population} onChange={(event) => setPopulation(event.target.value as RankedBoardPayload["population"])} className="mt-1 block w-full rounded-[8px] bg-surface px-3 py-2 text-[13px] text-ink shadow-hairline">
++            <option value="draft">Draft big board</option>
++            <option value="free_agency">Free-agency target list</option>
++          </select>
++        </label>
++        <label className="block text-[12.5px] text-ink-2">
++          Season
++          <input value={season} onChange={(event) => setSeason(event.target.value)} className="mt-1 block w-full rounded-[8px] bg-surface px-3 py-2 text-[13px] text-ink shadow-hairline outline-none" />
++        </label>
++        <label className="block text-[12.5px] text-ink-2">
++          Title <span className="text-ink-3">(optional)</span>
++          <input value={boardTitle} onChange={(event) => setBoardTitle(event.target.value)} placeholder={`${POPULATION_LABELS[population]} ${season}`} className="mt-1 block w-full rounded-[8px] bg-surface px-3 py-2 text-[13px] text-ink shadow-hairline outline-none placeholder:text-ink-3" />
++        </label>
++        {error ? <p className="text-[12px] text-red">{error}</p> : null}
++        <Button onClick={() => void create()} disabled={busy}>{busy ? "Creating…" : "Create the board"}</Button>
++      </div>
++    </main>
++  );
++}
+diff --git a/frontend/components/dime/ForkButton.tsx b/frontend/components/dime/ForkButton.tsx
+index 0ed1c474..98006ae4 100644
+--- a/frontend/components/dime/ForkButton.tsx
++++ b/frontend/components/dime/ForkButton.tsx
+@@ -7,11 +7,11 @@ import { Button } from "@/components/ds/Button";
+ 
+ export function ForkButton({ readToken, kind, payload }: {
+   readToken: string;
+-  kind: "cap_scenario" | "trade_scenario" | "report";
++  kind: "cap_scenario" | "trade_scenario" | "report" | "ranked_board";
+   payload: Record<string, unknown>;
+ }) {
+   const [state, setState] = useState<"idle" | "forking" | "error">("idle");
+-  const label = kind === "cap_scenario" ? "Fork this scenario" : kind === "report" ? "Fork this report" : "Fork this trade";
++  const label = kind === "cap_scenario" ? "Fork this scenario" : kind === "report" ? "Fork this report" : kind === "ranked_board" ? "Fork this board" : "Fork this trade";
+   const click = async () => {
+     if (state === "forking") return;
+     setState("forking");
+@@ -21,6 +21,8 @@ export function ForkButton({ readToken, kind, payload }: {
+         landCapFork(forked.object_id, payload as never);
+       } else if (kind === "report") {
+         window.location.href = `/compose?id=${encodeURIComponent(forked.object_id)}`;
++      } else if (kind === "ranked_board") {
++        window.location.href = `/board?id=${encodeURIComponent(forked.object_id)}`;
+       } else {
+         landTradeFork(payload as never, forked.object_id);
+       }
+diff --git a/frontend/components/dime/views/SharedRankedBoardView.tsx b/frontend/components/dime/views/SharedRankedBoardView.tsx
+new file mode 100644
+index 00000000..adc202c7
+--- /dev/null
++++ b/frontend/components/dime/views/SharedRankedBoardView.tsx
+@@ -0,0 +1,61 @@
++import { SharedFrame } from "./SharedScenarioView";
++
++export interface SharedRankedBoardObject {
++  kind: string;
++  title: string;
++  payload: {
++    population: "draft" | "free_agency";
++    season: string;
++    entries: { name: string; tier: number; note?: string }[];
++    tiers?: { label: string }[];
++  };
++  updated_at: string;
++  pinned?: boolean;
++  pinned_at?: string;
++  newer_exists?: boolean;
++}
++
++function sharedDate(value: string): string {
++  const parsed = new Date(value);
++  return Number.isNaN(parsed.getTime()) ? value : parsed.toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" });
++}
++
++export function SharedRankedBoardView({ object, token }: { object: SharedRankedBoardObject; token: string }) {
++  const { payload } = object;
++  const tiers = payload.tiers ?? [];
++  const populationLabel = payload.population === "draft" ? "draft big board" : "free-agency target list";
++  const tierBreaks = new Map<number, string>();
++  for (const entry of payload.entries) {
++    if (!tierBreaks.has(entry.tier)) {
++      const label = tiers[entry.tier - 1]?.label;
++      tierBreaks.set(entry.tier, label ? `Tier ${entry.tier} — ${label}` : `Tier ${entry.tier}`);
++    }
++  }
++  let lastTier = 0;
++  return (
++    <SharedFrame label={`shared ${populationLabel}`} fork={{ readToken: token, kind: "ranked_board", payload: object.payload as unknown as Record<string, unknown> }}>
++      <div className="mt-6">
++        <h1 className="text-[22px] font-semibold tracking-tight text-ink">{object.title}</h1>
++        <p className="mt-1 text-[12.5px] text-ink-3">{payload.season} · shared {sharedDate(object.updated_at)}</p>
++      </div>
++      <ol className="mt-6">
++        {payload.entries.map((entry, index) => {
++          const showTier = entry.tier !== lastTier;
++          lastTier = entry.tier;
++          return (
++            <li key={index}>
++              {showTier ? (
++                <p className="mb-1 mt-4 text-[11px] uppercase tracking-wide text-ink-3 first:mt-0">{tierBreaks.get(entry.tier)}</p>
++              ) : null}
++              <div className="flex items-baseline gap-3 border-b border-line py-2 last:border-0">
++                <span className="w-7 shrink-0 text-right text-[13px] font-medium tabular-nums text-ink-3">{index + 1}</span>
++                <span className="text-[13.5px] font-medium text-ink">{entry.name}</span>
++                {entry.note ? <span className="min-w-0 flex-1 truncate text-[12px] text-ink-3">{entry.note}</span> : null}
++              </div>
++            </li>
++          );
++        })}
++      </ol>
++    </SharedFrame>
++  );
++}
+diff --git a/frontend/components/dime/views/SharedScenarioView.tsx b/frontend/components/dime/views/SharedScenarioView.tsx
+index f931cadc..5fbe85e1 100644
+--- a/frontend/components/dime/views/SharedScenarioView.tsx
++++ b/frontend/components/dime/views/SharedScenarioView.tsx
+@@ -25,7 +25,7 @@ function sharedDate(iso: string): string {
+   return new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric", year: "numeric", timeZone: "UTC" }).format(date);
+ }
+ 
+-export function SharedFrame({ children, label, fork, disclosure }: { children: ReactNode; label?: string; fork?: { readToken: string; kind: "cap_scenario" | "trade_scenario" | "report"; payload: Record<string, unknown> }; disclosure?: ReactNode }) {
++export function SharedFrame({ children, label, fork, disclosure }: { children: ReactNode; label?: string; fork?: { readToken: string; kind: "cap_scenario" | "trade_scenario" | "report" | "ranked_board"; payload: Record<string, unknown> }; disclosure?: ReactNode }) {
+   return (
+     <main className="share-frame mx-auto flex min-h-screen w-full max-w-[1060px] flex-col px-5 py-10 sm:px-8">
+       <header className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
+@@ -41,7 +41,7 @@ export function SharedFrame({ children, label, fork, disclosure }: { children: R
+         {fork ? (
+           <>
+             <p className="max-w-[420px] text-[12.5px] leading-[1.55] text-ink-2">
+-              Copy this {fork.kind === "cap_scenario" ? "scenario" : fork.kind === "report" ? "report" : "trade"} into your own workspace and take it from here. Your copy, your edits, nothing sent back. <a href="/" className="underline decoration-line underline-offset-2 hover:text-ink">Or just explore the workbench</a>.
++              Copy this {fork.kind === "cap_scenario" ? "scenario" : fork.kind === "report" ? "report" : fork.kind === "ranked_board" ? "board" : "trade"} into your own workspace and take it from here. Your copy, your edits, nothing sent back. <a href="/" className="underline decoration-line underline-offset-2 hover:text-ink">Or just explore the workbench</a>.
+             </p>
+             <ForkButton readToken={fork.readToken} kind={fork.kind} payload={fork.payload} />
+           </>
+diff --git a/frontend/lib/ranked-board-client.test.ts b/frontend/lib/ranked-board-client.test.ts
+new file mode 100644
+index 00000000..c064a06e
+--- /dev/null
++++ b/frontend/lib/ranked-board-client.test.ts
+@@ -0,0 +1,28 @@
++import test from "node:test";
++import assert from "node:assert/strict";
++import { validRankedBoardPayload, moveEntry } from "./ranked-board-client";
++
++test("valid payloads pass with entries tiers and population", () => {
++  const payload = {
++    population: "draft",
++    season: "2026",
++    entries: [{ name: "Ace", tier: 1 }, { name: "Second", tier: 2, note: "rising" }],
++    tiers: [{ label: "franchise" }],
++  };
++  assert.deepEqual(validRankedBoardPayload(payload), payload);
++});
++
++test("unknown populations and malformed entries reject", () => {
++  assert.equal(validRankedBoardPayload({ population: "mock", season: "2026", entries: [{ name: "x", tier: 1 }] }), null);
++  assert.equal(validRankedBoardPayload({ population: "draft", season: "2026", entries: [] }), null);
++  assert.equal(validRankedBoardPayload({ population: "draft", season: "2026", entries: [{ tier: 1 }] }), null);
++  assert.equal(validRankedBoardPayload(null), null);
++});
++
++test("moveEntry swaps neighbors and clamps at the edges", () => {
++  const entries = [{ name: "a", tier: 1 }, { name: "b", tier: 1 }, { name: "c", tier: 1 }];
++  assert.deepEqual(moveEntry(entries, 1, -1).map((e) => e.name), ["b", "a", "c"]);
++  assert.deepEqual(moveEntry(entries, 1, 1).map((e) => e.name), ["a", "c", "b"]);
++  assert.deepEqual(moveEntry(entries, 0, -1).map((e) => e.name), ["a", "b", "c"]);
++  assert.deepEqual(moveEntry(entries, 2, 1).map((e) => e.name), ["a", "b", "c"]);
++});
+diff --git a/frontend/lib/ranked-board-client.ts b/frontend/lib/ranked-board-client.ts
+new file mode 100644
+index 00000000..060639ac
+--- /dev/null
++++ b/frontend/lib/ranked-board-client.ts
+@@ -0,0 +1,66 @@
++import { mintObject, updateObject, fetchOwnedObject } from "./objects-client";
++
++export interface RankedBoardEntry {
++  name: string;
++  tier: number;
++  note?: string;
++  player_id?: number;
++}
++
++export interface RankedBoardPayload {
++  population: "draft" | "free_agency";
++  season: string;
++  entries: RankedBoardEntry[];
++  tiers?: { label: string }[];
++}
++
++export function validRankedBoardPayload(payload: unknown): RankedBoardPayload | null {
++  if (!payload || typeof payload !== "object") return null;
++  const shape = payload as Record<string, unknown>;
++  if (shape.population !== "draft" && shape.population !== "free_agency") return null;
++  if (typeof shape.season !== "string" || !shape.season) return null;
++  if (!Array.isArray(shape.entries) || shape.entries.length === 0) return null;
++  for (const entry of shape.entries) {
++    if (!entry || typeof entry !== "object") return null;
++    const e = entry as Record<string, unknown>;
++    if (typeof e.name !== "string" || typeof e.tier !== "number") return null;
++  }
++  return shape as unknown as RankedBoardPayload;
++}
++
++export async function mintRankedBoard(title: string, payload: RankedBoardPayload): Promise<{ object_id: string; read_token: string } | null> {
++  try {
++    const minted = await mintObject("ranked_board", title, payload);
++    return { object_id: minted.object_id, read_token: minted.read_token };
++  } catch {
++    return null;
++  }
++}
++
++export async function syncRankedBoard(objectId: string, payload: RankedBoardPayload): Promise<boolean> {
++  return updateObject(objectId, { payload });
++}
++
++export async function loadRankedBoard(objectId: string): Promise<{ title: string; payload: RankedBoardPayload } | null> {
++  const owned = await fetchOwnedObject(objectId);
++  if (!owned || typeof owned !== "object") return null;
++  const shape = owned as Record<string, unknown>;
++  if (shape.archived === true) return null;
++  const payload = validRankedBoardPayload((shape as { payload?: unknown }).payload);
++  if (!payload) return null;
++  return { title: typeof shape.title === "string" ? shape.title : "Board", payload };
++}
++
++export function moveEntry(entries: RankedBoardEntry[], index: number, direction: -1 | 1): RankedBoardEntry[] {
++  const target = index + direction;
++  if (index < 0 || target < 0 || target >= entries.length) return entries;
++  const next = [...entries];
++  const [item] = next.splice(index, 1);
++  next.splice(target, 0, item);
++  return next;
++}
++
++export const POPULATION_LABELS: Record<RankedBoardPayload["population"], string> = {
++  draft: "Draft big board",
++  free_agency: "Free-agency target list",
++};
+diff --git a/frontend/lib/shared.ts b/frontend/lib/shared.ts
+index fe4fecc0..8db526c7 100644
+--- a/frontend/lib/shared.ts
++++ b/frontend/lib/shared.ts
+@@ -146,6 +146,7 @@ export type SharedScenarioState =
+   | { status: "ok-trade"; object: SharedTradeObject; evaluation: TradeLegsEvaluation | null }
+   | { status: "ok-thread"; object: SharedThreadObject; transcript: TranscriptEntry[] }
+   | { status: "ok-board"; object: SharedBoardObject; board: Board | null; metrics: BoardMetric[]; pins: SharedBoardPin[] }
++  | { status: "ok-ranked-board"; object: SharedRankedBoardObject }
+   | { status: "ok-artifact"; object: SharedArtifactObject; artifact: Record<string, unknown> | null; evidence: SharedArtifactEvidence[]; captured_at: string | null; unavailable: boolean }
+   | { status: "archived"; object: { kind: string; title: string } }
+   | { status: "not_found" }
+@@ -153,6 +154,36 @@ export type SharedScenarioState =
+   | { status: "unsupported"; kind: string }
+   | { status: "unavailable" };
+ 
++export interface SharedRankedBoardObject {
++  kind: string;
++  title: string;
++  payload: {
++    population: "draft" | "free_agency";
++    season: string;
++    entries: { name: string; tier: number; note?: string }[];
++    tiers?: { label: string }[];
++  };
++  schema_version: number;
++  updated_at: string;
++  archived: boolean;
++  pinned?: boolean;
++  pinned_at?: string;
++  newer_exists?: boolean;
++}
++
++function isRankedBoardPayload(payload: unknown): payload is SharedRankedBoardObject["payload"] {
++  if (!payload || typeof payload !== "object") return false;
++  const shape = payload as Record<string, unknown>;
++  if (shape.population !== "draft" && shape.population !== "free_agency") return false;
++  if (typeof shape.season !== "string") return false;
++  if (!Array.isArray(shape.entries) || shape.entries.length === 0) return false;
++  return shape.entries.every((entry) => {
++    if (!entry || typeof entry !== "object") return false;
++    const e = entry as Record<string, unknown>;
++    return typeof e.name === "string" && typeof e.tier === "number";
++  });
++}
++
+ function isEnvelope(value: unknown): value is { kind: string; title: string; payload: Record<string, unknown>; updated_at: string; archived: boolean } {
+   if (!value || typeof value !== "object") return false;
+   const candidate = value as Record<string, unknown>;
+@@ -264,6 +295,23 @@ export const loadSharedScenario = cache(async function loadSharedScenario(
+     } catch {}
+   }
+ 
++  if (envelope.kind === "ranked_board") {
++    if (!isRankedBoardPayload(envelope.payload)) return { status: "unavailable" };
++    const bodyRb = envelope as unknown as Record<string, unknown>;
++    const object: SharedRankedBoardObject = {
++      kind: envelope.kind,
++      title: envelope.title,
++      payload: envelope.payload,
++      schema_version: typeof bodyRb.schema_version === "number" ? bodyRb.schema_version : 1,
++      updated_at: envelope.updated_at,
++      archived: envelope.archived,
++      ...(bodyRb.pinned === true ? { pinned: true } : {}),
++      ...(typeof bodyRb.pinned_at === "string" ? { pinned_at: bodyRb.pinned_at } : {}),
++      ...(bodyRb.newer_exists === true ? { newer_exists: true } : {}),
++    };
++    return { status: "ok-ranked-board", object };
++  }
++
+   if (envelope.kind === "report") {
+     const payload = envelope.payload;
+     if (!payload || !Array.isArray(payload.sections)) return { status: "unavailable" };

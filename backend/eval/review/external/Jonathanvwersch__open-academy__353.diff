@@ -1,0 +1,754 @@
+diff --git a/content/concepts/transformers.yaml b/content/concepts/transformers.yaml
+index d83c9227b..84c02cca4 100644
+--- a/content/concepts/transformers.yaml
++++ b/content/concepts/transformers.yaml
+@@ -291,8 +291,16 @@ concepts:
+             text: "Trace a question through retrieval, context construction and generation",
+             dimension: conceptual,
+           },
++          {
++            text: "Rank passage embeddings by dot product and assemble the generator prompt",
++            dimension: implementation,
++          },
++          {
++            text: "Distinguish missing evidence from an answer that misuses retrieved evidence",
++            dimension: transfer,
++          },
+         ],
+-      status: stub,
++      status: authored,
+     }
+   - {
+       id: tool-use-agents,
+diff --git a/content/exercises/retrieval-augmented-generation.yaml b/content/exercises/retrieval-augmented-generation.yaml
+new file mode 100644
+index 000000000..7f8db09e6
+--- /dev/null
++++ b/content/exercises/retrieval-augmented-generation.yaml
+@@ -0,0 +1,532 @@
++concept: retrieval-augmented-generation
++exercises:
++  - id: "rag-find-basics"
++    dimension: "conceptual"
++    type: "mc"
++    role: "basics"
++    difficulty: 1
++    est_minutes: 0.5
++    prompt: "In a dot-product retriever for software documentation, which pair of vectors gives the score for a candidate passage?"
++    options:
++      - id: "a"
++        text: "The query vector and the candidate passage vector."
++        correct: true
++        feedback: "This compares the candidate directly with what the user is searching for."
++      - id: "b"
++        text: "The candidate passage vector and its neighboring passage vector."
++        correct: false
++        feedback: "That measures similarity between passages and leaves out the query."
++      - id: "c"
++        text: "The query vector and a second copy of that query vector."
++        correct: false
++        feedback: "That gives the same value for every candidate and cannot rank them."
++    solution: "The query vector stays fixed while the retriever computes one dot product with each candidate's vector."
++  - id: "rag-find-self-explain"
++    dimension: "conceptual"
++    type: "mc"
++    role: "practice"
++    difficulty: 1
++    est_minutes: 0.5
++    prompt: "In the worked search about job logs, why did the retriever reuse the same query vector when it scored passage B?"
++    lesson_only: true
++    options:
++      - id: "a"
++        text: "Both scores had to measure how well a passage matched one question."
++        correct: true
++        feedback: "The question stays fixed as the retriever compares different candidates."
++      - id: "b"
++        text: "Reusing the question made the two passage vectors have the same length."
++        correct: false
++        feedback: "The encoders determine vector lengths before the scores are computed."
++      - id: "c"
++        text: "Reusing the question gave every passage the same score."
++        correct: false
++        feedback: "The passage vector changes between comparisons, so the scores can differ."
++    solution: "We want to rank both passages against the same question, so only the passage vector changes between the two dot products."
++  - id: "rag-find-score"
++    dimension: "implementation"
++    type: "numeric"
++    role: "practice"
++    difficulty: 2
++    est_minutes: 1.5
++    prompt: "A dot-product retriever searches API documentation. The question vector is $({{=a}},{{=b}})$ and a candidate passage vector is $({{=c}},{{=d}})$. What score does it assign to the passage?"
++    params:
++      a:
++        min: 2
++        max: 4
++        step: 1
++      b:
++        min: 5
++        max: 6
++        step: 1
++      c:
++        min: 6
++        max: 7
++        step: 1
++      d:
++        min: 2
++        max: 3
++        step: 1
++    answer_expr: "a*c + b*d"
++    tolerance:
++      abs: 0
++    common_wrong:
++      - answer_expr: "a*d + b*c"
++        category: "math_error"
++        feedback: "Pair the first entries with each other and the second entries with each other."
++    solution: "Multiply corresponding entries and add the products: ${{=a}}\\times{{=c}}+{{=b}}\\times{{=d}}={{=a*c+b*d}}$."
++  - id: "rag-find-rank"
++    dimension: "implementation"
++    type: "code_read"
++    role: "practice"
++    difficulty: 2
++    est_minutes: 1.5
++    prompt: "This retriever uses the search vector query and the vectors stored alongside two documentation names. What name does the code print?"
++    code: |
++      query = (1, 3)
++      passages = [("network", (2, 1)), ("storage", (2, 2))]
++
++      def score(passage):
++          name, vector = passage
++          return sum(a * b for a, b in zip(query, vector))
++
++      selected, vector = max(passages, key=score)
++      print(selected)
++    accept:
++      - "storage"
++    solution: "The query gives network a score of $5$ and storage a score of $8$. The code prints the name associated with the larger score."
++  - id: "rag-find-score-mistake"
++    dimension: "conceptual"
++    type: "mc"
++    role: "practice"
++    difficulty: 2
++    est_minutes: 1.5
++    prompt: "A dot-product retriever scores two documentation passages for a question. A scores $-2$ and B scores $-5$. What can we conclude from the scores alone?"
++    options:
++      - id: "a"
++        text: "Passage A contains the exact answer to the question."
++        correct: false
++        feedback: "A high rank is possible even if the answer is absent from the passage."
++      - id: "b"
++        text: "Passage A is ranked first for this particular question."
++        correct: true
++        feedback: "A retrieval score orders candidates for a query."
++      - id: "c"
++        text: "Passage B is ranked first for this particular question."
++        correct: false
++        feedback: "The retriever sorts by score, so $-2$ ranks above $-5$."
++    solution: "Since $-2$ is greater than $-5$, A ranks first for this question. Read A's text to check whether it answers the question."
++  - id: "rag-find-update"
++    dimension: "transfer"
++    type: "mc"
++    role: "practice"
++    difficulty: 3
++    est_minutes: 2
++    prompt: "A support assistant uses a search collection built from software manuals. A release changes one passage about data export. The corrected passage replaces the old passage in the collection. What should the team change before the next search so the ranking can reflect the new wording?"
++    options:
++      - id: "a"
++        text: "Keep the stored vector and change only the text it points to."
++        correct: false
++        feedback: "A vector computed from the old wording can rank the new passage as if it still held the old wording."
++      - id: "b"
++        text: "Encode the updated passage and replace the old vector with the new one."
++        correct: true
++        feedback: "The ranking will then use a vector computed from the text the retriever actually returns."
++      - id: "c"
++        text: "Change the user's question vector and keep the stored passage vector."
++        correct: false
++        feedback: "The user's question is a separate input. It does not refresh the representation of the changed passage."
++    solution: "Compute the embedding from the updated text and store it alongside that text. The retriever can then score the current version."
++  - id: "rag-use-basics"
++    dimension: "conceptual"
++    type: "mc"
++    role: "basics"
++    difficulty: 1
++    est_minutes: 0.5
++    prompt: "What does the language model receive in the basic prompt-based form of retrieval-augmented generation?"
++    options:
++      - id: "a"
++        text: "The question and the passage text selected by the retriever."
++        correct: true
++        feedback: "The question says what to find out, and the passage text supplies possible evidence."
++      - id: "b"
++        text: "The question and the vector scores assigned by the retriever."
++        correct: false
++        feedback: "Scores tell the system which passages to select but do not contain their facts."
++      - id: "c"
++        text: "The passage text and the vectors for those passages."
++        correct: false
++        feedback: "The model also needs the user's question to know which detail to look for."
++    solution: "The generator sees both the user's question and the text returned by the search."
++  - id: "rag-use-self-explain"
++    dimension: "conceptual"
++    type: "mc"
++    role: "practice"
++    difficulty: 1
++    est_minutes: 0.5
++    prompt: "In the worked prompt about job logs, why did the instruction ask the model to name the passage it used?"
++    lesson_only: true
++    options:
++      - id: "a"
++        text: "It would help the reader check which text supports the answer."
++        correct: true
++        feedback: "The reader can locate passage A and verify that it names the Runs page."
++      - id: "b"
++        text: "It would make the retriever rank that passage higher on this search."
++        correct: false
++        feedback: "The search already chose the passage before we added this instruction."
++      - id: "c"
++        text: "It would tell the passage encoder which wording to turn into a vector."
++        correct: false
++        feedback: "The passage was already encoded before the search took place."
++    solution: "A passage label helps the reader find the source and check whether it supports the answer."
++  - id: "rag-use-build"
++    dimension: "implementation"
++    type: "mc"
++    role: "practice"
++    difficulty: 2
++    est_minutes: 1.5
++    prompt: "A RAG assistant retrieves the passage “The audit report is on the Reports page” for the question “Where is the audit report?” Which input lets the generator answer that question from this passage?"
++    options:
++      - id: "a"
++        text: "Ask where to find the audit report and include the retrieved sentence about its location."
++        correct: true
++        feedback: "The model receives the user's question and the actual text that can support the answer."
++      - id: "b"
++        text: "Ask where to find the audit report and include the search result's identifier."
++        correct: false
++        feedback: "A passage ID names a document but doesn't give the model the sentence it needs."
++      - id: "c"
++        text: "Ask when the audit report will be ready and include the retrieved sentence about its location."
++        correct: false
++        feedback: "This sends the evidence but replaces the user's question with a different one."
++    solution: "Preserve the user's question and include the retrieved text so the model has the evidence in its input."
++  - id: "rag-use-missing"
++    dimension: "transfer"
++    type: "mc"
++    role: "practice"
++    difficulty: 2
++    est_minutes: 1.5
++    prompt: "An assistant is asked which file format an app uses for exports. It receives only “Choose Export on the Reports page.” Which answer follows an instruction to use only the supplied passage?"
++    options:
++      - id: "a"
++        text: "“The app exports CSV files from the Reports page.”"
++        correct: false
++        feedback: "The passage gives a location but never names CSV."
++      - id: "b"
++        text: "“The app has no export file format.”"
++        correct: false
++        feedback: "Missing evidence about a format does not show that the app has none."
++      - id: "c"
++        text: "“The passage doesn't say which file format the app uses.”"
++        correct: true
++        feedback: "The app's export location is given, but its file format is not."
++    solution: "The passage says where to start an export. It provides no evidence about which file format the app uses."
++  - id: "rag-use-score-to-prompt"
++    dimension: "implementation"
++    type: "mc"
++    role: "practice"
++    difficulty: 3
++    est_minutes: 2
++    prompt: "A dot-product RAG system sends one passage to its generator. The question “How do I mute alerts?” has search vector $(2,1)$. Passage A is “Mute alerts on the Alerts page,” with vector $(2,2)$; passage B is “Mute alerts on the Settings page,” with vector $(1,3)$. What should the prompt include along with the question?"
++    options:
++      - id: "a"
++        text: "Only passage B's text."
++        correct: false
++        feedback: "B scores $5$, below A's score of $6$."
++      - id: "b"
++        text: "Only the vector for passage A."
++        correct: false
++        feedback: "A ranks first, but its text is what tells the generator where to act."
++      - id: "c"
++        text: "Only passage A's text."
++        correct: true
++        feedback: "A scores $6$ against B's $5$, and the generator needs the selected passage as text."
++      - id: "d"
++        text: "The texts of passages A and B."
++        correct: false
++        feedback: "The prompt has room for one selected passage in this system."
++    solution: "The dot product puts A first: $2\\times2+1\\times2=6$, while B scores $2\\times1+1\\times3=5$. Send A's text with the question."
++  - id: "rag-use-debug"
++    dimension: "transfer"
++    type: "mc"
++    role: "practice"
++    difficulty: 3
++    est_minutes: 2
++    prompt: "A documentation assistant is asked where to rotate an API key. Its prompt includes “Rotate API keys on the Security page.” The assistant replies “Use the Settings page” and names that passage. Where does the trace first show a failure?"
++    options:
++      - id: "a"
++        text: "At retrieval, because search failed to find the key rotation instructions."
++        correct: false
++        feedback: "The prompt already contains the passage that answers the question."
++      - id: "b"
++        text: "At generation, because the reply contradicts the passage it cites."
++        correct: true
++        feedback: "The passage supports Security, even though the reply names Settings."
++      - id: "c"
++        text: "At prompt assembly, because the relevant documentation was left out."
++        correct: false
++        feedback: "The documentation is quoted in the prompt, so it made it through assembly."
++    solution: "The evidence made it into the prompt and specifies Security. The generator produced an answer the supplied passage contradicts despite citing it."
++  - id: "rag-connect"
++    dimension: "conceptual"
++    type: "explain"
++    role: "core"
++    difficulty: 3
++    est_minutes: 2
++    prompt: "In a prompt-based RAG system that answers questions about software documentation, explain how the retriever chooses passages in the dot-product approach, what the generator receives, and what to check if the answer has no support in the retrieved text."
++    rubric:
++      - id: "first"
++        criterion: "Explain that the retriever ranks passages by the dot product of the query vector with each passage vector and selects the highest-scoring passages."
++        weight: 1
++        required: true
++      - id: "second"
++        criterion: "Explain that the generator receives the user's question and the selected passage text together in its prompt."
++        weight: 1
++        required: true
++      - id: "third"
++        criterion: "Explain that you should check whether the needed evidence reached the prompt and whether the answer follows from that evidence."
++        weight: 1
++        required: true
++    exemplar: "The retriever dots the question vector with each passage vector and selects the highest-scoring passages. The generator receives the original question and the selected passage text together in its prompt. To diagnose an unsupported answer, first see whether the prompt contained evidence that answers the question, then check whether the model's answer follows from that evidence."
++    solution: "The retriever dots the question vector with each passage vector and selects the highest-scoring passages. The generator receives the original question and the selected passage text together in its prompt. To diagnose an unsupported answer, first see whether the prompt contained evidence that answers the question, then check whether the model's answer follows from that evidence."
++  - id: "rag-find-recall-say"
++    dimension: "conceptual"
++    type: "explain"
++    role: "recall"
++    difficulty: 1
++    est_minutes: 1
++    prompt: "In one or two sentences, what does a retriever do, and which text does a top-ranked dot-product retriever return?"
++    knowledge_point: "rag-find-passages"
++    rubric:
++      - id: "first"
++        criterion: "Explain that a retriever searches a collection for items in response to a query."
++        weight: 1
++        required: true
++      - id: "second"
++        criterion: "Explain that a dot-product retriever returns the text of the passages with the highest scores."
++        weight: 1
++        required: true
++    exemplar: "A retriever selects items from a collection in response to a query. A dot-product retriever returns the text of the passages with the highest scores."
++    solution: "A retriever selects items from a collection in response to a query. A dot-product retriever returns the text of the passages with the highest scores."
++  - id: "rag-find-recall-contrast"
++    dimension: "conceptual"
++    type: "mc"
++    role: "recall"
++    difficulty: 1
++    est_minutes: 0.5
++    prompt: "With the passage collection and encoders unchanged, a dense retriever receives a new documentation question. What does it need to encode for this search?"
++    knowledge_point: "rag-find-passages"
++    options:
++      - id: "a"
++        text: "The new question only."
++        correct: true
++        feedback: "The vectors for the unchanged passages can be reused."
++      - id: "b"
++        text: "All the stored passages only."
++        correct: false
++        feedback: "Keeping the old question vector would keep comparing against the previous question."
++      - id: "c"
++        text: "The new question and all the stored passages."
++        correct: false
++        feedback: "The new question needs a vector, but the stored passage vectors do not depend on this question."
++    solution: "Encode the new question and compare its vector with the stored passage vectors."
++  - id: "rag-find-recall-formula"
++    dimension: "math"
++    type: "text"
++    role: "recall"
++    difficulty: 1
++    est_minutes: 0.5
++    prompt: "Fill in the missing operation: in dot-product retrieval, a passage's score is the ___ of the products of matching entries in the query and passage vectors."
++    knowledge_point: "rag-find-passages"
++    accept:
++      - "sum"
++      - "total"
++    regex: "^(?:sum|total)\\.?$"
++    solution: "Sum the products of matching entries. Averaging them would divide the score by the vector length."
++  - id: "rag-use-recall-say"
++    dimension: "conceptual"
++    type: "explain"
++    role: "recall"
++    difficulty: 1
++    est_minutes: 1
++    prompt: "In one or two sentences, what does prompt-based retrieval-augmented generation do at retrieval and at generation?"
++    knowledge_point: "rag-use-passages"
++    rubric:
++      - id: "first"
++        criterion: "Explain that retrieval searches a collection for passages relevant to the user's input."
++        weight: 1
++        required: true
++      - id: "second"
++        criterion: "Explain that the generator produces its answer given both the user's input and the retrieved passage text."
++        weight: 1
++        required: true
++    exemplar: "Retrieval finds passages in a collection for the user's input. The language model then generates an answer from a prompt containing that input and the retrieved passages."
++    solution: "Retrieval finds passages in a collection for the user's input. The language model then generates an answer from a prompt containing that input and the retrieved passages."
++  - id: "rag-use-recall-contrast"
++    dimension: "conceptual"
++    type: "mc"
++    role: "recall"
++    difficulty: 1
++    est_minutes: 0.5
++    prompt: "Which change lets a basic RAG assistant that uses a fixed language model draw on a newly written troubleshooting guide?"
++    knowledge_point: "rag-use-passages"
++    options:
++      - id: "a"
++        text: "Add the guide to the collection the assistant can search and retrieve from."
++        correct: true
++        feedback: "Search can bring the guide's text into a prompt without changing the language model."
++      - id: "b"
++        text: "Store the guide's passage vectors but link them to the text of the previous guide."
++        correct: false
++        feedback: "The retriever would rank the new guide's vectors but return text from the previous guide."
++      - id: "c"
++        text: "Add the guide title to the question while leaving its text out of the system."
++        correct: false
++        feedback: "A title alone does not give the model the new instructions inside the guide."
++    solution: "Make the guide available to the retriever so the relevant text can be included in the generator's prompt."
++  - id: "rag-use-recall-support"
++    dimension: "conceptual"
++    type: "mc"
++    role: "recall"
++    difficulty: 1
++    est_minutes: 0.5
++    prompt: "A RAG answer cites a passage. What should a reader check to decide whether the citation supports the answer?"
++    knowledge_point: "rag-use-passages"
++    options:
++      - id: "a"
++        text: "Whether the cited passage was the highest-scoring result."
++        correct: false
++        feedback: "The highest-ranked passage can still omit the fact the reply claims."
++      - id: "b"
++        text: "Whether the generator included the citation in the requested format."
++        correct: false
++        feedback: "Formatting helps identify a passage, but it cannot establish what the passage says."
++      - id: "c"
++        text: "Whether the cited passage actually says what the answer claims."
++        correct: true
++        feedback: "Checking the passage against the claim shows whether it supports the answer."
++    solution: "A citation tells you where to look. Read that passage and compare it with the answer."
++  - id: "rag-review-top-k"
++    dimension: "conceptual"
++    type: "mc"
++    role: "review"
++    difficulty: 2
++    est_minutes: 1.5
++    prompt: "A dense retriever returns the $k$ highest-scoring passages, where $k$ is the number of passages to return. It changes $k$ from $1$ to $2$ while keeping the query, collection and scoring rule fixed. How does the set of returned passages change?"
++    options:
++      - id: "a"
++        text: "The first passage is kept and the second-ranked passage is added."
++        correct: true
++        feedback: "The same scores give the same ordering, and the new setting takes one more item from it."
++      - id: "b"
++        text: "The first passage is kept and the collection's second passage is added."
++        correct: false
++        feedback: "Selection follows rank, which need not match the order in storage."
++      - id: "c"
++        text: "The first passage is replaced by the second-ranked passage."
++        correct: false
++        feedback: "Returning two results keeps the top result as well as adding the next one."
++    solution: "Changing the number returned changes how much of the same ranked list we take."
++  - id: "rag-review-query"
++    dimension: "conceptual"
++    type: "mc"
++    role: "review"
++    difficulty: 2
++    est_minutes: 1.5
++    prompt: "Two searches use the same documentation collection and the same dot-product retriever. For which reason can a passage drop in rank on the second search?"
++    options:
++      - id: "a"
++        text: "The second question can have a different vector, changing how the passages score."
++        correct: true
++        feedback: "Each score compares the passage with the current question."
++      - id: "b"
++        text: "The second question makes the retriever compare a passage with its own vector."
++        correct: false
++        feedback: "The scoring pair is still the question and a passage."
++      - id: "c"
++        text: "The second question makes the retriever recompute stored passage vectors from the previous question."
++        correct: false
++        feedback: "The stored passage vectors are computed from passage text, independently of the questions."
++    solution: "The passage vectors can stay unchanged and still rank differently because the second query vector changes the comparisons."
++  - id: "rag-review-code"
++    dimension: "implementation"
++    type: "code_read"
++    role: "review"
++    difficulty: 2
++    est_minutes: 1.5
++    prompt: "A dot-product retriever uses query for the question vector and stores two passage vectors by name. What passage name does this code print?"
++    code: |
++      query = (3, 1)
++      vectors = {"setup": (0, 3), "billing": (3, 0)}
++
++      def score(name):
++          return sum(a * b for a, b in zip(query, vectors[name]))
++
++      print(max(vectors, key=score))
++    accept:
++      - "billing"
++    solution: "Setup scores $3$ while billing scores $9$. The code keeps the name of the higher-scoring passage."
++  - id: "rag-review-instruction"
++    dimension: "implementation"
++    type: "mc"
++    role: "review"
++    difficulty: 2
++    est_minutes: 1.5
++    prompt: "An assistant already puts the user question and the selected passages in its prompt. Which instruction best fits a team that wants answers only when the passages support them?"
++    options:
++      - id: "a"
++        text: "“Use the supplied passages. If they don't answer the question, say so.”"
++        correct: true
++        feedback: "This instruction gives the passages a role and tells the model what to do if the evidence is missing."
++      - id: "b"
++        text: "“Use the supplied passages. If they don't answer the question, give your best guess.”"
++        correct: false
++        feedback: "A guess would answer even when the supplied passages provide no support."
++      - id: "c"
++        text: "“Use the first passage. If it doesn't answer the question, say so.”"
++        correct: false
++        feedback: "Relevant evidence might be in another passage already included in the prompt."
++    solution: "Ask for answers based on the supplied evidence and explicitly allow the model to report when that evidence is missing."
++  - id: "rag-review-retrieve-more"
++    dimension: "transfer"
++    type: "mc"
++    role: "review"
++    difficulty: 3
++    est_minutes: 2
++    prompt: "A support assistant is asked how long current data exports last. In rank order, search finds a passage on creating exports, a passage on when current exports expire, and a passage on when older exports expired. It currently returns only the first passage. Which change would supply the missing evidence without changing the ranking?"
++    options:
++      - id: "a"
++        text: "Return the first- and second-ranked passages."
++        correct: true
++        feedback: "The second result contains the missing evidence and will now be available to the generator."
++      - id: "b"
++        text: "Return the first- and third-ranked passages."
++        correct: false
++        feedback: "The third passage covers older exports. The second passage has the information about current exports."
++      - id: "c"
++        text: "Return the third-ranked passage on its own."
++        correct: false
++        feedback: "This would replace the first passage with information about older exports, leaving out the passage about current exports."
++    solution: "Return the top two passages so that the retention statement is included alongside the highest-ranked result."
++  - id: "rag-review-assembly"
++    dimension: "transfer"
++    type: "mc"
++    role: "review"
++    difficulty: 3
++    est_minutes: 2
++    prompt: "A docs assistant is asked which command rebuilds an index. Search returns “Run rebuild-index to rebuild an index,” but the prompt sent to the model contains only the user's question. The answer gives a different command. Which change fixes the missing evidence at the point where it was lost?"
++    options:
++      - id: "a"
++        text: "Rebuild the search collection so the command passage can be returned."
++        correct: false
++        feedback: "The search already returned the passage with the correct command."
++      - id: "b"
++        text: "Add the returned command passage to the prompt sent to the model."
++        correct: true
++        feedback: "Search worked, but the prompt failed to include the retrieved text."
++      - id: "c"
++        text: "Ask the model to cite the evidence in the existing prompt."
++        correct: false
++        feedback: "The existing prompt contains no passage the model could use to check the command."
++    solution: "The right passage was returned by search and then omitted. Pass its text into the prompt so generation can use it."
+diff --git a/content/lessons/retrieval-augmented-generation.yaml b/content/lessons/retrieval-augmented-generation.yaml
+new file mode 100644
+index 000000000..dcaeddf1a
+--- /dev/null
++++ b/content/lessons/retrieval-augmented-generation.yaml
+@@ -0,0 +1,165 @@
++concept: retrieval-augmented-generation
++version: 1
++objective: |
++  **Goal:** retrieve passages for a question, give them to a language model in its prompt, and find where the system went wrong when its answer lacks support.
++recap:
++  - concept: embeddings
++    text: A token embedding represents a token as a vector. A model can use those vectors as inputs when building a representation of a longer piece of text.
++where_this_fits: |
++  ### What is retrieval-augmented generation?
++
++  **Retrieval-augmented generation** (RAG) is a method in which a system searches an external collection for text in response to a user's input, and a language model generates its answer given both that input and the retrieved text. Think of it as giving the model the right pages to read before asking it to answer.
++
++  This is useful when the answer depends on information that changed after the model was trained. For instance, if a software team's instructions change, the system can search the updated instructions and give the model the new text without retraining it.
++knowledge_points:
++  - id: rag-find-passages
++    key_prereqs: [dot-product]
++    title: Find passages for a question
++    tldr: |
++      - A search system can represent a question and each passage as lists of numbers called vectors.
++      - It scores each passage by taking the dot product of its vector with the question vector.
++      - It returns the text of the passages with the highest scores.
++    explain: |
++      ### From text to vectors
++
++      To give a language model useful text for a question, we first have to find it. A **retriever** is a component that selects items from a collection in response to a search input, called a **query**. We'll use the user's question as the query and search short pieces of documentation called **passages**.
++
++      Suppose a developer asks, "How do I save job logs?" Our collection has two passages. Passage A says "Export job logs from the Runs page." Passage B says "Set job retries on the Jobs page." A **text encoder** maps a piece of text to a vector, which we call its **embedding**. The retriever stores the embeddings of A and B in advance. When the question arrives, the retriever encodes it too. One way to do this uses two encoders, one for questions and one for passages. The encoders produce vectors of the same length so we can compare them.
++
++      ### From vectors back to text
++
++      **Dense retrieval** uses embeddings to represent the query and passages when looking for a match. In our version, if $q$ is the query vector and $p$ is a passage vector, its score $s$ is
++
++      $$s=q\cdot p.$$
++
++      The dot product multiplies matching entries and adds the products. The retriever ranks passages by decreasing score. We call the first $k$ passages in this ranking the **top-$k$** passages, where $k$ is the number to return. With $k=1$ we send just the highest-scoring passage forward; with $k=2$ we also send the second.
++
++      Read the diagram from top to bottom. Both kinds of vector go into scoring, but the result is passage text.
++
++      ```svg
++      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 340 218" aria-label="The question is encoded into a query vector. The query vector and stored passage vectors enter dot-product scoring. With one slot, the highest-scoring passage is returned as text.">
++      <defs><marker id="rag-find-link" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M0 0 L10 5 L0 10 Z" fill="#737373"/></marker></defs>
++      <g font-family="ui-sans-serif, system-ui, sans-serif" font-size="15" fill="#171717" text-anchor="middle">
++      <rect x="7" y="8" width="156" height="34" rx="4" fill="#3b82f6" fill-opacity="0.12" stroke="#3b82f6"/>
++      <text x="85" y="30">Question</text>
++      <rect x="7" y="64" width="156" height="34" rx="4" fill="#3b82f6" fill-opacity="0.12" stroke="#3b82f6"/>
++      <text x="85" y="86">Query vector</text>
++      <rect x="177" y="64" width="156" height="34" rx="4" fill="#737373" fill-opacity="0.12" stroke="#737373"/>
++      <text x="255" y="86">Stored vectors</text>
++      <rect x="92" y="120" width="156" height="34" rx="4" fill="#737373" fill-opacity="0.12" stroke="#737373"/>
++      <text x="170" y="142">Dot-product scores</text>
++      <rect x="92" y="176" width="156" height="34" rx="4" fill="#10b981" fill-opacity="0.12" stroke="#10b981"/>
++      <text x="170" y="198">Top passage text</text>
++      <path d="M85 42 V62 M85 98 L140 118 M255 98 L200 118 M170 154 V174" fill="#737373" fill-opacity="0" stroke="#737373" stroke-width="1.5" marker-end="url(#rag-find-link)"/>
++      </g>
++      </svg>
++      ```
++
++      Be careful with the score. It says how the retriever ranks a passage for this query. Even the highest-scoring passage can fail to contain the answer.
++    worked: |
++      Let's retrieve one passage about saving job logs. We'll use made-up embeddings so we can check the ranking by hand. The question vector is $q=(2,1)$, passage A has vector $p_A=(3,0)$ and passage B has vector $p_B=(1,2)$.
++
++      1. **Score passage A.** Pair the question's first entry with A's first entry and do the same for the second entries.
++
++         $$q\cdot p_A=2\times3+1\times0=6.$$
++
++      2. **Score passage B.** Keep the same question vector, since both scores are for the same search.
++
++         $$q\cdot p_B=2\times1+1\times2=4.$$
++
++      3. **Return the highest-ranked text.** A scores $6$ and B scores $4$, so with one slot we return A: "Export job logs from the Runs page."
++
++      Here's the same search in plain Python. The list pairs each text with its vector. Inside the function we unpack a pair, and `zip` pairs matching vector entries. The `key` argument tells `max` to compare passages by the scores the function returns.
++
++      ```python
++      query = (2, 1)
++      passages = [
++          ("Export job logs from the Runs page.", (3, 0)),
++          ("Set job retries on the Jobs page.", (1, 2)),
++      ]
++
++      def score(passage):
++          text, vector = passage
++          return sum(a * b for a, b in zip(query, vector))
++
++      selected, vector = max(passages, key=score)
++      print(selected)
++      # Export job logs from the Runs page.
++      ```
++    problems:
++      - rag-find-basics
++      - rag-find-self-explain
++      - rag-find-score
++      - rag-find-rank
++      - rag-find-score-mistake
++      - rag-find-update
++  - id: rag-use-passages
++    key_prereqs: [dot-product]
++    title: Give the model its evidence
++    tldr: |
++      - The model receives the question and the retrieved text together.
++      - Instructions can ask it to use only the passages and say when they don't answer the question.
++      - If an answer lacks support, check what the model was given and what it did with that text.
++    explain: |
++      ### What goes into the model
++
++      Once the search returns text, we need to give it to the model along with the question. The **prompt** is the input text given to a language model to guide what it produces. In **prompt-based retrieval-augmented generation** (RAG), we put the user's question and the retrieved passages together in that input. The **generator**, the language model that writes the answer, can then use the passages as evidence. This form of RAG can use an existing model without changing its weights, the numbers learned during training.
++
++      For the question "How do I save job logs?", we retrieved passage A: "Export job logs from the Runs page." The diagram shows the question and the text meeting in the prompt. The dot-product score was useful for choosing that text; the text itself is what tells the model which page to use.
++
++      ```svg
++      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 340 218" aria-label="The question and the text of passage A both enter the prompt. The language model reads that prompt and can answer using the Runs page instruction in passage A.">
++      <defs><marker id="rag-use-link" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M0 0 L10 5 L0 10 Z" fill="#737373"/></marker></defs>
++      <g font-family="ui-sans-serif, system-ui, sans-serif" font-size="15" fill="#171717" text-anchor="middle">
++      <rect x="7" y="8" width="156" height="34" rx="4" fill="#3b82f6" fill-opacity="0.12" stroke="#3b82f6"/>
++      <text x="85" y="30">Question</text>
++      <rect x="177" y="8" width="156" height="34" rx="4" fill="#10b981" fill-opacity="0.12" stroke="#10b981"/>
++      <text x="255" y="30">Passage A text</text>
++      <rect x="92" y="80" width="156" height="34" rx="4" fill="#737373" fill-opacity="0.12" stroke="#737373"/>
++      <text x="170" y="102">Prompt</text>
++      <rect x="92" y="152" width="156" height="34" rx="4" fill="#737373" fill-opacity="0.12" stroke="#737373"/>
++      <text x="170" y="174">Language model</text>
++      <path d="M85 42 L140 78 M255 42 L200 78 M170 114 V150" fill="#737373" fill-opacity="0" stroke="#737373" stroke-width="1.5" marker-end="url(#rag-use-link)"/>
++      </g>
++      </svg>
++      ```
++
++      ### When the answer lacks support
++
++      Giving the model text doesn't guarantee that its answer follows from the text. To check an answer, compare it with the passages the model actually received.
++
++      - If the search returns only passage B about retries, the prompt has no evidence about exporting logs. Adjusting retrieval, for example by returning more passages, can help if the needed text is in the collection.
++      - If the prompt contains passage A and the model says "Use the Settings page", useful evidence made it through the search, but the generator gave an answer the passage doesn't support.
++
++      An instruction can ask the model to use only the supplied passages, to say when the answer is missing, or to name the passage that supports its answer. Naming a source makes the answer easier to check; we still have to read the source to see whether it supports the claim.
++    worked: |
++      Let's build the prompt for the job logs question and check a possible answer against it.
++
++      1. **Keep the question.** We include "How do I save job logs?" so the model knows what the developer wants to find out.
++      2. **Add the text and an instruction.** The selected passage can answer the question, and the instruction tells the model how to handle questions the passage can't answer.
++
++         ```text
++         Passage A: Export job logs from the Runs page.
++         Use only the supplied passage. If it doesn't answer the question,
++         say that the passage doesn't say. Name the passage if you use it.
++         Question: How do I save job logs?
++         ```
++
++      3. **Compare the answer with the evidence.** A possible answer is "Export them from the Runs page (passage A)." We can check it by reading A and seeing that it names the Runs page.
++
++      The question tells the model which detail to look for, and the passage gives it the detail to use.
++    problems:
++      - rag-use-basics
++      - rag-use-self-explain
++      - rag-use-build
++      - rag-use-missing
++      - rag-use-score-to-prompt
++      - rag-use-debug
++final: rag-connect
++summary: |
++  - Retrieval-augmented generation searches a collection for text and gives the language model that text along with the user's question.
++  - A dense retriever can rank passages by the dot product $s=q\cdot p$, where $q$ is the question vector and $p$ is a passage vector.
++  - In prompt-based RAG, the question and the selected passage text go into the prompt so the generator has evidence to draw on.
++  - If an answer is unsupported, check whether the right evidence made it into the prompt and whether the generator used it correctly.
++
++  **Next:** In tool use and agents, we'll see how a model can choose an external tool and use the result in its response.
+diff --git a/content/notation.yaml b/content/notation.yaml
+index 77b2ca286..afd4a1af0 100644
+--- a/content/notation.yaml
++++ b/content/notation.yaml
+@@ -5,6 +5,18 @@ avoid:
+   - pattern: '\b[Ll][Rr]\b'
+     use: 'write "learning rate" or $\eta$'
+ terms:
++  - {
++      id: retrieval-augmented-generation,
++      label: "Retrieval-augmented generation",
++      match: ['\bretrieval[- ]augmented generation\b', '(?<![\w-])RAG(?![\w-])'],
++      introduced_by: [retrieval-augmented-generation],
++    }
++  - {
++      id: dense-retrieval,
++      label: "Dense retrieval",
++      match: ['\bdense (?:retrieval|retrievers?)\b'],
++      introduced_by: [retrieval-augmented-generation],
++    }
+   - {
+       id: python-random-seed,
+       label: "Python's random.seed",

@@ -1,0 +1,16 @@
+diff --git a/.gitignore b/.gitignore
+index e672191..29d435f 100644
+--- a/.gitignore
++++ b/.gitignore
+@@ -10,6 +10,11 @@ node_modules/
+ client/node_modules/
+ client/dist/
+ 
++# Environment variables
++.env
++.env.*
++!.env.example
++
+ # Executables
+ *.swf
+ *.air

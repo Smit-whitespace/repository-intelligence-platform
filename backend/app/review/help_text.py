@@ -1,0 +1,30 @@
+"""The text of ``rip review --help``.
+
+It lives here, under the excluded ``app/review/`` path, because it quotes the
+acceptance syntax, which the checks would otherwise read as a note.
+"""
+
+EPILOG = """\
+Accepting a finding on purpose:
+  Put a note on the same line or the line above, in the code file's own
+  comment style, with a reason of at least three words:
+
+      rip: accepted RIP-XN — reason
+
+  For example, in Python:   # rip: accepted RIP-E1 — upstream types are wrong, see issue 1234
+  in JavaScript:            // rip: accepted RIP-T1 — flaky on CI, tracked in issue 77
+  RIP-XN is the check ID shown in the output. Accepted findings are listed
+  separately; with --block they still block unless --accept-reviewed is given.
+
+  From the pre-commit hook or a GUI git client, where you cannot add the
+  flag, commit with RIP_ACCEPT_REVIEWED=1 set in the environment instead,
+  after reading the accepted findings yourself. It is the human override:
+  an AI agent can set it too, so set it for one commit only and never leave
+  it in your shell profile. A staged secret file still blocks.
+
+These checks catch common forms only. A staged secret file (.env, keys) is
+never read, and always blocks the commit.
+
+Exit codes: 0 nothing blocks, 1 something blocks, 2 an error (the hook then
+says RIP's check did not run and lets the commit through).
+"""

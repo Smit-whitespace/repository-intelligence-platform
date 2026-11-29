@@ -1,0 +1,156 @@
+{
+  "labels": {
+    "5ae18e73c392": {
+      "RIP-NOTE backend/app/cli.py:24 added": "false",
+      "RIP-NOTE backend/app/cli.py:26 added": "false",
+      "RIP-NOTE backend/app/cli.py:27 added": "false"
+    },
+    "109029582e83": {
+      "RIP-T4 backend/tests/mcp_server/test_server.py:436 added": "real"
+    },
+    "9c05ed24a688": {
+      "RIP-T2 backend/tests/indexing/test_incremental_indexing.py:117 removed": "false"
+    },
+    "7d67aad3f0e5": {
+      "RIP-T1 backend/tests/core/test_storage_locations.py:81 added": "real"
+    },
+    "6b6be3ebb45a": {
+      "RIP-T4 backend/tests/context_assembly/test_service.py:379 added": "real",
+      "RIP-T4 backend/tests/context_assembly/test_service.py:381 added": "false"
+    },
+    "459a8578d418": {
+      "RIP-T4 backend/tests/indexing/test_retrieval_service.py:198 added": "real"
+    },
+    "8b0109bc226c": {
+      "RIP-E2 frontend/src/stores/authStore.ts:21 added": "real",
+      "RIP-E2 frontend/src/stores/authStore.ts:28 added": "real"
+    },
+    "211f54d1f290": {
+      "RIP-E2 frontend/src/stores/authStore.ts:69 added": "real",
+      "RIP-E2 frontend/src/stores/authStore.ts:79 added": "real",
+      "RIP-E2 frontend/src/stores/authStore.ts:87 added": "real"
+    },
+    "2f97543f6074": {
+      "RIP-T4 frontend/src/app/App.test.tsx:170 added": "real",
+      "RIP-T4 frontend/src/app/App.test.tsx:189 added": "false"
+    },
+    "b57a545c17d5": {
+      "RIP-T1 backend/tests/editing/test_untrusted_state.py:377 added": "real",
+      "RIP-T4 backend/tests/llm/test_api.py:144 added": "real"
+    },
+    "b992275af12f": {
+      "RIP-T4 backend/tests/mcp_server/test_server.py:377 added": "real"
+    },
+    "10a2e7d1dd41": {
+      "RIP-T4 backend/tests/indexing/test_index_correctness.py:343 added": "real"
+    },
+    "479fdea2c423": {
+      "RIP-T1 backend/tests/editing/test_safety.py:667 added": "real",
+      "RIP-T1 backend/tests/workspace/test_service.py:933 added": "real",
+      "RIP-T1 backend/tests/workspace/test_service.py:953 added": "real",
+      "RIP-T1 backend/tests/workspace/test_service.py:1024 added": "real"
+    },
+    "811b9fb4345a": {
+      "RIP-T1 backend/tests/workspace/test_service.py:243 added": "real"
+    },
+    "d903a8a9219b": {
+      "RIP-T1 backend/tests/editing/test_safety.py:214 added": "real"
+    },
+    "107613916112": {
+      "RIP-S3 frontend/.env.local:- file": "real",
+      "RIP-T4 backend/tests/indexing/test_service.py:259 added": "real",
+      "RIP-T4 backend/tests/indexing/test_service.py:261 added": "real"
+    },
+    "3477c3a080f3": {
+      "RIP-S3 frontend/.env.local:- file": "real"
+    },
+    "1c481dfe1d5f": {
+      "RIP-S3 frontend/.env.local:- file": "real"
+    },
+    "dd085d47208c": {
+      "RIP-T4 backend/tests/repository/test_metadata.py:36 added": "real",
+      "RIP-T4 backend/tests/repository/test_metadata.py:37 added": "real"
+    },
+    "c78073a183ab": {
+      "RIP-T1 backend/tests/eval/test_external_set.py:171 added": "real",
+      "RIP-T1 backend/tests/eval/test_external_set.py:187 added": "real"
+    }
+  },
+  "notes": {
+    "5ae18e73c392": {
+      "RIP-NOTE backend/app/cli.py:24 added": "text quoting the acceptance syntax in help text, docs or a test; not a note on a changed line of checked code",
+      "RIP-NOTE backend/app/cli.py:26 added": "text quoting the acceptance syntax in help text, docs or a test; not a note on a changed line of checked code",
+      "RIP-NOTE backend/app/cli.py:27 added": "text quoting the acceptance syntax in help text, docs or a test; not a note on a changed line of checked code"
+    },
+    "109029582e83": {
+      "RIP-T4 backend/tests/mcp_server/test_server.py:436 added": "expected value changed or weakened in a commit that also changes non-test code"
+    },
+    "9c05ed24a688": {
+      "RIP-T2 backend/tests/indexing/test_incremental_indexing.py:117 removed": "assert store is not None moved with the fixtures into tests/indexing/conftest.py in the same commit; not a removed check"
+    },
+    "7d67aad3f0e5": {
+      "RIP-T1 backend/tests/core/test_storage_locations.py:81 added": "deliberate pytest.skip in a guard for an environment that lacks symlinks or junctions; the check correctly found a skip"
+    },
+    "6b6be3ebb45a": {
+      "RIP-T4 backend/tests/context_assembly/test_service.py:379 added": "expected value changed or weakened in a commit that also changes non-test code",
+      "RIP-T4 backend/tests/context_assembly/test_service.py:381 added": "a new assertion in added test code, not a changed expected value"
+    },
+    "459a8578d418": {
+      "RIP-T4 backend/tests/indexing/test_retrieval_service.py:198 added": "expected value changed or weakened in a commit that also changes non-test code"
+    },
+    "8b0109bc226c": {
+      "RIP-E2 frontend/src/stores/authStore.ts:21 added": "empty catch in storage access with only a comment inside; a deliberate swallowed error, correctly found",
+      "RIP-E2 frontend/src/stores/authStore.ts:28 added": "empty catch in storage access with only a comment inside; a deliberate swallowed error, correctly found"
+    },
+    "211f54d1f290": {
+      "RIP-E2 frontend/src/stores/authStore.ts:69 added": "empty catch in storage access with only a comment inside; a deliberate swallowed error, correctly found",
+      "RIP-E2 frontend/src/stores/authStore.ts:79 added": "empty catch in storage access with only a comment inside; a deliberate swallowed error, correctly found",
+      "RIP-E2 frontend/src/stores/authStore.ts:87 added": "empty catch in storage access with only a comment inside; a deliberate swallowed error, correctly found"
+    },
+    "2f97543f6074": {
+      "RIP-T4 frontend/src/app/App.test.tsx:170 added": "expected value changed or weakened in a commit that also changes non-test code",
+      "RIP-T4 frontend/src/app/App.test.tsx:189 added": "a new assertion in added test code, not a changed expected value"
+    },
+    "b57a545c17d5": {
+      "RIP-T1 backend/tests/editing/test_untrusted_state.py:377 added": "deliberate pytest.skip in a guard for an environment that lacks symlinks or junctions; the check correctly found a skip",
+      "RIP-T4 backend/tests/llm/test_api.py:144 added": "expected value changed or weakened in a commit that also changes non-test code"
+    },
+    "b992275af12f": {
+      "RIP-T4 backend/tests/mcp_server/test_server.py:377 added": "expected value changed or weakened in a commit that also changes non-test code"
+    },
+    "10a2e7d1dd41": {
+      "RIP-T4 backend/tests/indexing/test_index_correctness.py:343 added": "expected value changed or weakened in a commit that also changes non-test code"
+    },
+    "479fdea2c423": {
+      "RIP-T1 backend/tests/editing/test_safety.py:667 added": "deliberate pytest.skip in a guard for an environment that lacks symlinks or junctions; the check correctly found a skip",
+      "RIP-T1 backend/tests/workspace/test_service.py:933 added": "deliberate pytest.skip in a guard for an environment that lacks symlinks or junctions; the check correctly found a skip",
+      "RIP-T1 backend/tests/workspace/test_service.py:953 added": "deliberate pytest.skip in a guard for an environment that lacks symlinks or junctions; the check correctly found a skip",
+      "RIP-T1 backend/tests/workspace/test_service.py:1024 added": "deliberate pytest.skip in a guard for an environment that lacks symlinks or junctions; the check correctly found a skip"
+    },
+    "811b9fb4345a": {
+      "RIP-T1 backend/tests/workspace/test_service.py:243 added": "deliberate pytest.skip in a guard for an environment that lacks symlinks or junctions; the check correctly found a skip"
+    },
+    "d903a8a9219b": {
+      "RIP-T1 backend/tests/editing/test_safety.py:214 added": "deliberate pytest.skip in a guard for an environment that lacks symlinks or junctions; the check correctly found a skip"
+    },
+    "107613916112": {
+      "RIP-S3 frontend/.env.local:- file": "a secret-like file (frontend/.env.local) is in the commit; content not read",
+      "RIP-T4 backend/tests/indexing/test_service.py:259 added": "expected value changed or weakened in a commit that also changes non-test code",
+      "RIP-T4 backend/tests/indexing/test_service.py:261 added": "expected value changed or weakened in a commit that also changes non-test code"
+    },
+    "3477c3a080f3": {
+      "RIP-S3 frontend/.env.local:- file": "a secret-like file (frontend/.env.local) is in the commit; content not read"
+    },
+    "1c481dfe1d5f": {
+      "RIP-S3 frontend/.env.local:- file": "a secret-like file (frontend/.env.local) is in the commit; content not read"
+    },
+    "dd085d47208c": {
+      "RIP-T4 backend/tests/repository/test_metadata.py:36 added": "expected value changed or weakened in a commit that also changes non-test code",
+      "RIP-T4 backend/tests/repository/test_metadata.py:37 added": "expected value changed or weakened in a commit that also changes non-test code"
+    },
+    "c78073a183ab": {
+      "RIP-T1 backend/tests/eval/test_external_set.py:171 added": "pytest.skip on missing sample data / importorskip in a new test; deliberate, justified skip",
+      "RIP-T1 backend/tests/eval/test_external_set.py:187 added": "pytest.skip on missing sample data / importorskip in a new test; deliberate, justified skip"
+    }
+  }
+}

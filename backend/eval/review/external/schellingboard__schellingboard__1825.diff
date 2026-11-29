@@ -1,0 +1,397 @@
+diff --git a/apps/web/locales/de/messages.po b/apps/web/locales/de/messages.po
+index 8d3ffbb7..a20d17c3 100644
+--- a/apps/web/locales/de/messages.po
++++ b/apps/web/locales/de/messages.po
+@@ -1650,6 +1650,7 @@ msgstr "Kalender"
+ #: src/features/admin/guests-screen.tsx
+ #: src/features/admin/join-links.tsx
+ #: src/features/admin/locations-screen.tsx
++#: src/features/admin/proxy-sign-in-card.tsx
+ #: src/features/comments/comments-section.tsx
+ #: src/features/meetings/meeting-request-fields.tsx
+ #: src/features/notifications/notifications-screen.tsx
+@@ -5324,6 +5325,10 @@ msgstr "Auswahl entfernen"
+ msgid "Remove site admin"
+ msgstr "Site-Admin entfernen"
+ 
++#: src/features/admin/proxy-sign-in-card.tsx
++msgid "Remove the secret? The proxy no longer needs to send it, so only the proxy addresses protect the sign-in."
++msgstr "Geheimnis entfernen? Der Proxy muss es nicht mehr senden, sodass nur die Proxy-Adressen die Anmeldung schützen."
++
+ #: src/features/comments/comments-section.tsx
+ msgid "Remove this comment? Its author is not notified."
+ msgstr "Diesen Kommentar entfernen? Die Autorin oder der Autor wird nicht benachrichtigt."
+@@ -5336,6 +5341,10 @@ msgstr "Entfernen?"
+ msgid "Replace secret"
+ msgstr "Geheimnis ersetzen"
+ 
++#: src/features/admin/proxy-sign-in-card.tsx
++msgid "Replace the secret? The proxy sign-in stops working until the proxy has the new secret."
++msgstr "Geheimnis ersetzen? Die Proxy-Anmeldung funktioniert nicht mehr, bis der Proxy das neue Geheimnis hat."
++
+ #: src/features/admin/stats-text.ts
+ msgid "Replies"
+ msgstr "Antworten"
+diff --git a/apps/web/locales/en/messages.po b/apps/web/locales/en/messages.po
+index c77d8b62..f131911f 100644
+--- a/apps/web/locales/en/messages.po
++++ b/apps/web/locales/en/messages.po
+@@ -1650,6 +1650,7 @@ msgstr "Calendar"
+ #: src/features/admin/guests-screen.tsx
+ #: src/features/admin/join-links.tsx
+ #: src/features/admin/locations-screen.tsx
++#: src/features/admin/proxy-sign-in-card.tsx
+ #: src/features/comments/comments-section.tsx
+ #: src/features/meetings/meeting-request-fields.tsx
+ #: src/features/notifications/notifications-screen.tsx
+@@ -5324,6 +5325,10 @@ msgstr "Remove selected"
+ msgid "Remove site admin"
+ msgstr "Remove site admin"
+ 
++#: src/features/admin/proxy-sign-in-card.tsx
++msgid "Remove the secret? The proxy no longer needs to send it, so only the proxy addresses protect the sign-in."
++msgstr "Remove the secret? The proxy no longer needs to send it, so only the proxy addresses protect the sign-in."
++
+ #: src/features/comments/comments-section.tsx
+ msgid "Remove this comment? Its author is not notified."
+ msgstr "Remove this comment? Its author is not notified."
+@@ -5336,6 +5341,10 @@ msgstr "Remove?"
+ msgid "Replace secret"
+ msgstr "Replace secret"
+ 
++#: src/features/admin/proxy-sign-in-card.tsx
++msgid "Replace the secret? The proxy sign-in stops working until the proxy has the new secret."
++msgstr "Replace the secret? The proxy sign-in stops working until the proxy has the new secret."
++
+ #: src/features/admin/stats-text.ts
+ msgid "Replies"
+ msgstr "Replies"
+diff --git a/apps/web/locales/es-ES/messages.po b/apps/web/locales/es-ES/messages.po
+index 65f69437..a8a071b2 100644
+--- a/apps/web/locales/es-ES/messages.po
++++ b/apps/web/locales/es-ES/messages.po
+@@ -1650,6 +1650,7 @@ msgstr "Calendario"
+ #: src/features/admin/guests-screen.tsx
+ #: src/features/admin/join-links.tsx
+ #: src/features/admin/locations-screen.tsx
++#: src/features/admin/proxy-sign-in-card.tsx
+ #: src/features/comments/comments-section.tsx
+ #: src/features/meetings/meeting-request-fields.tsx
+ #: src/features/notifications/notifications-screen.tsx
+@@ -5324,6 +5325,10 @@ msgstr "Quitar seleccionados"
+ msgid "Remove site admin"
+ msgstr "Quitar administrador del sitio"
+ 
++#: src/features/admin/proxy-sign-in-card.tsx
++msgid "Remove the secret? The proxy no longer needs to send it, so only the proxy addresses protect the sign-in."
++msgstr "¿Quitar el secreto? El proxy ya no necesita enviarlo, así que solo las direcciones del proxy protegen el inicio de sesión."
++
+ #: src/features/comments/comments-section.tsx
+ msgid "Remove this comment? Its author is not notified."
+ msgstr "¿Quitar este comentario? Su autor no recibe aviso."
+@@ -5336,6 +5341,10 @@ msgstr "¿Quitar?"
+ msgid "Replace secret"
+ msgstr "Reemplazar secreto"
+ 
++#: src/features/admin/proxy-sign-in-card.tsx
++msgid "Replace the secret? The proxy sign-in stops working until the proxy has the new secret."
++msgstr "¿Reemplazar el secreto? El inicio de sesión por proxy deja de funcionar hasta que el proxy tenga el nuevo secreto."
++
+ #: src/features/admin/stats-text.ts
+ msgid "Replies"
+ msgstr "Respuestas"
+diff --git a/apps/web/locales/pseudo-LOCALE/messages.po b/apps/web/locales/pseudo-LOCALE/messages.po
+index 1897fb08..4379fcff 100644
+--- a/apps/web/locales/pseudo-LOCALE/messages.po
++++ b/apps/web/locales/pseudo-LOCALE/messages.po
+@@ -1650,6 +1650,7 @@ msgstr ""
+ #: src/features/admin/guests-screen.tsx
+ #: src/features/admin/join-links.tsx
+ #: src/features/admin/locations-screen.tsx
++#: src/features/admin/proxy-sign-in-card.tsx
+ #: src/features/comments/comments-section.tsx
+ #: src/features/meetings/meeting-request-fields.tsx
+ #: src/features/notifications/notifications-screen.tsx
+@@ -5324,6 +5325,10 @@ msgstr ""
+ msgid "Remove site admin"
+ msgstr ""
+ 
++#: src/features/admin/proxy-sign-in-card.tsx
++msgid "Remove the secret? The proxy no longer needs to send it, so only the proxy addresses protect the sign-in."
++msgstr ""
++
+ #: src/features/comments/comments-section.tsx
+ msgid "Remove this comment? Its author is not notified."
+ msgstr ""
+@@ -5336,6 +5341,10 @@ msgstr ""
+ msgid "Replace secret"
+ msgstr ""
+ 
++#: src/features/admin/proxy-sign-in-card.tsx
++msgid "Replace the secret? The proxy sign-in stops working until the proxy has the new secret."
++msgstr ""
++
+ #: src/features/admin/stats-text.ts
+ msgid "Replies"
+ msgstr ""
+diff --git a/apps/web/locales/pt-PT/messages.po b/apps/web/locales/pt-PT/messages.po
+index d6676a63..77a9e759 100644
+--- a/apps/web/locales/pt-PT/messages.po
++++ b/apps/web/locales/pt-PT/messages.po
+@@ -1650,6 +1650,7 @@ msgstr "Calendário"
+ #: src/features/admin/guests-screen.tsx
+ #: src/features/admin/join-links.tsx
+ #: src/features/admin/locations-screen.tsx
++#: src/features/admin/proxy-sign-in-card.tsx
+ #: src/features/comments/comments-section.tsx
+ #: src/features/meetings/meeting-request-fields.tsx
+ #: src/features/notifications/notifications-screen.tsx
+@@ -5324,6 +5325,10 @@ msgstr "Remover selecionados"
+ msgid "Remove site admin"
+ msgstr "Remover administrador do site"
+ 
++#: src/features/admin/proxy-sign-in-card.tsx
++msgid "Remove the secret? The proxy no longer needs to send it, so only the proxy addresses protect the sign-in."
++msgstr "Remover o segredo? O proxy deixa de o precisar de enviar, pelo que só os endereços do proxy protegem o início de sessão."
++
+ #: src/features/comments/comments-section.tsx
+ msgid "Remove this comment? Its author is not notified."
+ msgstr "Remover este comentário? O seu autor não é avisado."
+@@ -5336,6 +5341,10 @@ msgstr "Remover?"
+ msgid "Replace secret"
+ msgstr "Substituir segredo"
+ 
++#: src/features/admin/proxy-sign-in-card.tsx
++msgid "Replace the secret? The proxy sign-in stops working until the proxy has the new secret."
++msgstr "Substituir o segredo? O início de sessão por proxy deixa de funcionar até o proxy ter o novo segredo."
++
+ #: src/features/admin/stats-text.ts
+ msgid "Replies"
+ msgstr "Respostas"
+diff --git a/apps/web/src/features/admin/proxy-sign-in-card.test.tsx b/apps/web/src/features/admin/proxy-sign-in-card.test.tsx
+index fe8f0fc0..23d7215b 100644
+--- a/apps/web/src/features/admin/proxy-sign-in-card.test.tsx
++++ b/apps/web/src/features/admin/proxy-sign-in-card.test.tsx
+@@ -1,4 +1,10 @@
+-import { cleanup, render, screen, waitFor } from "@testing-library/react";
++import {
++  cleanup,
++  render,
++  screen,
++  waitFor,
++  within,
++} from "@testing-library/react";
+ import userEvent from "@testing-library/user-event";
+ import { afterEach, describe, expect, it, vi } from "vitest";
+ 
+@@ -41,6 +47,9 @@ const setup = (
+   return { calls, onChanged };
+ };
+ 
++const inDialog = (name: string) =>
++  within(screen.getByRole("dialog")).getByRole("button", { name });
++
+ describe("the proxy sign-in card", { tags: ["025-US1"] }, () => {
+   it("saves the options, one address per line", async () => {
+     const { calls, onChanged } = setup(off, () =>
+@@ -142,7 +151,61 @@ describe("the proxy sign-in card", { tags: ["025-US1"] }, () => {
+     expect(onChanged).toHaveBeenCalled();
+   });
+ 
+-  it("removes the secret", async () => {
++  it("asks before replacing the secret, and Cancel changes nothing", async () => {
++    const { calls } = setup({ ...off, secretSet: true });
++
++    await userEvent.click(
++      screen.getByRole("button", { name: "Replace secret" })
++    );
++    expect(
++      screen.getByText(/The proxy sign-in stops working until the proxy has/)
++    ).toBeTruthy();
++    expect(calls).toHaveLength(0);
++    await userEvent.click(screen.getByRole("button", { name: "Cancel" }));
++
++    expect(screen.queryByRole("dialog")).toBeNull();
++    expect(calls).toHaveLength(0);
++  });
++
++  it("replaces the secret once confirmed", async () => {
++    const { calls } = setup({ ...off, secretSet: true });
++
++    await userEvent.click(
++      screen.getByRole("button", { name: "Replace secret" })
++    );
++    await userEvent.click(inDialog("Replace secret"));
++
++    expect(await screen.findByText("s3cret-value")).toBeTruthy();
++    expect(calls[0]).toMatchObject({ method: "POST" });
++  });
++
++  it("leaves the secret when Remove is cancelled", async () => {
++    const { calls } = setup({ ...off, secretSet: true });
++
++    await userEvent.click(
++      screen.getByRole("button", { name: "Remove secret" })
++    );
++    await userEvent.click(screen.getByRole("button", { name: "Cancel" }));
++
++    expect(screen.queryByRole("dialog")).toBeNull();
++    expect(calls).toHaveLength(0);
++  });
++
++  it("warns before removing the last protection of a live sign-in", async () => {
++    setup({ ...off, enabled: true, secretSet: true });
++
++    await userEvent.click(
++      screen.getByRole("button", { name: "Remove secret" })
++    );
++
++    expect(
++      within(screen.getByRole("dialog")).getByText(
++        /Anyone who reaches the app without the proxy/
++      )
++    ).toBeTruthy();
++  });
++
++  it("removes the secret only once confirmed", async () => {
+     const { calls } = setup(
+       { ...off, secretSet: true },
+       () => new Response(null, { status: 204 })
+@@ -151,6 +214,8 @@ describe("the proxy sign-in card", { tags: ["025-US1"] }, () => {
+     await userEvent.click(
+       screen.getByRole("button", { name: "Remove secret" })
+     );
++    expect(calls).toHaveLength(0);
++    await userEvent.click(inDialog("Remove secret"));
+ 
+     expect(await screen.findByText("Secret removed.")).toBeTruthy();
+     expect(calls[0]).toMatchObject({
+diff --git a/apps/web/src/features/admin/proxy-sign-in-card.tsx b/apps/web/src/features/admin/proxy-sign-in-card.tsx
+index 6e344b67..e4058120 100644
+--- a/apps/web/src/features/admin/proxy-sign-in-card.tsx
++++ b/apps/web/src/features/admin/proxy-sign-in-card.tsx
+@@ -6,6 +6,7 @@ import type { AdminProxySignInCalls } from "../../commands/admin-proxy-sign-in";
+ import { useFormMutation } from "../../commands/use-form-mutation";
+ import type { ProxySignInSettings } from "../../queries/admin-proxy-sign-in";
+ import { Button } from "../../ui/button";
++import { ConfirmDialog } from "../../ui/confirm-dialog";
+ import { CheckboxField, TextAreaField, TextField } from "../../ui/form";
+ import { FormErrorSummary } from "../../ui/form-error-summary";
+ import { ExclamationTriangleIcon } from "../../ui/icons";
+@@ -45,6 +46,10 @@ function OwnRequest({ settings }: { settings: ProxySignInSettings }) {
+   );
+ }
+ 
++const REPLACE = "replace";
++const REMOVE = "remove";
++type Confirming = typeof REPLACE | typeof REMOVE;
++
+ function SecretSection({
+   settings,
+   calls,
+@@ -57,6 +62,7 @@ function SecretSection({
+   const [secret, setSecret] = useState<string>();
+   const [removed, setRemoved] = useState(false);
+   const [copy, setCopy] = useState<boolean>();
++  const [confirming, setConfirming] = useState<Confirming>();
+   const make = useFormMutation<{ secret: string }>({
+     call: (key) => calls.makeSecret(key),
+     explainRefusals: true,
+@@ -67,6 +73,7 @@ function SecretSection({
+   });
+ 
+   const makeSecret = async () => {
++    setConfirming(undefined);
+     setRemoved(false);
+     setCopy(undefined);
+     const result = await make.submit();
+@@ -76,6 +83,7 @@ function SecretSection({
+     }
+   };
+   const removeSecret = async () => {
++    setConfirming(undefined);
+     setSecret(undefined);
+     const result = await remove.submit();
+     if (result?.ok) {
+@@ -92,6 +100,14 @@ function SecretSection({
+     }
+   };
+ 
++  const opensSite = settings.enabled && settings.addresses.length === 0;
++  const confirmMessage =
++    confirming === REPLACE
++      ? t`Replace the secret? The proxy sign-in stops working until the proxy has the new secret.`
++      : opensSite
++        ? t`Anyone who reaches the app without the proxy can send the header and become any person. Set a secret or proxy addresses, unless no other path to the app exists.`
++        : t`Remove the secret? The proxy no longer needs to send it, so only the proxy addresses protect the sign-in.`;
++
+   return (
+     <div className="space-y-2">
+       <h3 className="font-medium">
+@@ -137,7 +153,9 @@ function SecretSection({
+           variant="quiet"
+           className="border border-line"
+           disabled={make.pending}
+-          onClick={() => void makeSecret()}
++          onClick={() =>
++            settings.secretSet ? setConfirming(REPLACE) : void makeSecret()
++          }
+         >
+           {settings.secretSet ? t`Replace secret` : t`Make secret`}
+         </Button>
+@@ -146,7 +164,7 @@ function SecretSection({
+             variant="quiet"
+             className="border border-line"
+             disabled={remove.pending}
+-            onClick={() => void removeSecret()}
++            onClick={() => setConfirming(REMOVE)}
+           >
+             <Trans>Remove secret</Trans>
+           </Button>
+@@ -157,6 +175,20 @@ function SecretSection({
+           </p>
+         )}
+       </div>
++      <ConfirmDialog
++        open={confirming !== undefined}
++        title={confirming === REMOVE ? t`Remove secret` : t`Replace secret`}
++        message={confirmMessage}
++        confirmLabel={
++          confirming === REMOVE ? t`Remove secret` : t`Replace secret`
++        }
++        cancelLabel={t`Cancel`}
++        destructive={confirming === REMOVE}
++        onConfirm={() =>
++          void (confirming === REPLACE ? makeSecret() : removeSecret())
++        }
++        onCancel={() => setConfirming(undefined)}
++      />
+       {(make.error ?? remove.error) && (
+         <p role="alert" className="text-sm text-danger-fg">
+           {make.error ?? remove.error}
+diff --git a/tests/e2e/proxy-sign-in.spec.ts b/tests/e2e/proxy-sign-in.spec.ts
+index a7059d07..64c25dd8 100644
+--- a/tests/e2e/proxy-sign-in.spec.ts
++++ b/tests/e2e/proxy-sign-in.spec.ts
+@@ -24,6 +24,10 @@ test.describe("Admin proxy sign-in", () => {
+     }
+     if (await card.getByRole("button", { name: "Remove secret" }).isVisible()) {
+       await card.getByRole("button", { name: "Remove secret" }).click();
++      await page
++        .getByRole("dialog")
++        .getByRole("button", { name: "Remove secret" })
++        .click();
+       await expect(card.getByText("Secret removed.")).toBeVisible();
+     }
+   });
+@@ -58,6 +62,10 @@ test.describe("Admin proxy sign-in", () => {
+     ).toBeVisible();
+ 
+     await card.getByRole("button", { name: "Remove secret" }).click();
++    await page
++      .getByRole("dialog")
++      .getByRole("button", { name: "Remove secret" })
++      .click();
+     await expect(card.getByText("Secret removed.")).toBeVisible();
+     await card.getByLabel("Sign in through a proxy").uncheck();
+     await card.getByRole("button", { name: "Save proxy sign-in" }).click();

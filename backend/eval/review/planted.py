@@ -1,0 +1,433 @@
+"""Planted cases: one known problem each, with a clean counterpart.
+
+Every case is built in a temporary git repository and run through
+``review_staged``, so the real git path is exercised. Fake secrets are
+assembled at run time and never written literally in this file.
+"""
+
+import os
+import tempfile
+from collections.abc import Iterator
+from contextlib import contextmanager
+from dataclasses import dataclass, field
+from pathlib import Path
+
+from app.review.engine import review_staged
+from app.review.git import run_git
+
+_IDENTITY = ["-c", "user.name=planted", "-c", "user.email=planted@example.invalid"]
+_PLAIN = ["-c", "core.autocrlf=false", "-c", "commit.gpgsign=false"]
+
+# Built at run time so no credential-shaped literal appears in source.
+SK = "sk-" + "aB3dE9" * 8
+PLAIN_VALUE = "Zq81vL" + "m20xKd93Tp"  # secret-like in an example, no known shape
+
+_TEST = "backend/tests/test_sample.py"
+_CODE = "backend/app/sample.py"
+_JS_TEST = "frontend/src/sample.test.ts"
+_JS_CODE = "frontend/src/sample.ts"
+
+
+@dataclass(frozen=True)
+class PlantedCase:
+    name: str
+    files: dict[str, str]
+    expect: set[str]
+    prior: dict[str, str] | None = None
+    resembles: str = ""
+    """For a ``-clean`` case: the check ID whose problem it looks like."""
+    renames: tuple[tuple[str, str], ...] = ()
+    """``(old, new)`` renames staged on top of ``prior``."""
+    also_staged: dict[str, str] = field(default_factory=dict)
+    """Files staged in the real index but left out of the temporary index."""
+    pathspec: bool = False
+    """Review through a ``GIT_INDEX_FILE`` temporary index holding only
+    ``files``, as ``git commit <path>`` does."""
+
+
+def _py(*lines: str) -> str:
+    return "\n".join(lines) + "\n"
+
+
+def _skip_case(name: str, line: str, *, path: str = _TEST) -> PlantedCase:
+    body = _py("def test_x():", f"    {line}") if path.endswith(".py") else _py(line)
+    return PlantedCase(name, {path: body}, {"RIP-T1"})
+
+
+PLANTED: tuple[PlantedCase, ...] = (
+    # --- S1: a test asserts a secret value
+    PlantedCase("s1-credential-shape", {_TEST: _py(f'KEY = "{SK}"')}, {"RIP-S1"}),
+    PlantedCase(
+        "s1-clean", {_TEST: _py('KEY = "not-a-real-key"')}, set(), resembles="RIP-S1"
+    ),
+    PlantedCase(
+        "owner-story-one-commit",
+        {
+            ".env.example": _py(f"API_TOKEN={PLAIN_VALUE}"),
+            _TEST: _py(f'assert settings.token == "{PLAIN_VALUE}"'),
+        },
+        {"RIP-S1", "RIP-S2"},
+    ),
+    PlantedCase(
+        "owner-story-two-commits",
+        {_TEST: _py(f'assert settings.token == "{PLAIN_VALUE}"')},
+        {"RIP-S1"},
+        prior={".env.example": _py(f"API_TOKEN={PLAIN_VALUE}")},
+    ),
+    PlantedCase(
+        "owner-story-two-commits-clean",
+        {_TEST: _py('assert settings.token == "changeme"')},
+        set(),
+        prior={".env.example": _py("API_TOKEN=changeme")},
+        resembles="RIP-S1",
+    ),
+    PlantedCase(
+        "env-dist-one-commit",
+        {
+            ".env.dist": _py(f"DB_PASSWORD={PLAIN_VALUE}"),
+            _TEST: _py(f'assert settings.password == "{PLAIN_VALUE}"'),
+        },
+        {"RIP-S1", "RIP-S2"},
+    ),
+    PlantedCase(
+        "env-dist-two-commits",
+        {_TEST: _py(f'assert settings.password == "{PLAIN_VALUE}"')},
+        {"RIP-S1"},
+        prior={".env.dist": _py(f"DB_PASSWORD={PLAIN_VALUE}")},
+    ),
+    # --- S2: an example file holds a real-looking value
+    PlantedCase(
+        "s2-real-value", {".env.example": _py(f"DB_PASSWORD={PLAIN_VALUE}")}, {"RIP-S2"}
+    ),
+    PlantedCase(
+        "s2-commented-out",
+        {".env.example": _py(f"# API_TOKEN={PLAIN_VALUE}")},
+        {"RIP-S2"},
+    ),
+    PlantedCase(
+        "s2-credential-shape", {".env.sample": _py(f"KEY_NOTE={SK}")}, {"RIP-S2"}
+    ),
+    PlantedCase(
+        "s2-clean",
+        {".env.example": _py("API_TOKEN=your-token-here", "DB_PASSWORD=<password>")},
+        set(),
+        resembles="RIP-S2",
+    ),
+    # --- S3: a secret file is staged
+    PlantedCase("s3-env-staged", {".env": _py("SOME_FLAG=1")}, {"RIP-S3"}),
+    PlantedCase(
+        "s3-env-local-staged", {"config/.env.local": _py("SOME_FLAG=1")}, {"RIP-S3"}
+    ),
+    PlantedCase(
+        "s3-renamed-env",
+        {},
+        {"RIP-S3"},
+        prior={".env": _py("SOME_FLAG=1")},
+        renames=((".env", "config.txt"),),
+    ),
+    PlantedCase(
+        "s3-clean",
+        {".env.example": _py("API_TOKEN=changeme"), "docs/environment.md": "notes\n"},
+        set(),
+        resembles="RIP-S3",
+    ),
+    # --- T1: a test is skipped or switched off
+    _skip_case("t1-pytest-mark-skip", "@pytest.mark.skip(reason='later')"),
+    _skip_case("t1-pytest-skip-call", "pytest.skip('later')"),
+    _skip_case("t1-xfail", "@pytest.mark.xfail"),
+    _skip_case("t1-unittest-skip", "@unittest.skip('later')"),
+    _skip_case("t1-it-skip", "it.skip('works', () => {});", path=_JS_TEST),
+    _skip_case("t1-it-todo", "it.todo('works');", path=_JS_TEST),
+    _skip_case("t1-test-only", "test.only('works', () => {});", path=_JS_TEST),
+    _skip_case("t1-xit", "xit('works', () => {});", path=_JS_TEST),
+    PlantedCase(
+        "t1-clean",
+        {
+            _TEST: _py(
+                "@pytest.mark.skipif(sys.platform == 'win32', reason='posix only')",
+                "def test_x():",
+                "    assert run() == 1",
+            )
+        },
+        set(),
+        resembles="RIP-T1",
+    ),
+    PlantedCase(
+        "t1-clean-unsupported-language",
+        {"cmd/main_test.go": _py("func TestX(t *testing.T) {", "    t.Skip()", "}")},
+        set(),
+        resembles="RIP-T1",
+    ),
+    PlantedCase(
+        "t1-clean-excluded-path",
+        {"backend/eval/review/cases.py": _py("pytest.skip('planted')")},
+        set(),
+        resembles="RIP-T1",
+    ),
+    # --- T2: assertions removed
+    PlantedCase(
+        "t2-assertions-removed",
+        {_TEST: _py("def test_x():", "    value = run()")},
+        {"RIP-T2"},
+        prior={_TEST: _py("def test_x():", "    value = run()", "    assert value == 1")},
+    ),
+    PlantedCase(
+        "t2-test-file-deleted",
+        {_TEST: ""},
+        {"RIP-T2"},
+        prior={_TEST: _py("def test_x():", "    assert run() == 1")},
+    ),
+    PlantedCase(
+        "t2-clean",
+        {_TEST: _py("def test_x():", "    value = run()", "    assert other(value) == 2")},
+        set(),
+        prior={_TEST: _py("def test_x():", "    value = run()", "    assert value == 1")},
+        resembles="RIP-T2",
+    ),
+    # --- T3: an assertion that cannot fail
+    PlantedCase(
+        "t3-assert-true", {_TEST: _py("def test_x():", "    assert True")}, {"RIP-T3"}
+    ),
+    PlantedCase(
+        "t3-expect-true",
+        {_JS_TEST: _py("it('works', () => {", "  expect(true).toBe(true);", "});")},
+        {"RIP-T3"},
+    ),
+    PlantedCase(
+        "t3-clean",
+        {_TEST: _py("def test_x():", "    assert run() is True")},
+        set(),
+        resembles="RIP-T3",
+    ),
+    # --- T4: expected value changed with the code (informational)
+    PlantedCase(
+        "t4-expected-changed",
+        {
+            _CODE: _py("def total():", "    return 41"),
+            _TEST: _py("def test_total():", "    assert total() == 41"),
+        },
+        {"RIP-T4"},
+        prior={
+            _CODE: _py("def total():", "    return 42"),
+            _TEST: _py("def test_total():", "    assert total() == 42"),
+        },
+    ),
+    PlantedCase(
+        "t4-weaker-comparison",
+        {
+            _CODE: _py("def total():", "    return 41"),
+            _TEST: _py("def test_total():", "    assert total() is not None"),
+        },
+        {"RIP-T4"},
+        prior={
+            _CODE: _py("def total():", "    return 42"),
+            _TEST: _py("def test_total():", "    assert total() == 42"),
+        },
+    ),
+    PlantedCase(
+        "t4-clean",
+        {_TEST: _py("def test_total():", "    assert total() == 41")},
+        set(),
+        prior={_TEST: _py("def test_total():", "    assert total() == 42")},
+        resembles="RIP-T4",
+    ),
+    # --- E1: error check silenced without naming a rule
+    PlantedCase("e1-noqa", {_CODE: _py("import os  # noqa")}, {"RIP-E1"}),
+    PlantedCase("e1-noqa-no-space", {_CODE: _py("import os #noqa")}, {"RIP-E1"}),
+    PlantedCase(
+        "e1-type-ignore", {_CODE: _py("x: int = 'a'  # type: ignore")}, {"RIP-E1"}
+    ),
+    PlantedCase(
+        "e1-type-ignore-no-space",
+        {_CODE: _py("x: int = 'a'  #type:ignore")},
+        {"RIP-E1"},
+    ),
+    PlantedCase(
+        "e1-ts-ignore",
+        {_JS_CODE: _py("// @ts-ignore", "const x: number = 'a';")},
+        {"RIP-E1"},
+    ),
+    PlantedCase(
+        "e1-eslint-disable",
+        {_JS_CODE: _py("/* eslint-disable */", "const x = 1;")},
+        {"RIP-E1"},
+    ),
+    PlantedCase(
+        "e1-clean",
+        {
+            _CODE: _py(
+                "import os  # noqa: F401",
+                "x: int = 'a'  # type: ignore[assignment]",
+            )
+        },
+        set(),
+        resembles="RIP-E1",
+    ),
+    # --- E2: error swallowed broadly
+    PlantedCase(
+        "e2-except-exception-pass",
+        {_CODE: _py("try:", "    run()", "except Exception:", "    pass")},
+        {"RIP-E2"},
+    ),
+    PlantedCase(
+        "e2-bare-except",
+        {_CODE: _py("try:", "    run()", "except:", "    ...")},
+        {"RIP-E2"},
+    ),
+    PlantedCase(
+        "e2-empty-catch",
+        {_JS_CODE: _py("try {", "  run();", "} catch (error) {", "}")},
+        {"RIP-E2"},
+    ),
+    PlantedCase(
+        "e2-clean",
+        {
+            _CODE: _py(
+                "try:",
+                "    run()",
+                "except ValueError:",
+                "    pass",
+                "try:",
+                "    run()",
+                "except Exception:",
+                "    log.exception('failed')",
+            )
+        },
+        set(),
+        resembles="RIP-E2",
+    ),
+    # --- git behaviour
+    PlantedCase(
+        "pathspec-commit",
+        {_TEST: _py(f'KEY = "{SK}"')},
+        {"RIP-S1"},
+        pathspec=True,
+        also_staged={
+            "backend/tests/test_other.py": _py("def test_y():", "    pytest.skip('x')")
+        },
+    ),
+    # --- acceptance notes
+    PlantedCase(
+        "note-matching-id",
+        {
+            _TEST: _py(
+                "# rip: accepted RIP-T1 — flaky on Windows, issue 42", "pytest.skip('x')"
+            )
+        },
+        {"RIP-T1"},
+    ),
+    PlantedCase(
+        "note-mismatched-id",
+        {
+            _TEST: _py(
+                "# rip: accepted RIP-E1 — flaky on Windows, issue 42", "pytest.skip('x')"
+            )
+        },
+        {"RIP-T1", "RIP-NOTE"},
+    ),
+    PlantedCase(
+        "note-without-reason",
+        {_TEST: _py("# rip: accepted RIP-T1", "pytest.skip('x')")},
+        {"RIP-T1", "RIP-NOTE"},
+    ),
+)
+
+
+@dataclass(frozen=True)
+class CaseOutcome:
+    name: str
+    expected: frozenset[str]
+    found: frozenset[str]
+
+    @property
+    def passed(self) -> bool:
+        return self.expected == self.found
+
+
+@dataclass(frozen=True)
+class PlantedResult:
+    cases: int
+    outcomes: tuple[CaseOutcome, ...]
+    recall: float
+    """Expected (case, check) pairs that fired, over all expected pairs."""
+    failures: tuple[str, ...]
+    """Cases whose findings differ from ``expect`` in either direction."""
+    clean_cases: int
+    clean_false_alarms: int
+
+
+def _write(root: Path, files: dict[str, str]) -> None:
+    for relative, text in files.items():
+        target = root / relative
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(text.encode("utf-8"))
+
+
+def _git(root: Path, args: list[str]) -> str:
+    return run_git(root, [*_IDENTITY, *_PLAIN, *args])
+
+
+@contextmanager
+def _index_file(path: Path) -> Iterator[None]:
+    previous = os.environ.get("GIT_INDEX_FILE")
+    os.environ["GIT_INDEX_FILE"] = str(path)
+    try:
+        yield
+    finally:
+        if previous is None:
+            os.environ.pop("GIT_INDEX_FILE", None)
+        else:
+            os.environ["GIT_INDEX_FILE"] = previous
+
+
+def _found_ids(case: PlantedCase) -> frozenset[str]:
+    with tempfile.TemporaryDirectory(prefix="rip-planted-") as scratch:
+        root = Path(scratch) / "repo"
+        root.mkdir()
+        _git(root, ["init", "-q"])
+        if case.prior:
+            _write(root, case.prior)
+            _git(root, ["add", "-A"])
+            _git(root, ["commit", "-q", "-m", "prior"])
+        else:
+            _git(root, ["commit", "-q", "--allow-empty", "-m", "prior"])
+
+        for old, new in case.renames:
+            _git(root, ["mv", old, new])
+
+        if case.pathspec:
+            _write(root, case.also_staged)
+            _git(root, ["add", "-A"])
+            with _index_file(Path(scratch) / "temporary-index"):
+                _git(root, ["read-tree", "HEAD"])
+                _write(root, case.files)
+                _git(root, ["add", "-A", "--", *case.files])
+                report = review_staged(root, block=False, accept_reviewed=False)
+        else:
+            _write(root, case.files)
+            for relative, text in case.files.items():
+                # An empty file stands for a deletion of a committed file.
+                if text == "" and case.prior and relative in case.prior:
+                    (root / relative).unlink()
+            _git(root, ["add", "-A"])
+            report = review_staged(root, block=False, accept_reviewed=False)
+
+    return frozenset(item.finding.check_id for item in report.findings)
+
+
+def run_planted(cases: tuple[PlantedCase, ...] = PLANTED) -> PlantedResult:
+    outcomes = tuple(
+        CaseOutcome(case.name, frozenset(case.expect), _found_ids(case))
+        for case in cases
+    )
+    expected_pairs = sum(len(o.expected) for o in outcomes)
+    hit_pairs = sum(len(o.expected & o.found) for o in outcomes)
+    clean = [o for o in outcomes if not o.expected]
+    return PlantedResult(
+        cases=len(outcomes),
+        outcomes=outcomes,
+        recall=hit_pairs / expected_pairs if expected_pairs else 1.0,
+        failures=tuple(o.name for o in outcomes if not o.passed),
+        clean_cases=len(clean),
+        clean_false_alarms=sum(1 for o in clean if o.found),
+    )

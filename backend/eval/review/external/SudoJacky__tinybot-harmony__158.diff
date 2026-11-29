@@ -1,0 +1,697 @@
+diff --git a/docs/getting-started/install.md b/docs/getting-started/install.md
+index eb6cb81f..f9f91fe2 100644
+--- a/docs/getting-started/install.md
++++ b/docs/getting-started/install.md
+@@ -136,7 +136,7 @@ Tiny 从登录页开始休息，叫醒后会在本次引导中保持清醒，返
+ 
+ ## 卸载、清除数据与升级
+ 
+-**卸载应用或清除应用数据**都会删除沙箱内的全部内容：会话、工作区文件、审阅基线、附件、用量账本、偏好与首次使用记录。华为云空间中的快照不受影响，重装后可在“设置 → 备份与恢复”刷新列表并恢复为独立副本；恢复保留会话与项目 ID，已有会话不会被覆盖，本机已有密钥和服务设置优先。新格式备份中的模型 API Key 可登录同一华为账号恢复；旧备份未包含的密钥，以及 MCP 与搜索凭据，需要重新填写。
++**卸载应用或清除应用数据**会删除沙箱里的会话、工作区文件、附件、用量账本、偏好等内容。卸载前在「设置 → 备份与恢复」点「导出完整备份」，把 `.tinybot` 文件保存到应用之外。重装后登录同一华为账号，在该页点「从备份导入」。华为云空间和 WebDAV 新建的备份可恢复配置，其中仍保留的旧版完整备份也可恢复会话和文件。详见[备份与恢复](/guide/cloud-backup)。
+ 
+ **升级**的约束：
+ 
+diff --git a/docs/guide/cloud-backup.md b/docs/guide/cloud-backup.md
+index ac71868b..101d66f8 100644
+--- a/docs/guide/cloud-backup.md
++++ b/docs/guide/cloud-backup.md
+@@ -1,12 +1,20 @@
+-# 配置备份与设备间数据同步
++# 备份与恢复
+ 
+-在「设置 → 备份与恢复」中，可以将配置备份到华为云空间或 WebDAV，也可以在两台可信设备之间传输会话和文件。换机时可从配置备份恢复设置，从原设备传输聊天记录和文件，或从仍然可用的旧版完整备份中恢复。
++在「设置 → 备份与恢复」中，可以保存完整备份文件、将配置备份到华为云空间或 WebDAV，或在可信设备间传输会话和文件。
++
++## 本地完整备份
++
++1. 在「本地备份」下点「导出完整备份」。登录华为账号后，通过系统文件选择器将 `.tinybot` 文件保存到应用之外，例如「下载」。确认应用显示「完整备份已保存」后，可用系统文件管理器将文件复制到其他位置。
++2. 重装后完成隐私同意。可选择稍后设置，再打开「设置 → 备份与恢复」。登录导出时使用的同一华为账号，点「从备份导入」，选择 `.tinybot` 文件。
++3. 检查恢复摘要并确认。恢复会合并到此设备，跳过已存在的相同会话，并为发生冲突的会话保留备份副本。
++
++备份包含会话、项目、附件、工作区和配置等下文列出的数据。连接凭据加密保存，聊天和文件内容未加密，请妥善保管。启动页出现数据库密钥读取错误时，可以先点「打开备份与恢复」，再导入已保存的文件。
+ 
+ ## 配置云备份
+ 
+ 华为云空间支持手动备份。启用自动备份后，应用也可在退到后台时备份配置。同一华为账号的所有设备共用一份云端配置备份。新备份上传并校验成功后，Tinybot 会自动删除其他已上传的 Tinybot 备份，包括旧版完整备份和冲突副本。WebDAV 支持手动备份，每台设备保留最近三个已上传的配置版本。
+ 
+-配置包含模型服务、助手及工具选项、模型和连接凭据、语言和外观。模型、搜索、MCP 和邮箱的凭据通过账号派生密钥加密，恢复时需登录创建备份时使用的华为账号。会话、项目、附件、工作区、看板、记忆、个人文档、Skill 文件及用量记录通过设备间传输。设备系统授权和卡片专用凭据需要在目标设备重新配置。
++配置包含模型服务、助手及工具选项、模型和连接凭据、语言和外观。模型、搜索、MCP 和邮箱的凭据通过账号派生密钥加密，恢复时需登录创建备份时使用的华为账号。会话、项目、附件、工作区、看板、记忆、个人文档、Skill 文件及用量记录可通过本地完整备份恢复。设备系统授权和卡片专用凭据需要在目标设备重新配置。
+ 
+ 华为云空间会先重试本机待上传的配置快照，确认上传后才能创建下一版。备份上传或读取完成后，应用会释放已有云端副本的本机文件缓存，恢复时按需下载。待上传的本机文件会保留。首次安装并同意隐私政策后，应用可提示恢复发现的备份。配置备份在恢复前明确显示其范围。
+ 
+@@ -18,9 +26,9 @@
+ 
+ 结构化记录使用加密的 ArkData 分布式关系型数据库，附件和工作区原件按内容摘要通过分布式文件系统复制。相同路径的相同内容跳过传输。文件复制到接收设备的私有目录后，可以离线使用。失败时可重新执行传输。
+ 
+-## 旧版完整备份的范围
++## 完整备份的范围
+ 
+-下列条目描述旧版 v1–v4 完整备份的读取和恢复规则。新建的配置快照采用 `tinybot-harmony.config.v1`，没有附件或工作区文件区段。
++本地导出使用 `tinybot-harmony.backup.v4` 格式，导入兼容旧版 v1–v4 完整备份。新建的云端配置快照采用 `tinybot-harmony.config.v1`。
+ 
+ 完整备份兼容旧版小程序清单，保留版本历史、正式数据、迁移前数据和试用文件，包括原会话已删除后保留的小程序工作区。这些文件作为工作区原件保留。已有工作区仍以本机数据为准。
+ 
+@@ -37,17 +45,17 @@
+ 
+ | 限制 | 值 |
+ | --- | --- |
+-| 备份容量、索引与文件数量 | 不设应用固定上限，实际受设备内存、本机存储与云空间约束；旧 JSON 导入也无固定容量上限 |
++| 备份容量、索引与文件数量 | 不设应用固定上限，实际受设备内存和可用存储约束 |
+ | 符号链接 | 不支持，遇到即失败 |
+ | 项目共享工作区 | 按 `workspaceId` 只打包一次；没有会话的项目也会包含文件 |
+ 
+-创建和恢复含模型配置或连接凭据的备份时，应用检查华为账号登录状态，尚未登录则由用户完成系统登录。沿用现有加密方案：以同一应用下的 OpenID 经 PBKDF2-SHA256 派生密钥，通过 AES-256-GCM 加密凭据，不需要设置备份密码；换设备必须登录同一账号。OpenID 不写入备份。对话、服务地址、模型列表和文件不加密。无加密凭据区的备份可直接导入。
++应用在导出和导入时检查华为账号登录状态。凭据使用同一应用下的 OpenID 经 PBKDF2-SHA256 派生密钥，再用 AES-256-GCM 加密。恢复加密凭据需登录同一账号。OpenID 不写入备份。对话、服务地址、模型列表和文件不加密。
+ 
+ 导出复制输入，不改动运行中的配置。公开配置清空凭据别名，需要凭据的服务在公开部分停用；原始配置与凭据一起认证加密，恢复时校验服务地址，防止重定向密钥。邮箱配置与授权码、卡片 API Key/Bearer/OAuth、反馈身份也只进入加密区域。读取已保存凭据失败会停止备份并报错。
+ 
+ 项目共享文件夹只备份 URI 引用，不包含外部文件内容或系统授权。换设备或授权失效后，需要在项目设置中重新选择文件夹；恢复到已有项目时，以本地共享文件夹配置为准。
+ 
+-## 恢复旧版完整备份
++## 从云端恢复旧版完整备份
+ 
+ 在另一台设备登录同一华为账号后，按所用服务开启 Tinybot 云空间或配置同一 WebDAV 目录。点击“恢复备份”，选择设备和版本。应用下载并校验快照，显示将新增、跳过和另存副本的会话数量，确认后合并。
+ 
+diff --git a/docs/reference/storage.md b/docs/reference/storage.md
+index dc589e41..a26ccde9 100644
+--- a/docs/reference/storage.md
++++ b/docs/reference/storage.md
+@@ -114,11 +114,11 @@ UIAbility 的 `filesDir` 保留旧版会话和用量，并存放诊断日志。
+ 
+ 新版配置备份使用 `tinybot-harmony.config.v1`，数据设备间传输不生成整包。以下为完整备份的格式和旧版恢复规则。
+ 
+-- 旧版完整云备份格式为 `tinybot-harmony.backup.v4`，沿用 v3 的 `TINYBOT3` 容器，可读 v3 归档和旧 v1/v2 JSON。索引包含 `data`、`attachments`、`files`、可选设备偏好与用量记录；`bytes` 字段在 v3/v4 中是十进制 blob 下标字符串，在 v1/v2 中仍是 Base64。
++- 本地完整备份和旧版完整云备份使用 `tinybot-harmony.backup.v4`，沿用 v3 的 `TINYBOT3` 容器，可读 v3 归档和旧 v1/v2 JSON。索引包含 `data`、`attachments`、`files`、可选设备偏好与用量记录。`bytes` 字段在 v3/v4 中是十进制 blob 下标字符串，在 v1/v2 中是 Base64。
+ - 只保留小程序、原会话已删除的工作区也会进入备份：快照记录这些工作区，并保留 v1/v2 小程序清单、版本历史、正式数据、迁移前数据与试用文件；恢复时按独立工作区重建，已有工作区以本机数据为准。
+ - 快照保留非敏感配置，清空公开凭据别名，需要凭据的服务在公开部分停用；加密载荷保留原始配置与密钥。恢复时匹配本机服务、重建安全存储别名并修复卡片引用；本机已有密钥优先。
+ - 云目录固定为 `<cloudFileDir>/tinybot-backups`。新备份写入唯一的 `.partial` 文件，落盘后提升为独立版本。列表按版本时间排序，也识别旧共享快照和时间戳备份。
+-- 本地导出的临时文件写在 `cacheDir/backup-<uuid>.tinybot`，交给系统文件选择器后删除。
++- 本地导出先在 `cacheDir/backup-<uuid>.tinybot` 生成完整归档，再复制到系统文件选择器指定的位置，并清理临时文件。
+ - 新备份及旧 JSON 导入均不设应用固定容量或文件数量上限。华为云空间每个账号只保留一份配置备份。新备份上传并校验成功后，自动删除其他设备的旧配置和所有旧版完整备份、冲突副本。WebDAV 按设备保留最近 3 份配置版本。
+ - 恢复会跳过相同会话版本，并将有差异的同 ID 会话另存为副本。新附件分配新 ID，新项目使用新的物理目录，已有项目保留本地名称、指令与文件。
+ 
+diff --git a/entry/src/main/ets/model/DiagnosticLog.ets b/entry/src/main/ets/model/DiagnosticLog.ets
+index 49d66889..e9365d47 100644
+--- a/entry/src/main/ets/model/DiagnosticLog.ets
++++ b/entry/src/main/ets/model/DiagnosticLog.ets
+@@ -57,7 +57,7 @@ EVENTS.privacy = ['request_started', 'request_completed', 'query_completed', 'qu
+ EVENTS.feedback = ['attachment_failed', 'log_failed', 'initialize_failed', 'save_failed', 'credential_failed', 'request_failed', 'submit_failed', 'list_failed',
+   'detail_failed', 'upload_failed', 'cleanup_failed', 'reconcile_failed', 'delete_failed'];
+ EVENTS.backup = ['started', 'restored', 'restore_prepared', 'key_decrypt_failed', 'cleanup_failed', 'replace_failed', 'retire_failed', 'rollback_failed', 'archive_written', 'archive_write_failed', 'archive_verified',
+-  'restore_completed', 'restore_failed', 'startup_capture_failed', 'startup_marker_failed', 'startup_lookup_failed',
++  'restore_completed', 'restore_failed', 'local_export_failed', 'local_import_failed', 'startup_capture_failed', 'startup_marker_failed', 'startup_lookup_failed',
+   'cloud_retry_finished', 'cloud_failed', 'cloud_retry', 'cloud_sync_progress', 'cloud_sync_finished', 'cloud_list_failed', 'cloud_settings_failed', 'auto_failed', 'auto_settings_failed', 'auto_task_failed', 'auto_expired', 'auto_release_failed',
+   'webdav_failed', 'webdav_cleanup_failed', 'webdav_uploaded', 'webdav_settings_failed'];
+ EVENTS.sync = ['device_discovery_failed', 'device_store_close_failed', 'device_published', 'device_transfer_failed', 'dfs_status'];
+diff --git a/entry/src/main/ets/model/LocaleCatalog.ets b/entry/src/main/ets/model/LocaleCatalog.ets
+index 3363d82f..80718869 100644
+--- a/entry/src/main/ets/model/LocaleCatalog.ets
++++ b/entry/src/main/ets/model/LocaleCatalog.ets
+@@ -1111,6 +1111,7 @@ export const ZH_MESSAGES: Record<string, string> = {
+   "完成后返回列表，点击“保存”才会生效。": "完成后返回列表，点击“保存”才会生效。",
+   "完成布局": "完成布局",
+   "完成登录": "完成登录",
++  "完整备份已保存。": "完整备份已保存。",
+   "完整版": "完整版",
+   "完整记录仍保留在本机，只有发送给模型时使用摘要。": "完整记录仍保留在本机，只有发送给模型时使用摘要。",
+   "定位": "定位",
+@@ -1150,9 +1151,11 @@ export const ZH_MESSAGES: Record<string, string> = {
+   "导出到文件": "导出到文件",
+   "导出图片失败：{0}": "导出图片失败：{0}",
+   "导出备份": "导出备份",
++  "导出完整备份": "导出完整备份",
+   "导出对话": "导出对话",
+   "导航": "导航",
+   "将 {0} 的备份恢复为独立副本，现有对话会保留。恢复后需要重新配置密钥。": "将 {0} 的备份恢复为独立副本，现有对话会保留。恢复后需要重新配置密钥。",
++  "将会话、项目、附件、工作区与配置保存到 .tinybot 文件": "将会话、项目、附件、工作区与配置保存到 .tinybot 文件",
+   "将删除整个残留工作区，删除后无法恢复。": "将删除整个残留工作区，删除后无法恢复。",
+   "将删除缓存、临时文件、未使用的附件和已删除会话残留的工作区，共 {0}。聊天记录和工作区文件不会被删除。": "将删除缓存、临时文件、未使用的附件和已删除会话残留的工作区，共 {0}。聊天记录和工作区文件不会被删除。",
+   "将口述转写、会议记录或零散想法整理为清晰笔记、决定和行动清单；保留未确定的负责人、日期与问题。": "将口述转写、会议记录或零散想法整理为清晰笔记、决定和行动清单；保留未确定的负责人、日期与问题。",
+@@ -1648,6 +1651,7 @@ export const ZH_MESSAGES: Record<string, string> = {
+   "数据分析": "数据分析",
+   "数据已发送。请在对方设备选择从本机接收。": "数据已发送。请在对方设备选择从本机接收。",
+   "数据恢复期间已暂停自动备份。恢复云备份或手动完成新备份后，将继续自动备份。": "数据恢复期间已暂停自动备份。恢复云备份或手动完成新备份后，将继续自动备份。",
++  "数据恢复期间已暂停自动备份。恢复备份或手动上传配置后，将继续自动备份。": "数据恢复期间已暂停自动备份。恢复备份或手动上传配置后，将继续自动备份。",
+   "数据源": "数据源",
+   "整理成行动": "整理成行动",
+   "整理诊断日志失败": "整理诊断日志失败",
+@@ -2101,6 +2105,7 @@ export const ZH_MESSAGES: Record<string, string> = {
+   "正在传输设备数据…": "正在传输设备数据…",
+   "正在保存…": "正在保存…",
+   "正在保存连接…": "正在保存连接…",
++  "正在准备完整备份…": "正在准备完整备份…",
+   "正在准备朗读…": "正在准备朗读…",
+   "正在准备语音识别…": "正在准备语音识别…",
+   "正在加载交互内容…": "正在加载交互内容…",
+@@ -2140,6 +2145,7 @@ export const ZH_MESSAGES: Record<string, string> = {
+   "正在聆听…": "正在聆听…",
+   "正在自动备份…": "正在自动备份…",
+   "正在读取云端目录…": "正在读取云端目录…",
++  "正在读取备份文件…": "正在读取备份文件…",
+   "正在读取字体…": "正在读取字体…",
+   "正在读取目录…": "正在读取目录…",
+   "正在采样调用栈…": "正在采样调用栈…",
+@@ -2574,6 +2580,7 @@ export const ZH_MESSAGES: Record<string, string> = {
+   "聊天与设置焕新": "聊天与设置焕新",
+   "聊天右上角的更多菜单可打开当前会话文件；在“设置 → 备份与恢复”导出备份或使用华为云空间。模型密钥不会随备份导出。": "聊天右上角的更多菜单可打开当前会话文件；在“设置 → 备份与恢复”导出备份或使用华为云空间。模型密钥不会随备份导出。",
+   "聊天右上角的更多菜单可打开当前会话文件；在“设置 → 备份与恢复”导出备份或使用华为云空间。模型密钥使用华为账号信息加密，换设备登录同一账号即可恢复。": "聊天右上角的更多菜单可打开当前会话文件；在“设置 → 备份与恢复”导出备份或使用华为云空间。模型密钥使用华为账号信息加密，换设备登录同一账号即可恢复。",
++  "聊天和文件在备份中未加密，请妥善保管。": "聊天和文件在备份中未加密，请妥善保管。",
+   "聊天团队归属无效。": "聊天团队归属无效。",
+   "聊天团队由主 Agent 汇总，不设置最终员工。": "聊天团队由主 Agent 汇总，不设置最终员工。",
+   "聊天团队由主 Agent 管理，请回到原聊天继续。": "聊天团队由主 Agent 管理，请回到原聊天继续。",
+@@ -2981,6 +2988,7 @@ export const ZH_MESSAGES: Record<string, string> = {
+   "选择会随下一条消息保存。": "选择会随下一条消息保存。",
+   "选择内置 Skill 或工作区工具，我会按约定的步骤推进，不必每次从零开始。": "选择内置 Skill 或工作区工具，我会按约定的步骤推进，不必每次从零开始。",
+   "选择后立即保存。": "选择后立即保存。",
++  "选择备份文件并合并到此设备": "选择备份文件并合并到此设备",
+   "选择备份方式": "选择备份方式",
+   "选择建议：{0}": "选择建议：{0}",
+   "选择文本": "选择文本",
+@@ -4248,6 +4256,7 @@ export const EN_MESSAGES: Record<string, string> = {
+   "完成后返回列表，点击“保存”才会生效。": "Done returns to the list. Changes take effect only after you tap Save.",
+   "完成布局": "Done",
+   "完成登录": "Finish sign-in",
++  "完整备份已保存。": "Full backup saved.",
+   "完整版": "Full",
+   "完整记录仍保留在本机，只有发送给模型时使用摘要。": "Full history stays on this device. The summary is used only when sending to the model.",
+   "定位": "Locate",
+@@ -4287,9 +4296,11 @@ export const EN_MESSAGES: Record<string, string> = {
+   "导出到文件": "Export to file",
+   "导出图片失败：{0}": "Image export failed: {0}",
+   "导出备份": "Export backup",
++  "导出完整备份": "Export full backup",
+   "导出对话": "Export conversation",
+   "导航": "Navigation",
+   "将 {0} 的备份恢复为独立副本，现有对话会保留。恢复后需要重新配置密钥。": "Restore the backup from {0} as separate copies. Existing conversations will be kept. You will need to configure credentials again.",
++  "将会话、项目、附件、工作区与配置保存到 .tinybot 文件": "Save chats, projects, attachments, workspaces, and settings to a .tinybot file",
+   "将删除整个残留工作区，删除后无法恢复。": "The entire leftover workspace will be deleted. This cannot be undone.",
+   "将删除缓存、临时文件、未使用的附件和已删除会话残留的工作区，共 {0}。聊天记录和工作区文件不会被删除。": "This removes cache, temporary files, unused attachments, and workspaces left by deleted conversations, totaling {0}. Conversations and workspace files are kept.",
+   "将口述转写、会议记录或零散想法整理为清晰笔记、决定和行动清单；保留未确定的负责人、日期与问题。": "Turn transcripts, meeting notes or scattered ideas into clear notes, decisions and actions, keeping uncertain owners, dates and questions explicit.",
+@@ -4785,6 +4796,7 @@ export const EN_MESSAGES: Record<string, string> = {
+   "数据分析": "Data analysis",
+   "数据已发送。请在对方设备选择从本机接收。": "Data sent. Select this device on the receiver to import it.",
+   "数据恢复期间已暂停自动备份。恢复云备份或手动完成新备份后，将继续自动备份。": "Automatic backup is paused during recovery. It resumes after you restore a cloud backup or complete a manual backup.",
++  "数据恢复期间已暂停自动备份。恢复备份或手动上传配置后，将继续自动备份。": "Automatic backups are paused during recovery. Restore a backup or upload your settings manually to resume.",
+   "数据源": "Data source",
+   "整理成行动": "Make a plan",
+   "整理诊断日志失败": "Could not prepare diagnostic logs",
+@@ -5238,6 +5250,7 @@ export const EN_MESSAGES: Record<string, string> = {
+   "正在传输设备数据…": "Transferring device data…",
+   "正在保存…": "Saving…",
+   "正在保存连接…": "Saving connection…",
++  "正在准备完整备份…": "Preparing full backup…",
+   "正在准备朗读…": "Preparing read aloud…",
+   "正在准备语音识别…": "Preparing voice input…",
+   "正在加载交互内容…": "Loading interactive content…",
+@@ -5277,6 +5290,7 @@ export const EN_MESSAGES: Record<string, string> = {
+   "正在聆听…": "Listening…",
+   "正在自动备份…": "Backing up automatically…",
+   "正在读取云端目录…": "Loading cloud folders…",
++  "正在读取备份文件…": "Reading backup file…",
+   "正在读取字体…": "Loading fonts…",
+   "正在读取目录…": "Loading folder…",
+   "正在采样调用栈…": "Sampling call stacks…",
+@@ -5711,6 +5725,7 @@ export const EN_MESSAGES: Record<string, string> = {
+   "聊天与设置焕新": "Refined chat and settings",
+   "聊天右上角的更多菜单可打开当前会话文件；在“设置 → 备份与恢复”导出备份或使用华为云空间。模型密钥不会随备份导出。": "Open the chat’s top-right menu to browse its files. In Settings → Backup and restore, export a backup or use HUAWEI Cloud. Model API keys are not included in backups.",
+   "聊天右上角的更多菜单可打开当前会话文件；在“设置 → 备份与恢复”导出备份或使用华为云空间。模型密钥使用华为账号信息加密，换设备登录同一账号即可恢复。": "Open current chat files from the menu at the top right. Use Settings → Backup & Restore to export a backup or use HUAWEI Cloud. Model keys are encrypted using your HUAWEI ID; sign in with the same account on another device to restore them.",
++  "聊天和文件在备份中未加密，请妥善保管。": "Chats and files in the backup are unencrypted. Store the file securely.",
+   "聊天团队归属无效。": "Invalid chat team ownership.",
+   "聊天团队由主 Agent 汇总，不设置最终员工。": "The main agent integrates chat team results; no final employee is needed.",
+   "聊天团队由主 Agent 管理，请回到原聊天继续。": "The main agent manages chat teams. Continue in the original chat.",
+@@ -6118,6 +6133,7 @@ export const EN_MESSAGES: Record<string, string> = {
+   "选择会随下一条消息保存。": "Your selection will be saved with the next message.",
+   "选择内置 Skill 或工作区工具，我会按约定的步骤推进，不必每次从零开始。": "Choose a built-in Skill or workspace tool and follow a familiar process, without starting from scratch.",
+   "选择后立即保存。": "Your choice is saved immediately.",
++  "选择备份文件并合并到此设备": "Choose a backup file and merge its contents into this device",
+   "选择备份方式": "Choose a backup method",
+   "选择建议：{0}": "Choose suggestion: {0}",
+   "选择文本": "Select text",
+diff --git a/entry/src/main/ets/pages/Index.ets b/entry/src/main/ets/pages/Index.ets
+index 05532697..4a2c2541 100644
+--- a/entry/src/main/ets/pages/Index.ets
++++ b/entry/src/main/ets/pages/Index.ets
+@@ -2057,7 +2057,7 @@ struct Index {
+                     Text(this.recoveryCloudStatus).id('storage-recovery-cloud-status')
+                       .fontColor($r('app.color.text_secondary')).textAlign(TextAlign.Center)
+                   }
+-                  Button(t('从其他设备接收')).id('storage-recover-device').attributeModifier(Btn.tonal)
++                  Button(t('打开备份与恢复')).id('storage-recover-options').attributeModifier(Btn.tonal)
+                     .enabled(!this.recoveryBusy).onClick(() => this.recoverStorage(false))
+                   if (this.recoveryLegacy) {
+                     Text(t('升级前副本 · {0} 个会话 · {1}', [this.recoveryLegacy.threads,
+diff --git a/entry/src/main/ets/services/Backup.ets b/entry/src/main/ets/services/Backup.ets
+index 03a7ed58..f619b4b3 100644
+--- a/entry/src/main/ets/services/Backup.ets
++++ b/entry/src/main/ets/services/Backup.ets
+@@ -45,11 +45,11 @@ function backupThreadText(thread: ThreadData): string {
+ interface BackupFile { threadId?: string; workspaceId?: string; path: string; bytes: string; }
+ interface BackupAttachment { id: string; bytes: string; }
+ interface BackupEnvelope { protectedKeys?: EncryptedBackupKeys; deviceState?: BackupDeviceState; orphanWorkspaceIds?: string[]; format: string; data: AppData; attachments: BackupAttachment[]; files: BackupFile[]; miniAppWorkspaceIds?: string[]; lifePanelWorkspaceIds?: string[]; lifeBoardWorkspaceIds?: string[]; lifePanelSourceWorkspaceIds?: string[]; }
+-interface PreparedFile { files: NativeWorkspaceFiles; path: string; version?: string; }
++interface PreparedFile { files: NativeWorkspaceFiles; path: string; version: string; }
+ async function rollbackPreparedFiles(files: PreparedFile[]): Promise<void> {
+   const failures: string[] = [];
+   for (const item of files.slice().reverse()) {
+-    try { await item.files.remove(item.path, item.version!); }
++    try { await item.files.remove(item.path, item.version); }
+     catch (error) { failures.push((error as Error).message); }
+   }
+   if (failures.length) { throw new Error('Backup file rollback failed: ' + failures.join('; ')); }
+@@ -231,11 +231,12 @@ export async function createBackupFile(context: common.UIAbilityContext, snapsho
+   await writeBackupArchive(path, JSON.stringify(envelope), sources, cancellation);
+   return path;
+ }
+-export async function exportBackup(context: common.UIAbilityContext, data: AppData): Promise<void> {
++export async function exportBackup(context: common.UIAbilityContext, data: AppData): Promise<boolean> {
+   const path = await createBackupFile(context, data);
+   try {
+-    const uris = await new picker.DocumentViewPicker(context).save({ newFileNames: ['Tinybot备份.tinybot'] });
+-    if (!uris.length) { return; }
++    const timestamp = new Date().toISOString().replace(/[:.]/g, '-');
++    const uris = await new picker.DocumentViewPicker(context).save({ newFileNames: ['Tinybot-' + timestamp + '.tinybot'] });
++    if (!uris.length) { return false; }
+     const input = await fs.open(path, fs.OpenMode.READ_ONLY | fs.OpenMode.NOFOLLOW);
+     try {
+       const output = await fs.open(uris[0], fs.OpenMode.CREATE | fs.OpenMode.WRITE_ONLY | fs.OpenMode.TRUNC);
+@@ -245,6 +246,7 @@ export async function exportBackup(context: common.UIAbilityContext, data: AppDa
+         await fs.fsync(output.fd);
+       } finally { await fs.close(output); }
+     } finally { await fs.close(input); }
++    return true;
+   }
+   finally { await fs.unlink(path); }
+ }
+@@ -252,7 +254,7 @@ export async function readBackup(context: common.UIAbilityContext, local: AppDat
+   const openID = await huaweiAccount.backupOpenID(context);
+   const uris = await new picker.DocumentViewPicker(context).select({ maxSelectNumber: 1, fileSuffixFilters: ['Tinybot 备份|.tinybot,.json'] });
+   if (!uris.length) { return undefined; }
+-  return readBackupFile(context, uris[0], local, openID);
++  return readBackupFile(context, uris[0], local, openID, 'copy');
+ }
+ async function readBackupKeys(envelope: BackupEnvelope, openID: string): Promise<BackupKeyPayload | undefined> {
+   if (envelope?.protectedKeys === undefined) { return undefined; }
+@@ -311,14 +313,13 @@ export async function readBackupFile(context: common.UIAbilityContext, path: str
+       result = await restoreEnvelope(context, local, envelope, archive, importedPanels, importedWorkspaces, preparedFiles, conflicts, report);
+     }
+     attachBackupRestoreReport(result, report);
+-    for (const file of preparedFiles) { file.version = await file.files.removalVersion(file.path); }
+     if (keys) { attachBackupKeys(result, keys); }
+     attachBackupImport(result, new NativeBackupImport(context, local, keys?.connections, importedPanels, importedWorkspaces, envelope.deviceState, preparedFiles));
+     Diagnostics.log('info', 'backup', 'restore_completed', { durationMs: Date.now() - started, newChats: result.threads.length });
+     return result;
+   } catch (error) {
+     Diagnostics.log('error', 'backup', 'restore_failed', { durationMs: Date.now() - started }, error as Error);
+-    await rollbackBackupFailure(error as Error, () => rollbackPreparedFiles(preparedFiles.filter((file) => file.version !== undefined)));
++    await rollbackBackupFailure(error as Error, () => rollbackPreparedFiles(preparedFiles));
+     throw error as Error;
+   } finally { if (archive) { await cleanupBackupArchive(archive.directory); } }
+ }
+@@ -470,26 +471,31 @@ async function restoreEnvelope(context: common.UIAbilityContext, local: AppData,
+     if ((local.projects || []).some((item) => item.id === project.id)) { await workspace.requireWorkspace(project.workspaceId); }
+   }
+   const attachmentRoot = context.getApplicationContext().filesDir + '/attachments'; if (!await fs.access(attachmentRoot)) { await fs.mkdir(attachmentRoot); }
+-  for (const item of allAttachments(data).filter((item) => !item.original)) { const id = attachmentIds.get(item.id) as string; const path = id + (item.mime === 'image/jpeg' ? '.jpg' : '.txt'); await writePayload(binaries.get(item.id) as string, attachmentRoot + '/' + path, archive); preparedFiles.push({ files: new NativeWorkspaceFiles(attachmentRoot), path: path }); }
++  const attachmentFiles = new NativeWorkspaceFiles(attachmentRoot);
++  for (const item of allAttachments(data).filter((item) => !item.original)) {
++    const id = attachmentIds.get(item.id) as string;
++    const path = id + (item.mime === 'image/jpeg' ? '.jpg' : '.txt');
++    await writePayload(binaries.get(item.id) as string, attachmentRoot + '/' + path, archive);
++    preparedFiles.push({ files: attachmentFiles, path: path, version: await attachmentFiles.removalVersion(path) });
++  }
+   for (const id of Array.from(destinations.values())) { await workspace.ensureThread(id); }
+-  const importedPaths = new Set<string>();
+-  const managedImports = new Map<string, PreparedFile>();
++  const importedFiles = new Map<string, PreparedFile>();
+   for (let index = 0; index < envelope.files.length; index++) {
+     const item = envelope.files[index];
+     const target = destinations.get((legacy ? item.threadId : item.workspaceId) as string);
+     if (!target) { continue; }
+     const root = workspace.pathFor(target); const parts = item.path.split('/'); let directory = root;
++    const files = new NativeWorkspaceFiles(root);
+     const managed = isManagedWorkspaceRecord(item.path) ? ArkDataWorkspace.forRoot(root) : undefined;
+     if (managed) {
+       if (await managed.read(item.path) !== undefined) { continue; }
+       const text = archive ? await fs.readText(archive.files[blobIndex(item.bytes, archive)]) :
+         new util.TextDecoder('utf-8', { fatal: true }).decodeToString(new util.Base64Helper().decodeSync(item.bytes));
+-      const files = new NativeWorkspaceFiles(root), signal = new Cancellation();
++      const signal = new Cancellation();
+       const write = parts[0] === 'life-boards' ? await files.writeLifeBoard(item.path, text, signal, { version: null }) :
+         await files.writeLifePanel(item.path, text, signal, { version: null });
+       const prepared: PreparedFile = { files: files, path: item.path, version: write.version };
+-      preparedFiles.push(prepared); managedImports.set(target + '/' + item.path, prepared);
+-      importedPaths.add(target + '/' + item.path);
++      preparedFiles.push(prepared); importedFiles.set(target + '/' + item.path, prepared);
+       continue;
+     }
+     for (const part of parts.slice(0, -1)) {
+@@ -503,39 +509,39 @@ async function restoreEnvelope(context: common.UIAbilityContext, local: AppData,
+       if (!stat.isFile() || stat.isSymbolicLink()) { throw new Error(t('备份文件无效。')); }
+       continue;
+     }
+-    importedPaths.add(target + '/' + item.path);
+-    preparedFiles.push({ files: new NativeWorkspaceFiles(root), path: item.path });
+     if (archive) {
+-      await new NativeWorkspaceFiles(root).importFile(archive.files[blobIndex(item.bytes, archive)], item.path, true);
++      await files.importFile(archive.files[blobIndex(item.bytes, archive)], item.path, true);
+     } else {
+       const temporary = attachmentRoot + '/restore-' + util.generateRandomUUID() + '.bin';
+       try {
+         await writePayload(item.bytes, temporary);
+-        await new NativeWorkspaceFiles(root).importFile(temporary, item.path, true);
++        await files.importFile(temporary, item.path, true);
+       } finally { if (await fs.access(temporary)) { await fs.unlink(temporary); } }
+     }
++    const prepared: PreparedFile = { files: files, path: item.path, version: await files.removalVersion(item.path) };
++    preparedFiles.push(prepared); importedFiles.set(target + '/' + item.path, prepared);
+   }
+   // Keep service IDs until SessionService can match them against this device's settings.
+   for (const item of envelope.files.filter((item) => /^life-boards\/[^/]+\/board\.json$/.test(item.path))) {
+     const destination = destinations.get(item.workspaceId || ''); if (!destination) { continue; }
+-    if (!importedPaths.has(destination + '/' + item.path)) { continue; }
+-    const files = new NativeWorkspaceFiles(workspace.pathFor(destination)), signal = new Cancellation(), file = await files.read(item.path, signal);
++    const prepared = importedFiles.get(destination + '/' + item.path); if (!prepared) { continue; }
++    const files = prepared.files, signal = new Cancellation(), file = await files.read(item.path, signal);
+     const board = parseLifeBoard(file.content, item.path.split('/')[1]);
+     board.items.forEach((reference) => { reference.workspaceId = boardWorkspaceMap.get(reference.workspaceId) || reference.workspaceId; });
+     if (JSON.stringify(board) !== file.content) {
+       const write = await files.writeLifeBoard(item.path, JSON.stringify(board), signal, { version: file.version });
+-      const prepared = managedImports.get(destination + '/' + item.path); if (prepared) { prepared.version = write.version; }
++      prepared.version = write.version;
+     }
+   }
+   for (const item of envelope.files.filter((item) => /^life-panels\/[^/]+\/panel\.json$/.test(item.path))) {
+     const destination = destinations.get(item.workspaceId || ''); if (!destination) { continue; }
+-    if (!importedPaths.has(destination + '/' + item.path)) { continue; }
+-    const files = new NativeWorkspaceFiles(workspace.pathFor(destination)), signal = new Cancellation(), file = await files.read(item.path, signal);
++    const prepared = importedFiles.get(destination + '/' + item.path); if (!prepared) { continue; }
++    const files = prepared.files, signal = new Cancellation(), file = await files.read(item.path, signal);
+     const panel = parsePanelRecord(file.content, item.path.split('/')[1]), source = panel.definition.source;
+     if (source?.type === 'workspace-json' && source.workspaceId !== undefined) { source.workspaceId = boardWorkspaceMap.get(source.workspaceId) || source.workspaceId; }
+     if (JSON.stringify(panel) !== file.content) {
+       const write = await files.writeLifePanel(item.path, JSON.stringify(panel), signal, { version: file.version });
+-      const prepared = managedImports.get(destination + '/' + item.path); if (prepared) { prepared.version = write.version; }
++      prepared.version = write.version;
+     }
+     importedPanels.push({ workspaceId: destination, path: item.path });
+   }
+@@ -549,7 +555,7 @@ async function restoreEnvelope(context: common.UIAbilityContext, local: AppData,
+         await workspace.ensureThread(workspaceId);
+         const value = binaries.get(item.id) as string;
+         const files = new NativeWorkspaceFiles(workspace.pathFor(workspaceId));
+-        if (!await fs.access(workspace.pathFor(workspaceId) + '/' + item.path)) { preparedFiles.push({ files: files, path: item.path }); }
++        const existed = await fs.access(workspace.pathFor(workspaceId) + '/' + item.path);
+         if (archive) { await files.importFile(archive.files[blobIndex(value, archive)], item.path, true); }
+         else {
+           const temporary = attachmentRoot + '/restore-' + util.generateRandomUUID() + '.bin';
+@@ -558,6 +564,7 @@ async function restoreEnvelope(context: common.UIAbilityContext, local: AppData,
+             await files.importFile(temporary, item.path, true);
+           } finally { if (await fs.access(temporary)) { await fs.unlink(temporary); } }
+         }
++        if (!existed) { preparedFiles.push({ files: files, path: item.path, version: await files.removalVersion(item.path) }); }
+         item.workspaceId = workspaceId;
+         continue;
+       }
+diff --git a/entry/src/main/ets/views/BackupPanel.ets b/entry/src/main/ets/views/BackupPanel.ets
+index 514d31fe..f1cd6745 100644
+--- a/entry/src/main/ets/views/BackupPanel.ets
++++ b/entry/src/main/ets/views/BackupPanel.ets
+@@ -2,6 +2,7 @@ import { PageStyles } from '../common/PageStyles';
+ import { AppearanceStyle } from '../common/AppearanceStyle';
+ import { getLocale, t } from '../model/I18n';
+ import { common } from '@kit.AbilityKit';
++import { discardBackupImport } from '../model/BackupImport';
+ import { Diagnostics } from '../model/Diagnostics';
+ import { CloudBackup, CloudBackupItem, cloudBackupError, latestCloudBackup } from '../services/CloudBackup';
+ import { reviewBackupRestore } from './BackupRestoreReview';
+@@ -13,7 +14,7 @@ import { BackupLoginRequired, huaweiAccount } from '../services/HuaweiAccount';
+ import { NativeData } from '../services/NativeData';
+ import { DeviceSyncStore, SyncDevice, trustedDevices } from '../services/DeviceSyncStore';
+ import { sendDeviceData, receiveDeviceData } from '../services/DeviceTransfer';
+-import { withBackupOperation } from '../services/Backup';
++import { exportBackup, readBackup, withBackupOperation } from '../services/Backup';
+ 
+ @Component
+ export struct BackupPanel {
+@@ -77,7 +78,7 @@ export struct BackupPanel {
+       this.backupDate = latest ? new Date(latest.createdAt).toLocaleString(getLocale()) : '';
+     } catch (error) {
+       Diagnostics.log('warn', 'backup', 'cloud_list_failed', undefined, error as Error);
+-      if (this.visible && (!this.error || this.statusError)) { this.error = cloudBackupError(error as Error); this.statusError = true; }
++      if (this.visible && !this.status && (!this.error || this.statusError)) { this.error = cloudBackupError(error as Error); this.statusError = true; }
+     }
+   }
+   private async chooseRestore(): Promise<void> {
+@@ -128,6 +129,35 @@ export struct BackupPanel {
+     }
+   }
+ 
++  private async localBackup(restore: boolean): Promise<void> {
++    if (this.locked()) { return; }
++    this.busy = true; this.error = ''; this.statusError = false; this.needsLogin = false;
++    this.status = restore ? t('正在读取备份文件…') : t('正在准备完整备份…');
++    try {
++      await withBackupOperation(async () => {
++        const context = this.context();
++        if (restore) {
++          const data = await readBackup(context, this.app.exportSnapshot());
++          if (!data) { this.status = ''; return; }
++          if (!this.visible) { this.status = ''; await discardBackupImport(data); return; }
++          if (!await reviewBackupRestore(this.getUIContext(), data)) { this.status = ''; return; }
++          if (!await this.app.importSnapshot(data)) {
++            throw new Error(this.app.error || this.app.saveError || t('当前无法导入数据。'));
++          }
++          NativeData.forFilesDir(context.filesDir)?.allowAutoBackup();
++          this.recoveryPending = false;
++          this.status = t('备份已恢复，已保留本机已有数据。');
++        } else {
++          this.status = await exportBackup(context, this.app.exportSnapshot()) ? t('完整备份已保存。') : '';
++        }
++      });
++    } catch (error) {
++      this.status = ''; this.needsLogin = error instanceof BackupLoginRequired;
++      this.error = (error as Error).message;
++      if (!this.needsLogin) { Diagnostics.log('error', 'backup', restore ? 'local_import_failed' : 'local_export_failed', undefined, error as Error); }
++    } finally { this.busy = false; }
++  }
++
+   private async discover(sending: boolean): Promise<void> {
+     if (this.locked()) { return; }
+     this.busy = true; this.error = ''; this.status = ''; this.needsLogin = false; this.devices = [];
+@@ -218,9 +248,19 @@ export struct BackupPanel {
+           Text(t('云端备份 · {0}', [this.backupDate])).id('cloud-backup-date').fontSize(13)
+             .fontColor($r('app.color.text_secondary')).width('100%')
+         }
+-        Text(this.recoveryPending ? t('数据恢复期间已暂停自动备份。恢复云备份或手动完成新备份后，将继续自动备份。') : this.automatic.status)
++        Text(this.recoveryPending ? t('数据恢复期间已暂停自动备份。恢复备份或手动上传配置后，将继续自动备份。') : this.automatic.status)
+           .id('auto-cloud-backup-status').fontSize(13)
+           .fontColor($r('app.color.text_secondary')).width('100%')
++        SectionHeader({ title: t('本地备份'), caption: t('聊天和文件在备份中未加密，请妥善保管。') })
++        GroupCard() {
++          Column() {
++            NavRow({ title: t('导出完整备份'), subtitle: t('将会话、项目、附件、工作区与配置保存到 .tinybot 文件'),
++              icon: $r('sys.symbol.square_and_arrow_down'), compId: 'export-local-backup', disabled: this.locked(), onTap: () => this.localBackup(false) })
++            RowDivider()
++            NavRow({ title: t('从备份导入'), subtitle: t('选择备份文件并合并到此设备'),
++              icon: $r('sys.symbol.arrow_down'), compId: 'import-local-backup', disabled: this.locked(), onTap: () => this.localBackup(true) })
++          }
++        }
+         if (this.busy) {
+           Row({ space: Space.sm }) {
+             LoadingProgress().width(20).height(20).color(this.appearance.accent)
+diff --git a/locales/en.json b/locales/en.json
+index 83c6e1d5..6a2c0b50 100644
+--- a/locales/en.json
++++ b/locales/en.json
+@@ -742,6 +742,14 @@
+   "显示更早的请求": "Show earlier requests",
+   "备份与恢复": "Backup & restore",
+   "导出备份": "Export backup",
++  "导出完整备份": "Export full backup",
++  "将会话、项目、附件、工作区与配置保存到 .tinybot 文件": "Save chats, projects, attachments, workspaces, and settings to a .tinybot file",
++  "选择备份文件并合并到此设备": "Choose a backup file and merge its contents into this device",
++  "聊天和文件在备份中未加密，请妥善保管。": "Chats and files in the backup are unencrypted. Store the file securely.",
++  "正在读取备份文件…": "Reading backup file…",
++  "正在准备完整备份…": "Preparing full backup…",
++  "完整备份已保存。": "Full backup saved.",
++  "数据恢复期间已暂停自动备份。恢复备份或手动上传配置后，将继续自动备份。": "Automatic backups are paused during recovery. Restore a backup or upload your settings manually to resume.",
+   "存到本机，或分享到其他设备": "Save locally or share to another device",
+   "从备份导入": "Import backup",
+   "只恢复缺少的内容，保留本机已有对话": "Restore missing items and keep existing chats",
+diff --git a/locales/zh-CN.json b/locales/zh-CN.json
+index 00cefdbd..089eabb4 100644
+--- a/locales/zh-CN.json
++++ b/locales/zh-CN.json
+@@ -742,6 +742,14 @@
+   "显示更早的请求": "显示更早的请求",
+   "备份与恢复": "备份与恢复",
+   "导出备份": "导出备份",
++  "导出完整备份": "导出完整备份",
++  "将会话、项目、附件、工作区与配置保存到 .tinybot 文件": "将会话、项目、附件、工作区与配置保存到 .tinybot 文件",
++  "选择备份文件并合并到此设备": "选择备份文件并合并到此设备",
++  "聊天和文件在备份中未加密，请妥善保管。": "聊天和文件在备份中未加密，请妥善保管。",
++  "正在读取备份文件…": "正在读取备份文件…",
++  "正在准备完整备份…": "正在准备完整备份…",
++  "完整备份已保存。": "完整备份已保存。",
++  "数据恢复期间已暂停自动备份。恢复备份或手动上传配置后，将继续自动备份。": "数据恢复期间已暂停自动备份。恢复备份或手动上传配置后，将继续自动备份。",
+   "存到本机，或分享到其他设备": "存到本机，或分享到其他设备",
+   "从备份导入": "从备份导入",
+   "只恢复缺少的内容，保留本机已有对话": "只恢复缺少的内容，保留本机已有对话",
+diff --git a/scripts/complete-backup-fixture.cjs b/scripts/complete-backup-fixture.cjs
+index 7583d017..0d3492c7 100644
+--- a/scripts/complete-backup-fixture.cjs
++++ b/scripts/complete-backup-fixture.cjs
+@@ -1,8 +1,9 @@
+ // Runs inside the native-adapter harness with real files, production import code and real AES-GCM.
+-module.exports = async function completeBackup({ load, fs, nativePath, secrets, model, crypto, ConversationStore, idleRuntime, Attachments, backupAccount, preferences }) {
++module.exports = async function completeBackup({ load, fs, nativePath, selectFile, secrets, model, crypto, ConversationStore, idleRuntime, Attachments, backupAccount, preferences }) {
+   const assert = require('node:assert/strict');
+   const { legacyBackupFixture } = require('./backup-fixture.cjs');
+-  const { createBackupFile, readBackupFile } = load('services/Backup');
++  const { exportBackup, readBackup, readBackupFile } = load('services/Backup');
++  const { discardBackupImport } = load('model/BackupImport');
+   const { SessionService } = load('services/SessionService');
+   const { CredentialStore } = load('services/CredentialStore');
+   const { MailAccounts } = load('services/MailAccounts');
+@@ -94,7 +95,15 @@ module.exports = async function completeBackup({ load, fs, nativePath, secrets,
+   preferences.getPreferencesSync(source, { name: 'tinybot-feedback' }).putSync('seenReplies', JSON.stringify({ replyOld: '2026-11-07T00:00:00Z' }));
+   settings.putSync('privacyConsent', true); settings.putSync('huaweiAccountToken', 'NEVER_MIGRATE');
+   Attachments.configure(source.filesDir);
+-  const original = JSON.stringify(data), archive = await createBackupFile(source, data), bytes = fs.readFileSync(nativePath(archive));
++  const original = JSON.stringify(data), archive = 'file://docs/sandbox/saved-backup.tinybot';
++  selectFile(undefined);
++  assert.equal(await exportBackup(source, data), false);
++  assert.deepEqual(fs.readdirSync(nativePath(source.cacheDir)), [], 'Cancelling save removes the staged archive');
++  fs.writeFileSync(nativePath(archive), ''); // The document picker creates the file before granting its URI.
++  selectFile(archive);
++  assert.equal(await exportBackup(source, data), true);
++  assert.deepEqual(fs.readdirSync(nativePath(source.cacheDir)), [], 'Saving removes the staged archive');
++  const bytes = fs.readFileSync(nativePath(archive));
+   assert.equal(JSON.stringify(data), original, 'Export never mutates live settings');
+   const envelope = legacyBackupFixture(bytes), publicText = JSON.stringify(envelope);
+   for (const key of [...rawSecrets, balanceKey, feedbackIdentity, 'OAUTH_PRIVATE_COMPLETE', 'REFRESH_PRIVATE_COMPLETE', 'NEVER_MIGRATE']) assert.ok(!publicText.includes(key), 'No credential or system authorization in public backup metadata');
+@@ -116,7 +125,13 @@ module.exports = async function completeBackup({ load, fs, nativePath, secrets,
+     tools: () => ({ definitions: () => [], execute: async () => { throw Error('No tools run during restore'); } }) };
+   const repository = new ConversationStore(destination.filesDir);
+   const session = new SessionService(repository, idleRuntime(vault), vault, resources); await session.initialize();
+-  const restored = await readBackupFile(destination, archive, session.snapshot());
++  selectFile(undefined);
++  assert.equal(await readBackup(destination, session.snapshot()), undefined);
++  selectFile(archive);
++  const cancelled = await readBackup(destination, session.snapshot());
++  await discardBackupImport(cancelled);
++  assert.equal(fs.existsSync(nativePath(destination.filesDir + '/workspace/orphan/note.txt')), false, 'Cancelling confirmation removes prepared files');
++  const restored = await readBackup(destination, session.snapshot());
+   assert.equal(await session.importSnapshot(restored), true, session.state.error);
+   const result = session.snapshot();
+   assert.equal(result.threads.find(item => item.id === 'owner').draft, 'Unfinished draft');
+@@ -251,4 +266,11 @@ module.exports = async function completeBackup({ load, fs, nativePath, secrets,
+   assert.equal(JSON.stringify(capacitySession.snapshot()), capacityBefore);
+   assert.equal(secrets.size, 0);
+   assert.equal(fs.existsSync(nativePath(capacityTarget.filesDir + '/workspace/' + panelPath('api'))), false, 'Admission failure discards newly prepared files too');
++
++  const blockedTarget = context('/sandbox/complete-blocked');
++  write(blockedTarget.filesDir, 'retired-owner/mini-apps', 'Keep existing file');
++  await assert.rejects(readBackup(blockedTarget, model.emptyData()), /工作区路径必须是目录/);
++  assert.equal(fs.existsSync(nativePath(blockedTarget.filesDir + '/workspace/owner/mini-apps/ledger/app.json')), false,
++    'A later extraction failure removes files prepared for earlier workspaces');
++  assert.equal(fs.readFileSync(nativePath(blockedTarget.filesDir + '/workspace/retired-owner/mini-apps'), 'utf8'), 'Keep existing file');
+ };
+diff --git a/scripts/test-auto-cloud-backup.cjs b/scripts/test-auto-cloud-backup.cjs
+index 473ddf78..b8f2fdad 100644
+--- a/scripts/test-auto-cloud-backup.cjs
++++ b/scripts/test-auto-cloud-backup.cjs
+@@ -22,15 +22,18 @@ function checkCompiledPanel(f) {
+     SectionHeader: Child, GroupCard: Child, SwitchRow: Child, NavRow: Child, RowDivider: Child, Banner: Child, IconButton: Child,
+     ViewPU: { create() {} }, Space: {}, Radius: {}, BarState: { Off: 0 }, Alignment: { Top: 0 }, VerticalAlign: { Top: 0 } });
+   const actions = [];
+-  const panel = Object.assign(new exports.Probe(), { devices: [], automatic: f.service, app: { sharedBusy: false }, busy: false, status: '', error: '', backupDate: '', cloud: value => actions.push(value), chooseRestore:()=>actions.push('versions'), appearance: {},
++  const panel = Object.assign(new exports.Probe(), { devices: [], automatic: f.service, app: { sharedBusy: false }, busy: false, status: '', error: '', backupDate: '', cloud: value => actions.push(value), chooseRestore:()=>actions.push('versions'),
++    localBackup: restore => actions.push(restore ? 'import-file' : 'export-file'), appearance: {},
+     observeComponentCreation2: callback => callback(1, true), ifElseBranchUpdateFunction: (_branch, callback) => callback(),
+     forEachUpdateFunction: (_element, items, callback) => items.forEach(callback) });
+   panel.backupTab();
+-  assert.deepEqual([...nodes.keys()].sort(), ['create-cloud-backup', 'device-sync-receive', 'device-sync-send', 'restore-cloud-backup', 'webdav-backup-settings']); assert.ok(texts.includes(f.service.status));
++  assert.deepEqual([...nodes.keys()].sort(), ['create-cloud-backup', 'device-sync-receive', 'device-sync-send', 'export-local-backup', 'import-local-backup', 'restore-cloud-backup', 'webdav-backup-settings']); assert.ok(texts.includes(f.service.status));
+   assert.equal(nodes.get('create-cloud-backup').title, '备份'); assert.equal(nodes.get('restore-cloud-backup').title, '恢复备份');
+   nodes.get('create-cloud-backup').onTap(); nodes.get('restore-cloud-backup').onTap(); assert.deepEqual(actions, [false, 'versions']);
+-  panel.busy = true; panel.backupTab(); assert.equal(nodes.get('create-cloud-backup').disabled, true); assert.equal(nodes.get('restore-cloud-backup').disabled, true);
+-  console.log('PASS compiled backup page shows WebDAV, version selection, automatic status and busy guards');
++  nodes.get('export-local-backup').onTap(); nodes.get('import-local-backup').onTap(); assert.deepEqual(actions.slice(2), ['export-file', 'import-file']);
++  panel.busy = true; panel.backupTab();
++  for (const id of ['create-cloud-backup', 'restore-cloud-backup', 'export-local-backup', 'import-local-backup']) assert.equal(nodes.get(id).disabled, true);
++  console.log('PASS compiled backup page shows file and cloud actions, automatic status and busy guards');
+ }
+ function fixture() {
+   let usable = true, ready = true, location = 1, failure, pending, writes = 0, uploads = 0, snapshots = 0, failFlush = false, leaseError, releaseError;
+diff --git a/scripts/test-cloud-backup.cjs b/scripts/test-cloud-backup.cjs
+index 9d3afe82..2a1de9ad 100644
+--- a/scripts/test-cloud-backup.cjs
++++ b/scripts/test-cloud-backup.cjs
+@@ -136,18 +136,36 @@ function setup() {
+   };
+ }
+ 
+-function panel(cloud) {
++function panel(cloud, local = {}) {
+   const exports = {};
+   const account = { backupOpenID: async () => 'account' };
+   vm.runInNewContext(panelCode, { exports, CloudBackup: cloud, cloudBackupError: error => error.message,
+     latestCloudBackup: items => items.find(item => item.location === 2 || item.location === 3), getLocale: () => 'en-US',
+     Diagnostics: { log() {} }, BackupLoginRequired, t, reviewBackupRestore: async () => true,
+-    huaweiAccount: account, NativeData: { forFilesDir: () => ({ allowAutoBackup() {} }) } });
++    huaweiAccount: account, NativeData: { forFilesDir: () => ({ allowAutoBackup() {} }) },
++    withBackupOperation: action => action(), ...local });
+   return Object.assign(new exports.Probe(), { visible: true, foreground: true, busy: false,
+     error: '', status: '', statusError: false, backupDate: '', account,
+     app: { busy: false, get sharedBusy(){return this.busy;}, configurationSnapshot: () => ({}), exportSnapshot: () => ({}) }, automatic: { confirmUploaded() {} }, context: () => ({}), getUIContext: () => ({}) });
+ }
+ 
++test('local file actions can run while cloud status is pending and require confirmation before importing', async () => {
++  let finishCloudRead, imported = 0, confirm = false;
++  const restored = { source: 'file' };
++  const p = panel({ list: () => new Promise(resolve => { finishCloudRead = resolve; }) }, {
++    exportBackup: async () => true, readBackup: async () => restored, reviewBackupRestore: async () => confirm
++  });
++  p.app.importSnapshot = async data => { assert.equal(data, restored); imported++; return true; };
++  const reading = p.refreshStatus();
++  await p.localBackup(false);
++  assert.equal(p.status, '完整备份已保存。');
++  finishCloudRead([]); await reading;
++  await p.localBackup(true);
++  assert.equal(imported, 0); assert.equal(p.status, '');
++  confirm = true; await p.localBackup(true);
++  assert.equal(imported, 1); assert.equal(p.busy, false);
++});
++
+ test('version selection requires login, excludes pending snapshots, and never reuses a stale listing',async()=>{
+   let reads=0,selection;
+   const cloud={sync:async()=>true,list:async()=>{reads++;return [{name:'pending',location:1},{name:'chosen',location:3}];},
+diff --git a/scripts/test-productivity-native.cjs b/scripts/test-productivity-native.cjs
+index 02406565..39817c11 100644
+--- a/scripts/test-productivity-native.cjs
++++ b/scripts/test-productivity-native.cjs
+@@ -157,7 +157,7 @@ const kits = {
+       activatePermission: async () => { folderFailures.activations = (folderFailures.activations || 0) + 1; if (folderFailures.activate) throw folderFailures.activate; },
+       revokePermission: async () => { if (folderFailures.revoke) throw folderFailures.revoke; } },
+     fileUri: {getUriFromPath:p=>'file://'+p, FileUri: class { constructor(uri) { this.path = decodeURIComponent(new URL(uri).pathname); } }},
+-    picker: { DocumentViewPicker: class { async save() {pickerCalls++;return [selectedFile];} async select() {pickerCalls++;return [selectedFile];} } } }, '@kit.ImageKit': { image: {} }, '@kit.NetworkKit': { http },
++    picker: { DocumentViewPicker: class { async save() {pickerCalls++;return selectedFile ? [selectedFile] : [];} async select() {pickerCalls++;return selectedFile ? [selectedFile] : [];} } } }, '@kit.ImageKit': { image: {} }, '@kit.NetworkKit': { http },
+   '@kit.RemoteCommunicationKit': { rcp: {
+     createSession: config => webDavSession(config),
+     Request: class { constructor(url, method, headers, content) { Object.assign(this, { url, method, headers, content }); } },
+@@ -2828,8 +2828,12 @@ async function test(name, run) {
+     } finally {fakeTimers=undefined;unobserve();}
+   });
+   await test('complete portable backup encrypts connections, merges device data and rolls back failed imports', async () => {
+-    await require('./complete-backup-fixture.cjs')({ load: name => load(path.join(source, name)), fs, nativePath, secrets,
+-      model, crypto, ConversationStore, idleRuntime, Attachments, backupAccount, preferences: kits['@kit.ArkData'].preferences });
++    const previous = selectedFile;
++    try {
++      await require('./complete-backup-fixture.cjs')({ load: name => load(path.join(source, name)), fs, nativePath, secrets,
++        selectFile: value => { selectedFile = value; }, model, crypto, ConversationStore, idleRuntime, Attachments, backupAccount,
++        preferences: kits['@kit.ArkData'].preferences });
++    } finally { selectedFile = previous; }
+   });
+   await test('usage ledger preserves new requests while restoring persisted records',async()=>{
+     const {UsageLedger}=load(path.join(source,'services/UsageLedger'));const root='/sandbox/ledger';fs.mkdirSync(nativePath(root),{recursive:true});

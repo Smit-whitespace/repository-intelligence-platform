@@ -1,0 +1,110 @@
+diff --git a/CHANGELOG.md b/CHANGELOG.md
+index 1c41ef6..90ab415 100644
+--- a/CHANGELOG.md
++++ b/CHANGELOG.md
+@@ -13,6 +13,7 @@ All notable changes to this project are documented here. The format follows
+ - **The vendored engine tracks the current 1.10.0-line source at `6ea331c`.** Since the `v0.1.0` tag (`d37fd43`, the engine release commit) the copy has picked up the post-release pin/ANSI alignment fixes, huge-input sampling hardening and dense-log performance work. The plugin version is unchanged because this line has not been released; `/tameru stats` continues to report engine `1.10.0` plus the vendored commit.
+ 
+ ### Fixed
++- **Activity tracking ignores malformed transcript rows.** A non-dict row in a live snapshot no longer crashes activity refresh, restore or commit preparation; dict-shaped tool rows are still matched and shown as before.
+ - **Current Hermes archive and prune seams are tracked.** Cold prune rows stay recoverable, archive links survive demotion (including spaced home paths and trailing archive pointers), plan-mode prune activity rows are retargeted, and Hermes-owned cold-prune gates stay host-owned.
+ - **Large outputs fail safely.** Over-budget tool output is not decoded into memory a second time, pinned huge inputs honour the engine's fail-open floor, and fixed-budget extraction can retry after a savings-driven fail-open.
+ - **Plan mode does not act inside the wrong window.** The prune trigger is zeroed before the window gate so a plan pass cannot fire outside the moment Hermes asked for.
+diff --git a/hermes_tameru_plugin/activity.py b/hermes_tameru_plugin/activity.py
+index 169af9d..ff54636 100644
+--- a/hermes_tameru_plugin/activity.py
++++ b/hermes_tameru_plugin/activity.py
+@@ -152,6 +152,11 @@ def saved_chars(self) -> int:
+         return max(0, self.before_chars - self.after_chars)
+ 
+ 
++def live_tool_rows(messages: list[dict]) -> list[dict]:
++    """The dict-shaped tool rows of a live snapshot; malformed rows are ignored."""
++    return [row for row in messages if isinstance(row, dict) and row.get("role") == "tool"]
++
++
+ def context_state(change: Change, tool_rows: list[dict]) -> str:
+     matching = [row for row in tool_rows if same_occurrence(change.identity, row)]
+     if not matching:
+@@ -262,7 +267,7 @@ def rows(self) -> list[Change]:
+             return list(reversed(self._rows.values()))
+ 
+     def confirm(self, changes, messages: list[dict], *, allow_missing: bool = False) -> int:
+-        tool_rows = [row for row in messages if row.get("role") == "tool"]
++        tool_rows = live_tool_rows(messages)
+         count = 0
+         with self._lock:
+             for change in changes:
+@@ -286,7 +291,7 @@ def confirm(self, changes, messages: list[dict], *, allow_missing: bool = False)
+ 
+     def refresh(self, messages: list[dict]) -> None:
+         """Recompute every tracked row's context state from the latest live message list."""
+-        tool_rows = [row for row in messages if row.get("role") == "tool"]
++        tool_rows = live_tool_rows(messages)
+         with self._lock:
+             for ref, change in self._rows.items():
+                 self._rows[ref] = replace(change, context_state=context_state(change, tool_rows))
+diff --git a/hermes_tameru_plugin/engine.py b/hermes_tameru_plugin/engine.py
+index 057058b..384aeed 100644
+--- a/hermes_tameru_plugin/engine.py
++++ b/hermes_tameru_plugin/engine.py
+@@ -49,6 +49,7 @@
+     line_key,
+     message_signatures,
+     context_state,
++    live_tool_rows,
+     same_occurrence,
+     proposed_change,
+     kept_keys,
+@@ -791,7 +792,9 @@ def _restore_activity(self, messages, *, consume: bool = True) -> int:
+         changes = []
+         try:
+             for row in messages:
+-                content = row.get("content") if isinstance(row, dict) else None
++                if not isinstance(row, dict):
++                    continue
++                content = row.get("content")
+                 if row.get("role") != "tool" or not isinstance(content, str) or TAMERU_TAG not in content[:400]:
+                     continue
+                 header = parse_header(content)
+@@ -823,7 +826,7 @@ def _prepared_matches(prepared: _Prepared, messages: list[dict]) -> bool:
+             return True
+         if prepared.tail_user_mutable and expected:
+             cut = len(expected) - 1
+-            return (len(messages) > cut and messages[cut].get('role') == 'user'
++            return (len(messages) > cut and isinstance(messages[cut], dict) and messages[cut].get('role') == 'user'
+                     and message_signatures(messages[:cut]) == expected[:cut])
+         return False
+ 
+@@ -1368,13 +1371,13 @@ def compress(
+                 plan_pass.note_compaction(self)
+         if isinstance(result, list) and result and result is not messages and (
+             getattr(self, "compression_count", 0) > count_before
+-            or any(context_state(change, [m for m in result if m.get("role") == "tool"]) == "present"
++            or any(context_state(change, live_tool_rows(result)) == "present"
+                    for change in final_scope.changes.values())
+         ):
+             expected = message_signatures(result)
+             tail_user_mutable = bool(
+-                len(result) > 1 and result[-1].get("role") == "user"
+-                and expected is not None
++                len(result) > 1 and expected is not None
++                and isinstance(result[-1], dict) and result[-1].get("role") == "user"
+                 and expected[:-1] != message_signatures(messages[:len(result) - 1])
+             )
+             with self._activity.lifecycle_lock:
+diff --git a/tests/test_activity.py b/tests/test_activity.py
+index 3e2df60..07ec061 100644
+--- a/tests/test_activity.py
++++ b/tests/test_activity.py
+@@ -181,6 +181,10 @@ def test_context_states_track_the_live_snapshot():
+     assert snap["context_state"] == "present" and snap["live"] is True
+     assert engine.inspect_original(item["ref"])["content"]  # record still viewable
+ 
++    engine.on_turn_complete([None, "not-a-message", *live_rows])
++    snap = engine.activity_snapshot()["items"][0]
++    assert snap["context_state"] == "present" and snap["live"] is True
++
+ 
+ class _Archive:
+     """Minimal session-owned archive: rows look like SessionDB history."""

@@ -1,0 +1,988 @@
+diff --git a/content/concepts/math.yaml b/content/concepts/math.yaml
+index e547068c9..971ab1f64 100644
+--- a/content/concepts/math.yaml
++++ b/content/concepts/math.yaml
+@@ -374,8 +374,20 @@ concepts:
+     goal_weight: 2
+     dimensions: [conceptual, math]
+     prereqs: [{ id: probability-basics }]
+-    objectives: [{ text: "Use Bayes' rule to calculate a posterior probability", dimension: math }]
+-    status: stub
++    encompassings: [{ id: probability-basics, weight: 0.33 }]
++    objectives:
++      [
++        {
++          text: "Distinguish joint, marginal and conditional distributions",
++          dimension: conceptual,
++        },
++        {
++          text: "Calculate marginal and conditional probabilities from a joint distribution",
++          dimension: math,
++        },
++        { text: "Use Bayes' rule to calculate a posterior probability", dimension: math },
++      ]
++    status: authored
+   - id: common-distributions
+     title: Common distributions (Bernoulli, binomial, categorical, uniform, Poisson, exponential)
+     description: Comparing Bernoulli, binomial, categorical, uniform, Poisson and exponential models.
+diff --git a/content/exercises/bayes-rule.yaml b/content/exercises/bayes-rule.yaml
+new file mode 100644
+index 000000000..8ded42860
+--- /dev/null
++++ b/content/exercises/bayes-rule.yaml
+@@ -0,0 +1,663 @@
++concept: bayes-rule
++exercises:
++  - id: bayes-joint-basics
++    dimension: "conceptual"
++    type: "mc"
++    role: "basics"
++    difficulty: 1
++    target_seconds: 30
++    est_minutes: 0.5
++    prompt: "For a randomly chosen comment, let $X$ be 1 if it is abusive and 0 if it is acceptable. Let $Y$ be 1 if it is queued for review and 0 if review is skipped. What does $P(X=1,Y=1)$ describe?"
++    options:
++      - id: a
++        text: "The chance that the comment is both abusive and queued."
++        correct: true
++        feedback: "The comma asks for both conditions on the same comment."
++      - id: b
++        text: "The chance that the comment is abusive across both review statuses."
++        correct: false
++        feedback: "This measures abuse regardless of review status."
++      - id: c
++        text: "The chance that the comment is queued among abusive comments."
++        correct: false
++        feedback: "This measures a share within abusive comments. The random choice here is from all comments."
++    solution: "The comma joins two conditions on the same comment. The chance is taken over all comments."
++  - id: bayes-joint-why
++    dimension: "conceptual"
++    type: "mc"
++    role: "practice"
++    lesson_only: true
++    difficulty: 1
++    target_seconds: 30
++    est_minutes: 0.5
++    prompt: "Why do we divide the flagged spam count by all 100 messages in the worked example?"
++    options:
++      - id: a
++        text: "The flag tells us which messages the choice came from."
++        correct: false
++        feedback: "Here a flag is one condition the chosen message must meet. The choice can land on any message."
++      - id: b
++        text: "Every message in the test set is eligible for the choice."
++        correct: true
++      - id: c
++        text: "Every message in the test set meets at least one condition."
++        correct: false
++        feedback: "Unflagged legitimate messages meet neither condition but still count in the full set."
++    solution: "The denominator counts every message we could have picked, and the numerator counts messages that meet both conditions."
++  - id: bayes-joint-cells
++    dimension: "math"
++    type: "numeric"
++    role: "practice"
++    difficulty: 2
++    est_minutes: 1
++    prompt: |
++      The table below counts search queries by device and whether they returned results. Pick one query, with each equally likely. What is the chance it came from a phone and returned no results? Give an exact fraction or decimal.
++
++      | Device | Results | No results |
++      | --- | ---: | ---: |
++      | Phone | {{= a }} | {{= b }} |
++      | Desktop | {{= c }} | {{= d }} |
++    params:
++      a: { min: 18, max: 26, step: 2 }
++      b: { min: 3, max: 7 }
++      c: { min: 14, max: 20, step: 2 }
++      d: { min: 4, max: 8, step: 2 }
++    answer_expr: "b/(a+b+c+d)"
++    tolerance: { abs: 0.000001 }
++    solution: "The phone row and no-results column give {{= b }} queries that meet both conditions. The full table has {{= a+b+c+d }} queries, so the chance is $\\frac{ {{= b }} }{ {{= a+b+c+d }} }$."
++  - id: bayes-joint-denominator
++    dimension: "conceptual"
++    type: "mc"
++    role: "practice"
++    difficulty: 2
++    est_minutes: 1
++    prompt: "A dataset has 60 text files, 15 of which are corrupt, and 40 image files, 5 of which are corrupt. A learner divides 5 by 40 to find the chance that a file drawn uniformly from the dataset is a corrupt image. What does the division actually measure?"
++    options:
++      - id: a
++        text: "The chance of corruption among all files."
++        correct: false
++        feedback: "That chance includes corrupt text files and uses all 100 files as the denominator."
++      - id: b
++        text: "The chance of being an image among corrupt files."
++        correct: false
++        feedback: "There are 20 corrupt files, so that chance has a denominator of 20."
++      - id: c
++        text: "The chance of corruption among image files."
++        correct: true
++    solution: "The denominator of 40 restricts the choice to image files, so the division gives the fraction of image files that are corrupt."
++  - id: bayes-joint-missing
++    dimension: "math"
++    type: "numeric"
++    role: "practice"
++    difficulty: 3
++    est_minutes: 2
++    prompt: "A file drawn from an upload log is an image or a video. It is an image with probability 0.3 and a video that passed an automated check with probability 0.5. Each file either passed or failed. What is the chance the file is a video that failed? Give an exact fraction or decimal."
++    answer: 0.2
++    tolerance: { abs: 0.000001 }
++    solution: "Videos have total chance $1-0.3=0.7$. The video chance splits between passed and failed, leaving $0.7-0.5=0.2$ for a video that failed."
++  - id: bayes-marginal-basics
++    dimension: "conceptual"
++    type: "mc"
++    role: "basics"
++    difficulty: 1
++    target_seconds: 30
++    est_minutes: 0.5
++    prompt: "A joint distribution describes whether a comment breaks a rule and whether a model flags it. Which quantity belongs in the marginal distribution of the flag?"
++    options:
++      - id: a
++        text: "The chance of a flag among comments that broke the rule."
++        correct: false
++        feedback: "This restricts the population to one rule status, which gives a conditional probability."
++      - id: b
++        text: "The chance of a flag across all comments."
++        correct: true
++        feedback: "Either a comment that breaks the rule or one that follows it can be flagged."
++      - id: c
++        text: "The chance of a flag together with a rule violation."
++        correct: false
++        feedback: "This is one joint cell and omits flagged comments that follow the rule."
++    solution: "The marginal distribution of the flag includes the chance of a flag across both rule statuses."
++  - id: bayes-marginal-why
++    dimension: "conceptual"
++    type: "mc"
++    role: "practice"
++    lesson_only: true
++    difficulty: 1
++    target_seconds: 30
++    est_minutes: 0.5
++    prompt: "Why can we add the chances for the two flagged cells in the worked example?"
++    options:
++      - id: a
++        text: "Each flagged message belongs to exactly one of those cells."
++        correct: true
++      - id: b
++        text: "The filter flags messages independently of their type."
++        correct: false
++        feedback: "Addition works because the cells do not overlap, even if the filter favours one type."
++      - id: c
++        text: "Both cells have been divided by the flagged total."
++        correct: false
++        feedback: "These are joint probabilities, so the denominator is the full test set. The cells can be added because they cover distinct messages."
++    solution: "The two flagged cells cover every flagged message, and each appears in exactly one cell."
++  - id: bayes-marginal-sum
++    dimension: "math"
++    type: "numeric"
++    role: "practice"
++    difficulty: 2
++    est_minutes: 1
++    prompt: |
++      The table gives joint probabilities for the model a translation request uses and whether it times out. What is the overall probability that a request times out? Give an exact fraction or decimal.
++
++      | Model | Finished | Timed out |
++      | --- | ---: | ---: |
++      | A | {{= a/100 }} | {{= b/100 }} |
++      | B | {{= (100-a-b-c)/100 }} | {{= c/100 }} |
++    params:
++      a: { min: 36, max: 42, step: 2 }
++      b: { min: 4, max: 8, step: 2 }
++      c: { min: 10, max: 14, step: 2 }
++    answer_expr: "(b+c)/100"
++    tolerance: { abs: 0.000001 }
++    solution: "A timeout can happen with either model, so add the timeout cells. The sum is $({{= b/100 }})+({{= c/100 }})={{= (b+c)/100 }}$."
++  - id: bayes-marginal-cells
++    dimension: "conceptual"
++    type: "mc"
++    role: "practice"
++    difficulty: 2
++    est_minutes: 1
++    prompt: "Each model response has a task type (coding or writing) and an outcome (accepted or rejected). An analyst adds the joint chances for accepted coding responses and rejected writing responses to get the overall chance of acceptance. Which modification gives that chance?"
++    options:
++      - id: a
++        text: "Add rejected coding and rejected writing responses."
++        correct: false
++        feedback: "That would give the overall chance of rejection."
++      - id: b
++        text: "Add accepted coding and rejected coding responses."
++        correct: false
++        feedback: "That would give the overall chance of a coding task."
++      - id: c
++        text: "Add accepted coding and accepted writing responses."
++        correct: true
++    solution: "Keep acceptance fixed and include both task types by adding the joint chance of each accepted pair."
++  - id: bayes-marginal-complement
++    dimension: "math"
++    type: "numeric"
++    role: "practice"
++    difficulty: 3
++    est_minutes: 2
++    prompt: "Each support ticket is labelled billing or technical. The joint chance of a ticket being billing and routed correctly is 0.4. The joint chance of it being technical and routed correctly is 0.45. Tickets are routed either correctly or incorrectly. What is the overall chance of incorrect routing? Give an exact fraction or decimal."
++    answer: 0.15
++    tolerance: { abs: 0.000001 }
++    solution: "Correct routing has total chance $0.4+0.45=0.85$ across the two kinds of ticket. Incorrect routing has chance $1-0.85=0.15$."
++  - id: bayes-conditional-basics
++    dimension: "conceptual"
++    type: "mc"
++    role: "basics"
++    difficulty: 1
++    target_seconds: 30
++    est_minutes: 0.5
++    prompt: "A model assigns each review a positive or negative label. The true sentiment is also either positive or negative. How do you build the conditional distribution of the model label given that the true sentiment is negative?"
++    options:
++      - id: a
++        text: "Find the shares of both model labels among truly negative reviews."
++        correct: true
++        feedback: "True negative sentiment determines the group. Both model labels are possible within that group."
++      - id: b
++        text: "Find the shares of both model labels among all reviews."
++        correct: false
++        feedback: "Those shares give the marginal distribution of the model label."
++      - id: c
++        text: "Find the shares of both true sentiments among reviews labelled negative."
++        correct: false
++        feedback: "That conditions on the model label. Here the true sentiment determines the group."
++    solution: "The true sentiment is the known value. Find the share of each model label among reviews with that sentiment."
++  - id: bayes-conditional-why
++    dimension: "conceptual"
++    type: "mc"
++    role: "practice"
++    lesson_only: true
++    difficulty: 1
++    target_seconds: 30
++    est_minutes: 0.5
++    prompt: "Why do we divide by the total chance of a flag when finding the share of spam in the worked example?"
++    options:
++      - id: a
++        text: "A spam message always falls in the flagged group."
++        correct: false
++        feedback: "Some spam messages are unflagged. We keep the flagged group because a flag is what we observed."
++      - id: b
++        text: "A flag limits the possible messages to the flagged group."
++        correct: true
++      - id: c
++        text: "The flagged group contains both types of message."
++        correct: false
++        feedback: "Both types are also present among unflagged mail. What matters is that we observed a flag, so its group supplies the denominator."
++    solution: "The flag is known, so we divide by its probability to measure each type's share within the flagged group."
++  - id: bayes-conditional-share
++    dimension: "math"
++    type: "numeric"
++    role: "practice"
++    difficulty: 2
++    est_minutes: 1
++    prompt: |
++      A randomly chosen model prediction comes from the cases counted below, with each case equally likely. What is the chance the prediction is wrong given that the case includes an image? Give an exact fraction or decimal.
++
++      | Case type | Correct | Wrong |
++      | --- | ---: | ---: |
++      | Text only | {{= a }} | {{= b }} |
++      | Includes image | {{= c }} | {{= d }} |
++    params:
++      a: { min: 29, max: 35, step: 2 }
++      b: { min: 7, max: 9 }
++      c: { min: 12, max: 18, step: 2 }
++      d: { min: 3, max: 6 }
++    answer_expr: "d/(c+d)"
++    tolerance: { abs: 0.000001 }
++    solution: "The image row contains {{= c+d }} cases, of which {{= d }} were wrong. The chance within that row is $\\frac{ {{= d }} }{ {{= c+d }} }$."
++  - id: bayes-conditional-empty
++    dimension: "conceptual"
++    type: "mc"
++    role: "practice"
++    difficulty: 2
++    est_minutes: 1
++    prompt: "A bug triage model labels all reports routine; none receive an urgent label. A colleague asks for the conditional distribution of true severity (minor or major) given an urgent label. What happens if you try to compute it from the joint probabilities?"
++    options:
++      - id: a
++        text: "Both severity levels get conditional probability zero."
++        correct: false
++        feedback: "Their joint probabilities with urgency are zero, but dividing by zero is undefined."
++      - id: b
++        text: "Both severity levels get conditional probability one half."
++        correct: false
++        feedback: "An empty group supplies no probabilities to split between the severity levels."
++      - id: c
++        text: "The division gives no conditional distribution."
++        correct: true
++    solution: "The probability of an urgent label is zero, so the calculation would divide by zero."
++  - id: bayes-conditional-unflagged
++    dimension: "math"
++    type: "numeric"
++    role: "practice"
++    difficulty: 3
++    est_minutes: 2
++    prompt: "A duplicate detector flags 0.2 of all dataset records. Among flagged records, 0.6 are truly duplicates. Across all records, 0.3 are truly duplicates. What is the chance that a randomly chosen record is a duplicate given that it was unflagged? Give an exact fraction or decimal."
++    answer: 0.225
++    tolerance: { abs: 0.000001 }
++    solution: "The joint chance of a flagged duplicate is $0.2\\times0.6=0.12$, so unflagged duplicates have joint chance $0.3-0.12=0.18$. The unflagged group has chance $0.8$, so the conditional probability is $0.18/0.8=0.225$."
++  - id: bayes-update-basics
++    dimension: "conceptual"
++    type: "mc"
++    role: "basics"
++    difficulty: 1
++    target_seconds: 30
++    est_minutes: 0.5
++    prompt: "A model flags potentially unsafe text. Which quantity is the posterior probability of being unsafe after observing a flag?"
++    options:
++      - id: a
++        text: "The chance text is unsafe before seeing its flag status."
++        correct: false
++        feedback: "This is the prior probability, based on all text."
++      - id: b
++        text: "The chance the model flags text given that it is unsafe."
++        correct: false
++        feedback: "This is the likelihood of the flag for unsafe text."
++      - id: c
++        text: "The chance text is unsafe given that the model flagged it."
++        correct: true
++        feedback: "The flag is known, and whether the text is unsafe is what you want to find out."
++    solution: "A posterior is the updated probability of the type, here unsafe, conditional on the observed value, here flagged."
++  - id: bayes-update-why
++    dimension: "conceptual"
++    type: "mc"
++    role: "practice"
++    lesson_only: true
++    difficulty: 1
++    target_seconds: 30
++    est_minutes: 0.5
++    prompt: "Why does the worked example multiply the spam share by the flag rate for spam?"
++    options:
++      - id: a
++        text: "The product gives the flag probability among all messages."
++        correct: false
++        feedback: "Legitimate messages can be flagged too. That total needs another term."
++      - id: b
++        text: "The product gives the probability of both spam and a flag."
++        correct: true
++      - id: c
++        text: "The product gives the spam probability among flagged messages."
++        correct: false
++        feedback: "The posterior also divides the product by the overall chance of a flag."
++    solution: "The flag rate is the share of the spam group that gets flagged. Multiplying by the spam share of all messages gives the joint chance."
++  - id: bayes-update-posterior
++    dimension: "math"
++    type: "numeric"
++    role: "practice"
++    difficulty: 2
++    est_minutes: 1
++    prompt: "The chance a randomly chosen forum post breaks a rule is {{= p/100 }}. A model flags a rule-breaking post with probability {{= a/100 }} and a rule-following post with probability {{= b/100 }}. Given that the model flags this post, what is the chance it breaks a rule? Give an exact fraction or decimal."
++    params:
++      p: { min: 10, max: 20, step: 5 }
++      a: { min: 60, max: 80, step: 10 }
++      b: { min: 25, max: 35, step: 5 }
++    answer_expr: "p*a/(p*a+(100-p)*b)"
++    tolerance: { abs: 0.000001 }
++    solution: "The joint chances of flagged posts are $({{= p*a/10000 }})$ for rule-breaking posts and $({{= (100-p)*b/10000 }})$ for rule-following posts. Divide the first chance by their sum to get $\\frac{ {{= p*a/10000 }} }{ {{= (p*a+(100-p)*b)/10000 }} }$."
++  - id: bayes-update-evidence
++    dimension: "conceptual"
++    type: "mc"
++    role: "practice"
++    difficulty: 2
++    est_minutes: 1
++    prompt: "A filter has separate flag rates for spam and legitimate mail. An analyst adds those rates directly to get the probability that an arriving message will be flagged. What should the analyst do before adding?"
++    options:
++      - id: a
++        text: "Multiply each flag rate by its type's chance before seeing a flag."
++        correct: true
++      - id: b
++        text: "Multiply both flag rates by the chance an arriving message is spam."
++        correct: false
++        feedback: "The rate for legitimate mail applies to the legitimate share."
++      - id: c
++        text: "Multiply each flag rate by its type's chance after seeing a flag."
++        correct: false
++        feedback: "The routes to a flag start with the chances before observing a flag."
++    solution: "Multiplying each rate by its type's prior probability gives that type's contribution to the overall chance of a flag."
++  - id: bayes-update-no-flag
++    dimension: "math"
++    type: "numeric"
++    role: "practice"
++    difficulty: 3
++    est_minutes: 2
++    prompt: "In a stream of support tickets, 0.2 need a person to answer and the others can be answered automatically. A model marks a ticket for a person with probability 0.75 if it needs one and 0.25 if it can be answered automatically. All other tickets are marked for automatic answering. Given that a randomly chosen ticket is marked for automatic answering, what is the chance it needs a person? Give an exact fraction or decimal."
++    answer: 0.07692307692307693
++    tolerance: { abs: 0.000001 }
++    solution: "The joint chances of automatic marking are $0.2\\times0.25=0.05$ for tickets that need a person and $0.8\\times0.75=0.6$ for the others. Divide $0.05$ by their sum $0.65$ to get $1/13$."
++  - id: bayes-explain
++    dimension: "conceptual"
++    type: "explain"
++    role: "core"
++    difficulty: 2
++    est_minutes: 1
++    prompt: "You know the overall chance a message is spam and the filter's flag rates for spam and legitimate mail. The overall chance of a flag is positive. Explain how to find the joint chance for each message type and a flag, the overall chance of a flag, and then the chance a flagged message is spam."
++    rubric:
++      - id: point1
++        criterion: "Explain that for each type you multiply its prior probability by its flag rate to get its joint probability with a flag."
++        weight: 1
++        required: true
++      - id: point2
++        criterion: "Explain that the overall flag chance is the sum of the joint probabilities for a flag across both types."
++        weight: 1
++        required: true
++      - id: point3
++        criterion: "Explain that the chance of spam given a flag is the flagged-spam joint chance divided by the overall flag chance."
++        weight: 1
++        required: true
++    exemplar: "Multiply each type's starting probability by its flag rate to get its joint chance with a flag. Add those two chances to get the overall flag chance. If that total is positive, divide the flagged-spam joint chance by the total to get the chance of spam given a flag."
++  - id: bayes-review-same-marginals
++    dimension: "conceptual"
++    type: "mc"
++    role: "review"
++    difficulty: 2
++    est_minutes: 1
++    prompt: "Two search models have the same overall chance of an accepted result and face the same mix of short and long queries. Can their chances of an accepted result given a short query differ?"
++    options:
++      - id: a
++        text: "Yes, the same total can be split differently between query lengths."
++        correct: true
++      - id: b
++        text: "No, the overall acceptance rate fixes acceptance within each length."
++        correct: false
++        feedback: "Different joint probabilities for the two accepted cells can give the same sum."
++      - id: c
++        text: "No, the query mix fixes acceptance within each length."
++        correct: false
++        feedback: "The mix fixes how often each query length appears. It does not fix what happens within a length."
++    solution: "Overall acceptance adds the joint chances of acceptance for short and long queries. The same sum can come from different pairs of joint chances."
++  - id: bayes-review-prior-shift
++    dimension: "conceptual"
++    type: "mc"
++    role: "review"
++    difficulty: 3
++    est_minutes: 2
++    prompt: "A spam filter uses the same flag rate for spam in two inboxes and the same flag rate for legitimate mail in both inboxes. Both rates are positive. Spam is more common in inbox A than in inbox B, and both inboxes have both types of mail. How does the chance that a flagged message is spam compare?"
++    options:
++      - id: a
++        text: "It is the same in both inboxes because the flag rates stayed the same."
++        correct: false
++        feedback: "The same rates act on different shares of spam and legitimate mail."
++      - id: b
++        text: "It is lower in inbox A because the filter flags more mail there."
++        correct: false
++        feedback: "A larger total alone would not settle the comparison. Track the spam and legitimate contributions separately."
++      - id: c
++        text: "It is higher in inbox A because spam accounts for a larger share of flags."
++        correct: true
++    solution: "A larger starting spam share increases the joint chance of flagged spam and decreases the joint chance of flagged legitimate mail. So spam makes up a larger share of flags."
++  - id: bayes-review-joint
++    dimension: "math"
++    type: "numeric"
++    role: "review"
++    difficulty: 2
++    est_minutes: 1
++    prompt: "Each request in an evaluation has a short or long input and a helpful or unhelpful response. The probability of a short input is 0.6, the probability of a helpful response is 0.7, and the probability of a short input with a helpful response is 0.45. What is the chance of a long input with an unhelpful response? Give an exact fraction or decimal."
++    answer: 0.15
++    tolerance: { abs: 0.000001 }
++    solution: "Helpful responses to long inputs have chance $0.7-0.45=0.25$. Long inputs have chance $1-0.6=0.4$, so the unhelpful long-input pairs have chance $0.4-0.25=0.15$."
++  - id: bayes-review-bayes
++    dimension: "math"
++    type: "numeric"
++    role: "review"
++    difficulty: 3
++    est_minutes: 2
++    prompt: "A code-review model raises an alert on a faulty change with probability 0.6 and on a sound change with probability 0.2. Of all changes, 0.1 are faulty and the rest are sound. Given that the model alerts on a randomly chosen change, what is the chance that change is faulty? Give an exact fraction or decimal."
++    answer: 0.25
++    tolerance: { abs: 0.000001 }
++    solution: "The faulty-alert joint chance is $0.1\\times0.6=0.06$ and the sound-alert joint chance is $0.9\\times0.2=0.18$. The faulty share of alerts is $0.06/(0.06+0.18)=0.25$."
++  - id: bayes-joint-say
++    dimension: "conceptual"
++    type: "explain"
++    role: "recall"
++    knowledge_point: "bayes-joint"
++    difficulty: 1
++    est_minutes: 1
++    prompt: "What does a joint distribution of two finite discrete random variables assign probabilities to, and why do its entries add to one?"
++    rubric:
++      - id: point1
++        criterion: "Explain that it assigns a probability to each pair of possible values."
++        weight: 1
++        required: true
++      - id: point2
++        criterion: "Explain that each outcome belongs to exactly one pair, so the pairs have total probability one."
++        weight: 1
++        required: true
++    exemplar: "A joint distribution assigns a probability to each pair of possible values. Every outcome belongs to exactly one pair, so the probabilities add to one."
++  - id: bayes-joint-contrast
++    dimension: "conceptual"
++    type: "mc"
++    role: "recall"
++    knowledge_point: "bayes-joint"
++    difficulty: 1
++    target_seconds: 30
++    est_minutes: 0.5
++    prompt: "An analyst wants the chance that an uploaded file is both an image and corrupt. Which table entry gives that chance directly?"
++    options:
++      - id: a
++        text: "The marginal probability of an image."
++        correct: false
++        feedback: "This includes both corrupt and intact images."
++      - id: b
++        text: "The conditional probability of corruption given an image."
++        correct: false
++        feedback: "This measures a share among image files only."
++      - id: c
++        text: "The joint probability of image and corrupt."
++        correct: true
++    solution: "The joint entry for image and corrupt measures the chance that both values occur together."
++  - id: bayes-joint-formula
++    dimension: "math"
++    type: "expression"
++    role: "recall"
++    knowledge_point: "bayes-joint"
++    difficulty: 1
++    est_minutes: 0.5
++    prompt: "A dataset has n requests, and k requests came from a phone and timed out. Every request is equally likely to be picked. Using k and n, write the probability the picked request meets both conditions. Type / for division."
++    answer: "k/n"
++    variables: { k: [1, 14], n: [20, 100] }
++    solution: "Both conditions pick out k requests from n equally likely requests, so the probability is $k/n$."
++  - id: bayes-marginal-say
++    dimension: "conceptual"
++    type: "explain"
++    role: "recall"
++    knowledge_point: "bayes-marginal"
++    difficulty: 1
++    est_minutes: 1
++    prompt: "How do you get the marginal distribution of one variable from its finite joint distribution with another? Say what you hold fixed and what you add."
++    rubric:
++      - id: point1
++        criterion: "Explain that you hold one value of the variable you want fixed at a time, repeating for each value."
++        weight: 1
++        required: true
++      - id: point2
++        criterion: "Explain that you add the joint probabilities across all values of the other variable."
++        weight: 1
++        required: true
++    exemplar: "Hold a value of the variable you want fixed and add its joint probabilities with every possible value of the other variable. Repeat for each value of the variable you want to keep."
++  - id: bayes-marginal-contrast
++    dimension: "conceptual"
++    type: "mc"
++    role: "recall"
++    knowledge_point: "bayes-marginal"
++    difficulty: 1
++    target_seconds: 30
++    est_minutes: 0.5
++    prompt: "A dataset records the model's label and the true label for each sample. A teammate reports the chance that the model outputs the label spam across all samples. What kind of probability did they report?"
++    options:
++      - id: a
++        text: "A conditional probability of the model label."
++        correct: false
++        feedback: "No true label was fixed as a known condition."
++      - id: b
++        text: "A marginal probability of the model label."
++        correct: true
++      - id: c
++        text: "A joint probability of both labels."
++        correct: false
++        feedback: "A joint entry requires a value of each label."
++    solution: "The reported chance considers one variable and includes every value of the other variable."
++  - id: bayes-marginal-formula
++    dimension: "math"
++    type: "expression"
++    role: "recall"
++    knowledge_point: "bayes-marginal"
++    difficulty: 1
++    est_minutes: 0.5
++    prompt: "A request is from a desktop or a phone. Let a be the chance it is from a desktop and times out, and b the chance it is from a phone and times out. Write the overall timeout probability in terms of a and b."
++    answer: "a+b"
++    variables: { a: [0.05, 0.35], b: [0.05, 0.35] }
++    solution: "Either device type can produce a timeout, so their joint probabilities add to $a+b$."
++  - id: bayes-conditional-say
++    dimension: "conceptual"
++    type: "explain"
++    role: "recall"
++    knowledge_point: "bayes-conditional"
++    difficulty: 1
++    est_minutes: 1
++    prompt: "How do you compute the conditional probability that a request is slow given that it has an image? Name the probabilities in the numerator and denominator, and state what must be true of the denominator."
++    rubric:
++      - id: point1
++        criterion: "Name the joint chance of a slow request with an image as the numerator."
++        weight: 1
++        required: true
++      - id: point2
++        criterion: "Name the positive marginal chance of a request with an image as the denominator."
++        weight: 1
++        required: true
++    exemplar: "Divide the joint chance that a request is slow and has an image by the chance that a request has an image, which must be positive."
++  - id: bayes-conditional-contrast
++    dimension: "conceptual"
++    type: "mc"
++    role: "recall"
++    knowledge_point: "bayes-conditional"
++    difficulty: 1
++    target_seconds: 30
++    est_minutes: 0.5
++    prompt: "A routing model flags some tickets as urgent. Which quantity answers how often flagged tickets really need urgent attention?"
++    options:
++      - id: a
++        text: "The marginal probability of needing urgent attention."
++        correct: false
++        feedback: "This measures urgency across all tickets, including those never flagged."
++      - id: b
++        text: "The joint probability of needing urgent attention and being flagged."
++        correct: false
++        feedback: "This measures the joint event as a share of all tickets."
++      - id: c
++        text: "The conditional probability of needing urgent attention given a flag."
++        correct: true
++    solution: "The question is about the share of genuinely urgent tickets within the flagged group."
++  - id: bayes-conditional-formula
++    dimension: "math"
++    type: "expression"
++    role: "recall"
++    knowledge_point: "bayes-conditional"
++    difficulty: 1
++    est_minutes: 0.5
++    prompt: "Let j be the chance a randomly drawn record is both a duplicate and flagged. Let f be the positive chance a drawn record is flagged. In terms of j and f, what is the chance a record is a duplicate given that it is flagged? Type / for division."
++    answer: "j/f"
++    variables: { j: [0.02, 0.2], f: [0.25, 0.7] }
++    solution: "Divide the joint chance $j$ by the chance $f$ of the known flag."
++  - id: bayes-update-say
++    dimension: "conceptual"
++    type: "explain"
++    role: "recall"
++    knowledge_point: "bayes-update"
++    difficulty: 1
++    est_minutes: 1
++    prompt: "When you observe a spam filter flag, how does Bayes' rule combine the prior and the likelihood for spam, and what do you divide by?"
++    rubric:
++      - id: point1
++        criterion: "Explain that you multiply the prior chance of spam by the chance of a flag given spam."
++        weight: 1
++        required: true
++      - id: point2
++        criterion: "Explain that you divide the product by the overall chance of a flag across both message types."
++        weight: 1
++        required: true
++    exemplar: "Multiply the prior chance of spam by the chance of a flag given spam. Divide by the overall chance of a flag from either spam or legitimate mail."
++  - id: bayes-update-contrast
++    dimension: "conceptual"
++    type: "mc"
++    role: "recall"
++    knowledge_point: "bayes-update"
++    difficulty: 1
++    target_seconds: 30
++    est_minutes: 0.5
++    prompt: "A model flags an abusive comment with probability r. Which name does Bayes' rule give r when you want the chance that a flagged comment is abusive?"
++    options:
++      - id: a
++        text: "Likelihood"
++        correct: true
++      - id: b
++        text: "Prior"
++        correct: false
++        feedback: "The prior is the chance a comment is abusive before seeing whether it was flagged."
++      - id: c
++        text: "Posterior"
++        correct: false
++        feedback: "The posterior is the chance a comment is abusive given that it was flagged."
++      - id: d
++        text: "Evidence"
++        correct: false
++        feedback: "The evidence is the overall chance of a flag, across both types of comment."
++    solution: "The likelihood is the chance of the observed flag for a given type, here the abusive type."
++  - id: bayes-update-formula
++    dimension: "math"
++    type: "expression"
++    role: "recall"
++    knowledge_point: "bayes-update"
++    difficulty: 1
++    est_minutes: 0.5
++    prompt: "Let p be the chance a message is spam before seeing the filter output, r the chance of a flag given spam, and f the positive overall chance of a flag. Write the chance a flagged message is spam using p, r and f. Type * for multiplication and / for division."
++    answer: "p*r/f"
++    variables: { p: [0.05, 0.3], r: [0.4, 0.8], f: [0.3, 0.6] }
++    solution: "The joint chance of spam and a flag is $p\\times r$. Divide by the overall flag chance $f$."
+diff --git a/content/lessons/bayes-rule.yaml b/content/lessons/bayes-rule.yaml
+new file mode 100644
+index 000000000..05356bf3c
+--- /dev/null
++++ b/content/lessons/bayes-rule.yaml
+@@ -0,0 +1,242 @@
++concept: bayes-rule
++version: 1
++objective: |
++  **Goal:** read joint, marginal and conditional distributions for finite discrete variables and use Bayes' rule to update a probability when you observe new information.
++recap:
++  - concept: probability-basics
++    text: "A conditional probability divides the chance that both events happen by the chance of the event you already know happened."
++where_this_fits: |
++  ### What is Bayes' rule?
++
++  Bayes' rule computes the probability of a possibility after an observation, using the chances you started with and how likely each possibility is to produce that observation. A spam filter might flag most spam messages, but it can also flag legitimate mail. When you get a flag, you want to know the chance that the message is spam. To answer that, we'll make a table of chances for pairs of results, add parts of it to get totals, and see how observing one result changes the chances of the other.
++knowledge_points:
++  - id: bayes-joint
++    key_prereqs: [probability-basics]
++    title: Find chances for pairs
++    tldr: |
++      - We can record two values for one outcome.
++      - Each pair has a probability.
++      - Those probabilities together make up the joint distribution.
++    explain: |
++      ### Two values for one message
++
++      A **random variable** is a function that assigns a number to each possible outcome. You already know how a probability distribution describes one variable. If two random variables each take only finitely many values, their **joint distribution** assigns a probability to every pair of possible values. Here the outcome is the message we pick, and we read two numbers from it.
++
++      Imagine choosing one of 100 messages in a test set, with each message equally likely. Let $X$ be 1 for spam and 0 for legitimate mail. Let $Y$ be 1 when the filter flags a message and 0 when it leaves the message alone. The table counts how many messages have each pair of values.
++
++      | Message type | Flagged | Unflagged |
++      | --- | ---: | ---: |
++      | Spam | 18 | 2 |
++      | Legitimate | 12 | 68 |
++
++      ### Turn a cell into a chance
++
++      Write $x$ for a value of $X$ and $y$ for a value of $Y$. The comma in $P(X=x,Y=y)$ means both conditions hold for the same message. Every message belongs to exactly one cell. To turn the count in a cell into its probability, divide by the number of messages we could have picked:
++
++      $$P(X=x,Y=y)=\frac{\text{messages with both values}}{\text{all messages}}.$$
++
++      All four joint probabilities together add to one because the cells cover all messages.
++    worked: |
++      Let's find the probability that the chosen message is spam and the filter flags it.
++
++      1. **Find the pair.** The row for spam and the column for flagged messages meet at a count of 18.
++      2. **Divide by the full count.** The random choice is from all 100 messages.
++         $$P(X=1,Y=1)=\frac{18}{100}=0.18.$$
++
++      A randomly chosen message has a $0.18$ chance of meeting both conditions.
++    problems:
++      [
++        bayes-joint-basics,
++        bayes-joint-why,
++        bayes-joint-cells,
++        bayes-joint-denominator,
++        bayes-joint-missing,
++      ]
++  - id: bayes-marginal
++    key_prereqs: [probability-basics]
++    title: Find chances for one variable
++    tldr: |
++      - Sometimes you only need the chance of one value.
++      - Keep that value fixed and include all values of the other variable.
++      - Add those joint probabilities to get a marginal probability.
++    explain: |
++      ### Keep one value fixed
++
++      Once we have a table of paired chances, we can ask about one variable on its own. A **marginal distribution** gives the probability of each value of one variable, across all values of the other. Imagine choosing a message from the test set and asking how likely it is to be flagged. Both spam and legitimate messages can contribute to that chance.
++
++      Here $Y$ is the flag, with 1 for flagged and 0 for unflagged. Blue shows the two flagged cells. We can combine them because each message is in just one row.
++
++      ```svg
++      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 440 150" aria-label="Message counts with spam and legitimate rows and flagged and unflagged columns. The two flagged cells, 18 spam and 12 legitimate, are shaded blue. The unflagged counts are 2 spam and 68 legitimate.">
++        <g font-family="ui-sans-serif, system-ui, sans-serif" font-size="17" fill="#171717">
++          <rect x="150" y="45" width="120" height="88" fill="#3b82f6" fill-opacity="0.18"/>
++          <path d="M20 45 H390 M20 89 H390 M20 133 H390 M150 45 V133 M270 45 V133" stroke="#d4d4d4" fill="#171717" fill-opacity="0"/>
++          <text x="210" y="29" text-anchor="middle">Flagged</text>
++          <text x="330" y="29" text-anchor="middle">Unflagged</text>
++          <text x="24" y="73">Spam</text>
++          <text x="24" y="117">Legitimate</text>
++          <g text-anchor="middle">
++            <text x="210" y="73">18</text><text x="330" y="73">2</text>
++            <text x="210" y="117">12</text><text x="330" y="117">68</text>
++          </g>
++        </g>
++      </svg>
++      ```
++
++      ### Add over the other variable
++
++      Let $X$ record message type, with 1 for spam and 0 for legitimate mail. In general, for a fixed value $y$ of $Y$, add the joint probabilities for that value and every possible value of $X$. In our case, $X$ has two values, so there are two terms:
++
++      $$P(Y=y)=P(X=0,Y=y)+P(X=1,Y=y).$$
++
++      This is the **sum rule** for probabilities, and adding out the other variable is called **marginalisation**. We can keep a value of $X$ fixed instead by adding across its row. To get the whole marginal distribution of one variable, do this for each of its values. Their probabilities add to one. Be careful to use only the cells where the value you're keeping stays the same.
++    worked: |
++      Let's find the chance that a message is flagged, starting with the chances for the individual cells.
++
++      1. **Include both message types.** For each type, use the chance that the message is of that type and is flagged.
++         $$P(Y=1)=P(X=0,Y=1)+P(X=1,Y=1).$$
++      2. **Add the two chances.** Of the 100 messages, 18 are flagged spam and 12 are flagged legitimate mail.
++         $$P(Y=1)=0.18+0.12=0.30.$$
++
++      The filter flags $0.30$ of the test set, including both types of message.
++    problems:
++      [
++        bayes-marginal-basics,
++        bayes-marginal-why,
++        bayes-marginal-sum,
++        bayes-marginal-cells,
++        bayes-marginal-complement,
++      ]
++  - id: bayes-conditional
++    key_prereqs: [probability-basics]
++    title: Update chances within a group
++    tldr: |
++      - Knowing a value leaves only the outcomes with that value.
++      - Divide each remaining joint probability by the chance of the known value.
++      - The conditional probabilities in that group add to one.
++    explain: |
++      ### Work within the known group
++
++      In probability basics we used one event to update the chance of another. A **conditional distribution** of one variable given a value of another assigns a probability to every value of the first variable within the group where the second takes that known value.
++
++      Suppose we pick one of the 100 test messages and learn that it was flagged. Let $X$ be the message type, 1 for spam and 0 for legitimate mail, and let $Y$ be the flag, 1 for flagged and 0 for unflagged. The orange outline marks the group we know we're in. All the chance now belongs to this column, and we want the share for each type.
++
++      ```svg
++      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 440 150" aria-label="An orange outline around the flagged column keeps 18 spam and 12 legitimate messages. The unflagged column is outside the outline and contains 2 spam and 68 legitimate messages.">
++        <g font-family="ui-sans-serif, system-ui, sans-serif" font-size="17" fill="#171717">
++          <rect x="150" y="7" width="120" height="126" rx="4" fill="#171717" fill-opacity="0" stroke="#f59e0b" stroke-width="2"/>
++          <path d="M20 45 H390 M20 89 H390 M20 133 H390" stroke="#d4d4d4" fill="#171717" fill-opacity="0"/>
++          <text x="210" y="32" text-anchor="middle">Flagged</text>
++          <text x="330" y="32" text-anchor="middle" fill="#737373">Unflagged</text>
++          <text x="24" y="73">Spam</text>
++          <text x="24" y="117">Legitimate</text>
++          <g text-anchor="middle">
++            <text x="210" y="73">18</text><text x="330" y="73" fill="#737373">2</text>
++            <text x="210" y="117">12</text><text x="330" y="117" fill="#737373">68</text>
++          </g>
++        </g>
++      </svg>
++      ```
++
++      ### Give the group a total of one
++
++      Write $P(X=x\mid Y=y)$ for the chance that $X$ has value $x$ given that $Y$ has value $y$. To find it, divide the joint probability for the pair by the marginal probability of the known value:
++
++      $$P(X=x\mid Y=y)=\frac{P(X=x,Y=y)}{P(Y=y)}.$$
++
++      The joint probabilities in that column add to $P(Y=y)$. We divide each by that same total, so the conditional probabilities over all values of $X$ add to one.
++
++      Be careful about which value is known. Knowing the filter flagged the message puts you in a column. Knowing the message is spam puts you in a row, so the total you divide by changes.
++
++      ### When the group is empty
++
++      The formula needs $P(Y=y)>0$. If the filter never flags a message, the flagged column has probability zero. The formula would divide by zero, so it gives no conditional distribution for that column. Check that the known value has positive probability before dividing.
++    worked: |
++      Let's find the distribution of message type once we learn that the message was flagged.
++
++      1. **Find the group total.** Both types appear in the flagged column, so we add their joint probabilities.
++         $$P(Y=1)=0.18+0.12=0.30.$$
++      2. **Find the spam share.** Divide the chance of flagged spam by the whole flagged chance.
++         $$P(X=1\mid Y=1)=\frac{0.18}{0.30}=0.6.$$
++      3. **Find the legitimate share.** Now use the flagged legitimate cell and keep the same flagged total.
++         $$P(X=0\mid Y=1)=\frac{0.12}{0.30}=0.4.$$
++
++      Of the flagged messages, 60% are spam and 40% are legitimate.
++    problems:
++      [
++        bayes-conditional-basics,
++        bayes-conditional-why,
++        bayes-conditional-share,
++        bayes-conditional-empty,
++        bayes-conditional-unflagged,
++      ]
++  - id: bayes-update
++    key_prereqs: [probability-basics]
++    title: Work back from an observation
++    tldr: |
++      - You might know how often a filter flags spam.
++      - You might need the chance of spam after seeing a flag.
++      - Bayes' rule finds that chance from the starting probabilities and the flag rates.
++    explain: |
++      ### Find the chance in the other direction
++
++      A table makes it easy to find the chance of spam among flagged messages. What if we only know the share of spam and how often the filter flags each type? **Bayes' rule** gives the conditional probability of a possible value after an observation. Multiply the starting chance of the value by the chance of observing the result given that value, then divide by the overall chance of the observation.
++
++      Let $X$ be 1 for spam and 0 for legitimate mail, and let $Y$ be 1 for flagged and 0 for unflagged. For a type $x$ with $P(X=x)>0$ and a flag value $y$ with $P(Y=y)>0$, the rule is:
++
++      $$P(X=x\mid Y=y)=\frac{P(Y=y\mid X=x)P(X=x)}{P(Y=y)}.$$
++
++      The **prior probability** $P(X=x)$ is the chance of that type before seeing the flag. The **likelihood** $P(Y=y\mid X=x)$ is the chance of seeing that flag value if the message is of that type. The **evidence** $P(Y=y)$ is the chance of seeing that flag value across all types. The **posterior probability** $P(X=x\mid Y=y)$ is the updated chance of that type after seeing the flag value.
++
++      ### Multiply for each route to a flag
++
++      To get the **product rule** for probabilities, swap the roles in the preceding step's conditional probability formula. Now the known value is $X=x$, so the formula gives the chance of $Y=y$ given $X=x$. When $P(X=x)>0$, multiply both sides by $P(X=x)$:
++
++      $$P(X=x,Y=y)=P(Y=y\mid X=x)P(X=x).$$
++
++      This gives the numerator in Bayes' rule. To find the evidence, apply the product rule to each type with positive probability, and add those joint chances. The evidence must be positive for the division to work. In the picture, each blue branch represents one route to a flag. Both bring messages into the orange group.
++
++      ```svg
++      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 440 150" aria-label="Two routes to the flagged group. The spam branch starts with 20 of 100 messages and flags 18. The legitimate branch starts with 80 of 100 messages and flags 12. The flagged group contains 30 messages in total.">
++        <g font-family="ui-sans-serif, system-ui, sans-serif" font-size="16" fill="#171717">
++          <text x="18" y="38">20 spam</text>
++          <text x="18" y="122">80 legitimate</text>
++          <text x="135" y="38">18 get flagged</text>
++          <text x="135" y="122">12 get flagged</text>
++          <path d="M139 49 H241 L305 64 M296 58 L305 64 L294 66 M139 101 H241 L305 86 M294 84 L305 86 L296 92" stroke="#3b82f6" stroke-width="2" fill="#171717" fill-opacity="0"/>
++          <rect x="310" y="51" width="111" height="48" rx="5" fill="#171717" fill-opacity="0" stroke="#f59e0b" stroke-width="2"/>
++          <text x="365.5" y="81" text-anchor="middle">30 flagged</text>
++        </g>
++      </svg>
++      ```
++
++      Be careful when a filter flags most spam. A flag can still come from legitimate mail, especially if legitimate messages are common.
++    worked: |
++      Let's use Bayes' rule for the same test set, starting with rates. A fifth of all messages are spam. The filter flags nine tenths of spam and three twentieths of legitimate mail. We want the chance of spam given a flag.
++
++      1. **Find the flagged spam chance.** Apply the flag rate for spam to the spam share.
++         $$P(X=1,Y=1)=\frac{1}{5}\times\frac{9}{10}=0.18.$$
++      2. **Find the flagged legitimate chance.** The other four fifths of messages are legitimate, so use their flag rate.
++         $$P(X=0,Y=1)=\frac{4}{5}\times\frac{3}{20}=0.12.$$
++      3. **Find the evidence.** Add both chances because either route produces a flag.
++         $$P(Y=1)=0.18+0.12=0.30.$$
++      4. **Divide to get the posterior.** Take the share of the flag chance due to spam.
++         $$P(X=1\mid Y=1)=\frac{0.18}{0.30}=\frac{3}{5}.$$
++
++      The flag raises the chance of spam from one fifth to three fifths. Even though spam is less common, its higher flag rate produces more flagged messages in this test set.
++    problems:
++      [
++        bayes-update-basics,
++        bayes-update-why,
++        bayes-update-posterior,
++        bayes-update-evidence,
++        bayes-update-no-flag,
++      ]
++final: bayes-explain
++summary: |
++  - A joint distribution gives the probability $P(X=x,Y=y)$ of each pair of values.
++  - A marginal distribution for $Y$ gives $P(Y=y)$ by adding $P(X=x,Y=y)$ across all values of $x$.
++  - A conditional distribution for $X$ given $Y=y$ assigns each value $x$ the probability $P(X=x,Y=y)/P(Y=y)$, where $P(Y=y)>0$.
++  - When the prior $P(X=x)$ and the evidence $P(Y=y)$ are both positive, Bayes' rule gives $P(X=x\mid Y=y)=P(Y=y\mid X=x)P(X=x)/P(Y=y)$.
++
++  **Next:** Common distributions describe familiar patterns, such as how many times a model succeeds in a fixed number of trials.
+diff --git a/content/notation.yaml b/content/notation.yaml
+index 77b2ca286..d982de525 100644
+--- a/content/notation.yaml
++++ b/content/notation.yaml
+@@ -148,6 +148,39 @@ terms:
+       match: ['\bP\((?:A|B)'],
+       introduced_by: [probability-basics],
+     }
++  - {
++      id: joint-distribution,
++      label: "joint distribution",
++      match: ['\bjoint distributions?\b'],
++      introduced_by: [bayes-rule],
++    }
++  - {
++      id: marginalisation,
++      label: "marginal distribution and marginalisation",
++      match:
++        ['\bmarginal distributions?\b', '\bmarginali[sz]ation\b', '\bsum rule for probabilities\b'],
++      introduced_by: [bayes-rule],
++    }
++  - {
++      id: conditional-distribution,
++      label: "conditional distribution",
++      match: ['\bconditional distributions?\b'],
++      introduced_by: [bayes-rule],
++    }
++  - {
++      id: bayes-rule,
++      label: "Bayes' rule, prior and posterior probabilities, likelihood, and evidence",
++      match:
++        [
++          '\bBayes[’''] (?:rule|theorem)\b',
++          '\bprior probabilit(?:y|ies)\b',
++          '\bposterior (?:probabilit(?:y|ies)|distributions?)\b',
++          '\blikelihood(?:\*\*)?\s+\$P\(',
++          '\bevidence(?:\*\*)?\s+\$P\(',
++          '\bproduct rule for probabilities\b',
++        ],
++      introduced_by: [bayes-rule],
++    }
+   - {
+       id: one-hot-token-vector,
+       label: "one-hot vector $u_i$",

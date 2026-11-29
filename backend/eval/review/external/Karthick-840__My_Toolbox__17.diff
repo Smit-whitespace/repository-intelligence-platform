@@ -1,0 +1,450 @@
+diff --git a/.github/workflows/release.yml b/.github/workflows/release.yml
+index 94aaa93..120ffbd 100644
+--- a/.github/workflows/release.yml
++++ b/.github/workflows/release.yml
+@@ -19,14 +19,14 @@ jobs:
+       - uses: astral-sh/setup-uv@v5
+         with:
+           python-version: "3.12"
+-      - name: Tag must match my_toolbox/version.py and HISTORY.md
++      - name: Tag must match my_toolbox/version.py and docs/HISTORY.md
+         id: check
+         run: |
+           version=$(python3 -c "import re;print(re.search(r'VERSION\s*=\s*\"(.+?)\"', open('my_toolbox/version.py').read()).group(1))")
+           if [ "v$version" != "$GITHUB_REF_NAME" ]; then
+             echo "Tag $GITHUB_REF_NAME does not match version.py ($version)"; exit 1
+           fi
+-          grep -q "^## v$version " HISTORY.md || { echo "HISTORY.md has no section for v$version"; exit 1; }
++          grep -q "^## v$version " docs/HISTORY.md || { echo "docs/HISTORY.md has no section for v$version"; exit 1; }
+           echo "version=$version" >> "$GITHUB_OUTPUT"
+       - name: Test
+         run: uv run --all-extras pytest
+@@ -60,7 +60,7 @@ jobs:
+           path: dist/
+       - name: Extract release notes
+         run: |
+-          awk -v v="## v${{ needs.verify.outputs.version }} " 'index($0, v)==1{f=1;next} /^## /{f=0} f' HISTORY.md > notes.md
++          awk -v v="## v${{ needs.verify.outputs.version }} " 'index($0, v)==1{f=1;next} /^## /{f=0} f' docs/HISTORY.md > notes.md
+       - name: Create GitHub Release
+         env:
+           GH_TOKEN: ${{ github.token }}
+diff --git a/README.md b/README.md
+index 3e22483..72f83a8 100644
+--- a/README.md
++++ b/README.md
+@@ -60,7 +60,7 @@ For branch gatekeeping and required CI checks, see [docs/GitHub_Actions_Gatekeep
+ - `my_toolbox.documents`: `pdf_tools` (PDF read/merge/split/extract, `PDF_FromImages` for images -> PDF, `PDF_Security`) - `[documents]`; `image_tools` (viewer, background removal) - `[images]`.
+ - `my_toolbox.web`: `api_tools`, `notion_tools`, `streamlit_tools`, `calendar_tools`, `email_tools`, `medium_tools` (notebook -> Medium draft; needs `MEDIUM_TOKEN`) - `[web]`.
+ - `my_toolbox.devops`: `git_tools`, `project_ops`.
+-- `my_toolbox.mcp`: MCP server for PDF operations and notebook -> Medium - `[mcp]`.
++- `my_toolbox.mcp`: MCP server (tools, resources, prompts) for PDF operations and notebook -> Medium - `[mcp]`.
+ 
+ Install everything with the `[all]` extra.
+ 
+@@ -102,13 +102,13 @@ pip install "my-toolbox[mcp] @ git+https://github.com/Karthick-840/My_Toolbox.gi
+ my-toolbox-mcp --workspace /data/work     # stdio; files in <workspace>/inputs and /outputs
+ ```
+ 
+-Usage guides for agents and humans live in [`skills/`](skills/): `use-my-toolbox` (library) and `use-my-toolbox-mcp` (server, client config, Ansible install). Roadmap (not implemented): interactive PDF editing, LLM-based PDF chat, auto-tagging.
++One usage guide for agents and humans lives in [`skills/my-toolbox`](skills/my-toolbox/SKILL.md): library usage, MCP server (tools, resources, prompts), client config and Ansible install. Roadmap (not implemented): interactive PDF editing, LLM-based PDF chat, auto-tagging.
+ 
+ ## Releasing
+ 
+-1. In a PR, bump `VERSION` in `my_toolbox/version.py` and add a `## vX.Y.Z (date)` section to `HISTORY.md`.
++1. In a PR, bump `VERSION` in `my_toolbox/version.py` and add a `## vX.Y.Z (date)` section to `docs/HISTORY.md`.
+ 2. After merge: `git checkout main && git pull && git tag vX.Y.Z && git push origin vX.Y.Z`.
+-3. The `Release` workflow checks the tag matches `version.py`, tests, builds, and creates the GitHub Release (notes from `HISTORY.md`, wheel and sdist attached). Set repo variable `PUBLISH_TO_PYPI=true` (plus a PyPI trusted publisher) to also publish to PyPI.
++3. The `Release` workflow checks the tag matches `version.py`, tests, builds, and creates the GitHub Release (notes from `docs/HISTORY.md`, wheel and sdist attached). Set repo variable `PUBLISH_TO_PYPI=true` (plus a PyPI trusted publisher) to also publish to PyPI.
+ 
+ ## License
+ 
+diff --git a/docs/GitHub_Actions_Gatekeeper.md b/docs/GitHub_Actions_Gatekeeper.md
+index c9fd5c7..79c31cd 100644
+--- a/docs/GitHub_Actions_Gatekeeper.md
++++ b/docs/GitHub_Actions_Gatekeeper.md
+@@ -16,7 +16,7 @@ This guide ensures feature branches and main are protected by CI checks before m
+   - Package Quality runs on PR and main push.
+   - Security Audit runs on PR, main push, and weekly schedule.
+ - Release publish:
+-  - Publish Package runs on GitHub release published.
++  - Release runs when a `v*` tag is pushed (verifies version, tests, builds, creates the GitHub Release).
+ 
+ ## 3. Enable branch protection in GitHub UI
+ 
+diff --git a/HISTORY.md b/docs/HISTORY.md
+similarity index 100%
+rename from HISTORY.md
+rename to docs/HISTORY.md
+diff --git a/my_toolbox/mcp/server.py b/my_toolbox/mcp/server.py
+index b8ce2fc..6f06524 100644
+--- a/my_toolbox/mcp/server.py
++++ b/my_toolbox/mcp/server.py
+@@ -150,6 +150,79 @@ def notebook_to_medium(notebook: str, title: str | None = None, tags: list[str]
+     return {"id": result.get("id"), "url": result.get("url"), "status": result.get("publishStatus")}
+ 
+ 
++@mcp.resource("toolbox://files/inputs", mime_type="application/json")
++def inputs_resource() -> list[str]:
++    """File names currently in the workspace inputs/ folder."""
++    return list_files()["inputs"]
++
++
++@mcp.resource("toolbox://files/outputs", mime_type="application/json")
++def outputs_resource() -> list[str]:
++    """File names currently in the workspace outputs/ folder."""
++    return list_files()["outputs"]
++
++
++@mcp.resource("toolbox://pdf/{file}/info", mime_type="application/json")
++def pdf_info(file: str) -> dict:
++    """Page count, encryption flag and whether the PDF looks scanned (needs OCR)."""
++    name = _existing(file)
++    access = PDFAccess(**_kw())
++    reader = access.read_pdf(name)
++    info = {"file": name, "pages": len(reader.pages), "encrypted": bool(reader.is_encrypted)}
++    try:
++        info["needs_ocr"] = access.needs_ocr(name)
++    except Exception:  # PyMuPDF missing or unreadable file
++        info["needs_ocr"] = None
++    return info
++
++
++@mcp.resource("toolbox://guide", mime_type="text/markdown")
++def guide() -> str:
++    """How the workspace and tools work."""
++    return (
++        "Files live in the workspace: put sources in `inputs/`, results appear in `outputs/`.\n"
++        "Pass bare file names (no paths). Page ranges look like `3-7,10,12-`.\n"
++        "Read `toolbox://files/inputs` to see available files and "
++        "`toolbox://pdf/{file}/info` to inspect a PDF before acting."
++    )
++
++
++@mcp.prompt()
++def summarize_pdf(file: str) -> str:
++    """Summarise a PDF from inputs/."""
++    return (
++        f"Read toolbox://pdf/{file}/info. If needs_ocr is true, say the file is a scan and stop. "
++        f"Otherwise call extract_text for '{file}' and write a concise summary with key points."
++    )
++
++
++@mcp.prompt()
++def extract_section(file: str, topic: str) -> str:
++    """Find the pages about a topic and save them as a new PDF."""
++    return (
++        f"Call extract_text for '{file}' page by page, find the pages about '{topic}', "
++        "then call extract_pages with those page ranges and report the output file."
++    )
++
++
++@mcp.prompt()
++def clean_scan(file: str) -> str:
++    """Remove blank pages from a scanned PDF."""
++    return (
++        f"Call remove_blank_pages for '{file}'. Report which pages were removed and the output "
++        "file. If nothing was removed, say so."
++    )
++
++
++@mcp.prompt()
++def publish_notebook(notebook: str, tags: str = "") -> str:
++    """Publish a notebook to Medium as a draft."""
++    return (
++        f"Call notebook_to_medium for '{notebook}' with tags [{tags}] and status 'draft'. "
++        "Return the draft URL. Never publish publicly unless the user asks."
++    )
++
++
+ def main(argv=None):
+     parser = argparse.ArgumentParser(description="my_toolbox MCP server")
+     parser.add_argument("--workspace", help="Workspace folder (default: ./workspace)")
+diff --git a/setup.py b/setup.py
+deleted file mode 100644
+index 6436ecd..0000000
+--- a/setup.py
++++ /dev/null
+@@ -1,5 +0,0 @@
+-from setuptools import setup
+-
+-
+-if __name__ == "__main__":
+-    setup()
+\ No newline at end of file
+diff --git a/skills/my-toolbox/SKILL.md b/skills/my-toolbox/SKILL.md
+new file mode 100644
+index 0000000..592cc25
+--- /dev/null
++++ b/skills/my-toolbox/SKILL.md
+@@ -0,0 +1,119 @@
++---
++name: my-toolbox
++description: Install and use the my_toolbox Python package (PDF, data, web, cloud, devops helpers) as a library, and run its MCP server (tools, resources, prompts) from an MCP client or Ansible.
++---
++
++# my-toolbox
++
++## Part 1: Use as a library
++
++### Install (pick extras you need)
++```bash
++pip install "my-toolbox @ git+https://github.com/Karthick-840/My_Toolbox@v1.2.0"
++pip install "my-toolbox[documents,data] @ git+https://github.com/Karthick-840/My_Toolbox@v1.2.0"
++```
++Extras: `cloud`, `data`, `documents`, `web`, `images`, `mcp`, `all`. Base install is light; each subpackage imports only its own extra.
++Dev: `uv sync` (uses `uv.lock`; no requirements.txt).
++
++### Module map
++| Package | Modules |
++|---|---|
++| `my_toolbox.core` | `validation`, `error_handling`, `operator_tools` |
++| `my_toolbox.cloud` | cloud helpers (extra `cloud`) |
++| `my_toolbox.data` | `mongo_tools`, `excel_tools`, `visualization_tools` (extra `data`) |
++| `my_toolbox.documents` | `pdf_tools`, `image_tools` (extras `documents`, `images`) |
++| `my_toolbox.web` | `calendar_tools`, `email_tools`, `medium_tools`, `streamlit_tools` (extra `web`) |
++| `my_toolbox.devops` | `project_ops` |
++| `my_toolbox.mcp` | MCP server (extra `mcp`), see Part 2 |
++
++### PDF example
++```python
++from my_toolbox.documents.pdf_tools import PDF_Extract, PDF_Manipulate, PDF_FromImages
++
++m = PDF_Manipulate(input_path="inputs", output_path="outputs")
++m.merge_pdfs(merge_dict=["a.pdf", "b.pdf"], output_file_name="both")
++m.extract_pages("both.pdf", "1-3,5")
++path, removed = m.remove_blank_pages("scan.pdf")
++text = PDF_Extract("inputs", "outputs").complete_text_extract("a.pdf")
++PDF_FromImages("inputs", "outputs").images_to_pdf(["inputs/p1.png", "inputs/p2.png"], "album.pdf")
++```
++Other classes: `PDFAccess`, `PDF_Security` (encryption check, password vault).
++
++### Jupyter to Medium
++```python
++from my_toolbox.web.medium_tools import MediumPublisher
++MediumPublisher(token="...").publish_notebook("analysis.ipynb", tags=["python"], status="draft")
++```
++Token falls back to env `MEDIUM_TOKEN`. Drafts by default.
++
++### Local PDF web app
++```bash
++make app    # uv run --extra documents --group app python -m app.pdf_app
++```
++Workspace via `PDF_APP_WORKSPACE` (default `./workspace`). Opens http://127.0.0.1:5050, local only.
++
++### Dev commands
++`uv run pytest`, `uv run ruff check my_toolbox app tests`. Main is protected: use a PR; CI needs lint-and-test (3.11-3.13), build-and-verify and dependency-audit.
++
++## Part 2: Use the MCP server
++
++### Install
++```bash
++pip install "my-toolbox[mcp] @ git+https://github.com/Karthick-840/My_Toolbox@v1.2.0"
++```
++Pin a tag. Python 3.11-3.13. `extract_tables` needs Java (tabula); `images_to_pdf` needs the `images` extra.
++
++### Run
++```bash
++my-toolbox-mcp --workspace /data/work     # stdio (default)
++```
++Workspace = `MY_TOOLBOX_WORKSPACE` env or `--workspace` (default `./workspace`):
++- `inputs/` - put source files here
++- `outputs/` - results are written here
++
++All tool arguments are **bare file names** from `inputs/`. Paths, `..` and subfolders are rejected.
++
++### Client config (Claude Desktop / VS Code / Copilot CLI style)
++```json
++{
++  "mcpServers": {
++    "my-toolbox": {
++      "command": "my-toolbox-mcp",
++      "args": ["--workspace", "/data/work"],
++      "env": {"MEDIUM_TOKEN": "<only for notebook_to_medium>"}
++    }
++  }
++}
++```
++
++### Tools
++| Tool | Purpose |
++|---|---|
++| `list_files` | List `inputs/` and `outputs/` |
++| `extract_text(file, page?, pattern?)` | Text, one page, or regex matches |
++| `extract_pages(file, ranges, output_name?)` | Ranges like `3-7,10,12-` |
++| `merge_pdfs(files, output_name)` | Merge in the given order |
++| `split_pdf(file)` | One PDF per page |
++| `remove_blank_pages(file, text_only?)` | Drop blank pages |
++| `images_to_pdf(images, output_name)` | Images to one PDF |
++| `write_text_pdf(output_name, content)` | Plain text to PDF |
++| `notebook_to_medium(notebook, title?, tags?, status?)` | Draft post; needs `MEDIUM_TOKEN` |
++
++### Resources and prompts
++Resources (read-only context): `toolbox://files/inputs`, `toolbox://files/outputs`, `toolbox://pdf/{file}/info` (pages, encrypted, needs_ocr), `toolbox://guide`.
++Prompts (templates): `summarize_pdf(file)`, `extract_section(file, topic)`, `clean_scan(file)`, `publish_notebook(notebook, tags)`.
++
++### Typical flow
++1. Copy files into `inputs/`.
++2. `list_files`, then call the operation.
++3. Read results from `outputs/<name>`.
++
++### Ansible
++```yaml
++- name: Install my-toolbox MCP
++  ansible.builtin.pip:
++    name: "my-toolbox[mcp] @ git+https://github.com/Karthick-840/My_Toolbox@v1.2.0"
++    virtualenv: /opt/my-toolbox
++    virtualenv_command: python3 -m venv
++```
++Binary: `/opt/my-toolbox/bin/my-toolbox-mcp`.
+diff --git a/skills/use-my-toolbox-mcp/SKILL.md b/skills/use-my-toolbox-mcp/SKILL.md
+deleted file mode 100644
+index ace75d5..0000000
+--- a/skills/use-my-toolbox-mcp/SKILL.md
++++ /dev/null
+@@ -1,63 +0,0 @@
+----
+-name: use-my-toolbox-mcp
+-description: Install, configure and call the my-toolbox MCP server (PDF operations and notebook-to-Medium) from an MCP client or an Ansible-provisioned host.
+----
+-
+-# Use the my-toolbox MCP server
+-
+-## Install
+-```bash
+-pip install "my-toolbox[mcp] @ git+https://github.com/Karthick-840/My_Toolbox@v1.2.0"
+-```
+-Pin a tag. Python 3.11-3.13. `extract_tables` needs Java (tabula); `images_to_pdf` needs the `images` extra.
+-
+-## Run
+-```bash
+-my-toolbox-mcp --workspace /data/work     # stdio (default)
+-```
+-Workspace = `MY_TOOLBOX_WORKSPACE` env or `--workspace` (default `./workspace`):
+-- `inputs/` - put source files here
+-- `outputs/` - results are written here
+-
+-All tool arguments are **bare file names** from `inputs/`. Paths, `..` and subfolders are rejected.
+-
+-## Client config (Claude Desktop / VS Code / Copilot CLI style)
+-```json
+-{
+-  "mcpServers": {
+-    "my-toolbox": {
+-      "command": "my-toolbox-mcp",
+-      "args": ["--workspace", "/data/work"],
+-      "env": {"MEDIUM_TOKEN": "<only for notebook_to_medium>"}
+-    }
+-  }
+-}
+-```
+-
+-## Tools
+-| Tool | Purpose |
+-|---|---|
+-| `list_files` | List `inputs/` and `outputs/` |
+-| `extract_text(file, page?, pattern?)` | Text, one page, or regex matches |
+-| `extract_pages(file, ranges, output_name?)` | Ranges like `3-7,10,12-` |
+-| `merge_pdfs(files, output_name)` | Merge in the given order |
+-| `split_pdf(file)` | One PDF per page |
+-| `remove_blank_pages(file, text_only?)` | Drop blank pages |
+-| `images_to_pdf(images, output_name)` | Images to one PDF |
+-| `write_text_pdf(output_name, content)` | Plain text to PDF |
+-| `notebook_to_medium(notebook, title?, tags?, status?)` | Draft post; needs `MEDIUM_TOKEN` |
+-
+-## Typical flow
+-1. Copy files into `inputs/`.
+-2. `list_files`, then call the operation.
+-3. Read results from `outputs/<name>`.
+-
+-## Ansible
+-```yaml
+-- name: Install my-toolbox MCP
+-  ansible.builtin.pip:
+-    name: "my-toolbox[mcp] @ git+https://github.com/Karthick-840/My_Toolbox@v1.2.0"
+-    virtualenv: /opt/my-toolbox
+-    virtualenv_command: python3 -m venv
+-```
+-Binary: `/opt/my-toolbox/bin/my-toolbox-mcp`.
+diff --git a/skills/use-my-toolbox/SKILL.md b/skills/use-my-toolbox/SKILL.md
+deleted file mode 100644
+index 6ef443b..0000000
+--- a/skills/use-my-toolbox/SKILL.md
++++ /dev/null
+@@ -1,54 +0,0 @@
+----
+-name: use-my-toolbox
+-description: Install and use the my_toolbox Python package (core, cloud, data, documents, web, devops) as a library, including the local PDF app and Medium publisher.
+----
+-
+-# Use my_toolbox as a library
+-
+-## Install (pick extras you need)
+-```bash
+-pip install "my-toolbox @ git+https://github.com/Karthick-840/My_Toolbox@v1.2.0"
+-pip install "my-toolbox[documents,data] @ git+https://github.com/Karthick-840/My_Toolbox@v1.2.0"
+-```
+-Extras: `cloud`, `data`, `documents`, `web`, `images`, `mcp`, `all`. Base install is light; each subpackage imports only its own extra.
+-Dev: `uv sync` (uses `uv.lock`; no requirements.txt).
+-
+-## Module map
+-| Package | Modules |
+-|---|---|
+-| `my_toolbox.core` | `validation`, `error_handling`, `operator_tools` |
+-| `my_toolbox.cloud` | cloud helpers (extra `cloud`) |
+-| `my_toolbox.data` | `mongo_tools`, `excel_tools`, `visualization_tools` (extra `data`) |
+-| `my_toolbox.documents` | `pdf_tools`, `image_tools` (extras `documents`, `images`) |
+-| `my_toolbox.web` | `calendar_tools`, `email_tools`, `medium_tools`, `streamlit_tools` (extra `web`) |
+-| `my_toolbox.devops` | `project_ops` |
+-| `my_toolbox.mcp` | MCP server (extra `mcp`), see skill `use-my-toolbox-mcp` |
+-
+-## PDF example
+-```python
+-from my_toolbox.documents.pdf_tools import PDF_Extract, PDF_Manipulate, PDF_FromImages
+-
+-m = PDF_Manipulate(input_path="inputs", output_path="outputs")
+-m.merge_pdfs(merge_dict=["a.pdf", "b.pdf"], output_file_name="both")
+-m.extract_pages("both.pdf", "1-3,5")
+-path, removed = m.remove_blank_pages("scan.pdf")
+-text = PDF_Extract("inputs", "outputs").complete_text_extract("a.pdf")
+-PDF_FromImages("inputs", "outputs").images_to_pdf(["inputs/p1.png", "inputs/p2.png"], "album.pdf")
+-```
+-Other classes: `PDFAccess`, `PDF_Security` (encryption check, password vault).
+-
+-## Jupyter to Medium
+-```python
+-from my_toolbox.web.medium_tools import MediumPublisher
+-MediumPublisher(token="...").publish_notebook("analysis.ipynb", tags=["python"], status="draft")
+-```
+-Token falls back to env `MEDIUM_TOKEN`. Drafts by default.
+-
+-## Local PDF web app
+-```bash
+-make app    # uv run --extra documents --group app python -m app.pdf_app
+-```
+-Workspace via `PDF_APP_WORKSPACE` (default `./workspace`). Opens http://127.0.0.1:5050, local only.
+-
+-## Dev commands
+-`uv run pytest`, `uv run ruff check my_toolbox app tests`. Main is protected: use a PR; CI needs lint-and-test (3.11-3.13), build-and-verify and dependency-audit.
+diff --git a/tests/test_mcp_server.py b/tests/test_mcp_server.py
+index d1df7db..bb3e582 100644
+--- a/tests/test_mcp_server.py
++++ b/tests/test_mcp_server.py
+@@ -49,3 +49,18 @@ def test_tools_registered():
+ 
+     names = {t.name for t in asyncio.run(server.mcp.list_tools())}
+     assert {"merge_pdfs", "extract_pages", "notebook_to_medium"} <= names
++
++
++def test_resources_and_prompts(ws):
++    import asyncio
++
++    _pdf(ws / "inputs" / "a.pdf", "alpha")
++    prompts = {p.name for p in asyncio.run(server.mcp.list_prompts())}
++    assert {"summarize_pdf", "clean_scan", "publish_notebook", "extract_section"} <= prompts
++    uris = {str(r.uri) for r in asyncio.run(server.mcp.list_resources())}
++    assert {"toolbox://files/inputs", "toolbox://guide"} <= uris
++    templates = {t.uriTemplate for t in asyncio.run(server.mcp.list_resource_templates())}
++    assert "toolbox://pdf/{file}/info" in templates
++    info = server.pdf_info("a.pdf")
++    assert info["pages"] == 1 and info["encrypted"] is False
++    assert server.inputs_resource() == ["a.pdf"]

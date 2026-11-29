@@ -1,0 +1,4144 @@
+diff --git a/CHANGELOG.md b/CHANGELOG.md
+index 0bc5f49e0..113023567 100644
+--- a/CHANGELOG.md
++++ b/CHANGELOG.md
+@@ -16,7 +16,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
+ - **Public demo**: try SchellingBoard with sample data at demo.schellingboard.org, reset daily.
+ - **Sign in through a proxy**: sites behind an SSO proxy (oauth2-proxy, Authelia) sign people in by
+   their email: no name picker or code, and Log out leads to the proxy. Organizers set it up in
+-  Settings. Unknown emails can become new people.
++  Settings. Unknown emails can become new people, and each event can add everyone from the proxy.
+ 
+ ### Changed
+ 
+diff --git a/apps/web/locales/de/messages.po b/apps/web/locales/de/messages.po
+index 8fe9466bf..4c009677b 100644
+--- a/apps/web/locales/de/messages.po
++++ b/apps/web/locales/de/messages.po
+@@ -4916,6 +4916,19 @@ msgstr "Personen, die Sessions zugesagt haben, die sich überschneiden. Ein Zeic
+ msgid "People who sent requests, people who got them, and people with at least one accepted meeting."
+ msgstr "Personen, die Anfragen gesendet haben, Personen, die welche erhalten haben, und Personen mit mindestens einem angenommenen Treffen."
+ 
++#: src/features/admin/proxy-sign-in-card.tsx
++msgid "People who sign in through the proxy join no event yet. Turn this on in an event's settings."
++msgstr "Personen, die sich über den Proxy anmelden, nehmen noch an keiner Veranstaltung teil. Schalte das in den Einstellungen einer Veranstaltung ein."
++
++#. placeholder {0}: joinedEvents.join(", ")
++#: src/features/admin/proxy-sign-in-card.tsx
++msgid "People who sign in through the proxy join these events: {0}. Change this in each event's settings."
++msgstr "Personen, die sich über den Proxy anmelden, nehmen an diesen Veranstaltungen teil: {0}. Ändere das in den Einstellungen der jeweiligen Veranstaltung."
++
++#: src/features/admin/event-config.tsx
++msgid "People who sign in through the proxy join this event"
++msgstr "Personen, die sich über den Proxy anmelden, nehmen an dieser Veranstaltung teil"
++
+ #: src/features/admin/stats-text.ts
+ msgid "People with RSVPs"
+ msgstr "Personen mit Zusagen"
+diff --git a/apps/web/locales/en/messages.po b/apps/web/locales/en/messages.po
+index 9ae96cf9f..306454e67 100644
+--- a/apps/web/locales/en/messages.po
++++ b/apps/web/locales/en/messages.po
+@@ -4916,6 +4916,19 @@ msgstr "People who RSVPed to sessions that overlap. A sign of hedging, and that
+ msgid "People who sent requests, people who got them, and people with at least one accepted meeting."
+ msgstr "People who sent requests, people who got them, and people with at least one accepted meeting."
+ 
++#: src/features/admin/proxy-sign-in-card.tsx
++msgid "People who sign in through the proxy join no event yet. Turn this on in an event's settings."
++msgstr "People who sign in through the proxy join no event yet. Turn this on in an event's settings."
++
++#. placeholder {0}: joinedEvents.join(", ")
++#: src/features/admin/proxy-sign-in-card.tsx
++msgid "People who sign in through the proxy join these events: {0}. Change this in each event's settings."
++msgstr "People who sign in through the proxy join these events: {0}. Change this in each event's settings."
++
++#: src/features/admin/event-config.tsx
++msgid "People who sign in through the proxy join this event"
++msgstr "People who sign in through the proxy join this event"
++
+ #: src/features/admin/stats-text.ts
+ msgid "People with RSVPs"
+ msgstr "People with RSVPs"
+diff --git a/apps/web/locales/es-ES/messages.po b/apps/web/locales/es-ES/messages.po
+index 7c3dd25d1..fdfbe224c 100644
+--- a/apps/web/locales/es-ES/messages.po
++++ b/apps/web/locales/es-ES/messages.po
+@@ -4916,6 +4916,19 @@ msgstr "Personas que confirmaron asistencia a sesiones que se solapan. Es señal
+ msgid "People who sent requests, people who got them, and people with at least one accepted meeting."
+ msgstr "Personas que enviaron solicitudes, personas que las recibieron y personas con al menos una reunión aceptada."
+ 
++#: src/features/admin/proxy-sign-in-card.tsx
++msgid "People who sign in through the proxy join no event yet. Turn this on in an event's settings."
++msgstr "Las personas que inician sesión mediante el proxy aún no se unen a ningún evento. Actívalo en los ajustes de un evento."
++
++#. placeholder {0}: joinedEvents.join(", ")
++#: src/features/admin/proxy-sign-in-card.tsx
++msgid "People who sign in through the proxy join these events: {0}. Change this in each event's settings."
++msgstr "Las personas que inician sesión mediante el proxy se unen a estos eventos: {0}. Cámbialo en los ajustes de cada evento."
++
++#: src/features/admin/event-config.tsx
++msgid "People who sign in through the proxy join this event"
++msgstr "Las personas que inician sesión mediante el proxy se unen a este evento"
++
+ #: src/features/admin/stats-text.ts
+ msgid "People with RSVPs"
+ msgstr "Personas con confirmaciones"
+diff --git a/apps/web/locales/pseudo-LOCALE/messages.po b/apps/web/locales/pseudo-LOCALE/messages.po
+index cf812189f..42a99539b 100644
+--- a/apps/web/locales/pseudo-LOCALE/messages.po
++++ b/apps/web/locales/pseudo-LOCALE/messages.po
+@@ -4916,6 +4916,19 @@ msgstr ""
+ msgid "People who sent requests, people who got them, and people with at least one accepted meeting."
+ msgstr ""
+ 
++#: src/features/admin/proxy-sign-in-card.tsx
++msgid "People who sign in through the proxy join no event yet. Turn this on in an event's settings."
++msgstr ""
++
++#. placeholder {0}: joinedEvents.join(", ")
++#: src/features/admin/proxy-sign-in-card.tsx
++msgid "People who sign in through the proxy join these events: {0}. Change this in each event's settings."
++msgstr ""
++
++#: src/features/admin/event-config.tsx
++msgid "People who sign in through the proxy join this event"
++msgstr ""
++
+ #: src/features/admin/stats-text.ts
+ msgid "People with RSVPs"
+ msgstr ""
+diff --git a/apps/web/locales/pt-PT/messages.po b/apps/web/locales/pt-PT/messages.po
+index fdaeaf084..27abb7e27 100644
+--- a/apps/web/locales/pt-PT/messages.po
++++ b/apps/web/locales/pt-PT/messages.po
+@@ -4916,6 +4916,19 @@ msgstr "Pessoas que confirmaram presença em sessões que se sobrepõem. Sinal d
+ msgid "People who sent requests, people who got them, and people with at least one accepted meeting."
+ msgstr "Pessoas que enviaram pedidos, pessoas que os receberam e pessoas com pelo menos uma reunião aceite."
+ 
++#: src/features/admin/proxy-sign-in-card.tsx
++msgid "People who sign in through the proxy join no event yet. Turn this on in an event's settings."
++msgstr "As pessoas que iniciam sessão através do proxy ainda não entram em nenhum evento. Ative isto nas definições de um evento."
++
++#. placeholder {0}: joinedEvents.join(", ")
++#: src/features/admin/proxy-sign-in-card.tsx
++msgid "People who sign in through the proxy join these events: {0}. Change this in each event's settings."
++msgstr "As pessoas que iniciam sessão através do proxy entram nestes eventos: {0}. Altere isto nas definições de cada evento."
++
++#: src/features/admin/event-config.tsx
++msgid "People who sign in through the proxy join this event"
++msgstr "As pessoas que iniciam sessão através do proxy entram neste evento"
++
+ #: src/features/admin/stats-text.ts
+ msgid "People with RSVPs"
+ msgstr "Pessoas com confirmações"
+diff --git a/apps/web/src/app/admin-pages.tsx b/apps/web/src/app/admin-pages.tsx
+index 346d2a97e..a3475f278 100644
+--- a/apps/web/src/app/admin-pages.tsx
++++ b/apps/web/src/app/admin-pages.tsx
+@@ -200,6 +200,7 @@ export function AdminSettingsPage({ api }: { api: Api }) {
+   const [state, load] = useQuery(() => createAdminSettingsQuery({ api }));
+   const reloadGate = useReloadAdminGate();
+   const [proxy, loadProxy] = useQuery(() => createProxySignInQuery({ api }));
++  const [events] = useQuery(() => createAdminEventsQuery({ api }));
+   const calls = useMemo(() => adminSettingsCalls(api), [api]);
+   const proxyCalls = useMemo(() => adminProxySignInCalls(api), [api]);
+   return (
+@@ -217,6 +218,11 @@ export function AdminSettingsPage({ api }: { api: Api }) {
+           settings={proxy.settings}
+           calls={proxyCalls}
+           onChanged={loadProxy}
++          joinedEvents={
++            events.status === "ready"
++              ? events.events.filter((e) => e.proxyJoins).map((e) => e.name)
++              : undefined
++          }
+         />
+       )}
+       {proxy.status === "error" && (
+diff --git a/apps/web/src/features/admin/event-config.tsx b/apps/web/src/features/admin/event-config.tsx
+index 74adac11d..63a7cb1dc 100644
+--- a/apps/web/src/features/admin/event-config.tsx
++++ b/apps/web/src/features/admin/event-config.tsx
+@@ -76,6 +76,7 @@ const detailsOf = (event: AdminEvent) => ({
+   slotIncrementMinutes: String(event.slotIncrementMinutes),
+   rsvpCapacityHardLimit: event.rsvpCapacityHardLimit,
+   identityMode: event.identityMode,
++  proxyJoins: event.proxyJoins,
+   icon: event.icon && isEventIconName(event.icon) ? event.icon : "",
+ });
+ 
+@@ -238,6 +239,12 @@ function DetailsForm({
+         checked={form.rsvpCapacityHardLimit}
+         onChange={setField("rsvpCapacityHardLimit")}
+       />
++      <CheckboxField
++        label={t`People who sign in through the proxy join this event`}
++        name="proxyJoins"
++        checked={form.proxyJoins}
++        onChange={setField("proxyJoins")}
++      />
+       <div className="flex flex-col gap-1">
+         <span className="font-medium">
+           <Trans>Icon</Trans>
+diff --git a/apps/web/src/features/admin/proxy-sign-in-card.tsx b/apps/web/src/features/admin/proxy-sign-in-card.tsx
+index 0e84a6746..6e344b67d 100644
+--- a/apps/web/src/features/admin/proxy-sign-in-card.tsx
++++ b/apps/web/src/features/admin/proxy-sign-in-card.tsx
+@@ -170,10 +170,12 @@ export function ProxySignInCard({
+   settings,
+   calls,
+   onChanged,
++  joinedEvents,
+ }: {
+   settings: ProxySignInSettings;
+   calls: AdminProxySignInCalls;
+   onChanged: () => void;
++  joinedEvents?: string[];
+ }) {
+   const [enabled, setEnabled] = useState(settings.enabled);
+   const [headerName, setHeaderName] = useState(settings.headerName);
+@@ -307,6 +309,21 @@ export function ProxySignInCard({
+             error={fields.nameHeader}
+           />
+         )}
++        {joinedEvents && (
++          <p className="text-sm text-fg-muted">
++            {joinedEvents.length > 0 ? (
++              <Trans>
++                People who sign in through the proxy join these events:{" "}
++                {joinedEvents.join(", ")}. Change this in each event's settings.
++              </Trans>
++            ) : (
++              <Trans>
++                People who sign in through the proxy join no event yet. Turn
++                this on in an event's settings.
++              </Trans>
++            )}
++          </p>
++        )}
+         <FormErrorSummary
+           fields={fields}
+           error={Object.keys(refused).length > 0 ? null : shown(mutation)}
+diff --git a/apps/web/src/replica/blank.ts b/apps/web/src/replica/blank.ts
+index 35baefe1f..4a36dba3a 100644
+--- a/apps/web/src/replica/blank.ts
++++ b/apps/web/src/replica/blank.ts
+@@ -21,6 +21,7 @@ export function blankSnapshot(now: string): Snapshot {
+       slotIncrementMinutes: 0,
+       rsvpCapacityHardLimit: false,
+       icon: null,
++      proxyJoins: false,
+       identityMode: "open",
+       readAccess: "public",
+       meetingsEnabled: false,
+diff --git a/apps/web/src/replica/snapshot-fixture.ts b/apps/web/src/replica/snapshot-fixture.ts
+index e2ab1829b..67c7176ce 100644
+--- a/apps/web/src/replica/snapshot-fixture.ts
++++ b/apps/web/src/replica/snapshot-fixture.ts
+@@ -29,6 +29,7 @@ export const snapshot: Snapshot = {
+     slotIncrementMinutes: 30,
+     rsvpCapacityHardLimit: false,
+     icon: null,
++    proxyJoins: false,
+     identityMode: "open",
+     readAccess: "public",
+     meetingsEnabled: false,
+diff --git a/db/repositories/interfaces.ts b/db/repositories/interfaces.ts
+index 339c25c58..2affcd536 100644
+--- a/db/repositories/interfaces.ts
++++ b/db/repositories/interfaces.ts
+@@ -159,8 +159,12 @@ export interface EventsRepository {
+       | keyof EventMeetingSettings
+       | "identityMode"
+       | "readAccess"
++      | "proxyJoins"
+     > &
+-      Partial<EventMeetingSettings & Pick<Event, "identityMode" | "readAccess">>
++      Partial<
++        EventMeetingSettings &
++          Pick<Event, "identityMode" | "readAccess" | "proxyJoins">
++      >
+   ): Promise<StoredEvent>;
+   /**
+    * Undefined, changing nothing, if the event is gone or not at
+diff --git a/db/repositories/sqlite/events.ts b/db/repositories/sqlite/events.ts
+index e774fe988..7b0ba60ae 100644
+--- a/db/repositories/sqlite/events.ts
++++ b/db/repositories/sqlite/events.ts
+@@ -63,6 +63,7 @@ function rowToEvent(row: EventSelectRow): StoredEvent {
+     timezone: row.timezone,
+     rsvpCapacityHardLimit: row.rsvpCapacityHardLimit,
+     icon: row.icon ?? undefined,
++    proxyJoins: row.proxyJoins,
+     identityMode: row.identityMode,
+     readAccess: row.readAccess,
+     linkToken: row.linkToken,
+@@ -141,6 +142,7 @@ export class SqliteEventsRepository implements EventsRepository {
+         timezone: data.timezone,
+         rsvpCapacityHardLimit: data.rsvpCapacityHardLimit,
+         icon: data.icon ?? null,
++        ...(data.proxyJoins !== undefined && { proxyJoins: data.proxyJoins }),
+         ...(data.identityMode && { identityMode: data.identityMode }),
+         ...(data.readAccess && { readAccess: data.readAccess }),
+         ...(data.meetingsEnabled !== undefined && {
+@@ -189,6 +191,7 @@ export class SqliteEventsRepository implements EventsRepository {
+     if (patch.rsvpCapacityHardLimit !== undefined)
+       set.rsvpCapacityHardLimit = patch.rsvpCapacityHardLimit;
+     if ("icon" in patch) set.icon = patch.icon ?? null;
++    if (patch.proxyJoins !== undefined) set.proxyJoins = patch.proxyJoins;
+     if (patch.identityMode !== undefined) set.identityMode = patch.identityMode;
+     if (patch.readAccess !== undefined) set.readAccess = patch.readAccess;
+     if (patch.linkToken !== undefined) set.linkToken = patch.linkToken;
+diff --git a/db/schema.ts b/db/schema.ts
+index 812a61277..5787e7048 100644
+--- a/db/schema.ts
++++ b/db/schema.ts
+@@ -236,6 +236,9 @@ export const events = sqliteTable(
+       .notNull()
+       .default(false),
+     icon: text("icon"),
++    proxyJoins: integer("proxy_joins", { mode: "boolean" })
++      .notNull()
++      .default(false),
+     identityMode: text("identity_mode")
+       .$type<IdentityMode>()
+       .notNull()
+diff --git a/docs/public/organizers/admin-guide.md b/docs/public/organizers/admin-guide.md
+index f1e801aa3..6a0c3501a 100644
+--- a/docs/public/organizers/admin-guide.md
++++ b/docs/public/organizers/admin-guide.md
+@@ -60,6 +60,8 @@ identify attendees, so nobody picks a name or enters a code. Set the proxy up fi
+   window. **Header with the name** (optional) gives the name; otherwise the part of the email before
+   the `@` is used.
+ 
++The card lists the events that proxy people join. Switch an event on in its settings, see below.
++
+ While the sign-in is on and neither a secret nor an address is set, the card shows a warning: anyone
+ who reaches the app without the proxy can send the header and become any person. Under the card, a
+ line tells you what your own request to the page carried (header missing, header trusted, or header
+@@ -83,6 +85,9 @@ ignored), so a wrong setup is visible at once.
+   are, with their personal join link, an emailed code or a password, and picking a name is not
+   enough. _Open_: anyone can pick any name and act as that person. Existing events stay _Open_.
+   Someone who takes part in any verified event needs proof in all of their events.
++- **People who sign in through the proxy join this event** — off by default. When on, everyone the
++  [proxy](#sign-in-through-a-proxy) signs in becomes a member, new and existing people alike. A
++  member you remove returns after the next change of this switch or server restart.
+ - **Enforce session capacity as a hard limit** — when on, RSVPs are rejected once a session's
+   capacity is reached; otherwise capacity is advisory only.
+ - **Phases** — the three phase date ranges, see [How it works](how-it-works.md#the-three-phases).
+diff --git a/docs/public/self-hosting/proxy-sign-in.md b/docs/public/self-hosting/proxy-sign-in.md
+index a251df028..605d2431f 100644
+--- a/docs/public/self-hosting/proxy-sign-in.md
++++ b/docs/public/self-hosting/proxy-sign-in.md
+@@ -35,8 +35,14 @@ the value of the **Header with the name** (for example `Remote-Name` for Autheli
+ `X-Forwarded-Preferred-Username` for oauth2-proxy), else the part of the email before the `@`. On
+ the first visit a **Your name** window shows it, and the person must press **Save** (changing the
+ name if they like) before going on. Everyone the proxy lets in then becomes a guest, so the proxy's
+-own access rules decide who may join. A new person is in no event until an organizer adds them, so
+-they see no name menu (and no profile or log out) until then.
++own access rules decide who may join.
++
++## Events the proxy people join
++
++A person is in no event until they join one, and sees no name menu (profile, log out) until then. In
++an event's settings, tick **People who sign in through the proxy join this event**. Everyone the
++proxy signs in, new or existing, then becomes a member at their next request. A member an organizer
++removes returns after the switch changes or the server restarts.
+ 
+ The proxy must also remove any name header the client sends. The name is read as UTF-8.
+ 
+diff --git a/drizzle/0071_event_proxy_joins.sql b/drizzle/0071_event_proxy_joins.sql
+new file mode 100644
+index 000000000..378f54601
+--- /dev/null
++++ b/drizzle/0071_event_proxy_joins.sql
+@@ -0,0 +1 @@
++ALTER TABLE `events` ADD `proxy_joins` integer DEFAULT false NOT NULL;
+\ No newline at end of file
+diff --git a/drizzle/meta/0071_snapshot.json b/drizzle/meta/0071_snapshot.json
+new file mode 100644
+index 000000000..8880d3263
+--- /dev/null
++++ b/drizzle/meta/0071_snapshot.json
+@@ -0,0 +1,3261 @@
++{
++  "version": "6",
++  "dialect": "sqlite",
++  "id": "17b5fe18-460e-45d2-9314-f3e7c227e8b3",
++  "prevId": "3787e000-61cf-4c49-aebe-8ed66e4a9d7e",
++  "tables": {
++    "auth_codes": {
++      "name": "auth_codes",
++      "columns": {
++        "id": {
++          "name": "id",
++          "type": "text",
++          "primaryKey": true,
++          "notNull": true,
++          "autoincrement": false
++        },
++        "guest_id": {
++          "name": "guest_id",
++          "type": "text",
++          "primaryKey": false,
++          "notNull": true,
++          "autoincrement": false
++        },
++        "purpose": {
++          "name": "purpose",
++          "type": "text",
++          "primaryKey": false,
++          "notNull": true,
++          "autoincrement": false,
++          "default": "'login'"
++        },
++        "salt": {
++          "name": "salt",
++          "type": "text",
++          "primaryKey": false,
++          "notNull": true,
++          "autoincrement": false
++        },
++        "code_hash": {
++          "name": "code_hash",
++          "type": "text",
++          "primaryKey": false,
++          "notNull": true,
++          "autoincrement": false
++        },
++        "created_at": {
++          "name": "created_at",
++          "type": "text",
++          "primaryKey": false,
++          "notNull": true,
++          "autoincrement": false
++        },
++        "expires_at": {
++          "name": "expires_at",
++          "type": "text",
++          "primaryKey": false,
++          "notNull": true,
++          "autoincrement": false
++        },
++        "attempts": {
++          "name": "attempts",
++          "type": "integer",
++          "primaryKey": false,
++          "notNull": true,
++          "autoincrement": false,
++          "default": 0
++        }
++      },
++      "indexes": {},
++      "foreignKeys": {
++        "auth_codes_guest_id_guests_id_fk": {
++          "name": "auth_codes_guest_id_guests_id_fk",
++          "tableFrom": "auth_codes",
++          "tableTo": "guests",
++          "columnsFrom": ["guest_id"],
++          "columnsTo": ["id"],
++          "onDelete": "cascade",
++          "onUpdate": "no action"
++        }
++      },
++      "compositePrimaryKeys": {},
++      "uniqueConstraints": {},
++      "checkConstraints": {}
++    },
++    "bootstrap_tokens": {
++      "name": "bootstrap_tokens",
++      "columns": {
++        "hash": {
++          "name": "hash",
++          "type": "text",
++          "primaryKey": true,
++          "notNull": true,
++          "autoincrement": false
++        },
++        "created_at": {
++          "name": "created_at",
++          "type": "text",
++          "primaryKey": false,
++          "notNull": true,
++          "autoincrement": false
++        },
++        "expires_at": {
++          "name": "expires_at",
++          "type": "text",
++          "primaryKey": false,
++          "notNull": true,
++          "autoincrement": false
++        }
++      },
++      "indexes": {},
++      "foreignKeys": {},
++      "compositePrimaryKeys": {},
++      "uniqueConstraints": {},
++      "checkConstraints": {}
++    },
++    "changes": {
++      "name": "changes",
++      "columns": {
++        "seq": {
++          "name": "seq",
++          "type": "integer",
++          "primaryKey": true,
++          "notNull": true,
++          "autoincrement": true
++        },
++        "id": {
++          "name": "id",
++          "type": "text",
++          "primaryKey": false,
++          "notNull": true,
++          "autoincrement": false
++        },
++        "event_id": {
++          "name": "event_id",
++          "type": "text",
++          "primaryKey": false,
++          "notNull": false,
++          "autoincrement": false
++        },
++        "type": {
++          "name": "type",
++          "type": "text",
++          "primaryKey": false,
++          "notNull": true,
++          "autoincrement": false
++        },
++        "subject_type": {
++          "name": "subject_type",
++          "type": "text",
++          "primaryKey": false,
++          "notNull": true,
++          "autoincrement": false
++        },
++        "subject_id": {
++          "name": "subject_id",
++          "type": "text",
++          "primaryKey": false,
++          "notNull": true,
++          "autoincrement": false
++        },
++        "actor_type": {
++          "name": "actor_type",
++          "type": "text",
++          "primaryKey": false,
++          "notNull": true,
++          "autoincrement": false
++        },
++        "actor_id": {
++          "name": "actor_id",
++          "type": "text",
++          "primaryKey": false,
++          "notNull": false,
++          "autoincrement": false
++        },
++        "occurred_at": {
++          "name": "occurred_at",
++          "type": "text",
++          "primaryKey": false,
++          "notNull": true,
++          "autoincrement": false
++        },
++        "payload": {
++          "name": "payload",
++          "type": "text",
++          "primaryKey": false,
++          "notNull": true,
++          "autoincrement": false
++        },
++        "audience": {
++          "name": "audience",
++          "type": "text",
++          "primaryKey": false,
++          "notNull": false,
++          "autoincrement": false
++        },
++        "correlation_id": {
++          "name": "correlation_id",
++          "type": "text",
++          "primaryKey": false,
++          "notNull": false,
++          "autoincrement": false
++        },
++        "command_key": {
++          "name": "command_key",
++          "type": "text",
++          "primaryKey": false,
++          "notNull": false,
++          "autoincrement": false
++        }
++      },
++      "indexes": {
++        "changes_id_unique": {
++          "name": "changes_id_unique",
++          "columns": ["id"],
++          "isUnique": true
++        },
++        "changes_event_seq_idx": {
++          "name": "changes_event_seq_idx",
++          "columns": ["event_id", "seq"],
++          "isUnique": false
++        },
++        "changes_subject_idx": {
++          "name": "changes_subject_idx",
++          "columns": ["subject_type", "subject_id", "seq"],
++          "isUnique": false
++        }
++      },
++      "foreignKeys": {},
++      "compositePrimaryKeys": {},
++      "uniqueConstraints": {},
++      "checkConstraints": {}
++    },
++    "comment_likes": {
++      "name": "comment_likes",
++      "columns": {
++        "comment_id": {
++          "name": "comment_id",
++          "type": "text",
++          "primaryKey": false,
++          "notNull": true,
++          "autoincrement": false
++        },
++        "guest_id": {
++          "name": "guest_id",
++          "type": "text",
++          "primaryKey": false,
++          "notNull": true,
++          "autoincrement": false
++        },
++        "created_time": {
++          "name": "created_time",
++          "type": "text",
++          "primaryKey": false,
++          "notNull": true,
++          "autoincrement": false
++        }
++      },
++      "indexes": {
++        "comment_likes_guest_idx": {
++          "name": "comment_likes_guest_idx",
++          "columns": ["guest_id"],
++          "isUnique": false
++        }
++      },
++      "foreignKeys": {
++        "comment_likes_comment_id_comments_id_fk": {
++          "name": "comment_likes_comment_id_comments_id_fk",
++          "tableFrom": "comment_likes",
++          "tableTo": "comments",
++          "columnsFrom": ["comment_id"],
++          "columnsTo": ["id"],
++          "onDelete": "cascade",
++          "onUpdate": "no action"
++        },
++        "comment_likes_guest_id_guests_id_fk": {
++          "name": "comment_likes_guest_id_guests_id_fk",
++          "tableFrom": "comment_likes",
++          "tableTo": "guests",
++          "columnsFrom": ["guest_id"],
++          "columnsTo": ["id"],
++          "onDelete": "cascade",
++          "onUpdate": "no action"
++        }
++      },
++      "compositePrimaryKeys": {
++        "comment_likes_comment_id_guest_id_pk": {
++          "columns": ["comment_id", "guest_id"],
++          "name": "comment_likes_comment_id_guest_id_pk"
++        }
++      },
++      "uniqueConstraints": {},
++      "checkConstraints": {}
++    },
++    "comments": {
++      "name": "comments",
++      "columns": {
++        "id": {
++          "name": "id",
++          "type": "text",
++          "primaryKey": true,
++          "notNull": true,
++          "autoincrement": false
++        },
++        "author_id": {
++          "name": "author_id",
++          "type": "text",
++          "primaryKey": false,
++          "notNull": false,
++          "autoincrement": false
++        },
++        "parent_id": {
++          "name": "parent_id",
++          "type": "text",
++          "primaryKey": false,
++          "notNull": false,
++          "autoincrement": false
++        },
++        "body": {
++          "name": "body",
++          "type": "text",
++          "primaryKey": false,
++          "notNull": true,
++          "autoincrement": false
++        },
++        "deleted": {
++          "name": "deleted",
++          "type": "integer",
++          "primaryKey": false,
++          "notNull": true,
++          "autoincrement": false,
++          "default": false
++        },
++        "created_time": {
++          "name": "created_time",
++          "type": "text",
++          "primaryKey": false,
++          "notNull": true,
++          "autoincrement": false
++        },
++        "edited_time": {
++          "name": "edited_time",
++          "type": "text",
++          "primaryKey": false,
++          "notNull": false,
++          "autoincrement": false
++        }
++      },
++      "indexes": {},
++      "foreignKeys": {
++        "comments_author_id_guests_id_fk": {
++          "name": "comments_author_id_guests_id_fk",
++          "tableFrom": "comments",
++          "tableTo": "guests",
++          "columnsFrom": ["author_id"],
++          "columnsTo": ["id"],
++          "onDelete": "set null",
++          "onUpdate": "no action"
++        },
++        "comments_parent_id_comments_id_fk": {
++          "name": "comments_parent_id_comments_id_fk",
++          "tableFrom": "comments",
++          "tableTo": "comments",
++          "columnsFrom": ["parent_id"],
++          "columnsTo": ["id"],
++          "onDelete": "cascade",
++          "onUpdate": "no action"
++        }
++      },
++      "compositePrimaryKeys": {},
++      "uniqueConstraints": {},
++      "checkConstraints": {}
++    },
++    "days": {
++      "name": "days",
++      "columns": {
++        "id": {
++          "name": "id",
++          "type": "text",
++          "primaryKey": true,
++          "notNull": true,
++          "autoincrement": false
++        },
++        "start": {
++          "name": "start",
++          "type": "text",
++          "primaryKey": false,
++          "notNull": true,
++          "autoincrement": false
++        },
++        "end": {
++          "name": "end",
++          "type": "text",
++          "primaryKey": false,
++          "notNull": true,
++          "autoincrement": false
++        },
++        "start_bookings": {
++          "name": "start_bookings",
++          "type": "text",
++          "primaryKey": false,
++          "notNull": true,
++          "autoincrement": false
++        },
++        "end_bookings": {
++          "name": "end_bookings",
++          "type": "text",
++          "primaryKey": false,
++          "notNull": true,
++          "autoincrement": false
++        },
++        "event_id": {
++          "name": "event_id",
++          "type": "text",
++          "primaryKey": false,
++          "notNull": true,
++          "autoincrement": false
++        },
++        "version": {
++          "name": "version",
++          "type": "integer",
++          "primaryKey": false,
++          "notNull": true,
++          "autoincrement": false,
++          "default": 1
++        }
++      },
++      "indexes": {},
++      "foreignKeys": {
++        "days_event_id_events_id_fk": {
++          "name": "days_event_id_events_id_fk",
++          "tableFrom": "days",
++          "tableTo": "events",
++          "columnsFrom": ["event_id"],
++          "columnsTo": ["id"],
++          "onDelete": "cascade",
++          "onUpdate": "no action"
++        }
++      },
++      "compositePrimaryKeys": {},
++      "uniqueConstraints": {},
++      "checkConstraints": {}
++    },
++    "deliveries": {
++      "name": "deliveries",
++      "columns": {
++        "id": {
++          "name": "id",
++          "type": "text",
++          "primaryKey": true,
++          "notNull": true,
++          "autoincrement": false
++        },
++        "guest_id": {
++          "name": "guest_id",
++          "type": "text",
++          "primaryKey": false,
++          "notNull": true,
++          "autoincrement": false
++        },
++        "channel": {
++          "name": "channel",
++          "type": "text",
++          "primaryKey": false,
++          "notNull": true,
++          "autoincrement": false
++        },
++        "payload": {
++          "name": "payload",
++          "type": "text",
++          "primaryKey": false,
++          "notNull": true,
++          "autoincrement": false
++        },
++        "attempts": {
++          "name": "attempts",
++          "type": "integer",
++          "primaryKey": false,
++          "notNull": true,
++          "autoincrement": false,
++          "default": 0
++        },
++        "next_attempt_at": {
++          "name": "next_attempt_at",
++          "type": "text",
++          "primaryKey": false,
++          "notNull": false,
++          "autoincrement": false
++        },
++        "first_failed_at": {
++          "name": "first_failed_at",
++          "type": "text",
++          "primaryKey": false,
++          "notNull": false,
++          "autoincrement": false
++        },
++        "last_error": {
++          "name": "last_error",
++          "type": "text",
++          "primaryKey": false,
++          "notNull": false,
++          "autoincrement": false
++        },
++        "sent_at": {
++          "name": "sent_at",
++          "type": "text",
++          "primaryKey": false,
++          "notNull": false,
++          "autoincrement": false
++        },
++        "abandoned_at": {
++          "name": "abandoned_at",
++          "type": "text",
++          "primaryKey": false,
++          "notNull": false,
++          "autoincrement": false
++        }
++      },
++      "indexes": {
++        "deliveries_due_idx": {
++          "name": "deliveries_due_idx",
++          "columns": ["sent_at", "abandoned_at"],
++          "isUnique": false
++        },
++        "deliveries_guest_idx": {
++          "name": "deliveries_guest_idx",
++          "columns": ["guest_id"],
++          "isUnique": false
++        }
++      },
++      "foreignKeys": {
++        "deliveries_guest_id_guests_id_fk": {
++          "name": "deliveries_guest_id_guests_id_fk",
++          "tableFrom": "deliveries",
++          "tableTo": "guests",
++          "columnsFrom": ["guest_id"],
++          "columnsTo": ["id"],
++          "onDelete": "cascade",
++          "onUpdate": "no action"
++        }
++      },
++      "compositePrimaryKeys": {},
++      "uniqueConstraints": {},
++      "checkConstraints": {}
++    },
++    "event_guests": {
++      "name": "event_guests",
++      "columns": {
++        "event_id": {
++          "name": "event_id",
++          "type": "text",
++          "primaryKey": false,
++          "notNull": true,
++          "autoincrement": false
++        },
++        "guest_id": {
++          "name": "guest_id",
++          "type": "text",
++          "primaryKey": false,
++          "notNull": true,
++          "autoincrement": false
++        }
++      },
++      "indexes": {
++        "event_guests_guest_idx": {
++          "name": "event_guests_guest_idx",
++          "columns": ["guest_id"],
++          "isUnique": false
++        }
++      },
++      "foreignKeys": {
++        "event_guests_event_id_events_id_fk": {
++          "name": "event_guests_event_id_events_id_fk",
++          "tableFrom": "event_guests",
++          "tableTo": "events",
++          "columnsFrom": ["event_id"],
++          "columnsTo": ["id"],
++          "onDelete": "cascade",
++          "onUpdate": "no action"
++        },
++        "event_guests_guest_id_guests_id_fk": {
++          "name": "event_guests_guest_id_guests_id_fk",
++          "tableFrom": "event_guests",
++          "tableTo": "guests",
++          "columnsFrom": ["guest_id"],
++          "columnsTo": ["id"],
++          "onDelete": "cascade",
++          "onUpdate": "no action"
++        }
++      },
++      "compositePrimaryKeys": {
++        "event_guests_event_id_guest_id_pk": {
++          "columns": ["event_id", "guest_id"],
++          "name": "event_guests_event_id_guest_id_pk"
++        }
++      },
++      "uniqueConstraints": {},
++      "checkConstraints": {}
++    },
++    "event_labels": {
++      "name": "event_labels",
++      "columns": {
++        "id": {
++          "name": "id",
++          "type": "text",
++          "primaryKey": true,
++          "notNull": true,
++          "autoincrement": false
++        },
++        "event_id": {
++          "name": "event_id",
++          "type": "text",
++          "primaryKey": false,
++          "notNull": true,
++          "autoincrement": false
++        },
++        "name": {
++          "name": "name",
++          "type": "text",
++          "primaryKey": false,
++          "notNull": true,
++          "autoincrement": false
++        },
++        "description": {
++          "name": "description",
++          "type": "text",
++          "primaryKey": false,
++          "notNull": true,
++          "autoincrement": false,
++          "default": "''"
++        },
++        "color": {
++          "name": "color",
++          "type": "text",
++          "primaryKey": false,
++          "notNull": true,
++          "autoincrement": false
++        },
++        "position": {
++          "name": "position",
++          "type": "integer",
++          "primaryKey": false,
++          "notNull": true,
++          "autoincrement": false
++        }
++      },
++      "indexes": {
++        "event_labels_event_idx": {
++          "name": "event_labels_event_idx",
++          "columns": ["event_id"],
++          "isUnique": false
++        }
++      },
++      "foreignKeys": {
++        "event_labels_event_id_events_id_fk": {
++          "name": "event_labels_event_id_events_id_fk",
++          "tableFrom": "event_labels",
++          "tableTo": "events",
++          "columnsFrom": ["event_id"],
++          "columnsTo": ["id"],
++          "onDelete": "cascade",
++          "onUpdate": "no action"
++        }
++      },
++      "compositePrimaryKeys": {},
++      "uniqueConstraints": {},
++      "checkConstraints": {}
++    },
++    "event_locations": {
++      "name": "event_locations",
++      "columns": {
++        "event_id": {
++          "name": "event_id",
++          "type": "text",
++          "primaryKey": false,
++          "notNull": true,
++          "autoincrement": false
++        },
++        "location_id": {
++          "name": "location_id",
++          "type": "text",
++          "primaryKey": false,
++          "notNull": true,
++          "autoincrement": false
++        }
++      },
++      "indexes": {},
++      "foreignKeys": {
++        "event_locations_event_id_events_id_fk": {
++          "name": "event_locations_event_id_events_id_fk",
++          "tableFrom": "event_locations",
++          "tableTo": "events",
++          "columnsFrom": ["event_id"],
++          "columnsTo": ["id"],
++          "onDelete": "cascade",
++          "onUpdate": "no action"
++        },
++        "event_locations_location_id_locations_id_fk": {
++          "name": "event_locations_location_id_locations_id_fk",
++          "tableFrom": "event_locations",
++          "tableTo": "locations",
++          "columnsFrom": ["location_id"],
++          "columnsTo": ["id"],
++          "onDelete": "cascade",
++          "onUpdate": "no action"
++        }
++      },
++      "compositePrimaryKeys": {
++        "event_locations_event_id_location_id_pk": {
++          "columns": ["event_id", "location_id"],
++          "name": "event_locations_event_id_location_id_pk"
++        }
++      },
++      "uniqueConstraints": {},
++      "checkConstraints": {}
++    },
++    "events": {
++      "name": "events",
++      "columns": {
++        "id": {
++          "name": "id",
++          "type": "text",
++          "primaryKey": true,
++          "notNull": true,
++          "autoincrement": false
++        },
++        "name": {
++          "name": "name",
++          "type": "text",
++          "primaryKey": false,
++          "notNull": true,
++          "autoincrement": false
++        },
++        "slug": {
++          "name": "slug",
++          "type": "text",
++          "primaryKey": false,
++          "notNull": true,
++          "autoincrement": false
++        },
++        "description": {
++          "name": "description",
++          "type": "text",
++          "primaryKey": false,
++          "notNull": true,
++          "autoincrement": false,
++          "default": "''"
++        },
++        "website": {
++          "name": "website",
++          "type": "text",
++          "primaryKey": false,
++          "notNull": true,
++          "autoincrement": false,
++          "default": "''"
++        },
++        "proposal_help": {
++          "name": "proposal_help",
++          "type": "text",
++          "primaryKey": false,
++          "notNull": true,
++          "autoincrement": false,
++          "default": "''"
++        },
++        "proposal_phase_start": {
++          "name": "proposal_phase_start",
++          "type": "text",
++          "primaryKey": false,
++          "notNull": false,
++          "autoincrement": false
++        },
++        "proposal_phase_end": {
++          "name": "proposal_phase_end",
++          "type": "text",
++          "primaryKey": false,
++          "notNull": false,
++          "autoincrement": false
++        },
++        "voting_phase_start": {
++          "name": "voting_phase_start",
++          "type": "text",
++          "primaryKey": false,
++          "notNull": false,
++          "autoincrement": false
++        },
++        "voting_phase_end": {
++          "name": "voting_phase_end",
++          "type": "text",
++          "primaryKey": false,
++          "notNull": false,
++          "autoincrement": false
++        },
++        "scheduling_phase_start": {
++          "name": "scheduling_phase_start",
++          "type": "text",
++          "primaryKey": false,
++          "notNull": false,
++          "autoincrement": false
++        },
++        "scheduling_phase_end": {
++          "name": "scheduling_phase_end",
++          "type": "text",
++          "primaryKey": false,
++          "notNull": false,
++          "autoincrement": false
++        },
++        "max_session_duration": {
++          "name": "max_session_duration",
++          "type": "integer",
++          "primaryKey": false,
++          "notNull": true,
++          "autoincrement": false,
++          "default": 120
++        },
++        "break_minutes": {
++          "name": "break_minutes",
++          "type": "integer",
++          "primaryKey": false,
++          "notNull": true,
++          "autoincrement": false,
++          "default": 10
++        },
++        "slot_increment_minutes": {
++          "name": "slot_increment_minutes",
++          "type": "integer",
++          "primaryKey": false,
++          "notNull": true,
++          "autoincrement": false,
++          "default": 30
++        },
++        "timezone": {
++          "name": "timezone",
++          "type": "text",
++          "primaryKey": false,
++          "notNull": true,
++          "autoincrement": false,
++          "default": "'UTC'"
++        },
++        "rsvp_capacity_hard_limit": {
++          "name": "rsvp_capacity_hard_limit",
++          "type": "integer",
++          "primaryKey": false,
++          "notNull": true,
++          "autoincrement": false,
++          "default": false
++        },
++        "icon": {
++          "name": "icon",
++          "type": "text",
++          "primaryKey": false,
++          "notNull": false,
++          "autoincrement": false
++        },
++        "proxy_joins": {
++          "name": "proxy_joins",
++          "type": "integer",
++          "primaryKey": false,
++          "notNull": true,
++          "autoincrement": false,
++          "default": false
++        },
++        "identity_mode": {
++          "name": "identity_mode",
++          "type": "text",
++          "primaryKey": false,
++          "notNull": true,
++          "autoincrement": false,
++          "default": "'open'"
++        },
++        "read_access": {
++          "name": "read_access",
++          "type": "text",
++          "primaryKey": false,
++          "notNull": true,
++          "autoincrement": false,
++          "default": "'public'"
++        },
++        "link_token": {
++          "name": "link_token",
++          "type": "text",
++          "primaryKey": false,
++          "notNull": true,
++          "autoincrement": false
++        },
++        "kiosk_token": {
++          "name": "kiosk_token",
++          "type": "text",
++          "primaryKey": false,
++          "notNull": true,
++          "autoincrement": false
++        },
++        "meetings_enabled": {
++          "name": "meetings_enabled",
++          "type": "integer",
++          "primaryKey": false,
++          "notNull": true,
++          "autoincrement": false,
++          "default": false
++        },
++        "max_open_meeting_requests": {
++          "name": "max_open_meeting_requests",
++          "type": "integer",
++          "primaryKey": false,
++          "notNull": true,
++          "autoincrement": false,
++          "default": 5
++        },
++        "version": {
++          "name": "version",
++          "type": "integer",
++          "primaryKey": false,
++          "notNull": true,
++          "autoincrement": false,
++          "default": 1
++        }
++      },
++      "indexes": {
++        "events_slug_unique": {
++          "name": "events_slug_unique",
++          "columns": ["slug"],
++          "isUnique": true
++        },
++        "events_link_token_unique": {
++          "name": "events_link_token_unique",
++          "columns": ["link_token"],
++          "isUnique": true
++        },
++        "events_kiosk_token_unique": {
++          "name": "events_kiosk_token_unique",
++          "columns": ["kiosk_token"],
++          "isUnique": true
++        }
++      },
++      "foreignKeys": {},
++      "compositePrimaryKeys": {},
++      "uniqueConstraints": {},
++      "checkConstraints": {}
++    },
++    "guest_labels": {
++      "name": "guest_labels",
++      "columns": {
++        "event_label_id": {
++          "name": "event_label_id",
++          "type": "text",
++          "primaryKey": false,
++          "notNull": true,
++          "autoincrement": false
++        },
++        "guest_id": {
++          "name": "guest_id",
++          "type": "text",
++          "primaryKey": false,
++          "notNull": true,
++          "autoincrement": false
++        }
++      },
++      "indexes": {
++        "guest_labels_guest_idx": {
++          "name": "guest_labels_guest_idx",
++          "columns": ["guest_id"],
++          "isUnique": false
++        }
++      },
++      "foreignKeys": {
++        "guest_labels_event_label_id_event_labels_id_fk": {
++          "name": "guest_labels_event_label_id_event_labels_id_fk",
++          "tableFrom": "guest_labels",
++          "tableTo": "event_labels",
++          "columnsFrom": ["event_label_id"],
++          "columnsTo": ["id"],
++          "onDelete": "cascade",
++          "onUpdate": "no action"
++        },
++        "guest_labels_guest_id_guests_id_fk": {
++          "name": "guest_labels_guest_id_guests_id_fk",
++          "tableFrom": "guest_labels",
++          "tableTo": "guests",
++          "columnsFrom": ["guest_id"],
++          "columnsTo": ["id"],
++          "onDelete": "cascade",
++          "onUpdate": "no action"
++        }
++      },
++      "compositePrimaryKeys": {
++        "guest_labels_event_label_id_guest_id_pk": {
++          "columns": ["event_label_id", "guest_id"],
++          "name": "guest_labels_event_label_id_guest_id_pk"
++        }
++      },
++      "uniqueConstraints": {},
++      "checkConstraints": {}
++    },
++    "guests": {
++      "name": "guests",
++      "columns": {
++        "id": {
++          "name": "id",
++          "type": "text",
++          "primaryKey": true,
++          "notNull": true,
++          "autoincrement": false
++        },
++        "name": {
++          "name": "name",
++          "type": "text",
++          "primaryKey": false,
++          "notNull": true,
++          "autoincrement": false
++        },
++        "email": {
++          "name": "email",
++          "type": "text",
++          "primaryKey": false,
++          "notNull": false,
++          "autoincrement": false
++        },
++        "about_me": {
++          "name": "about_me",
++          "type": "text",
++          "primaryKey": false,
++          "notNull": false,
++          "autoincrement": false
++        },
++        "pronouns": {
++          "name": "pronouns",
++          "type": "text",
++          "primaryKey": false,
++          "notNull": false,
++          "autoincrement": false
++        },
++        "based_in": {
++          "name": "based_in",
++          "type": "text",
++          "primaryKey": false,
++          "notNull": false,
++          "autoincrement": false
++        },
++        "prompts": {
++          "name": "prompts",
++          "type": "text",
++          "primaryKey": false,
++          "notNull": false,
++          "autoincrement": false
++        },
++        "languages": {
++          "name": "languages",
++          "type": "text",
++          "primaryKey": false,
++          "notNull": false,
++          "autoincrement": false
++        },
++        "contacts": {
++          "name": "contacts",
++          "type": "text",
++          "primaryKey": false,
++          "notNull": false,
++          "autoincrement": false
++        },
++        "locale": {
++          "name": "locale",
++          "type": "text",
++          "primaryKey": false,
++          "notNull": false,
++          "autoincrement": false
++        },
++        "email_on_rsvp_change": {
++          "name": "email_on_rsvp_change",
++          "type": "integer",
++          "primaryKey": false,
++          "notNull": true,
++          "autoincrement": false,
++          "default": true
++        },
++        "email_on_host_change": {
++          "name": "email_on_host_change",
++          "type": "integer",
++          "primaryKey": false,
++          "notNull": true,
++          "autoincrement": false,
++          "default": true
++        },
++        "email_on_cohost_add": {
++          "name": "email_on_cohost_add",
++          "type": "integer",
++          "primaryKey": false,
++          "notNull": true,
++          "autoincrement": false,
++          "default": true
++        },
++        "email_on_proposal_join": {
++          "name": "email_on_proposal_join",
++          "type": "integer",
++          "primaryKey": false,
++          "notNull": true,
++          "autoincrement": false,
++          "default": true
++        },
++        "email_on_proposal_comment": {
++          "name": "email_on_proposal_comment",
++          "type": "integer",
++          "primaryKey": false,
++          "notNull": true,
++          "autoincrement": false,
++          "default": true
++        },
++        "email_on_session_comment": {
++          "name": "email_on_session_comment",
++          "type": "integer",
++          "primaryKey": false,
++          "notNull": true,
++          "autoincrement": false,
++          "default": true
++        },
++        "email_on_profile_comment": {
++          "name": "email_on_profile_comment",
++          "type": "integer",
++          "primaryKey": false,
++          "notNull": true,
++          "autoincrement": false,
++          "default": true
++        },
++        "email_on_comment_thread": {
++          "name": "email_on_comment_thread",
++          "type": "integer",
++          "primaryKey": false,
++          "notNull": true,
++          "autoincrement": false,
++          "default": false
++        },
++        "email_on_meeting_request": {
++          "name": "email_on_meeting_request",
++          "type": "integer",
++          "primaryKey": false,
++          "notNull": true,
++          "autoincrement": false,
++          "default": true
++        },
++        "email_on_meeting_response": {
++          "name": "email_on_meeting_response",
++          "type": "integer",
++          "primaryKey": false,
++          "notNull": true,
++          "autoincrement": false,
++          "default": true
++        },
++        "email_on_session_heads_up": {
++          "name": "email_on_session_heads_up",
++          "type": "integer",
++          "primaryKey": false,
++          "notNull": true,
++          "autoincrement": false,
++          "default": true
++        },
++        "email_on_attendee_count_reminder": {
++          "name": "email_on_attendee_count_reminder",
++          "type": "integer",
++          "primaryKey": false,
++          "notNull": true,
++          "autoincrement": false,
++          "default": true
++        },
++        "avatar_url": {
++          "name": "avatar_url",
++          "type": "text",
++          "primaryKey": false,
++          "notNull": false,
++          "autoincrement": false
++        },
++        "profile_updated_at": {
++          "name": "profile_updated_at",
++          "type": "text",
++          "primaryKey": false,
++          "notNull": false,
++          "autoincrement": false
++        },
++        "auth_protected": {
++          "name": "auth_protected",
++          "type": "integer",
++          "primaryKey": false,
++          "notNull": true,
++          "autoincrement": false,
++          "default": false
++        },
++        "password_hash": {
++          "name": "password_hash",
++          "type": "text",
++          "primaryKey": false,
++          "notNull": false,
++          "autoincrement": false
++        },
++        "username": {
++          "name": "username",
++          "type": "text",
++          "primaryKey": false,
++          "notNull": false,
++          "autoincrement": false
++        },
++        "password_set_at": {
++          "name": "password_set_at",
++          "type": "text",
++          "primaryKey": false,
++          "notNull": false,
++          "autoincrement": false
++        },
++        "site_admin": {
++          "name": "site_admin",
++          "type": "integer",
++          "primaryKey": false,
++          "notNull": true,
++          "autoincrement": false,
++          "default": false
++        },
++        "name_unconfirmed": {
++          "name": "name_unconfirmed",
++          "type": "integer",
++          "primaryKey": false,
++          "notNull": true,
++          "autoincrement": false,
++          "default": false
++        },
++        "version": {
++          "name": "version",
++          "type": "integer",
++          "primaryKey": false,
++          "notNull": true,
++          "autoincrement": false,
++          "default": 1
++        },
++        "profile_version": {
++          "name": "profile_version",
++          "type": "integer",
++          "primaryKey": false,
++          "notNull": true,
++          "autoincrement": false,
++          "default": 1
++        }
++      },
++      "indexes": {
++        "guests_email_unique": {
++          "name": "guests_email_unique",
++          "columns": ["lower(\"email\")"],
++          "isUnique": true
++        },
++        "guests_username_unique": {
++          "name": "guests_username_unique",
++          "columns": ["username"],
++          "isUnique": true
++        }
++      },
++      "foreignKeys": {},
++      "compositePrimaryKeys": {},
++      "uniqueConstraints": {},
++      "checkConstraints": {}
++    },
++    "idempotency_keys": {
++      "name": "idempotency_keys",
++      "columns": {
++        "actor": {
++          "name": "actor",
++          "type": "text",
++          "primaryKey": false,
++          "notNull": true,
++          "autoincrement": false
++        },
++        "key": {
++          "name": "key",
++          "type": "text",
++          "primaryKey": false,
++          "notNull": true,
++          "autoincrement": false
++        },
++        "method": {
++          "name": "method",
++          "type": "text",
++          "primaryKey": false,
++          "notNull": true,
++          "autoincrement": false
++        },
++        "path": {
++          "name": "path",
++          "type": "text",
++          "primaryKey": false,
++          "notNull": true,
++          "autoincrement": false
++        },
++        "body_hash": {
++          "name": "body_hash",
++          "type": "text",
++          "primaryKey": false,
++          "notNull": true,
++          "autoincrement": false
++        },
++        "status": {
++          "name": "status",
++          "type": "integer",
++          "primaryKey": false,
++          "notNull": false,
++          "autoincrement": false
++        },
++        "headers": {
++          "name": "headers",
++          "type": "text",
++          "primaryKey": false,
++          "notNull": false,
++          "autoincrement": false
++        },
++        "body": {
++          "name": "body",
++          "type": "text",
++          "primaryKey": false,
++          "notNull": false,
++          "autoincrement": false
++        },
++        "created_at": {
++          "name": "created_at",
++          "type": "text",
++          "primaryKey": false,
++          "notNull": true,
++          "autoincrement": false
++        }
++      },
++      "indexes": {
++        "idempotency_keys_created_at_idx": {
++          "name": "idempotency_keys_created_at_idx",
++          "columns": ["created_at"],
++          "isUnique": false
++        }
++      },
++      "foreignKeys": {},
++      "compositePrimaryKeys": {
++        "idempotency_keys_actor_key_pk": {
++          "columns": ["actor", "key"],
++          "name": "idempotency_keys_actor_key_pk"
++        }
++      },
++      "uniqueConstraints": {},
++      "checkConstraints": {}
++    },
++    "job_cursors": {
++      "name": "job_cursors",
++      "columns": {
++        "name": {
++          "name": "name",
++          "type": "text",
++          "primaryKey": true,
++          "notNull": true,
++          "autoincrement": false
++        },
++        "seq": {
++          "name": "seq",
++          "type": "integer",
++          "primaryKey": false,
++          "notNull": true,
++          "autoincrement": false
++        }
++      },
++      "indexes": {},
++      "foreignKeys": {},
++      "compositePrimaryKeys": {},
++      "uniqueConstraints": {},
++      "checkConstraints": {}
++    },
++    "job_leases": {
++      "name": "job_leases",
++      "columns": {
++        "name": {
++          "name": "name",
++          "type": "text",
++          "primaryKey": true,
++          "notNull": true,
++          "autoincrement": false
++        },
++        "owner": {
++          "name": "owner",
++          "type": "text",
++          "primaryKey": false,
++          "notNull": true,
++          "autoincrement": false
++        },
++        "expires_at": {
++          "name": "expires_at",
++          "type": "text",
++          "primaryKey": false,
++          "notNull": true,
++          "autoincrement": false
++        }
++      },
++      "indexes": {},
++      "foreignKeys": {},
++      "compositePrimaryKeys": {},
++      "uniqueConstraints": {},
++      "checkConstraints": {}
++    },
++    "join_tokens": {
++      "name": "join_tokens",
++      "columns": {
++        "hash": {
++          "name": "hash",
++          "type": "text",
++          "primaryKey": true,
++          "notNull": true,
++          "autoincrement": false
++        },
++        "guest_id": {
++          "name": "guest_id",
++          "type": "text",
++          "primaryKey": false,
++          "notNull": true,
++          "autoincrement": false
++        },
++        "event_id": {
++          "name": "event_id",
++          "type": "text",
++          "primaryKey": false,
++          "notNull": true,
++          "autoincrement": false
++        },
++        "created_at": {
++          "name": "created_at",
++          "type": "text",
++          "primaryKey": false,
++          "notNull": true,
++          "autoincrement": false
++        }
++      },
++      "indexes": {
++        "join_tokens_guest_event": {
++          "name": "join_tokens_guest_event",
++          "columns": ["guest_id", "event_id"],
++          "isUnique": true
++        }
++      },
++      "foreignKeys": {
++        "join_tokens_guest_id_guests_id_fk": {
++          "name": "join_tokens_guest_id_guests_id_fk",
++          "tableFrom": "join_tokens",
++          "tableTo": "guests",
++          "columnsFrom": ["guest_id"],
++          "columnsTo": ["id"],
++          "onDelete": "cascade",
++          "onUpdate": "no action"
++        },
++        "join_tokens_event_id_events_id_fk": {
++          "name": "join_tokens_event_id_events_id_fk",
++          "tableFrom": "join_tokens",
++          "tableTo": "events",
++          "columnsFrom": ["event_id"],
++          "columnsTo": ["id"],
++          "onDelete": "cascade",
++          "onUpdate": "no action"
++        }
++      },
++      "compositePrimaryKeys": {},
++      "uniqueConstraints": {},
++      "checkConstraints": {}
++    },
++    "location_unavailability": {
++      "name": "location_unavailability",
++      "columns": {
++        "id": {
++          "name": "id",
++          "type": "text",
++          "primaryKey": true,
++          "notNull": true,
++          "autoincrement": false
++        },
++        "event_id": {
++          "name": "event_id",
++          "type": "text",
++          "primaryKey": false,
++          "notNull": true,
++          "autoincrement": false
++        },
++        "location_id": {
++          "name": "location_id",
++          "type": "text",
++          "primaryKey": false,
++          "notNull": true,
++          "autoincrement": false
++        },
++        "start": {
++          "name": "start",
++          "type": "text",
++          "primaryKey": false,
++          "notNull": true,
++          "autoincrement": false
++        },
++        "end": {
++          "name": "end",
++          "type": "text",
++          "primaryKey": false,
++          "notNull": true,
++          "autoincrement": false
++        }
++      },
++      "indexes": {
++        "location_unavailability_event_idx": {
++          "name": "location_unavailability_event_idx",
++          "columns": ["event_id"],
++          "isUnique": false
++        }
++      },
++      "foreignKeys": {
++        "location_unavailability_event_id_events_id_fk": {
++          "name": "location_unavailability_event_id_events_id_fk",
++          "tableFrom": "location_unavailability",
++          "tableTo": "events",
++          "columnsFrom": ["event_id"],
++          "columnsTo": ["id"],
++          "onDelete": "cascade",
++          "onUpdate": "no action"
++        },
++        "location_unavailability_location_id_locations_id_fk": {
++          "name": "location_unavailability_location_id_locations_id_fk",
++          "tableFrom": "location_unavailability",
++          "tableTo": "locations",
++          "columnsFrom": ["location_id"],
++          "columnsTo": ["id"],
++          "onDelete": "cascade",
++          "onUpdate": "no action"
++        }
++      },
++      "compositePrimaryKeys": {},
++      "uniqueConstraints": {},
++      "checkConstraints": {}
++    },
++    "locations": {
++      "name": "locations",
++      "columns": {
++        "id": {
++          "name": "id",
++          "type": "text",
++          "primaryKey": true,
++          "notNull": true,
++          "autoincrement": false
++        },
++        "name": {
++          "name": "name",
++          "type": "text",
++          "primaryKey": false,
++          "notNull": true,
++          "autoincrement": false
++        },
++        "image_url": {
++          "name": "image_url",
++          "type": "text",
++          "primaryKey": false,
++          "notNull": true,
++          "autoincrement": false,
++          "default": "''"
++        },
++        "description": {
++          "name": "description",
++          "type": "text",
++          "primaryKey": false,
++          "notNull": true,
++          "autoincrement": false,
++          "default": "''"
++        },
++        "capacity": {
++          "name": "capacity",
++          "type": "integer",
++          "primaryKey": false,
++          "notNull": true,
++          "autoincrement": false,
++          "default": 0
++        },
++        "color": {
++          "name": "color",
++          "type": "text",
++          "primaryKey": false,
++          "notNull": true,
++          "autoincrement": false,
++          "default": "''"
++        },
++        "bookable": {
++          "name": "bookable",
++          "type": "integer",
++          "primaryKey": false,
++          "notNull": true,
++          "autoincrement": false,
++          "default": false
++        },
++        "sort_index": {
++          "name": "sort_index",
++          "type": "integer",
++          "primaryKey": false,
++          "notNull": true,
++          "autoincrement": false,
++          "default": 0
++        },
++        "area_description": {
++          "name": "area_description",
++          "type": "text",
++          "primaryKey": false,
++          "notNull": false,
++          "autoincrement": false
++        },
++        "version": {
++          "name": "version",
++          "type": "integer",
++          "primaryKey": false,
++          "notNull": true,
++          "autoincrement": false,
++          "default": 1
++        }
++      },
++      "indexes": {},
++      "foreignKeys": {},
++      "compositePrimaryKeys": {},
++      "uniqueConstraints": {},
++      "checkConstraints": {}
++    },
++    "login_sessions": {
++      "name": "login_sessions",
++      "columns": {
++        "id": {
++          "name": "id",
++          "type": "text",
++          "primaryKey": true,
++          "notNull": true,
++          "autoincrement": false
++        },
++        "guest_id": {
++          "name": "guest_id",
++          "type": "text",
++          "primaryKey": false,
++          "notNull": true,
++          "autoincrement": false
++        },
++        "event_id": {
++          "name": "event_id",
++          "type": "text",
++          "primaryKey": false,
++          "notNull": false,
++          "autoincrement": false
++        },
++        "assurance": {
++          "name": "assurance",
++          "type": "text",
++          "primaryKey": false,
++          "notNull": true,
++          "autoincrement": false
++        },
++        "created_at": {
++          "name": "created_at",
++          "type": "text",
++          "primaryKey": false,
++          "notNull": true,
++          "autoincrement": false
++        },
++        "expires_at": {
++          "name": "expires_at",
++          "type": "text",
++          "primaryKey": false,
++          "notNull": true,
++          "autoincrement": false
++        },
++        "last_seen_at": {
++          "name": "last_seen_at",
++          "type": "text",
++          "primaryKey": false,
++          "notNull": true,
++          "autoincrement": false
++        },
++        "device": {
++          "name": "device",
++          "type": "text",
++          "primaryKey": false,
++          "notNull": false,
++          "autoincrement": false
++        },
++        "via": {
++          "name": "via",
++          "type": "text",
++          "primaryKey": false,
++          "notNull": true,
++          "autoincrement": false,
++          "default": "'name'"
++        }
++      },
++      "indexes": {
++        "login_sessions_guest_idx": {
++          "name": "login_sessions_guest_idx",
++          "columns": ["guest_id"],
++          "isUnique": false
++        },
++        "login_sessions_expires_idx": {
++          "name": "login_sessions_expires_idx",
++          "columns": ["expires_at"],
++          "isUnique": false
++        }
++      },
++      "foreignKeys": {
++        "login_sessions_guest_id_guests_id_fk": {
++          "name": "login_sessions_guest_id_guests_id_fk",
++          "tableFrom": "login_sessions",
++          "tableTo": "guests",
++          "columnsFrom": ["guest_id"],
++          "columnsTo": ["id"],
++          "onDelete": "cascade",
++          "onUpdate": "no action"
++        },
++        "login_sessions_event_id_events_id_fk": {
++          "name": "login_sessions_event_id_events_id_fk",
++          "tableFrom": "login_sessions",
++          "tableTo": "events",
++          "columnsFrom": ["event_id"],
++          "columnsTo": ["id"],
++          "onDelete": "cascade",
++          "onUpdate": "no action"
++        }
++      },
++      "compositePrimaryKeys": {},
++      "uniqueConstraints": {},
++      "checkConstraints": {}
++    },
++    "meeting_availability": {
++      "name": "meeting_availability",
++      "columns": {
++        "event_id": {
++          "name": "event_id",
++          "type": "text",
++          "primaryKey": false,
++          "notNull": true,
++          "autoincrement": false
++        },
++        "guest_id": {
++          "name": "guest_id",
++          "type": "text",
++          "primaryKey": false,
++          "notNull": true,
++          "autoincrement": false
++        },
++        "slot_start": {
++          "name": "slot_start",
++          "type": "text",
++          "primaryKey": false,
++          "notNull": true,
++          "autoincrement": false
++        }
++      },
++      "indexes": {
++        "meeting_availability_slot_idx": {
++          "name": "meeting_availability_slot_idx",
++          "columns": ["event_id", "slot_start"],
++          "isUnique": false
++        }
++      },
++      "foreignKeys": {
++        "meeting_availability_event_id_events_id_fk": {
++          "name": "meeting_availability_event_id_events_id_fk",
++          "tableFrom": "meeting_availability",
++          "tableTo": "events",
++          "columnsFrom": ["event_id"],
++          "columnsTo": ["id"],
++          "onDelete": "cascade",
++          "onUpdate": "no action"
++        },
++        "meeting_availability_guest_id_guests_id_fk": {
++          "name": "meeting_availability_guest_id_guests_id_fk",
++          "tableFrom": "meeting_availability",
++          "tableTo": "guests",
++          "columnsFrom": ["guest_id"],
++          "columnsTo": ["id"],
++          "onDelete": "cascade",
++          "onUpdate": "no action"
++        }
++      },
++      "compositePrimaryKeys": {
++        "meeting_availability_event_id_guest_id_slot_start_pk": {
++          "columns": ["event_id", "guest_id", "slot_start"],
++          "name": "meeting_availability_event_id_guest_id_slot_start_pk"
++        }
++      },
++      "uniqueConstraints": {},
++      "checkConstraints": {}
++    },
++    "meeting_nudges": {
++      "name": "meeting_nudges",
++      "columns": {
++        "event_id": {
++          "name": "event_id",
++          "type": "text",
++          "primaryKey": false,
++          "notNull": true,
++          "autoincrement": false
++        },
++        "asker_id": {
++          "name": "asker_id",
++          "type": "text",
++          "primaryKey": false,
++          "notNull": true,
++          "autoincrement": false
++        },
++        "recipient_id": {
++          "name": "recipient_id",
++          "type": "text",
++          "primaryKey": false,
++          "notNull": true,
++          "autoincrement": false
++        },
++        "created_at": {
++          "name": "created_at",
++          "type": "text",
++          "primaryKey": false,
++          "notNull": true,
++          "autoincrement": false
++        },
++        "answered_at": {
++          "name": "answered_at",
++          "type": "text",
++          "primaryKey": false,
++          "notNull": false,
++          "autoincrement": false
++        }
++      },
++      "indexes": {
++        "meeting_nudges_no_duplicate": {
++          "name": "meeting_nudges_no_duplicate",
++          "columns": ["event_id", "asker_id", "recipient_id"],
++          "isUnique": true
++        },
++        "meeting_nudges_recipient_idx": {
++          "name": "meeting_nudges_recipient_idx",
++          "columns": ["event_id", "recipient_id"],
++          "isUnique": false
++        }
++      },
++      "foreignKeys": {
++        "meeting_nudges_event_id_events_id_fk": {
++          "name": "meeting_nudges_event_id_events_id_fk",
++          "tableFrom": "meeting_nudges",
++          "tableTo": "events",
++          "columnsFrom": ["event_id"],
++          "columnsTo": ["id"],
++          "onDelete": "cascade",
++          "onUpdate": "no action"
++        },
++        "meeting_nudges_asker_id_guests_id_fk": {
++          "name": "meeting_nudges_asker_id_guests_id_fk",
++          "tableFrom": "meeting_nudges",
++          "tableTo": "guests",
++          "columnsFrom": ["asker_id"],
++          "columnsTo": ["id"],
++          "onDelete": "cascade",
++          "onUpdate": "no action"
++        },
++        "meeting_nudges_recipient_id_guests_id_fk": {
++          "name": "meeting_nudges_recipient_id_guests_id_fk",
++          "tableFrom": "meeting_nudges",
++          "tableTo": "guests",
++          "columnsFrom": ["recipient_id"],
++          "columnsTo": ["id"],
++          "onDelete": "cascade",
++          "onUpdate": "no action"
++        }
++      },
++      "compositePrimaryKeys": {},
++      "uniqueConstraints": {},
++      "checkConstraints": {}
++    },
++    "meeting_points": {
++      "name": "meeting_points",
++      "columns": {
++        "id": {
++          "name": "id",
++          "type": "text",
++          "primaryKey": true,
++          "notNull": true,
++          "autoincrement": false
++        },
++        "event_id": {
++          "name": "event_id",
++          "type": "text",
++          "primaryKey": false,
++          "notNull": true,
++          "autoincrement": false
++        },
++        "name": {
++          "name": "name",
++          "type": "text",
++          "primaryKey": false,
++          "notNull": true,
++          "autoincrement": false
++        },
++        "description": {
++          "name": "description",
++          "type": "text",
++          "primaryKey": false,
++          "notNull": true,
++          "autoincrement": false,
++          "default": "''"
++        },
++        "sort_index": {
++          "name": "sort_index",
++          "type": "integer",
++          "primaryKey": false,
++          "notNull": true,
++          "autoincrement": false,
++          "default": 0
++        },
++        "version": {
++          "name": "version",
++          "type": "integer",
++          "primaryKey": false,
++          "notNull": true,
++          "autoincrement": false,
++          "default": 1
++        }
++      },
++      "indexes": {
++        "meeting_points_event_idx": {
++          "name": "meeting_points_event_idx",
++          "columns": ["event_id"],
++          "isUnique": false
++        }
++      },
++      "foreignKeys": {
++        "meeting_points_event_id_events_id_fk": {
++          "name": "meeting_points_event_id_events_id_fk",
++          "tableFrom": "meeting_points",
++          "tableTo": "events",
++          "columnsFrom": ["event_id"],
++          "columnsTo": ["id"],
++          "onDelete": "cascade",
++          "onUpdate": "no action"
++        }
++      },
++      "compositePrimaryKeys": {},
++      "uniqueConstraints": {},
++      "checkConstraints": {}
++    },
++    "meetings": {
++      "name": "meetings",
++      "columns": {
++        "id": {
++          "name": "id",
++          "type": "text",
++          "primaryKey": true,
++          "notNull": true,
++          "autoincrement": false
++        },
++        "event_id": {
++          "name": "event_id",
++          "type": "text",
++          "primaryKey": false,
++          "notNull": true,
++          "autoincrement": false
++        },
++        "requester_id": {
++          "name": "requester_id",
++          "type": "text",
++          "primaryKey": false,
++          "notNull": true,
++          "autoincrement": false
++        },
++        "recipient_id": {
++          "name": "recipient_id",
++          "type": "text",
++          "primaryKey": false,
++          "notNull": true,
++          "autoincrement": false
++        },
++        "slot_start": {
++          "name": "slot_start",
++          "type": "text",
++          "primaryKey": false,
++          "notNull": true,
++          "autoincrement": false
++        },
++        "slot_end": {
++          "name": "slot_end",
++          "type": "text",
++          "primaryKey": false,
++          "notNull": true,
++          "autoincrement": false
++        },
++        "meeting_point": {
++          "name": "meeting_point",
++          "type": "text",
++          "primaryKey": false,
++          "notNull": true,
++          "autoincrement": false
++        },
++        "message": {
++          "name": "message",
++          "type": "text",
++          "primaryKey": false,
++          "notNull": true,
++          "autoincrement": false,
++          "default": "''"
++        },
++        "cancel_note": {
++          "name": "cancel_note",
++          "type": "text",
++          "primaryKey": false,
++          "notNull": true,
++          "autoincrement": false,
++          "default": "''"
++        },
++        "status": {
++          "name": "status",
++          "type": "text",
++          "primaryKey": false,
++          "notNull": true,
++          "autoincrement": false,
++          "default": "'pending'"
++        },
++        "created_at": {
++          "name": "created_at",
++          "type": "text",
++          "primaryKey": false,
++          "notNull": true,
++          "autoincrement": false
++        },
++        "responded_at": {
++          "name": "responded_at",
++          "type": "text",
++          "primaryKey": false,
++          "notNull": false,
++          "autoincrement": false
++        }
++      },
++      "indexes": {
++        "meetings_event_requester_idx": {
++          "name": "meetings_event_requester_idx",
++          "columns": ["event_id", "requester_id"],
++          "isUnique": false
++        },
++        "meetings_event_recipient_idx": {
++          "name": "meetings_event_recipient_idx",
++          "columns": ["event_id", "recipient_id"],
++          "isUnique": false
++        },
++        "meetings_no_duplicate_request": {
++          "name": "meetings_no_duplicate_request",
++          "columns": ["event_id", "requester_id", "recipient_id", "slot_start"],
++          "isUnique": true,
++          "where": "\"meetings\".\"status\" in ('pending', 'accepted')"
++        }
++      },
++      "foreignKeys": {
++        "meetings_event_id_events_id_fk": {
++          "name": "meetings_event_id_events_id_fk",
++          "tableFrom": "meetings",
++          "tableTo": "events",
++          "columnsFrom": ["event_id"],
++          "columnsTo": ["id"],
++          "onDelete": "cascade",
++          "onUpdate": "no action"
++        },
++        "meetings_requester_id_guests_id_fk": {
++          "name": "meetings_requester_id_guests_id_fk",
++          "tableFrom": "meetings",
++          "tableTo": "guests",
++          "columnsFrom": ["requester_id"],
++          "columnsTo": ["id"],
++          "onDelete": "cascade",
++          "onUpdate": "no action"
++        },
++        "meetings_recipient_id_guests_id_fk": {
++          "name": "meetings_recipient_id_guests_id_fk",
++          "tableFrom": "meetings",
++          "tableTo": "guests",
++          "columnsFrom": ["recipient_id"],
++          "columnsTo": ["id"],
++          "onDelete": "cascade",
++          "onUpdate": "no action"
++        }
++      },
++      "compositePrimaryKeys": {},
++      "uniqueConstraints": {},
++      "checkConstraints": {}
++    },
++    "notifications": {
++      "name": "notifications",
++      "columns": {
++        "id": {
++          "name": "id",
++          "type": "text",
++          "primaryKey": true,
++          "notNull": true,
++          "autoincrement": false
++        },
++        "guest_id": {
++          "name": "guest_id",
++          "type": "text",
++          "primaryKey": false,
++          "notNull": true,
++          "autoincrement": false
++        },
++        "type": {
++          "name": "type",
++          "type": "text",
++          "primaryKey": false,
++          "notNull": true,
++          "autoincrement": false
++        },
++        "text": {
++          "name": "text",
++          "type": "text",
++          "primaryKey": false,
++          "notNull": true,
++          "autoincrement": false
++        },
++        "message": {
++          "name": "message",
++          "type": "text",
++          "primaryKey": false,
++          "notNull": false,
++          "autoincrement": false
++        },
++        "url": {
++          "name": "url",
++          "type": "text",
++          "primaryKey": false,
++          "notNull": true,
++          "autoincrement": false
++        },
++        "created_at": {
++          "name": "created_at",
++          "type": "text",
++          "primaryKey": false,
++          "notNull": true,
++          "autoincrement": false
++        },
++        "read_at": {
++          "name": "read_at",
++          "type": "text",
++          "primaryKey": false,
++          "notNull": false,
++          "autoincrement": false
++        }
++      },
++      "indexes": {
++        "notifications_guest_created_idx": {
++          "name": "notifications_guest_created_idx",
++          "columns": ["guest_id", "created_at"],
++          "isUnique": false
++        },
++        "notifications_guest_read_idx": {
++          "name": "notifications_guest_read_idx",
++          "columns": ["guest_id", "read_at"],
++          "isUnique": false
++        }
++      },
++      "foreignKeys": {
++        "notifications_guest_id_guests_id_fk": {
++          "name": "notifications_guest_id_guests_id_fk",
++          "tableFrom": "notifications",
++          "tableTo": "guests",
++          "columnsFrom": ["guest_id"],
++          "columnsTo": ["id"],
++          "onDelete": "cascade",
++          "onUpdate": "no action"
++        }
++      },
++      "compositePrimaryKeys": {},
++      "uniqueConstraints": {},
++      "checkConstraints": {}
++    },
++    "profile_comments": {
++      "name": "profile_comments",
++      "columns": {
++        "comment_id": {
++          "name": "comment_id",
++          "type": "text",
++          "primaryKey": true,
++          "notNull": true,
++          "autoincrement": false
++        },
++        "profile_id": {
++          "name": "profile_id",
++          "type": "text",
++          "primaryKey": false,
++          "notNull": true,
++          "autoincrement": false
++        }
++      },
++      "indexes": {
++        "profile_comments_profile_idx": {
++          "name": "profile_comments_profile_idx",
++          "columns": ["profile_id"],
++          "isUnique": false
++        }
++      },
++      "foreignKeys": {
++        "profile_comments_comment_id_comments_id_fk": {
++          "name": "profile_comments_comment_id_comments_id_fk",
++          "tableFrom": "profile_comments",
++          "tableTo": "comments",
++          "columnsFrom": ["comment_id"],
++          "columnsTo": ["id"],
++          "onDelete": "cascade",
++          "onUpdate": "no action"
++        },
++        "profile_comments_profile_id_guests_id_fk": {
++          "name": "profile_comments_profile_id_guests_id_fk",
++          "tableFrom": "profile_comments",
++          "tableTo": "guests",
++          "columnsFrom": ["profile_id"],
++          "columnsTo": ["id"],
++          "onDelete": "cascade",
++          "onUpdate": "no action"
++        }
++      },
++      "compositePrimaryKeys": {},
++      "uniqueConstraints": {},
++      "checkConstraints": {}
++    },
++    "proposal_comments": {
++      "name": "proposal_comments",
++      "columns": {
++        "comment_id": {
++          "name": "comment_id",
++          "type": "text",
++          "primaryKey": true,
++          "notNull": true,
++          "autoincrement": false
++        },
++        "proposal_id": {
++          "name": "proposal_id",
++          "type": "text",
++          "primaryKey": false,
++          "notNull": true,
++          "autoincrement": false
++        }
++      },
++      "indexes": {
++        "proposal_comments_proposal_idx": {
++          "name": "proposal_comments_proposal_idx",
++          "columns": ["proposal_id"],
++          "isUnique": false
++        }
++      },
++      "foreignKeys": {
++        "proposal_comments_comment_id_comments_id_fk": {
++          "name": "proposal_comments_comment_id_comments_id_fk",
++          "tableFrom": "proposal_comments",
++          "tableTo": "comments",
++          "columnsFrom": ["comment_id"],
++          "columnsTo": ["id"],
++          "onDelete": "cascade",
++          "onUpdate": "no action"
++        },
++        "proposal_comments_proposal_id_session_proposals_id_fk": {
++          "name": "proposal_comments_proposal_id_session_proposals_id_fk",
++          "tableFrom": "proposal_comments",
++          "tableTo": "session_proposals",
++          "columnsFrom": ["proposal_id"],
++          "columnsTo": ["id"],
++          "onDelete": "cascade",
++          "onUpdate": "no action"
++        }
++      },
++      "compositePrimaryKeys": {},
++      "uniqueConstraints": {},
++      "checkConstraints": {}
++    },
++    "proposal_hosts": {
++      "name": "proposal_hosts",
++      "columns": {
++        "proposal_id": {
++          "name": "proposal_id",
++          "type": "text",
++          "primaryKey": false,
++          "notNull": true,
++          "autoincrement": false
++        },
++        "guest_id": {
++          "name": "guest_id",
++          "type": "text",
++          "primaryKey": false,
++          "notNull": true,
++          "autoincrement": false
++        }
++      },
++      "indexes": {},
++      "foreignKeys": {
++        "proposal_hosts_proposal_id_session_proposals_id_fk": {
++          "name": "proposal_hosts_proposal_id_session_proposals_id_fk",
++          "tableFrom": "proposal_hosts",
++          "tableTo": "session_proposals",
++          "columnsFrom": ["proposal_id"],
++          "columnsTo": ["id"],
++          "onDelete": "cascade",
++          "onUpdate": "no action"
++        },
++        "proposal_hosts_guest_id_guests_id_fk": {
++          "name": "proposal_hosts_guest_id_guests_id_fk",
++          "tableFrom": "proposal_hosts",
++          "tableTo": "guests",
++          "columnsFrom": ["guest_id"],
++          "columnsTo": ["id"],
++          "onDelete": "cascade",
++          "onUpdate": "no action"
++        }
++      },
++      "compositePrimaryKeys": {
++        "proposal_hosts_proposal_id_guest_id_pk": {
++          "columns": ["proposal_id", "guest_id"],
++          "name": "proposal_hosts_proposal_id_guest_id_pk"
++        }
++      },
++      "uniqueConstraints": {},
++      "checkConstraints": {}
++    },
++    "push_keys": {
++      "name": "push_keys",
++      "columns": {
++        "id": {
++          "name": "id",
++          "type": "text",
++          "primaryKey": true,
++          "notNull": true,
++          "autoincrement": false
++        },
++        "public_key": {
++          "name": "public_key",
++          "type": "text",
++          "primaryKey": false,
++          "notNull": true,
++          "autoincrement": false
++        },
++        "private_key": {
++          "name": "private_key",
++          "type": "text",
++          "primaryKey": false,
++          "notNull": true,
++          "autoincrement": false
++        },
++        "created_at": {
++          "name": "created_at",
++          "type": "text",
++          "primaryKey": false,
++          "notNull": true,
++          "autoincrement": false
++        }
++      },
++      "indexes": {},
++      "foreignKeys": {},
++      "compositePrimaryKeys": {},
++      "uniqueConstraints": {},
++      "checkConstraints": {}
++    },
++    "push_subscriptions": {
++      "name": "push_subscriptions",
++      "columns": {
++        "id": {
++          "name": "id",
++          "type": "text",
++          "primaryKey": true,
++          "notNull": true,
++          "autoincrement": false
++        },
++        "guest_id": {
++          "name": "guest_id",
++          "type": "text",
++          "primaryKey": false,
++          "notNull": true,
++          "autoincrement": false
++        },
++        "endpoint": {
++          "name": "endpoint",
++          "type": "text",
++          "primaryKey": false,
++          "notNull": true,
++          "autoincrement": false
++        },
++        "p256dh": {
++          "name": "p256dh",
++          "type": "text",
++          "primaryKey": false,
++          "notNull": true,
++          "autoincrement": false
++        },
++        "auth": {
++          "name": "auth",
++          "type": "text",
++          "primaryKey": false,
++          "notNull": true,
++          "autoincrement": false
++        },
++        "created_at": {
++          "name": "created_at",
++          "type": "text",
++          "primaryKey": false,
++          "notNull": true,
++          "autoincrement": false
++        }
++      },
++      "indexes": {
++        "push_subscriptions_endpoint_unique": {
++          "name": "push_subscriptions_endpoint_unique",
++          "columns": ["endpoint"],
++          "isUnique": true
++        },
++        "push_subscriptions_guest_idx": {
++          "name": "push_subscriptions_guest_idx",
++          "columns": ["guest_id"],
++          "isUnique": false
++        }
++      },
++      "foreignKeys": {
++        "push_subscriptions_guest_id_guests_id_fk": {
++          "name": "push_subscriptions_guest_id_guests_id_fk",
++          "tableFrom": "push_subscriptions",
++          "tableTo": "guests",
++          "columnsFrom": ["guest_id"],
++          "columnsTo": ["id"],
++          "onDelete": "cascade",
++          "onUpdate": "no action"
++        }
++      },
++      "compositePrimaryKeys": {},
++      "uniqueConstraints": {},
++      "checkConstraints": {}
++    },
++    "rsvps": {
++      "name": "rsvps",
++      "columns": {
++        "id": {
++          "name": "id",
++          "type": "text",
++          "primaryKey": true,
++          "notNull": true,
++          "autoincrement": false
++        },
++        "session_id": {
++          "name": "session_id",
++          "type": "text",
++          "primaryKey": false,
++          "notNull": true,
++          "autoincrement": false
++        },
++        "guest_id": {
++          "name": "guest_id",
++          "type": "text",
++          "primaryKey": false,
++          "notNull": true,
++          "autoincrement": false
++        }
++      },
++      "indexes": {
++        "rsvps_session_guest_unique": {
++          "name": "rsvps_session_guest_unique",
++          "columns": ["session_id", "guest_id"],
++          "isUnique": true
++        }
++      },
++      "foreignKeys": {
++        "rsvps_session_id_sessions_id_fk": {
++          "name": "rsvps_session_id_sessions_id_fk",
++          "tableFrom": "rsvps",
++          "tableTo": "sessions",
++          "columnsFrom": ["session_id"],
++          "columnsTo": ["id"],
++          "onDelete": "cascade",
++          "onUpdate": "no action"
++        },
++        "rsvps_guest_id_guests_id_fk": {
++          "name": "rsvps_guest_id_guests_id_fk",
++          "tableFrom": "rsvps",
++          "tableTo": "guests",
++          "columnsFrom": ["guest_id"],
++          "columnsTo": ["id"],
++          "onDelete": "cascade",
++          "onUpdate": "no action"
++        }
++      },
++      "compositePrimaryKeys": {},
++      "uniqueConstraints": {},
++      "checkConstraints": {}
++    },
++    "session_comments": {
++      "name": "session_comments",
++      "columns": {
++        "comment_id": {
++          "name": "comment_id",
++          "type": "text",
++          "primaryKey": true,
++          "notNull": true,
++          "autoincrement": false
++        },
++        "session_id": {
++          "name": "session_id",
++          "type": "text",
++          "primaryKey": false,
++          "notNull": true,
++          "autoincrement": false
++        }
++      },
++      "indexes": {
++        "session_comments_session_idx": {
++          "name": "session_comments_session_idx",
++          "columns": ["session_id"],
++          "isUnique": false
++        }
++      },
++      "foreignKeys": {
++        "session_comments_comment_id_comments_id_fk": {
++          "name": "session_comments_comment_id_comments_id_fk",
++          "tableFrom": "session_comments",
++          "tableTo": "comments",
++          "columnsFrom": ["comment_id"],
++          "columnsTo": ["id"],
++          "onDelete": "cascade",
++          "onUpdate": "no action"
++        },
++        "session_comments_session_id_sessions_id_fk": {
++          "name": "session_comments_session_id_sessions_id_fk",
++          "tableFrom": "session_comments",
++          "tableTo": "sessions",
++          "columnsFrom": ["session_id"],
++          "columnsTo": ["id"],
++          "onDelete": "cascade",
++          "onUpdate": "no action"
++        }
++      },
++      "compositePrimaryKeys": {},
++      "uniqueConstraints": {},
++      "checkConstraints": {}
++    },
++    "session_hosts": {
++      "name": "session_hosts",
++      "columns": {
++        "session_id": {
++          "name": "session_id",
++          "type": "text",
++          "primaryKey": false,
++          "notNull": true,
++          "autoincrement": false
++        },
++        "guest_id": {
++          "name": "guest_id",
++          "type": "text",
++          "primaryKey": false,
++          "notNull": true,
++          "autoincrement": false
++        }
++      },
++      "indexes": {},
++      "foreignKeys": {
++        "session_hosts_session_id_sessions_id_fk": {
++          "name": "session_hosts_session_id_sessions_id_fk",
++          "tableFrom": "session_hosts",
++          "tableTo": "sessions",
++          "columnsFrom": ["session_id"],
++          "columnsTo": ["id"],
++          "onDelete": "cascade",
++          "onUpdate": "no action"
++        },
++        "session_hosts_guest_id_guests_id_fk": {
++          "name": "session_hosts_guest_id_guests_id_fk",
++          "tableFrom": "session_hosts",
++          "tableTo": "guests",
++          "columnsFrom": ["guest_id"],
++          "columnsTo": ["id"],
++          "onDelete": "cascade",
++          "onUpdate": "no action"
++        }
++      },
++      "compositePrimaryKeys": {
++        "session_hosts_session_id_guest_id_pk": {
++          "columns": ["session_id", "guest_id"],
++          "name": "session_hosts_session_id_guest_id_pk"
++        }
++      },
++      "uniqueConstraints": {},
++      "checkConstraints": {}
++    },
++    "session_locations": {
++      "name": "session_locations",
++      "columns": {
++        "session_id": {
++          "name": "session_id",
++          "type": "text",
++          "primaryKey": false,
++          "notNull": true,
++          "autoincrement": false
++        },
++        "location_id": {
++          "name": "location_id",
++          "type": "text",
++          "primaryKey": false,
++          "notNull": true,
++          "autoincrement": false
++        }
++      },
++      "indexes": {},
++      "foreignKeys": {
++        "session_locations_session_id_sessions_id_fk": {
++          "name": "session_locations_session_id_sessions_id_fk",
++          "tableFrom": "session_locations",
++          "tableTo": "sessions",
++          "columnsFrom": ["session_id"],
++          "columnsTo": ["id"],
++          "onDelete": "cascade",
++          "onUpdate": "no action"
++        },
++        "session_locations_location_id_locations_id_fk": {
++          "name": "session_locations_location_id_locations_id_fk",
++          "tableFrom": "session_locations",
++          "tableTo": "locations",
++          "columnsFrom": ["location_id"],
++          "columnsTo": ["id"],
++          "onDelete": "cascade",
++          "onUpdate": "no action"
++        }
++      },
++      "compositePrimaryKeys": {
++        "session_locations_session_id_location_id_pk": {
++          "columns": ["session_id", "location_id"],
++          "name": "session_locations_session_id_location_id_pk"
++        }
++      },
++      "uniqueConstraints": {},
++      "checkConstraints": {}
++    },
++    "session_marks": {
++      "name": "session_marks",
++      "columns": {
++        "guest_id": {
++          "name": "guest_id",
++          "type": "text",
++          "primaryKey": false,
++          "notNull": true,
++          "autoincrement": false
++        },
++        "session_id": {
++          "name": "session_id",
++          "type": "text",
++          "primaryKey": false,
++          "notNull": true,
++          "autoincrement": false
++        },
++        "kind": {
++          "name": "kind",
++          "type": "text",
++          "primaryKey": false,
++          "notNull": true,
++          "autoincrement": false
++        },
++        "created_at": {
++          "name": "created_at",
++          "type": "text",
++          "primaryKey": false,
++          "notNull": true,
++          "autoincrement": false
++        }
++      },
++      "indexes": {},
++      "foreignKeys": {
++        "session_marks_guest_id_guests_id_fk": {
++          "name": "session_marks_guest_id_guests_id_fk",
++          "tableFrom": "session_marks",
++          "tableTo": "guests",
++          "columnsFrom": ["guest_id"],
++          "columnsTo": ["id"],
++          "onDelete": "cascade",
++          "onUpdate": "no action"
++        },
++        "session_marks_session_id_sessions_id_fk": {
++          "name": "session_marks_session_id_sessions_id_fk",
++          "tableFrom": "session_marks",
++          "tableTo": "sessions",
++          "columnsFrom": ["session_id"],
++          "columnsTo": ["id"],
++          "onDelete": "cascade",
++          "onUpdate": "no action"
++        }
++      },
++      "compositePrimaryKeys": {
++        "session_marks_guest_id_session_id_pk": {
++          "columns": ["guest_id", "session_id"],
++          "name": "session_marks_guest_id_session_id_pk"
++        }
++      },
++      "uniqueConstraints": {},
++      "checkConstraints": {}
++    },
++    "session_proposals": {
++      "name": "session_proposals",
++      "columns": {
++        "id": {
++          "name": "id",
++          "type": "text",
++          "primaryKey": true,
++          "notNull": true,
++          "autoincrement": false
++        },
++        "event_id": {
++          "name": "event_id",
++          "type": "text",
++          "primaryKey": false,
++          "notNull": true,
++          "autoincrement": false
++        },
++        "title": {
++          "name": "title",
++          "type": "text",
++          "primaryKey": false,
++          "notNull": true,
++          "autoincrement": false
++        },
++        "description": {
++          "name": "description",
++          "type": "text",
++          "primaryKey": false,
++          "notNull": false,
++          "autoincrement": false
++        },
++        "duration_minutes": {
++          "name": "duration_minutes",
++          "type": "integer",
++          "primaryKey": false,
++          "notNull": false,
++          "autoincrement": false
++        },
++        "created_time": {
++          "name": "created_time",
++          "type": "text",
++          "primaryKey": false,
++          "notNull": true,
++          "autoincrement": false
++        },
++        "updated_time": {
++          "name": "updated_time",
++          "type": "text",
++          "primaryKey": false,
++          "notNull": false,
++          "autoincrement": false
++        },
++        "cohost_wanted": {
++          "name": "cohost_wanted",
++          "type": "integer",
++          "primaryKey": false,
++          "notNull": true,
++          "autoincrement": false,
++          "default": false
++        },
++        "cohost_wanted_note": {
++          "name": "cohost_wanted_note",
++          "type": "text",
++          "primaryKey": false,
++          "notNull": false,
++          "autoincrement": false
++        },
++        "version": {
++          "name": "version",
++          "type": "integer",
++          "primaryKey": false,
++          "notNull": true,
++          "autoincrement": false,
++          "default": 1
++        }
++      },
++      "indexes": {},
++      "foreignKeys": {
++        "session_proposals_event_id_events_id_fk": {
++          "name": "session_proposals_event_id_events_id_fk",
++          "tableFrom": "session_proposals",
++          "tableTo": "events",
++          "columnsFrom": ["event_id"],
++          "columnsTo": ["id"],
++          "onDelete": "cascade",
++          "onUpdate": "no action"
++        }
++      },
++      "compositePrimaryKeys": {},
++      "uniqueConstraints": {},
++      "checkConstraints": {}
++    },
++    "session_reminders": {
++      "name": "session_reminders",
++      "columns": {
++        "session_id": {
++          "name": "session_id",
++          "type": "text",
++          "primaryKey": false,
++          "notNull": true,
++          "autoincrement": false
++        },
++        "guest_id": {
++          "name": "guest_id",
++          "type": "text",
++          "primaryKey": false,
++          "notNull": true,
++          "autoincrement": false
++        },
++        "kind": {
++          "name": "kind",
++          "type": "text",
++          "primaryKey": false,
++          "notNull": true,
++          "autoincrement": false
++        },
++        "due_time": {
++          "name": "due_time",
++          "type": "text",
++          "primaryKey": false,
++          "notNull": true,
++          "autoincrement": false
++        },
++        "claimed_at": {
++          "name": "claimed_at",
++          "type": "text",
++          "primaryKey": false,
++          "notNull": false,
++          "autoincrement": false
++        },
++        "sent_at": {
++          "name": "sent_at",
++          "type": "text",
++          "primaryKey": false,
++          "notNull": false,
++          "autoincrement": false
++        },
++        "first_failed_at": {
++          "name": "first_failed_at",
++          "type": "text",
++          "primaryKey": false,
++          "notNull": false,
++          "autoincrement": false
++        },
++        "notified_at": {
++          "name": "notified_at",
++          "type": "text",
++          "primaryKey": false,
++          "notNull": false,
++          "autoincrement": false
++        }
++      },
++      "indexes": {
++        "session_reminders_session_idx": {
++          "name": "session_reminders_session_idx",
++          "columns": ["session_id"],
++          "isUnique": false
++        }
++      },
++      "foreignKeys": {
++        "session_reminders_session_id_sessions_id_fk": {
++          "name": "session_reminders_session_id_sessions_id_fk",
++          "tableFrom": "session_reminders",
++          "tableTo": "sessions",
++          "columnsFrom": ["session_id"],
++          "columnsTo": ["id"],
++          "onDelete": "cascade",
++          "onUpdate": "no action"
++        },
++        "session_reminders_guest_id_guests_id_fk": {
++          "name": "session_reminders_guest_id_guests_id_fk",
++          "tableFrom": "session_reminders",
++          "tableTo": "guests",
++          "columnsFrom": ["guest_id"],
++          "columnsTo": ["id"],
++          "onDelete": "cascade",
++          "onUpdate": "no action"
++        }
++      },
++      "compositePrimaryKeys": {
++        "session_reminders_session_id_guest_id_kind_pk": {
++          "columns": ["session_id", "guest_id", "kind"],
++          "name": "session_reminders_session_id_guest_id_kind_pk"
++        }
++      },
++      "uniqueConstraints": {},
++      "checkConstraints": {}
++    },
++    "sessions": {
++      "name": "sessions",
++      "columns": {
++        "id": {
++          "name": "id",
++          "type": "text",
++          "primaryKey": true,
++          "notNull": true,
++          "autoincrement": false
++        },
++        "title": {
++          "name": "title",
++          "type": "text",
++          "primaryKey": false,
++          "notNull": true,
++          "autoincrement": false
++        },
++        "description": {
++          "name": "description",
++          "type": "text",
++          "primaryKey": false,
++          "notNull": true,
++          "autoincrement": false,
++          "default": "''"
++        },
++        "start_time": {
++          "name": "start_time",
++          "type": "text",
++          "primaryKey": false,
++          "notNull": false,
++          "autoincrement": false
++        },
++        "end_time": {
++          "name": "end_time",
++          "type": "text",
++          "primaryKey": false,
++          "notNull": false,
++          "autoincrement": false
++        },
++        "capacity": {
++          "name": "capacity",
++          "type": "integer",
++          "primaryKey": false,
++          "notNull": true,
++          "autoincrement": false,
++          "default": 0
++        },
++        "admin_managed": {
++          "name": "admin_managed",
++          "type": "integer",
++          "primaryKey": false,
++          "notNull": true,
++          "autoincrement": false,
++          "default": true
++        },
++        "blocker": {
++          "name": "blocker",
++          "type": "integer",
++          "primaryKey": false,
++          "notNull": true,
++          "autoincrement": false,
++          "default": false
++        },
++        "closed": {
++          "name": "closed",
++          "type": "integer",
++          "primaryKey": false,
++          "notNull": true,
++          "autoincrement": false,
++          "default": false
++        },
++        "proposal_id": {
++          "name": "proposal_id",
++          "type": "text",
++          "primaryKey": false,
++          "notNull": false,
++          "autoincrement": false
++        },
++        "event_id": {
++          "name": "event_id",
++          "type": "text",
++          "primaryKey": false,
++          "notNull": true,
++          "autoincrement": false
++        },
++        "attendee_count": {
++          "name": "attendee_count",
++          "type": "integer",
++          "primaryKey": false,
++          "notNull": false,
++          "autoincrement": false
++        },
++        "version": {
++          "name": "version",
++          "type": "integer",
++          "primaryKey": false,
++          "notNull": true,
++          "autoincrement": false,
++          "default": 1
++        }
++      },
++      "indexes": {},
++      "foreignKeys": {
++        "sessions_proposal_id_session_proposals_id_fk": {
++          "name": "sessions_proposal_id_session_proposals_id_fk",
++          "tableFrom": "sessions",
++          "tableTo": "session_proposals",
++          "columnsFrom": ["proposal_id"],
++          "columnsTo": ["id"],
++          "onDelete": "set null",
++          "onUpdate": "no action"
++        },
++        "sessions_event_id_events_id_fk": {
++          "name": "sessions_event_id_events_id_fk",
++          "tableFrom": "sessions",
++          "tableTo": "events",
++          "columnsFrom": ["event_id"],
++          "columnsTo": ["id"],
++          "onDelete": "cascade",
++          "onUpdate": "no action"
++        }
++      },
++      "compositePrimaryKeys": {},
++      "uniqueConstraints": {},
++      "checkConstraints": {}
++    },
++    "shared_moments": {
++      "name": "shared_moments",
++      "columns": {
++        "id": {
++          "name": "id",
++          "type": "text",
++          "primaryKey": true,
++          "notNull": true,
++          "autoincrement": false
++        },
++        "day_id": {
++          "name": "day_id",
++          "type": "text",
++          "primaryKey": false,
++          "notNull": true,
++          "autoincrement": false
++        },
++        "title": {
++          "name": "title",
++          "type": "text",
++          "primaryKey": false,
++          "notNull": true,
++          "autoincrement": false
++        },
++        "description": {
++          "name": "description",
++          "type": "text",
++          "primaryKey": false,
++          "notNull": true,
++          "autoincrement": false,
++          "default": "''"
++        },
++        "start": {
++          "name": "start",
++          "type": "text",
++          "primaryKey": false,
++          "notNull": true,
++          "autoincrement": false
++        },
++        "end": {
++          "name": "end",
++          "type": "text",
++          "primaryKey": false,
++          "notNull": true,
++          "autoincrement": false
++        }
++      },
++      "indexes": {
++        "shared_moments_day_idx": {
++          "name": "shared_moments_day_idx",
++          "columns": ["day_id"],
++          "isUnique": false
++        }
++      },
++      "foreignKeys": {
++        "shared_moments_day_id_days_id_fk": {
++          "name": "shared_moments_day_id_days_id_fk",
++          "tableFrom": "shared_moments",
++          "tableTo": "days",
++          "columnsFrom": ["day_id"],
++          "columnsTo": ["id"],
++          "onDelete": "cascade",
++          "onUpdate": "no action"
++        }
++      },
++      "compositePrimaryKeys": {},
++      "uniqueConstraints": {},
++      "checkConstraints": {}
++    },
++    "site_settings": {
++      "name": "site_settings",
++      "columns": {
++        "id": {
++          "name": "id",
++          "type": "text",
++          "primaryKey": true,
++          "notNull": true,
++          "autoincrement": false
++        },
++        "title": {
++          "name": "title",
++          "type": "text",
++          "primaryKey": false,
++          "notNull": true,
++          "autoincrement": false,
++          "default": "'Example Conference Weekend'"
++        },
++        "description": {
++          "name": "description",
++          "type": "text",
++          "primaryKey": false,
++          "notNull": true,
++          "autoincrement": false,
++          "default": "'Welcome! Browse the schedules for each event below.'"
++        },
++        "map_image_url": {
++          "name": "map_image_url",
++          "type": "text",
++          "primaryKey": false,
++          "notNull": true,
++          "autoincrement": false,
++          "default": "''"
++        },
++        "proxy_enabled": {
++          "name": "proxy_enabled",
++          "type": "integer",
++          "primaryKey": false,
++          "notNull": true,
++          "autoincrement": false,
++          "default": false
++        },
++        "proxy_header": {
++          "name": "proxy_header",
++          "type": "text",
++          "primaryKey": false,
++          "notNull": true,
++          "autoincrement": false,
++          "default": "'X-Forwarded-Email'"
++        },
++        "proxy_secret_hash": {
++          "name": "proxy_secret_hash",
++          "type": "text",
++          "primaryKey": false,
++          "notNull": false,
++          "autoincrement": false
++        },
++        "proxy_addresses": {
++          "name": "proxy_addresses",
++          "type": "text",
++          "primaryKey": false,
++          "notNull": true,
++          "autoincrement": false,
++          "default": "'[]'"
++        },
++        "proxy_logout_url": {
++          "name": "proxy_logout_url",
++          "type": "text",
++          "primaryKey": false,
++          "notNull": true,
++          "autoincrement": false,
++          "default": "''"
++        },
++        "proxy_site_admins": {
++          "name": "proxy_site_admins",
++          "type": "integer",
++          "primaryKey": false,
++          "notNull": true,
++          "autoincrement": false,
++          "default": false
++        },
++        "proxy_create_people": {
++          "name": "proxy_create_people",
++          "type": "integer",
++          "primaryKey": false,
++          "notNull": true,
++          "autoincrement": false,
++          "default": false
++        },
++        "proxy_name_header": {
++          "name": "proxy_name_header",
++          "type": "text",
++          "primaryKey": false,
++          "notNull": true,
++          "autoincrement": false,
++          "default": "''"
++        }
++      },
++      "indexes": {},
++      "foreignKeys": {},
++      "compositePrimaryKeys": {},
++      "uniqueConstraints": {},
++      "checkConstraints": {}
++    },
++    "votes": {
++      "name": "votes",
++      "columns": {
++        "id": {
++          "name": "id",
++          "type": "text",
++          "primaryKey": true,
++          "notNull": true,
++          "autoincrement": false
++        },
++        "proposal_id": {
++          "name": "proposal_id",
++          "type": "text",
++          "primaryKey": false,
++          "notNull": true,
++          "autoincrement": false
++        },
++        "guest_id": {
++          "name": "guest_id",
++          "type": "text",
++          "primaryKey": false,
++          "notNull": true,
++          "autoincrement": false
++        },
++        "choice": {
++          "name": "choice",
++          "type": "text",
++          "primaryKey": false,
++          "notNull": true,
++          "autoincrement": false
++        }
++      },
++      "indexes": {
++        "votes_proposal_guest_unique": {
++          "name": "votes_proposal_guest_unique",
++          "columns": ["proposal_id", "guest_id"],
++          "isUnique": true
++        },
++        "votes_guest_idx": {
++          "name": "votes_guest_idx",
++          "columns": ["guest_id"],
++          "isUnique": false
++        },
++        "votes_proposal_choice_idx": {
++          "name": "votes_proposal_choice_idx",
++          "columns": ["proposal_id", "choice"],
++          "isUnique": false
++        }
++      },
++      "foreignKeys": {
++        "votes_proposal_id_session_proposals_id_fk": {
++          "name": "votes_proposal_id_session_proposals_id_fk",
++          "tableFrom": "votes",
++          "tableTo": "session_proposals",
++          "columnsFrom": ["proposal_id"],
++          "columnsTo": ["id"],
++          "onDelete": "cascade",
++          "onUpdate": "no action"
++        },
++        "votes_guest_id_guests_id_fk": {
++          "name": "votes_guest_id_guests_id_fk",
++          "tableFrom": "votes",
++          "tableTo": "guests",
++          "columnsFrom": ["guest_id"],
++          "columnsTo": ["id"],
++          "onDelete": "cascade",
++          "onUpdate": "no action"
++        }
++      },
++      "compositePrimaryKeys": {},
++      "uniqueConstraints": {},
++      "checkConstraints": {}
++    }
++  },
++  "views": {},
++  "enums": {},
++  "_meta": {
++    "schemas": {},
++    "tables": {},
++    "columns": {}
++  },
++  "internal": {
++    "indexes": {
++      "guests_email_unique": {
++        "columns": {
++          "lower(\"email\")": {
++            "isExpression": true
++          }
++        }
++      }
++    }
++  }
++}
+diff --git a/drizzle/meta/_journal.json b/drizzle/meta/_journal.json
+index d0e122e2d..4189e208d 100644
+--- a/drizzle/meta/_journal.json
++++ b/drizzle/meta/_journal.json
+@@ -498,6 +498,13 @@
+       "when": 1795619481618,
+       "tag": "0070_proxy_new_people",
+       "breakpoints": true
++    },
++    {
++      "idx": 71,
++      "version": "6",
++      "when": 1795622904146,
++      "tag": "0071_event_proxy_joins",
++      "breakpoints": true
+     }
+   ]
+ }
+diff --git a/packages/api-client/src/schema.ts b/packages/api-client/src/schema.ts
+index d4a6c7d81..9409d98cb 100644
+--- a/packages/api-client/src/schema.ts
++++ b/packages/api-client/src/schema.ts
+@@ -5511,6 +5511,8 @@ export interface paths {
+               | "UserGroupIcon"
+               | "WrenchIcon"
+               | null;
++            /** @description People who sign in through the proxy join this event. Omitted: unchanged on edit, off on create */
++            proxyJoins?: boolean;
+             /**
+              * @description open: picking a name is enough to act; verified: a checked login is needed. Omitted: unchanged on edit, verified on create
+              * @enum {string}
+@@ -5681,6 +5683,8 @@ export interface paths {
+               | "UserGroupIcon"
+               | "WrenchIcon"
+               | null;
++            /** @description People who sign in through the proxy join this event. Omitted: unchanged on edit, off on create */
++            proxyJoins?: boolean;
+             /**
+              * @description open: picking a name is enough to act; verified: a checked login is needed. Omitted: unchanged on edit, verified on create
+              * @enum {string}
+@@ -8734,6 +8738,7 @@ export interface components {
+       slotIncrementMinutes: number;
+       rsvpCapacityHardLimit: boolean;
+       icon: string | null;
++      proxyJoins: boolean;
+       /** @enum {string} */
+       identityMode: "open" | "verified";
+       /** @enum {string} */
+@@ -8928,6 +8933,7 @@ export interface components {
+       slotIncrementMinutes: number;
+       rsvpCapacityHardLimit: boolean;
+       icon: string | null;
++      proxyJoins: boolean;
+       /** @enum {string} */
+       identityMode: "open" | "verified";
+       /** @enum {string} */
+diff --git a/packages/contracts/openapi.json b/packages/contracts/openapi.json
+index e738d230f..fc2d7a6c2 100644
+--- a/packages/contracts/openapi.json
++++ b/packages/contracts/openapi.json
+@@ -510,6 +510,7 @@
+           "slotIncrementMinutes": { "type": "integer" },
+           "rsvpCapacityHardLimit": { "type": "boolean" },
+           "icon": { "type": ["string", "null"] },
++          "proxyJoins": { "type": "boolean" },
+           "identityMode": { "type": "string", "enum": ["open", "verified"] },
+           "readAccess": {
+             "type": "string",
+@@ -575,6 +576,7 @@
+           "slotIncrementMinutes",
+           "rsvpCapacityHardLimit",
+           "icon",
++          "proxyJoins",
+           "identityMode",
+           "readAccess",
+           "meetingsEnabled",
+@@ -870,6 +872,7 @@
+           "slotIncrementMinutes": { "type": "integer" },
+           "rsvpCapacityHardLimit": { "type": "boolean" },
+           "icon": { "type": ["string", "null"] },
++          "proxyJoins": { "type": "boolean" },
+           "identityMode": { "type": "string", "enum": ["open", "verified"] },
+           "readAccess": {
+             "type": "string",
+@@ -927,6 +930,7 @@
+           "slotIncrementMinutes",
+           "rsvpCapacityHardLimit",
+           "icon",
++          "proxyJoins",
+           "identityMode",
+           "readAccess",
+           "meetingsEnabled",
+@@ -8101,6 +8105,10 @@
+                       null
+                     ]
+                   },
++                  "proxyJoins": {
++                    "type": "boolean",
++                    "description": "People who sign in through the proxy join this event. Omitted: unchanged on edit, off on create"
++                  },
+                   "identityMode": {
+                     "type": "string",
+                     "enum": ["open", "verified"],
+@@ -8302,6 +8310,10 @@
+                       null
+                     ]
+                   },
++                  "proxyJoins": {
++                    "type": "boolean",
++                    "description": "People who sign in through the proxy join this event. Omitted: unchanged on edit, off on create"
++                  },
+                   "identityMode": {
+                     "type": "string",
+                     "enum": ["open", "verified"],
+diff --git a/packages/contracts/src/event.ts b/packages/contracts/src/event.ts
+index f0a91af1e..60184d076 100644
+--- a/packages/contracts/src/event.ts
++++ b/packages/contracts/src/event.ts
+@@ -35,6 +35,12 @@ export const eventSettingsBodySchema = z.object({
+     .describe(`One of ${SLOT_INCREMENT_OPTIONS.join(", ")}`),
+   rsvpCapacityHardLimit: z.boolean().default(false),
+   icon: z.enum(EVENT_ICON_NAMES).nullable().optional(),
++  proxyJoins: z
++    .boolean()
++    .optional()
++    .describe(
++      "People who sign in through the proxy join this event. Omitted: unchanged on edit, off on create"
++    ),
+   identityMode: z
+     .enum(IDENTITY_MODES)
+     .optional()
+@@ -74,6 +80,7 @@ export const eventViewSchema = z
+     slotIncrementMinutes: z.number().int(),
+     rsvpCapacityHardLimit: z.boolean(),
+     icon: z.string().nullable(),
++    proxyJoins: z.boolean(),
+     identityMode: z.enum(IDENTITY_MODES),
+     readAccess: z.enum(READ_ACCESS),
+     meetingsEnabled: z.boolean(),
+diff --git a/packages/domain/src/event.ts b/packages/domain/src/event.ts
+index a66c9c760..d2be9a0aa 100644
+--- a/packages/domain/src/event.ts
++++ b/packages/domain/src/event.ts
+@@ -39,6 +39,7 @@ export type Event = {
+   /** When true, a session's capacity (> 0) rejects further RSVPs once reached. */
+   rsvpCapacityHardLimit: boolean;
+   icon?: string | null;
++  proxyJoins: boolean;
+   identityMode: IdentityMode;
+   readAccess: ReadAccess;
+   /** Whether attendees can book 1-on-1 meetings with each other. */
+diff --git a/server/kernel/proxy-actor.ts b/server/kernel/proxy-actor.ts
+index 38e72c6f0..12985017c 100644
+--- a/server/kernel/proxy-actor.ts
++++ b/server/kernel/proxy-actor.ts
+@@ -4,6 +4,7 @@ import { getRepositories } from "@/db/container";
+ 
+ import type { Actor } from "./actor";
+ import { makePerson } from "./make-person";
++import { joinProxyEvents } from "./proxy-join";
+ import { inspectProxyRequest, type ProxyRequest } from "./proxy-sign-in";
+ import { unitOfWork } from "./unit-of-work";
+ 
+@@ -64,6 +65,10 @@ export async function readProxyIdentity(
+       )
+     ).guest;
+   }
++  if (guest && request?.trusted && trustedOrigin)
++    await joinProxyEvents(guest.id).catch((error) =>
++      console.error("A proxy person could not join the events:", error)
++    );
+   return {
+     request,
+     guestId: guest?.id ?? null,
+diff --git a/server/kernel/proxy-join.ts b/server/kernel/proxy-join.ts
+new file mode 100644
+index 000000000..612abef69
+--- /dev/null
++++ b/server/kernel/proxy-join.ts
+@@ -0,0 +1,42 @@
++import { getRepositories } from "@/db/container";
++
++import { recordingShownGuests } from "./shown-guests";
++import { unitOfWork } from "./unit-of-work";
++
++const joined = new Set<string>();
++// A join that began before a switch change must not enter the memo after it.
++let generation = 0;
++
++export function forgetProxyJoins() {
++  generation++;
++  joined.clear();
++}
++
++export async function joinProxyEvents(guestId: string) {
++  if (joined.has(guestId)) return;
++  const started = generation;
++  const { events, guests } = getRepositories();
++  const joining = (await events.list()).filter((e) => e.proxyJoins);
++  if (joining.length > 0) {
++    const member = new Set(
++      (await guests.listEventsByGuests([guestId]))
++        .get(guestId)
++        ?.map((e) => e.id)
++    );
++    const missing = joining.filter((e) => !member.has(e.id)).map((e) => e.id);
++    if (missing.length > 0)
++      await unitOfWork.run((tx) =>
++        recordingShownGuests(
++          tx,
++          missing,
++          async () => {
++            for (const eventId of missing)
++              await tx.guests.assignToEvent(eventId, [guestId]);
++          },
++          { actor: { type: "system" }, at: new Date() },
++          [guestId]
++        )
++      );
++  }
++  if (generation === started) joined.add(guestId);
++}
+diff --git a/server/modules/events/application/events.ts b/server/modules/events/application/events.ts
+index 22bcc128e..d922a9c7c 100644
+--- a/server/modules/events/application/events.ts
++++ b/server/modules/events/application/events.ts
+@@ -19,6 +19,7 @@ import {
+ 
+ import type { Actor } from "@/server/kernel/actor";
+ import { byAdmin } from "@/server/kernel/change-context";
++import { forgetProxyJoins } from "@/server/kernel/proxy-join";
+ import {
+   conflict,
+   type Failure,
+@@ -53,6 +54,7 @@ export interface EventSettingsInput {
+   slotIncrementMinutes: number;
+   rsvpCapacityHardLimit?: boolean;
+   icon?: string | null;
++  proxyJoins?: boolean;
+   identityMode?: IdentityMode;
+   readAccess?: ReadAccess;
+ }
+@@ -110,6 +112,7 @@ type EventSettings = Pick<
+   identityMode?: IdentityMode;
+   readAccess?: ReadAccess;
+   proposalHelp?: string;
++  proxyJoins?: boolean;
+ };
+ 
+ function isKnownTimeZone(timeZone: string): boolean {
+@@ -219,6 +222,7 @@ function parseSettings(
+       slotIncrementMinutes,
+       rsvpCapacityHardLimit,
+       icon,
++      proxyJoins: input.proxyJoins,
+       identityMode,
+       readAccess,
+     },
+@@ -299,15 +303,15 @@ export const createEvent =
+     }
+ 
+     try {
+-      return ok(
+-        await repos.events.create({
+-          ...parsed.data,
+-          proposalHelp: parsed.data.proposalHelp ?? "",
+-          identityMode: parsed.data.identityMode ?? "verified",
+-          readAccess: parsed.data.readAccess ?? defaultReadAccess(),
+-          ...phases,
+-        })
+-      );
++      const created = await repos.events.create({
++        ...parsed.data,
++        proposalHelp: parsed.data.proposalHelp ?? "",
++        identityMode: parsed.data.identityMode ?? "verified",
++        readAccess: parsed.data.readAccess ?? defaultReadAccess(),
++        ...phases,
++      });
++      if (created.proxyJoins) forgetProxyJoins();
++      return ok(created);
+     } catch (e) {
+       // A concurrent create can win the race between the findBySlug check
+       // above and this insert.
+@@ -332,7 +336,8 @@ export const updateEvent =
+     const parsed = parseSettings(input);
+     if (!("data" in parsed)) return parsed;
+ 
+-    return uow.run(async (tx) => {
++    let switchChanged = false;
++    const result = await uow.run(async (tx) => {
+       const existing = await tx.events.findById(input.id);
+       if (!existing) return eventNotFound();
+       if (existing.version !== input.expectedVersion)
+@@ -367,6 +372,7 @@ export const updateEvent =
+         ? await recordingModeLocks(tx, input.id, update, by)
+         : await update();
+       if (!updated) return eventChangedMeanwhile(tx, input.id);
++      switchChanged = updated.proxyJoins !== existing.proxyJoins;
+ 
+       // 1-on-1 slots are this same grid, so a new increment re-reads what people
+       // declared. A coarser grid is the dangerous direction: a surviving 10:00 row
+@@ -378,6 +384,8 @@ export const updateEvent =
+       tx.record(changes.eventChanged(updated, by));
+       return ok(updated);
+     });
++    if (switchChanged) forgetProxyJoins();
++    return result;
+   };
+ 
+ // A mode change moves the lock on every event the members take part in.
+diff --git a/server/modules/events/http/view.ts b/server/modules/events/http/view.ts
+index 4eb4822b2..f77a50491 100644
+--- a/server/modules/events/http/view.ts
++++ b/server/modules/events/http/view.ts
+@@ -28,6 +28,7 @@ export function toEventView(e: Event): z.input<typeof eventViewSchema> {
+     slotIncrementMinutes: e.slotIncrementMinutes,
+     rsvpCapacityHardLimit: e.rsvpCapacityHardLimit,
+     icon: e.icon ?? null,
++    proxyJoins: e.proxyJoins,
+     identityMode: e.identityMode,
+     readAccess: e.readAccess,
+     meetingsEnabled: e.meetingsEnabled,
+diff --git a/tests/helpers/admin-api.ts b/tests/helpers/admin-api.ts
+index ce5880a49..0d7cf22bf 100644
+--- a/tests/helpers/admin-api.ts
++++ b/tests/helpers/admin-api.ts
+@@ -148,6 +148,7 @@ export type EventInput = {
+   breakMinutes: string;
+   slotIncrementMinutes: string;
+   rsvpCapacityHardLimit?: boolean;
++  proxyJoins?: boolean;
+   icon?: string;
+ };
+ 
+diff --git a/tests/helpers/factories.ts b/tests/helpers/factories.ts
+index 2866ad776..62ec710a8 100644
+--- a/tests/helpers/factories.ts
++++ b/tests/helpers/factories.ts
+@@ -32,6 +32,7 @@ export async function createEvent(opts?: {
+   slotIncrementMinutes?: number;
+   rsvpCapacityHardLimit?: boolean;
+   identityMode?: "open" | "verified";
++  proxyJoins?: boolean;
+ }): Promise<Event> {
+   const { events } = getRepositories();
+   const now = new Date();
+@@ -84,6 +85,7 @@ export async function createEvent(opts?: {
+     timezone: "UTC",
+     rsvpCapacityHardLimit: opts?.rsvpCapacityHardLimit ?? false,
+     identityMode: opts?.identityMode,
++    proxyJoins: opts?.proxyJoins ?? false,
+   });
+ }
+ 
+diff --git a/tests/integration/api-proxy-sign-in.test.ts b/tests/integration/api-proxy-sign-in.test.ts
+index 4d5cf4f23..9ccf34029 100644
+--- a/tests/integration/api-proxy-sign-in.test.ts
++++ b/tests/integration/api-proxy-sign-in.test.ts
+@@ -21,6 +21,11 @@ import { makePerson } from "@/server/kernel/make-person";
+ import { hashProxySecret } from "@/server/kernel/proxy-sign-in";
+ import { unitOfWork } from "@/server/kernel/unit-of-work";
+ 
++import {
++  createEventAction,
++  loginAsAdmin,
++  updateEventAction,
++} from "../helpers/admin-api";
+ import { resetTestDb, setupTestDb } from "../helpers/db";
+ import { createEvent, createGuest } from "../helpers/factories";
+ import {
+@@ -654,3 +659,89 @@ describe("the proxy sign-in settings", { tags: ["025-US1"] }, () => {
+     expect(res.status).toBe(403);
+   });
+ });
++
++describe("events the proxy people join", { tags: ["025-US1"] }, () => {
++  beforeEach(() => vi.stubEnv("SITE_PASSWORD", ""));
++
++  const headers = { "X-Forwarded-Email": EMAIL };
++  const eventIdsOf = async (guestId: string) =>
++    (await getRepositories().guests.listEventsByGuests([guestId]))
++      .get(guestId)
++      ?.map((e) => e.id) ?? [];
++  const identity = async () =>
++    (await (await request("/api/v1/me/identity", headers)).json()) as {
++      guestId: string;
++    };
++
++  it("adds a new person to the events with the switch on, and only once", async () => {
++    const joined = await createEvent({ proxyJoins: true });
++    await createEvent();
++    await configure({ createPeople: true });
++
++    const { guestId } = await identity();
++    expect(await eventIdsOf(guestId)).toEqual([joined.id]);
++
++    await getRepositories().guests.removeFromEvent(joined.id, [guestId]);
++    await identity();
++    expect(await eventIdsOf(guestId)).toEqual([]);
++  });
++
++  it("adds an existing person when the switch is turned on", async () => {
++    const guest = await createGuest({ email: EMAIL });
++    const event = await createEvent();
++    await configure();
++    await identity();
++    expect(await eventIdsOf(guest.id)).toEqual([]);
++
++    await loginAsAdmin();
++    const fields = {
++      name: event.name,
++      description: "",
++      website: "",
++      timezone: "UTC",
++      maxSessionDuration: "120",
++      breakMinutes: "10",
++      slotIncrementMinutes: "30",
++    };
++    const updated = await updateEventAction({
++      ...fields,
++      id: event.id,
++      expectedVersion: event.version,
++      proxyJoins: true,
++    });
++    expect(updated.ok).toBe(true);
++    await identity();
++    expect(await eventIdsOf(guest.id)).toEqual([event.id]);
++
++    await getRepositories().guests.removeFromEvent(event.id, [guest.id]);
++    for (const [step, proxyJoins] of [false, true].entries())
++      await updateEventAction({
++        ...fields,
++        id: event.id,
++        expectedVersion: event.version + 1 + step,
++        proxyJoins,
++      });
++    await identity();
++    expect(await eventIdsOf(guest.id)).toEqual([event.id]);
++  });
++
++  it("adds a known person to an event made with the switch on", async () => {
++    const guest = await createGuest({ email: EMAIL });
++    await configure();
++    await identity();
++
++    await loginAsAdmin();
++    await createEventAction({
++      name: "New one",
++      description: "",
++      website: "",
++      timezone: "UTC",
++      maxSessionDuration: "120",
++      breakMinutes: "10",
++      slotIncrementMinutes: "30",
++      proxyJoins: true,
++    });
++    await identity();
++    expect(await eventIdsOf(guest.id)).toHaveLength(1);
++  });
++});
+diff --git a/tests/integration/golden/snapshot-open-cookie-protected-guest.json b/tests/integration/golden/snapshot-open-cookie-protected-guest.json
+index c9a137185..f8262af83 100644
+--- a/tests/integration/golden/snapshot-open-cookie-protected-guest.json
++++ b/tests/integration/golden/snapshot-open-cookie-protected-guest.json
+@@ -14,6 +14,7 @@
+     "slotIncrementMinutes": 30,
+     "rsvpCapacityHardLimit": false,
+     "icon": null,
++    "proxyJoins": false,
+     "identityMode": "open",
+     "readAccess": "public",
+     "meetingsEnabled": false,
+diff --git a/tests/integration/golden/snapshot-open-guest.json b/tests/integration/golden/snapshot-open-guest.json
+index 2ba4cced1..52748f0c4 100644
+--- a/tests/integration/golden/snapshot-open-guest.json
++++ b/tests/integration/golden/snapshot-open-guest.json
+@@ -14,6 +14,7 @@
+     "slotIncrementMinutes": 30,
+     "rsvpCapacityHardLimit": false,
+     "icon": null,
++    "proxyJoins": false,
+     "identityMode": "open",
+     "readAccess": "public",
+     "meetingsEnabled": false,
+diff --git a/tests/integration/golden/snapshot-site-password.json b/tests/integration/golden/snapshot-site-password.json
+index c9a137185..f8262af83 100644
+--- a/tests/integration/golden/snapshot-site-password.json
++++ b/tests/integration/golden/snapshot-site-password.json
+@@ -14,6 +14,7 @@
+     "slotIncrementMinutes": 30,
+     "rsvpCapacityHardLimit": false,
+     "icon": null,
++    "proxyJoins": false,
+     "identityMode": "open",
+     "readAccess": "public",
+     "meetingsEnabled": false,
+diff --git a/tests/integration/golden/snapshot-verified-guest.json b/tests/integration/golden/snapshot-verified-guest.json
+index 0f5e88c07..3b60d3347 100644
+--- a/tests/integration/golden/snapshot-verified-guest.json
++++ b/tests/integration/golden/snapshot-verified-guest.json
+@@ -14,6 +14,7 @@
+     "slotIncrementMinutes": 30,
+     "rsvpCapacityHardLimit": false,
+     "icon": null,
++    "proxyJoins": false,
+     "identityMode": "open",
+     "readAccess": "public",
+     "meetingsEnabled": false,
+diff --git a/tests/unit/event-phases.test.ts b/tests/unit/event-phases.test.ts
+index e1f5e4b0e..14ef2fad7 100644
+--- a/tests/unit/event-phases.test.ts
++++ b/tests/unit/event-phases.test.ts
+@@ -26,6 +26,7 @@ function makeEvent(overrides: Partial<Event>): Event {
+     slotIncrementMinutes: 30,
+     timezone: "UTC",
+     rsvpCapacityHardLimit: false,
++    proxyJoins: false,
+     identityMode: "open",
+     readAccess: "public",
+     meetingsEnabled: false,

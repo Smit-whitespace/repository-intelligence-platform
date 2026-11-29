@@ -1,0 +1,176 @@
+diff --git a/docs/CMUX_MINI_RUNNER.md b/docs/CMUX_MINI_RUNNER.md
+index 3794c0749..61820b7ee 100644
+--- a/docs/CMUX_MINI_RUNNER.md
++++ b/docs/CMUX_MINI_RUNNER.md
+@@ -345,9 +345,12 @@ What `--apply` does:
+      runner's and glaeda's own processes, git maintenance, multiplexer and agent sessions with
+      everything under them, and `~/.cache/git-repair/protected` are spared), runs the same
+      disk pressure pass detached and always exits 0. One pass runs at a time per host
+-     (`~/.cache/glaeda-disk/hook-pass.lock`): a trigger at or above glaeda-disk's target is
+-     skipped, and triggers that arrive while a pass runs leave one `hook-pass.pending` the
+-     running pass serves with a single follow-up; both skips get a line in glaeda-disk's run log.
++     (`~/.cache/glaeda-disk/hook-pass.lock`): admission triggers at or above glaeda-disk's target
++     are skipped, but job completion always triggers cleanup of finished build caches, even
++     with ample free space. The disk policy preserves live/queued work and one working cache
++     per kind; `outlived_build_caches.bytes` measures the remaining finished caches.
++     Triggers that arrive while a pass runs leave one `hook-pass.pending` the running pass
++     serves with a single follow-up; both skips get a line in glaeda-disk's run log.
+      Only that queued pass waits for a running job: every other `--pressure --apply` run (a manual
+      one, the disk-pressure LaunchAgent's, idle-repair's, the hook's own floor evictions) reclaims
+      out of band instead of queueing behind it -- the families no job owns
+diff --git a/scripts/glaeda-cmux-runner-hook b/scripts/glaeda-cmux-runner-hook
+index d5f85437b..b227ae6dd 100755
+--- a/scripts/glaeda-cmux-runner-hook
++++ b/scripts/glaeda-cmux-runner-hook
+@@ -77,7 +77,8 @@ safety brake. glaeda-fleet-status reads the completed lines (source "jobs").
+ 
+ job-completed stops the sampler (it writes the record), starts the same disk pressure pass detached (bounded
+ by its own timeout, so the runner takes its next job at once) and always exits 0. One such pass runs at a time per
+-host: a trigger at or above glaeda-disk's target is skipped, and one that arrives while a pass runs is coalesced
++host: admission triggers at or above glaeda-disk's target are skipped, but job completion always triggers cleanup
++of finished build caches. A trigger that arrives while a pass runs is coalesced
+ into that pass's single follow-up (both logged in glaeda-disk's run log as "runner hook" skips). A
+ cmux compile admission may leave a bounded `glaeda-compile-telemetry.json` in `RUNNER_TEMP`; the completed
+ record embeds its cache and phase counters after validating the run identity.
+@@ -14830,7 +14831,7 @@ def disk_pressure_run(explicit: str | None, floor_gib: float = 0.0,
+         return f"glaeda-disk skipped: {type(error).__name__}", False
+ 
+ 
+-# job-completed's passes: one at a time per host, triggers coalesced, none started above the target. Every job on
++# Disk passes: one at a time per host, triggers coalesced; completion triggers run even above the target. Every job on
+ # every runner started its own detached pass, and a pass takes 11-28 min under pressure, so on cmux14 2889 of 2986
+ # passes (2026-10-24..26) skipped as eviction_busy, each still starting glaeda-disk and measuring (median 10.6 s).
+ DISK_PASS_LOCK = "hook-pass.lock"  # held by the one bounding process running passes (DISK_BOUND), never by a hook
+@@ -15084,11 +15085,13 @@ def disk_pass_running(lock: Path) -> bool:
+     return False
+ 
+ 
+-def disk_pressure_detached(explicit: str | None, timeout: float = BACKGROUND_DISK_TIMEOUT_S) -> str:
++def disk_pressure_detached(explicit: str | None, timeout: float = BACKGROUND_DISK_TIMEOUT_S,
++                           *, job_completed: bool = False) -> str:
+     """job-completed's pass: glaeda-disk --pressure in a detached process (DISK_BOUND), each pass bounded by
+     BACKGROUND_DISK_TIMEOUT_S, so the runner takes its next job at once ("Complete runner" took 121-124 s on main's
+-    macOS jobs while job-completed waited on it). One pass at a time per host: a trigger above glaeda-disk's target is
+-    skipped (a stat and a log read); otherwise it writes the pending trigger, and while a pass runs it is coalesced
++    macOS jobs while job-completed waited on it). One pass at a time per host: an admission trigger above glaeda-disk's
++    target is skipped (a stat and a log read). Completion always writes a trigger to remove finished build caches,
++    regardless of free space. While a pass runs the trigger is coalesced
+     into it (the running pass does one more for every batch of triggers), so no trigger is lost and none queues.
+     The child leaves the runner's session and execs with RUNNER_TRACKING_ID dropped, so the runner's orphan cleanup
+     does not kill it, and closes every inherited fd, so it holds no lock of this job's. Best effort: returns a note,
+@@ -15103,7 +15106,7 @@ def disk_pressure_detached(explicit: str | None, timeout: float = BACKGROUND_DIS
+         timeout = min(timeout, BACKGROUND_DISK_TIMEOUT_MAX_S)
+         state, log = disk_state_dir(), disk_run_log()
+         free, targets = free_gib(str(Path.home())), disk_targets(log, config=disk_config_sha256(argv[1]))
+-        if targets is not None and disk_short(targets) == "":
++        if not job_completed and targets is not None and disk_short(targets) == "":
+             disk_skip_line(HOOK_SKIP_ABOVE_TARGET, free, targets)
+             return f"glaeda-disk skipped: every filesystem at or above its target ({free:.1f} GiB free on home)"
+         state.mkdir(parents=True, exist_ok=True)
+@@ -15924,7 +15927,7 @@ def main(argv: list[str] | None = None) -> int:
+         # both phases trigger the one queued pass: job-started ran its own pass before every job, which spent 10-20 s
+         # measuring and then skipped as busy behind the queue's (cmux14, 2026-10-26: 23 of 28 busy skips in an hour
+         # came within 150 s of a job start); under the floor, evict() above still frees space before admitting
+-        note = disk_pressure_detached(args.disk)
++        note = disk_pressure_detached(args.disk, job_completed=args.phase == "job-completed")
+         print(f"{PREFIX}: {note}", flush=True)
+     if args.phase == "job-completed" and args.promotion_lease is None:  # last: between this job and the next
+         note = install_staged_hook(Path(__file__).resolve().parent)
+diff --git a/scripts/glaeda-disk b/scripts/glaeda-disk
+index 5c7b5cb96..3fa7e23fd 100755
+--- a/scripts/glaeda-disk
++++ b/scripts/glaeda-disk
+@@ -1347,6 +1347,7 @@ CMUX_NEXT_DRAIN_HOOK_SHA256 = frozenset({
+     "f7e6ab44787e5a3cff88b4a053705a853a92b13a557242f71ef9579734bcbd09",
+     "1ce4c03ed98484700e221db0067a56f18c74b2627503afe198871db040984e53",
+     "e086936669eca0a96cc84a68635f8bbb04fc00fe7719a4eab175b8872bc76481",
++    "a48e38f5529e334d88785385b96b1c23ffdcd6c9a9794aa92a4869c13bf73d1f",
+ })
+ CMUX_NEXT_CI_PRESERVED_NAMES = frozenset({
+     "SourcePackages", "ModuleCache.noindex", "SDKStatCaches.noindex",
+diff --git a/scripts/test-glaeda-cmux-runner.py b/scripts/test-glaeda-cmux-runner.py
+index 95637f699..7eefdffe8 100644
+--- a/scripts/test-glaeda-cmux-runner.py
++++ b/scripts/test-glaeda-cmux-runner.py
+@@ -1669,6 +1669,27 @@ def test_a_refused_job_skips_the_disk_pass_when_it_completes(self) -> None:
+         self.assertEqual(again.returncode, 0)
+         self.assertTrue(wait_for_path(marker), "the refusal's note is used once")
+ 
++    def test_job_completed_cleans_even_above_the_disk_target(self) -> None:
++        marker = self.dir / "disk-pass"
++        disk = make_executable(self.dir / "glaeda-disk", "import pathlib\n"
++                               f"pathlib.Path({os.fspath(marker)!r}).touch()\n")
++        with mock.patch.dict(os.environ, {"HOME": os.fspath(self.dir)}):
++            log = hook.disk_run_log()
++            log.parent.mkdir(parents=True, exist_ok=True)
++            log.write_text(json.dumps({
++                "at": time.strftime("%Y-%m-%dT%H:%M:%S%z"), "mode": "pressure",
++                "targets": {os.fspath(self.dir): 1}, "default_targets": True,
++                "config_sha256": hook.disk_config_sha256(os.fspath(disk)),
++                "floor_gib": hook.hooks_floor_gib(), "skipped": None,
++            }) + "\n")
++            self.assertEqual(hook.disk_short(hook.disk_targets(
++                log, config=hook.disk_config_sha256(os.fspath(disk)))), "")
++        result = self.run_hook("job-completed", None, None, "--disk", os.fspath(disk),
++                               "--state-dir", os.fspath(self.dir / "state"))
++        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
++        self.assertIn("glaeda-disk started in the background", result.stdout)
++        self.assertTrue(wait_for_path(marker), "finished caches need a pass even with ample free disk")
++
+     def test_job_completed_disk_pass_runs_detached_and_bounded(self) -> None:
+         """job-completed held its runner up to DISK_TIMEOUT_S (120 s) on glaeda-disk: "Complete runner" took 121-124 s
+         on main's macOS jobs, and dependent jobs waited for it. The pass now runs detached, still bounded, by its own
+@@ -8168,8 +8189,8 @@ def popen(argv, *a, **kw):  # subprocess.run (the origin read) still runs for re
+ 
+ 
+ class DiskPassCoalesceTest(unittest.TestCase):
+-    """job-completed's disk passes: one at a time per host, triggers coalesced into one follow-up, none started above
+-    glaeda-disk's target. On cmux14, 2889 of 2986 passes (2026-10-24..26) skipped as eviction_busy: every job started
++    """Disk passes: one at a time per host, triggers coalesced into one follow-up. Only admission skips above target.
++    On cmux14, 2889 of 2986 passes (2026-10-24..26) skipped as eviction_busy: every job started
+     a pass while one (11-28 min) still held evict.lock."""
+ 
+     def setUp(self) -> None:
+@@ -8282,6 +8303,20 @@ def test_a_trigger_above_target_is_skipped_without_a_pass(self) -> None:
+         self.assertEqual(self.run_count(), 0)
+         self.assertEqual(self.logged()[-1], hook.HOOK_SKIP_ABOVE_TARGET)
+ 
++    def test_completion_above_target_coalesces_into_the_running_pass(self) -> None:
++        disk = self.fake_disk()
++        self.write_target(0.001)
++        with self.lock.open("a") as held:
++            fcntl.flock(held, fcntl.LOCK_EX)
++            for _ in range(5):
++                self.assertIn("coalesced", hook.disk_pressure_detached(os.fspath(disk), job_completed=True))
++            self.assertTrue(self.pending.exists())
++            self.assertEqual(self.run_count(), 0)
++            self.assertEqual(self.logged().count(hook.HOOK_SKIP_COALESCED), 5)
++        self.assertEqual(self.bound(disk).wait(30), 0)
++        self.assertEqual(self.run_count(), 1)
++        self.assertFalse(self.waiting())
++
+     def test_the_detached_pass_never_keeps_the_job_workspace_as_its_cwd(self) -> None:
+         """cmux8s-mac-mini, 2026-10-27: the pass forked from job-completed kept the runner checkout it started in as
+         its cwd, so glaeda-disk's checkout evictions read that checkout as in use."""
+diff --git a/scripts/test-glaeda-disk.py b/scripts/test-glaeda-disk.py
+index 330f99a7d..ae8b70f70 100644
+--- a/scripts/test-glaeda-disk.py
++++ b/scripts/test-glaeda-disk.py
+@@ -7157,6 +7157,9 @@ def test_cua_source_clone_keeps_the_nightly_window_and_its_build_tree_does_not(s
+         self.assertFalse(gd.cua_source_clone(fam, build))
+         self.assertEqual(gd.item_window(fam, src, gd.DEFAULT_AGE_HOURS, frozenset()), 12.0)
+         self.assertEqual(gd.item_window(fam, build, gd.DEFAULT_AGE_HOURS, frozenset()), 1.0)
++        with mock.patch.object(gd, "BUILD_CACHES_UNWINDOWED", True):
++            self.assertEqual(gd.item_window(fam, src, gd.DEFAULT_AGE_HOURS, frozenset()), 12.0)
++            self.assertEqual(gd.item_window(fam, build, gd.DEFAULT_AGE_HOURS, frozenset()), 1.0)
+ 
+     def test_registry_images_go_at_any_age_under_pressure_only(self) -> None:
+         fam = gd.Family(gd.TART_IMAGES, Path("/x/OCIs"), True, "pull again", min_idle_hours=gd.TART_IDLE_HOURS)
+@@ -8795,6 +8798,7 @@ def test_a_finished_builds_cache_goes_on_the_next_pass_with_no_pressure(self) ->
+         self.assertFalse((self.root / "finished").exists())
+         self.assertTrue((self.root / "live").exists(), "a running build's cache stays")
+         self.assertEqual(json.loads(summary.read_text())["outlived_build_caches"]["count"], 0)
++        self.assertEqual(json.loads(summary.read_text())["outlived_build_caches"]["bytes"], 0)
+ 
+     def test_build_caches_keep_their_windows_off_a_fleet_mini_or_when_turned_off(self) -> None:
+         make(self.root / "finished", age_hours=0.05)

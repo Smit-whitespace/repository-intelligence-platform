@@ -1,0 +1,199 @@
+"""The review result and its two renderings, text and JSON.
+
+Nothing here prints the acceptance syntax, and secret-looking values are
+masked even inside a note's reason. The text rendering also escapes control
+and format characters, so a staged path holding a newline, an ANSI escape or
+a bidi override cannot add, move or erase rows in a terminal.
+"""
+
+import json
+import re
+import unicodedata
+from dataclasses import dataclass
+
+from app.review.models import Finding
+from app.review.values import credential_tokens, mask_value
+
+_SYNTAX = re.compile(r"rip\s*:\s*accepted", re.IGNORECASE)
+_REDACTED = "[acceptance syntax removed]"
+
+
+@dataclass(frozen=True)
+class ReviewedFinding:
+    finding: Finding
+    accepted: bool
+    self_accepted: bool
+    reason: str | None
+    blocks: bool
+
+
+@dataclass(frozen=True)
+class ReviewReport:
+    findings: tuple[ReviewedFinding, ...]
+    checked_files: int
+    changed_lines: int
+    not_checked: dict[str, int]
+    notes: int
+    seconds: float
+    blocking_requested: bool = False
+    generated: tuple[str, ...] = ()
+    """Generated or minified code files, skipped by the code checks, by path."""
+    long_lines: tuple[tuple[str, int], ...] = ()
+    """Added lines over 1,000 characters that the code checks skipped, as
+    (path, staged line number). Listed by location only: the content could
+    hold anything, a secret included, so it is never printed."""
+
+    @property
+    def long_lines_skipped(self) -> int:
+        return len(self.long_lines)
+
+    @property
+    def exit_code(self) -> int:
+        return 1 if any(item.blocks for item in self.findings) else 0
+
+
+def _safe(text: str) -> str:
+    """Make ``text`` safe to print: no acceptance syntax, no credentials."""
+
+    for token in sorted(set(credential_tokens(text)), key=len, reverse=True):
+        text = text.replace(token, mask_value(token))
+    return _SYNTAX.sub(_REDACTED, text)
+
+
+_ESCAPED_CATEGORIES = frozenset({"Cc", "Cf", "Zl", "Zp"})
+
+
+def printable(text: str) -> str:
+    r"""Escape control and format characters for a terminal: C0, DEL and C1
+    as ``\xNN``, others (bidi overrides, zero-width, line separators) as
+    ``\u{XXXX}``. Everything else is unchanged."""
+
+    out: list[str] = []
+    for ch in text:
+        if unicodedata.category(ch) not in _ESCAPED_CATEGORIES:
+            out.append(ch)
+        elif ord(ch) <= 0xFF:
+            out.append(f"\\x{ord(ch):02x}")
+        else:
+            out.append(f"\\u{{{ord(ch):04x}}}")
+    return "".join(out)
+
+
+def _text(text: str) -> str:
+    """``_safe`` for the text rendering: also escapes control characters."""
+
+    return printable(_safe(text))
+
+
+def _where(item: ReviewedFinding) -> str:
+    finding = item.finding
+    if finding.line is None:
+        return finding.path
+    where = f"{finding.path}:{finding.line}"
+    return f"{where} (removed)" if finding.side == "removed" else where
+
+
+def _row(item: ReviewedFinding, width: int) -> str:
+    where = _text(_where(item))
+    line = f"{item.finding.check_id:<8}{where:<{width}}  {_text(item.finding.message)}"
+    if item.self_accepted and item.reason:
+        line += f' — "{_text(item.reason)}"'
+    return line
+
+
+def render_text(report: ReviewReport) -> str:
+    out = ["rip review --staged", ""]
+    open_items = [i for i in report.findings if not i.self_accepted]
+    accepted_items = [i for i in report.findings if i.self_accepted]
+    width = max((len(_text(_where(i))) for i in report.findings), default=0)
+
+    out.extend(_row(item, width) for item in open_items)
+    if accepted_items:
+        if open_items:
+            out.append("")
+        out.append("Self-accepted in this commit")
+        out.extend(_row(item, width) for item in accepted_items)
+    if report.findings:
+        out.append("")
+
+    total = len(report.findings)
+    informational = sum(1 for i in report.findings if i.finding.informational)
+    noun = "finding" if total == 1 else "findings"
+    summary = f"{total} {noun}"
+    if informational:
+        summary += f" ({informational} informational)"
+    if accepted_items:
+        summary += f", {len(accepted_items)} self-accepted"
+    out.append(
+        f"{summary}. Checked {report.checked_files} files, "
+        f"{report.changed_lines} changed lines in {report.seconds:.2f} s."
+    )
+
+    skipped = sum(report.not_checked.values())
+    if skipped:
+        kinds = ", ".join(_text(kind) for kind in sorted(report.not_checked))
+        out.append(
+            f"Not checked: {skipped} files ({kinds}) — no rules for these languages."
+        )
+    if report.generated:
+        paths = ", ".join(_text(path) for path in report.generated)
+        out.append(f"Not checked (generated or minified): {paths}")
+    if report.long_lines:
+        places = ", ".join(f"{_text(path)}:{line}" for path, line in report.long_lines)
+        out.append(f"Not checked (line over 1,000 characters): {places}")
+
+    if any(i.finding.always_blocks for i in report.findings):
+        out.append("A staged secret file blocks the commit in every mode.")
+    if not report.blocking_requested:
+        if report.exit_code == 0:
+            out.append(
+                "Warn mode: nothing was blocked. Use --block to stop commits on findings."
+            )
+        else:
+            out.append(
+                "Warn mode: only staged secret files block. "
+                "Use --block to stop commits on other findings."
+            )
+    out.append("These checks catch common forms only; see `rip review --help`.")
+    return "\n".join(out) + "\n"
+
+
+def render_json(report: ReviewReport) -> str:
+    data = {
+        "findings": [
+            {
+                "check_id": item.finding.check_id,
+                "path": _safe(item.finding.path),
+                "line": item.finding.line,
+                "side": item.finding.side,
+                "message": _safe(item.finding.message),
+                "informational": item.finding.informational,
+                "accepted": item.accepted,
+                "self_accepted": item.self_accepted,
+                "reason": _safe(item.reason) if item.reason is not None else None,
+                "blocks": item.blocks,
+            }
+            for item in report.findings
+        ],
+        "checked_files": report.checked_files,
+        "changed_lines": report.changed_lines,
+        "not_checked": dict(report.not_checked),
+        "generated": [_safe(path) for path in report.generated],
+        "long_lines": [
+            {"path": _safe(path), "line": line} for path, line in report.long_lines
+        ],
+        "long_lines_skipped": report.long_lines_skipped,
+        "notes": report.notes,
+        "seconds": round(report.seconds, 3),
+        "blocking_requested": report.blocking_requested,
+        "exit_code": report.exit_code,
+    }
+    text = json.dumps(data, indent=2, ensure_ascii=False)
+    # json escapes C0 itself; DEL, C1 and format characters (bidi overrides)
+    # get standard \u escapes too, which decode back to the same strings.
+    return "".join(
+        json.dumps(ch)[1:-1]
+        if ord(ch) >= 0x7F and unicodedata.category(ch) in _ESCAPED_CATEGORIES
+        else ch
+        for ch in text
+    )

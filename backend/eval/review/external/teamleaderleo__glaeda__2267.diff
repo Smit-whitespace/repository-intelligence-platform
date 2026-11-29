@@ -1,0 +1,486 @@
+diff --git a/scripts/glaeda-gh b/scripts/glaeda-gh
+index da81902dd..5e4d2986f 100755
+--- a/scripts/glaeda-gh
++++ b/scripts/glaeda-gh
+@@ -4842,8 +4842,34 @@ class Daemon:
+         if self.stale_now is not None:
+             self.stale_last = self.stale_record()
+         changed = False
++        # Notify on the first stale observation and on escalation. A re-exec is part of the open incident.
++        incident_key = f"stale:{policy_host()}"
++        stale_steps = incident_update(
++            self.now, "stale", {incident_key} if "stale" in firing or "stale" in held else set(),
++            {incident_key: firing["stale"][0]} if "stale" in firing else {})
++        stale_step = (stale_steps or {}).get(incident_key)
++        if stale_step is not None and stale_step["event"] == "recover":
++            self.send_alarm("stale", "info", incident_recovered(stale_step, "waited PR data is fresh again"),
++                            {"incident": stale_step["incident"]["id"], "event": "recover"},
++                            source_key=f"{stale_step['incident']['id']}:recover")
+         for name, (level, text, data) in firing.items():
+             last = self.alarms.get(name) or {}
++            if name == "stale":
++                if stale_step is None or not stale_step["send"]:  # held by its incident (or the ledger busy: next tick)
++                    if data.get("valve") == "restarting":
++                        self.write_notice("stale-restart", "info", "The daemon is restarting itself now.", data)
++                    if last.get("cleared") or not last:  # back after a clear: still the incident already sent
++                        self.alarms[name] = {**{k: v for k, v in last.items() if k != "cleared"},
++                                             "at": last.get("at", self.now), "level": last.get("level", level)}
++                        changed = True
++                    continue
++                inc = stale_step["incident"]
++                self.send_alarm(name, level, text + incident_said(stale_step),
++                                {**data, "incident": inc["id"], "event": stale_step["event"]},
++                                source_key=f"{inc['id']}:{stale_step['event']}:{inc['sends']}")
++                self.alarms[name] = {"at": self.now, "level": level, "text": text, "incident": inc["id"]}
++                changed = True
++                continue
+             # worse: it became a FIRE, or another REST window (GitHub keeps two core counters) is the one running dry
+             worse = level == "fire" and last.get("level") != "fire" or (
+                 isinstance(last.get("reset"), (int, float)) and abs(last["reset"] - data.get("reset", last["reset"]))
+@@ -4936,8 +4962,9 @@ class Daemon:
+         """One notice line (notice_line) at the daemon's time."""
+         notice_line(self.now, kind, level, text, data)
+ 
+-    def send_alarm(self, name: str, level: str, text: str, data: dict) -> None:
+-        """The notice line, then tell-coordinator in the background: a slow or missing inbox never holds a tick."""
++    def send_alarm(self, name: str, level: str, text: str, data: dict, source_key: str = "") -> None:
++        """The notice line, then tell-coordinator in the background: a slow or missing inbox never holds a tick.
++        SOURCE_KEY (an incident event's id) goes as --source-key, so coord_inbox sends that key once."""
+         log({"event": "alarm", "alarm": name, "level": level, "text": text})
+         self.write_notice(name, level, text, data)
+         if not (ALARM_CMD.is_file() and os.access(ALARM_CMD, os.X_OK)):
+@@ -4945,7 +4972,8 @@ class Daemon:
+             return
+         try:
+             self.alarm_procs.append(subprocess.Popen(
+-                [os.fspath(ALARM_CMD), "--from", "glaeda-gh", "--severity", level, text],
++                [os.fspath(ALARM_CMD), "--from", "glaeda-gh", "--severity", level,
++                 *(["--source-key", source_key] if source_key else []), text],
+                 stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                 start_new_session=True))
+         except OSError as error:
+@@ -15026,6 +15054,143 @@ def straggler_pass(key: str, data: dict, now: float, get: Callable[[str, list[st
+     return merged
+ 
+ 
++# The incident ledger: one alert per incident, not one per hour it lasts. forum-surge-inbox, 2026-11-20, after the
++# stale alarm said the same host's stale PR data again every ALARM_EVERY for hours (huge-blue: 15,762 s old) and each
++# host's straggler notice repeated hourly per label; Leo: "when it gets to states like this all of you need to be able
++# to temporarily let the messages go to some inbox that you later categorize/read". An incident opens on its
++# condition's first firing and is sent then. While it is open a repeat is counted, never sent (NOW's glaeda line and
++# daemon.json carry the ongoing state); only news is: a WARN becoming a FIRE, or what the caller calls news (the stale
++# valve restarting the daemon). Quiet for INCIDENT_CLOSE_AFTER closes it with one recovery naming the repeats held
++# back; firing again inside that window is the same incident (a flap), after it a fresh one with a new id. Held (the
++# quota or an upstream explains the old data) keeps it open and is never a recovery. incidents.json holds the open
++# ones; incidents.jsonl every decision (sent or held), so the sender's own rate can be counted beside the
++# recipient's, with the agent forum's work-post fields (cmuxterm-hq RFD 0018: channel, thread, kind, key) for its
++# producer adapter. Each send also carries its incident id as tell-coordinator's --source-key, coord_inbox's own
++# ledger, so a lost incidents.json still sends one message per incident event.
++INCIDENTS_FILE = "incidents.json"
++INCIDENT_LEDGER = "incidents.jsonl"
++INCIDENT_CLOSE_AFTER = 1800.0  # seconds the condition stays quiet before its incident closes (recovered)
++INCIDENT_LEDGER_KEEP = 2000  # lines incidents.jsonl keeps (trimmed past a quarter more)
++
++
++def incident_ledger_line(now: float, key: str, inc: dict, event: str, sent: bool, level: str) -> None:
++    """One decision in incidents.jsonl, with the forum's work-post fields. Logged, never raised."""
++    scope, _, thread = key.partition(":")
++    line = {"ts": utc_stamp(now), "at": round(now, 3), "host": policy_host(), "key": key, "incident": inc.get("id"),
++            "event": event, "sent": sent, "level": level, "repeats": int(num(inc.get("repeats"))),
++            "sends": int(num(inc.get("sends"))), "channel": f"ops/glaeda-{scope}", "thread": thread or policy_host(),
++            "kind": "receipt" if event == "recover" else "blocker" if level == "fire" else "warn"}
++    try:
++        path = BASE / INCIDENT_LEDGER
++        path.parent.mkdir(parents=True, exist_ok=True)
++        with open(path, "a") as out:
++            out.write(json.dumps(line, sort_keys=True) + "\n")
++        lines = path.read_text().splitlines()
++        if len(lines) > INCIDENT_LEDGER_KEEP * 5 // 4:
++            tmp = path.with_suffix(".jsonl.tmp")
++            tmp.write_text("\n".join(lines[-INCIDENT_LEDGER_KEEP:]) + "\n")
++            tmp.replace(path)
++    except OSError as error:
++        log({"event": "incident-ledger-failed", "error": describe(error)})
++
++
++def incident_update(now: float, scope: str, active: set[str], fired: dict[str, str],
++                    close_after: float = INCIDENT_CLOSE_AFTER) -> dict[str, dict] | None:
++    """One pass of SCOPE's incidents (keys "SCOPE:..."): FIRED maps each firing key to its severity; a key in ACTIVE
++    and not FIRED is still on (held, or between a caller's own notices); every other open incident of SCOPE is quiet.
++    Returns {key: {"event", "send", "incident"}} for the keys whose incident changed (open, escalate, repeat,
++    recur, quiet, recover), or None when the ledger's lock was not had in time (nothing decided: the next pass is)."""
++    BASE.mkdir(parents=True, exist_ok=True)
++    out: dict[str, dict] = {}
++    with bounded_lock(BASE / f"{INCIDENTS_FILE}.lock") as held:
++        if not held:
++            return None
++        doc = read_json(BASE / INCIDENTS_FILE)
++        incidents = doc.get("open") if isinstance(doc, dict) and isinstance(doc.get("open"), dict) else {}
++        incidents = {k: v for k, v in incidents.items() if isinstance(v, dict) and isinstance(v.get("id"), str)}
++        changed = False
++        for key, level in fired.items():
++            inc = incidents.get(key)
++            if inc is None:
++                inc = {"id": f"{key}@{utc_stamp(now)}", "opened": now, "level": level, "repeats": 0, "sends": 1,
++                       "seen": now}
++                event, send = "open", True
++            else:
++                flap = inc.pop("quietSince", None) is not None
++                if level == "fire" and inc.get("level") != "fire":
++                    inc["level"], event, send = "fire", "escalate", True
++                else:
++                    inc["repeats"] = int(num(inc.get("repeats"))) + 1
++                    event, send = ("recur" if flap else "repeat"), False
++                inc["sends"] = int(num(inc.get("sends"))) + (1 if send else 0)
++                inc["seen"] = now
++            incidents[key] = inc
++            changed = True
++            out[key] = {"event": event, "send": send, "incident": dict(inc)}
++            if event != "repeat":  # a repeat is only counted: one line a tick would be the flood again, kept locally
++                incident_ledger_line(now, key, inc, event, send, level)
++        for key in [k for k in incidents if k.startswith(scope + ":") and k not in fired]:
++            inc = incidents[key]
++            if key in active:
++                if inc.pop("quietSince", None) is not None:
++                    out[key] = {"event": "recur", "send": False, "incident": dict(inc)}
++                    incident_ledger_line(now, key, inc, "recur", False, str(inc.get("level") or "warn"))
++                    changed = True
++                continue
++            if "quietSince" not in inc:
++                inc["quietSince"] = now
++                out[key] = {"event": "quiet", "send": False, "incident": dict(inc)}
++                incident_ledger_line(now, key, inc, "quiet", False, str(inc.get("level") or "warn"))
++                changed = True
++            elif now - num(inc["quietSince"]) >= close_after:
++                del incidents[key]
++                inc = {**inc, "closed": now, "sends": int(num(inc.get("sends"))) + 1}
++                out[key] = {"event": "recover", "send": True, "incident": inc}
++                incident_ledger_line(now, key, inc, "recover", True, "info")
++                changed = True
++        if changed:
++            with contextlib.suppress(OSError, ValueError, TypeError):
++                write_json(BASE / INCIDENTS_FILE, {"open": incidents})
++    return out
++
++
++def incident_said(step: dict) -> str:
++    """What an incident's sent alert adds to its text: its id, and that repeats are held."""
++    inc = step["incident"]
++    if step["event"] == "open":
++        return (f" Incident {inc['id']}: this is sent once; repeats are held until it recovers "
++                f"({int(INCIDENT_CLOSE_AFTER // 60)} min quiet). A new escalation to FIRE is sent immediately.")
++    return (f" Incident {inc['id']}, open {int((num(inc.get('seen')) - num(inc.get('opened'))) // 60)} min, "
++            f"{int(num(inc.get('repeats')))} repeat(s) held.")
++
++
++def incident_recovered(step: dict, what: str) -> str:
++    """The one line an incident's recovery sends."""
++    inc = step["incident"]
++    return (f"glaeda-gh on {policy_host()}: incident {inc['id']} recovered: {what}, quiet for "
++            f"{int(INCIDENT_CLOSE_AFTER // 60)} min (opened {utc_stamp(num(inc.get('opened')))}, "
++            f"{int(num(inc.get('repeats')))} repeat(s) held back).")
++
++
++def incident_send(text: str, level: str, source_key: str) -> None:
++    """An incident's alert by the sender-side ledger: tell-coordinator (coord_inbox) with --source-key SOURCE_KEY,
++    which sends a key once and folds a tool's fyi into its digest. Never coord_alert (forum-surge-inbox, 2026-11-20:
++    straggler_notice must stop calling coord_alert_spawn, whose acpmux and lane-gh routes start a coordinator prompt per
++    host): on a host without tell-coordinator (a lane VM) the incident stays in the ledger (incidents.jsonl, the
++    notice line), which the forum adapter and NOW read. In the background; logged, never raised."""
++    if ALARM_CMD.is_file() and os.access(ALARM_CMD, os.X_OK):
++        try:
++            subprocess.Popen([os.fspath(ALARM_CMD), "--from", "glaeda-gh", "--severity", level, "--source-key",
++                              source_key, text], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
++                             stderr=subprocess.DEVNULL, start_new_session=True)
++            log({"event": "alert", "via": ALARM_CMD.name, "sourceKey": source_key, "text": text})
++            return
++        except OSError as error:
++            log({"event": "alert-ledger-only", "why": describe(error), "sourceKey": source_key, "text": text})
++            return
++    log({"event": "alert-ledger-only", "why": f"no {ALARM_CMD}", "sourceKey": source_key, "text": text})
++
++
+ def notice_line(now: float, kind: str, level: str, text: str, data: dict) -> None:
+     """One notice line (cmuxterm-hq tools/fleet-reconcilers/notices.py's schema) in NOTICES_DIR/glaeda-gh.jsonl."""
+     line = {"ts": dt.datetime.fromtimestamp(now, dt.timezone.utc).isoformat(timespec="seconds"),
+@@ -15068,6 +15233,7 @@ def straggler_notice(key: str, data: dict, now: float, bound: float = STRAGGLER_
+         for s in found:
+             heads = seen.setdefault(s["label"], {})
+             heads[key] = [(heads.get(key) or [0])[0] + 1, now]
++        due: dict[str, str] = {}
+         for label, heads in seen.items():
+             if not heads or now - noticed.get(label, 0.0) < STRAGGLER_NOTICE_EVERY:
+                 continue
+@@ -15076,8 +15242,24 @@ def straggler_notice(key: str, data: dict, now: float, bound: float = STRAGGLER_
+                     f"past {int(bound // 60)} min on {len(heads)} watched head(s), e.g. {key_name(next(iter(heads)))}. "
+                     f"{STRAGGLER_STEP.format(label=label)}")
+             notice_line(now, "stragglers", "warn", text, {"label": label, "jobs": jobs, "heads": sorted(heads)})
+-            coord_alert_spawn(text)
++            due[f"stragglers:{label}"] = text
+             noticed[label] = now
++        # the hourly notice line per label stays; the coordinator hears each label's incident once (incident_update),
++        # and once more when no head has had a straggler on it for the hour seen keeps plus INCIDENT_CLOSE_AFTER
++        steps = incident_update(now, "stragglers", {f"stragglers:{label}" for label, heads in seen.items() if heads},
++                                {key: "warn" for key in due})
++        if steps is None:  # the ledger busy: these labels are due again on the next pass, not in an hour
++            for key in due:
++                noticed.pop(key.partition(":")[2], None)
++            steps = {}
++        for key, step in steps.items():
++            inc = step["incident"]
++            if step["event"] == "recover":
++                incident_send(incident_recovered(step, f"no watched head has a straggler on runner label "
++                                                       f"{key.partition(':')[2]}"), "info", f"{inc['id']}:recover")
++            elif step["send"] and key in due:
++                incident_send(due[key] + "." + incident_said(step), "warn",
++                              f"{inc['id']}:{step['event']}:{inc['sends']}")
+         seen = {label: heads for label, heads in seen.items() if heads}
+         with contextlib.suppress(OSError, ValueError, TypeError):
+             write_json(BASE / STRAGGLER_SEEN, {"seen": seen, "noticed": {
+diff --git a/scripts/test-glaeda-gh.py b/scripts/test-glaeda-gh.py
+index 139bc9070..82c99088d 100644
+--- a/scripts/test-glaeda-gh.py
++++ b/scripts/test-glaeda-gh.py
+@@ -15275,9 +15275,11 @@ def test_the_stale_alarm_stays_quiet_when_the_quota_explains_it_or_policy_turns_
+         self.daemon.check_alarms()
+         told = self.told_lines()
+         self.assertEqual(len(told), 1)
+-        self.assertTrue(told[0].startswith("--from glaeda-gh --severity fire FIRE"), told[0])
++        self.assertRegex(told[0], r"^--from glaeda-gh --severity fire --source-key stale:\S+@\S+:open:1 FIRE")
+ 
+-    def test_the_stale_alarm_escalates_to_fire_once_and_resends_hourly(self) -> None:
++    def test_the_stale_alarm_escalates_to_fire_once_and_never_resends_hourly(self) -> None:
++        """forum-surge-inbox, 2026-11-20: the stale alarm said the same host's stale PR data again every hour it lasted.
++        One incident: its WARN, its FIRE (news), then nothing however long it stays stale."""
+         self.policy()
+         self.daemon.stale_waited, self.daemon.stale_waited_key = {"pr": 700.0}, {"pr": "pr:o/r#5"}
+         self.daemon.check_alarms()
+@@ -15285,12 +15287,81 @@ def test_the_stale_alarm_escalates_to_fire_once_and_resends_hourly(self) -> None
+         self.daemon.now, self.daemon.stale_waited = NOW + 1200, {"pr": 1900.0}
+         self.daemon.check_alarms()  # worse: a FIRE goes out at once
+         self.daemon.now, self.daemon.stale_waited = NOW + 1300, {"pr": 2000.0}
+-        self.daemon.check_alarms()  # still FIRE, within the hour: nothing new
++        self.daemon.check_alarms()  # still FIRE: nothing new
+         levels = [line.split()[3] for line in self.told_lines()]
+         self.assertEqual(levels, ["warn", "fire"])
+-        self.daemon.now = NOW + 1200 + gg.ALARM_EVERY + 1
+-        self.daemon.check_alarms()
+-        self.assertEqual(len(self.told_lines()), 3, "a stale alarm still firing is said again each hour")
++        for hours in range(1, 6):  # 15,762 s on huge-blue: five more hours of the same incident
++            self.daemon.now = NOW + 1200 + hours * gg.ALARM_EVERY + 1
++            self.daemon.stale_waited = {"pr": 1900.0 + hours * gg.ALARM_EVERY}
++            self.daemon.check_alarms()
++        told = self.told_lines()
++        self.assertEqual(len(told), 2, told)
++        self.assertIn("Incident stale:", told[0])
++        self.assertIn("sent once", told[0])
++        self.assertIn("--source-key", told[1])
++        state = gg.read_json(gg.BASE / gg.INCIDENTS_FILE)["open"]
++        (inc,) = state.values()
++        self.assertEqual((inc["level"], inc["repeats"], inc["sends"]), ("fire", 6, 2))
++        events = [json.loads(x)["event"] for x in (gg.BASE / gg.INCIDENT_LEDGER).read_text().splitlines()]
++        self.assertEqual(events, ["open", "escalate"])  # repeats counted on the incident, not a line each tick
++
++    def stale_ticks(self, pattern: str, start: float, step: float = 30.0) -> float:
++        """One check_alarms per STEP seconds from START, PATTERN's characters each a tick: s stale, f fresh, h held
++        (the quota explains it). Returns the clock after the last tick."""
++        now = start
++        for c in pattern:
++            self.daemon.now = now
++            self.daemon.backoff = {"rest": now + 600, "graphql": now + 600} if c == "h" else {"rest": 0.0, "graphql": 0.0}
++            self.daemon.stale_waited = {"pr": 700.0} if c in "sh" else {}
++            self.daemon.stale_waited_key = {"pr": "pr:o/r#5"}
++            self.daemon.check_alarms()
++            now += step
++        return now
++
++    def test_a_stale_flap_is_the_same_incident_and_recovery_is_said_once(self) -> None:
++        """Recurrence inside INCIDENT_CLOSE_AFTER is the incident already sent; quiet that long closes it with one
++        recovery, naming the repeats held back."""
++        self.policy()
++        quiet = int(gg.INCIDENT_CLOSE_AFTER // 30)
++        now = self.stale_ticks("ss" + "f" * 10 + "sss" + "f" * 10 + "s", NOW)  # flapping, 5 min apart
++        told = self.told_lines()
++        self.assertEqual(len(told), 1, told)  # one incident, one send
++        now = self.stale_ticks("f" * (quiet + 2), now)
++        told = self.told_lines()
++        self.assertEqual(len(told), 2, told)
++        self.assertIn("--severity info", told[1])
++        self.assertIn("recovered: waited PR data is fresh again", told[1])
++        self.assertIn("repeat(s) held back", told[1])
++        self.assertRegex(told[1], r"--source-key stale:\S+:recover ")
++        self.assertEqual(gg.read_json(gg.BASE / gg.INCIDENTS_FILE)["open"], {})
++        events = [json.loads(x)["event"] for x in (gg.BASE / gg.INCIDENT_LEDGER).read_text().splitlines()]
++        self.assertEqual(events, ["open", "quiet", "recur", "quiet", "recur", "quiet", "recover"])
++        # the stale view past a recovery is a fresh incident: a new id, sent again
++        self.stale_ticks("s", now)
++        told = self.told_lines()
++        self.assertEqual(len(told), 3, told)
++        first, fresh = (re.search(r"Incident (stale:\S+?@\S+?Z)", t).group(1) for t in (told[0], told[2]))
++        self.assertNotEqual(first, fresh)
++
++    def test_a_held_stale_view_never_recovers_its_incident(self) -> None:
++        """Held (the quota explains the old data) keeps the incident open: neither a repeat sent nor a recovery."""
++        self.policy()
++        self.stale_ticks("s" + "h" * (int(gg.INCIDENT_CLOSE_AFTER // 30) + 5) + "s", NOW)
++        told = self.told_lines()
++        self.assertEqual(len(told), 1, told)
++        self.assertEqual(len(gg.read_json(gg.BASE / gg.INCIDENTS_FILE)["open"]), 1)
++
++    def test_a_restart_keeps_the_open_incident(self) -> None:
++        """incidents.json outlives the daemon: a fresh process on the same stale view sends nothing."""
++        self.policy()
++        self.stale_ticks("s", NOW)
++        again = gg.Daemon(transport=self.gh, token=lambda: TOKEN, controller=None)
++        again.clock_real, again.policy, again.now = False, self.daemon.policy, NOW + 2 * gg.ALARM_EVERY
++        again.stale_waited, again.stale_waited_key = {"pr": 700.0}, {"pr": "pr:o/r#5"}
++        again.check_alarms()
++        for p in again.alarm_procs:
++            p.wait(10)
++        self.assertEqual(len(self.told_lines()), 1)
+ 
+     def test_a_graphql_reserve_stop_is_the_recorded_stale_reason(self) -> None:
+         """huge-blue 2026-11-11: the shared GraphQL quota sat at the fleet's reserve; GraphQL stopped, REST lean but
+@@ -15425,10 +15496,11 @@ def test_the_valve_restarts_a_daemon_starved_two_ticks_in_a_row_and_the_alarm_sa
+                          {"kind": "pr", "age": 700, "key": "pr:o/r#5", "ticks": 2})
+         self.assertTrue(self.daemon.valve_due["cause"].startswith("stalled: no pr read stored"))
+         told = self.told_lines()
+-        self.assertEqual(len(told), 2, "the valve acting is said at once, within the hour of the first WARN")
+-        self.assertIn("restarting itself now (stale valve: 2 ticks in a row)", told[1])
+-        self.assertNotIn(gg.STALE_RESTART_ADVICE, told[1])
+-        self.assertEqual(self.notice_lines()[-1]["data"]["valve"], "restarting")
++        self.assertEqual(len(told), 1, "the restart belongs to the open stale incident")
++        notice = self.notice_lines()[-1]
++        self.assertEqual(notice["kind"], "stale-restart")
++        self.assertEqual(notice["data"]["severity"], "info")
++        self.assertEqual(notice["data"]["valve"], "restarting")
+         record = self.daemon.restart_self()
+         self.assertIsNone(self.daemon.valve_due)
+         self.assertEqual(gg.read_json(gg.BASE / "restart.json"), record)
+@@ -15724,7 +15796,7 @@ def test_the_valve_restarts_for_one_stale_key_the_nudge_did_not_clear_past_two_h
+             self.daemon.check_alarms()
+         self.assertIsNotNone(self.daemon.valve_due, "an hours-old key is a read loop that cannot reach it")
+         self.assertEqual(self.daemon.valve_due["key"], "pr:o/r#5")
+-        self.assertIn("restarting itself now", self.told_lines()[-1])
++        self.assertIn("restarting itself now", self.notice_lines()[-1]["text"])
+ 
+     def test_the_valve_waits_for_a_daemon_to_have_had_its_chance_and_obeys_policy(self) -> None:
+         self.policy()
+@@ -24698,7 +24770,7 @@ def test_the_daemon_restarts_itself_when_no_pr_has_been_refreshed_for_600s(self)
+         self.daemon.check_alarms()
+         self.assertEqual(self.daemon.valve_due, {"kind": "pr", "age": 700, "key": "newest", "ticks": 2,
+                                                    "cause": "stalled: no pr read stored in the last 600s"})
+-        self.assertIn("restarting itself now", self.told_lines()[-1])
++        self.assertIn("restarting itself now", self.notice_lines()[-1]["text"])
+         with contextlib.redirect_stdout(io.StringIO()) as out:
+             self.daemon.restart_self()
+         self.assertIn("no PR refreshed (stall_alarm)", out.getvalue())
+@@ -25310,18 +25382,76 @@ def test_property_every_mix_of_stragglers(self) -> None:
+                 self.assertEqual("required, queued with no runner past 30 min (the wait goes on)" in said,
+                                  needed and all(s == "QUEUED" for _, s, _, _ in mix), (mix, said))
+ 
++    def test_a_label_incident_is_sent_once_by_its_source_key_recovers_once_and_returns_fresh(self) -> None:
++        """forum-surge-inbox, 2026-11-20: each host's straggler notice went to the coordinator again every hour a label
++        stayed short. With tell-coordinator here, each label's incident goes by it with its incident id as
++        --source-key (coord_inbox's sender ledger), never coord_alert; later hours only count; an hour plus
++        INCIDENT_CLOSE_AFTER with no straggler on the label is one recovery; stragglers after that, a fresh incident."""
++        told = Path(self.tmp.name) / "told.txt"
++        cmd = Path(self.tmp.name) / "tell-coordinator"
++        cmd.write_text(f"#!/bin/sh\nprintf '%s\\n' \"$*\" >> {told}\n")
++        cmd.chmod(0o755)
++        self.addCleanup(setattr, gg, "ALARM_CMD", gg.ALARM_CMD)
++        gg.ALARM_CMD = cmd
++        procs: list[subprocess.Popen] = []
++        real = subprocess.Popen
++
++        def popen(*args: Any, **kwargs: Any) -> subprocess.Popen:
++            procs.append(real(*args, **kwargs))
++            return procs[-1]
++
++        def lines() -> list[str]:
++            for proc in procs:
++                proc.wait(10)
++            return told.read_text().splitlines() if told.exists() else []
++        with mock.patch.object(gg.subprocess, "Popen", side_effect=popen), \
++                mock.patch.object(gg, "coord_alert_spawn", side_effect=AssertionError("coord_alert with tell-coordinator")):
++            for hour in range(4):  # four hours of the same two short labels (hour 0 reads the jobs; 1 opens)
++                data, get = self.head()
++                gg.straggler_pass("pr:o/r#45147", data, self.now + hour * gg.STRAGGLER_NOTICE_EVERY, get)
++            sent = lines()
++            self.assertEqual(len(sent), 2, sent)
++            self.assertTrue(all("--severity warn --source-key stragglers:" in s and ":open:1 WARN" in s for s in sent))
++            # the head's stragglers end; a pass with nothing queued, then the hour seen keeps and the close window
++            done = self.now + 4 * gg.STRAGGLER_NOTICE_EVERY
++            quiet = gg.parse_pr(pr_node(45147))
++            quiet["headRefOid"] = self.HEAD
++            gg.straggler_notice("pr:o/r#45147", quiet, done)
++            gg.straggler_notice("pr:o/r#45147", quiet, done + gg.STRAGGLER_NOTICE_EVERY)
++            gg.straggler_notice("pr:o/r#45147", quiet, done + gg.STRAGGLER_NOTICE_EVERY + gg.INCIDENT_CLOSE_AFTER)
++            sent = lines()
++            self.assertEqual(len(sent), 4, sent)
++            self.assertTrue(all("--severity info" in s and "recovered: no watched head has a straggler" in s
++                                and "2 repeat(s) held back" in s for s in sent[2:]), sent[2:])
++            # stragglers again: a fresh incident per label, sent again
++            later = done + 3 * gg.STRAGGLER_NOTICE_EVERY
++            data, get = self.head()
++            gg.straggler_pass("pr:o/r#45147", data, later, get)
++            sent = lines()
++            self.assertEqual(len(sent), 6, sent)
++            self.assertEqual(len({re.search(r"--source-key (\S+)", s).group(1) for s in sent}), 6)
++        ledger = [json.loads(x) for x in (gg.BASE / gg.INCIDENT_LEDGER).read_text().splitlines()]
++        self.assertEqual([x["event"] for x in ledger if x["thread"] == "overflow-8vcpu-linux"],
++                         ["open", "quiet", "recover", "open"])
++        self.assertEqual({x["channel"] for x in ledger}, {"ops/glaeda-stragglers"})
++
+     def test_one_notice_per_label_over_every_head(self) -> None:
+-        sent: list[str] = []
+-        spawn = mock.patch.object(gg, "coord_alert_spawn", side_effect=sent.append)
++        sent: list[tuple[str, str, str]] = []
++        spawn = mock.patch.object(gg, "incident_send", side_effect=lambda *a: sent.append(a))
+         spawn.start()
+         self.addCleanup(spawn.stop)
++        direct = mock.patch.object(gg, "coord_alert_spawn")
++        never = direct.start()
++        self.addCleanup(direct.stop)
+         for number in (45147, 44602, 45356):
+             data, get = self.head(number=number)
+             for _ in range(3):
+                 data = gg.straggler_pass(f"pr:o/r#{number}", data, self.now, get)
+-        # each label's notice reaches the coordinator once (coord_alert), naming the label and what ends such a job
++        # each label's incident reaches the coordinator once (the keyed sender), naming the label and what ends it
+         self.assertEqual(len(sent), 2, sent)
+-        self.assertTrue(all("has a runner" in text and "rerun is refused while its run runs" in text for text in sent))
++        self.assertTrue(all("has a runner" in text and "rerun is refused while its run runs" in text
++                            for text, _, _ in sent))
++        self.assertEqual({(level, key.rsplit(":", 2)[1]) for _, level, key in sent}, {("warn", "open")})
+         lines = [json.loads(line) for line in (gg.NOTICES_DIR / "glaeda-gh.jsonl").read_text().splitlines()]
+         kinds = sorted((line["kind"], line["data"]["label"]) for line in lines)
+         self.assertEqual(kinds, [("stragglers", "overflow-16vcpu-linux"),
+@@ -25334,6 +25464,27 @@ def test_one_notice_per_label_over_every_head(self) -> None:
+         self.assertEqual(len((gg.NOTICES_DIR / "glaeda-gh.jsonl").read_text().splitlines()), 2)
+         seen = json.loads((gg.BASE / gg.STRAGGLER_SEEN).read_text())["seen"]
+         self.assertEqual(len(seen["overflow-8vcpu-linux"]), 4)
++        # the detector: hours of repeated observations make no further send and never a coord_alert_spawn
++        for hour in range(1, 6):
++            data, get = self.head(number=44413)
++            gg.straggler_pass("pr:o/r#44413", data, self.now + hour * gg.STRAGGLER_NOTICE_EVERY, get)
++        self.assertEqual(len(sent), 2, sent)
++        never.assert_not_called()
++
++    def test_a_lane_vm_with_no_tell_coordinator_keeps_the_incident_in_its_ledger(self) -> None:
++        """No tell-coordinator (a lane VM): the incident is in incidents.jsonl and the notice line, never coord_alert's
++        per-host coordinator prompt."""
++        self.addCleanup(setattr, gg, "ALARM_CMD", gg.ALARM_CMD)
++        gg.ALARM_CMD = Path(self.tmp.name) / "no-tell-coordinator"
++        with mock.patch.object(gg, "coord_alert_spawn") as never, contextlib.redirect_stdout(io.StringIO()) as out:
++            for hour in range(3):
++                data, get = self.head()
++                gg.straggler_pass("pr:o/r#45147", data, self.now + hour * gg.STRAGGLER_NOTICE_EVERY, get)
++        never.assert_not_called()
++        self.assertEqual(out.getvalue().count('"alert-ledger-only"'), 2, out.getvalue())
++        ledger = [json.loads(x) for x in (gg.BASE / gg.INCIDENT_LEDGER).read_text().splitlines()]
++        self.assertEqual(sorted((x["thread"], x["event"]) for x in ledger),
++                         [("overflow-16vcpu-linux", "open"), ("overflow-8vcpu-linux", "open")])
+ 
+ 
+ class AlertToolMissingTest(unittest.TestCase):

@@ -1,0 +1,45 @@
+diff --git a/CHANGELOG.md b/CHANGELOG.md
+index bdc9d9b..95ec4db 100644
+--- a/CHANGELOG.md
++++ b/CHANGELOG.md
+@@ -21,8 +21,8 @@ All notable changes to this project are documented here. The format follows
+ - **Plan mode does not act inside the wrong window.** The prune trigger is zeroed before the window gate so a plan pass cannot fire outside the moment Hermes asked for.
+ - **Malformed seam inputs now raise `TypeError` instead of crashing with `AttributeError`.**
+   `activity.digest(non-str)`, `tool_calls_by_id`/`build_index` with a non-dict message row,
+-  `build_index(call_id_to_tool=non-dict)` and `build_query(cache=non-dict)` used to crash on
+-  `.encode`/`.get` — they now reject the argument at the entry, naming the expected type.
++  `build_index(call_id_to_tool=non-dict)`, `build_query(cache=non-dict)` and `gauge_bar(non-dict)`
++  used to crash on `.encode`/`.get` — they now reject the argument at the entry, naming the expected type.
+ - **`tameru_read_original` finds an earlier turn's originals again on Hermes v0.23.3 and later.** Hermes
+   now hands a plugin engine a `session_db` that reads history (archived originals included) but has no
+   `archive_and_compact`, because Hermes commits rewrites itself. `session_db_usable` required both
+diff --git a/hermes_tameru_plugin/progress.py b/hermes_tameru_plugin/progress.py
+index 4e19387..fc888ab 100644
+--- a/hermes_tameru_plugin/progress.py
++++ b/hermes_tameru_plugin/progress.py
+@@ -118,6 +118,8 @@ def fmt_tokens(value: Any) -> str:
+ 
+ def gauge_bar(gauge: dict, width: int = 24, *, ascii_only: bool = False) -> str:
+     """A bar scaled to Hermes's own compaction point (the first hard limit), with Tameru's start marked."""
++    if not isinstance(gauge, dict):
++        raise TypeError(f"gauge must be dict, got {type(gauge).__name__}")
+     fill, empty, mark = ("#", "-", "|") if ascii_only else ("█", "░", "▏")
+     used, host, cleanup = gauge.get("used"), gauge.get("host_at"), gauge.get("cleanup_at")
+     if used is None:
+diff --git a/tests/test_progress.py b/tests/test_progress.py
+index f24ac2f..2233054 100644
+--- a/tests/test_progress.py
++++ b/tests/test_progress.py
+@@ -79,6 +79,12 @@ def test_the_bar_is_scaled_to_hermes_and_marks_where_tameru_starts():
+     assert gauge_bar({"used": 500, "host_at": 100}, 10, ascii_only=True) == "#" * 10
+ 
+ 
++def test_the_bar_rejects_a_gauge_that_is_not_a_dict():
++    for bad in (None, 1, "x", [], [("used", 1)]):
++        with pytest.raises(TypeError, match="gauge must be dict"):
++            gauge_bar(bad)
++
++
+ def test_the_ascii_view_is_pure_ascii_and_the_unicode_view_is_not():
+     engine = _bound()
+     snap = build_snapshot(engine)

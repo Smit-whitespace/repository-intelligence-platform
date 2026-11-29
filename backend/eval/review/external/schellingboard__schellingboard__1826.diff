@@ -1,0 +1,106 @@
+diff --git a/CHANGELOG.md b/CHANGELOG.md
+index d27f0b50..bbe6a4ae 100644
+--- a/CHANGELOG.md
++++ b/CHANGELOG.md
+@@ -15,8 +15,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
+ 
+ - **Public demo**: try SchellingBoard with sample data at demo.schellingboard.org, reset daily.
+ - **Sign in through a proxy**: sites behind an SSO proxy (oauth2-proxy, Authelia) sign people in by
+-  their email: no name picker or code, and Log out leads to the proxy. Organizers set it up in
+-  Settings. Unknown emails can become new people, and each event can add everyone from the proxy.
++  their email: no name picker or code, and Log out leads to the proxy. Site admins set it up in the
++  admin settings. Unknown emails can become new people, and each event can add everyone the proxy
++  signs in.
+ 
+ ### Changed
+ 
+diff --git a/apps/web/locales/de/messages.po b/apps/web/locales/de/messages.po
+index a20d17c3..56ee7257 100644
+--- a/apps/web/locales/de/messages.po
++++ b/apps/web/locales/de/messages.po
+@@ -659,6 +659,10 @@ msgstr "**Das Programm früh ansehen**: Teilnehmende können Sessions durchstöb
+ msgid "**Shared moments**: organizers mark lunch or a keynote as a striped band across every room, so hosts see when most people are away, and can still book there."
+ msgstr "**Gemeinsame Momente**: Organisierende markieren Mittagessen oder eine Keynote als gestreiftes Band über allen Räumen, damit Hosts sehen, wann die meisten weg sind, und können dort trotzdem buchen."
+ 
++#: src/app/release-highlights.ts
++msgid "**Sign in with your SSO proxy**: people are signed in by their email, with no name picker, and site admins turn it on in the admin settings."
++msgstr "**Anmeldung mit deinem SSO-Proxy**: Personen werden über ihre E-Mail-Adresse angemeldet, ohne Namensauswahl; Site-Admins schalten es in den Admin-Einstellungen ein."
++
+ #: src/app/release-highlights.ts
+ msgid "**Spot clashes**: a Clashes filter lists your overlapping sessions and 1-on-1s, and clashing blocks get a warning icon."
+ msgstr "**Überschneidungen erkennen**: Ein Filter Überschneidungen listet deine Sessions und 1:1-Gespräche, die sich überschneiden, und betroffene Blöcke bekommen ein Warnsymbol."
+diff --git a/apps/web/locales/en/messages.po b/apps/web/locales/en/messages.po
+index f131911f..e60f4346 100644
+--- a/apps/web/locales/en/messages.po
++++ b/apps/web/locales/en/messages.po
+@@ -659,6 +659,10 @@ msgstr "**See the schedule early**: attendees can browse, bookmark and hide sess
+ msgid "**Shared moments**: organizers mark lunch or a keynote as a striped band across every room, so hosts see when most people are away, and can still book there."
+ msgstr "**Shared moments**: organizers mark lunch or a keynote as a striped band across every room, so hosts see when most people are away, and can still book there."
+ 
++#: src/app/release-highlights.ts
++msgid "**Sign in with your SSO proxy**: people are signed in by their email, with no name picker, and site admins turn it on in the admin settings."
++msgstr "**Sign in with your SSO proxy**: people are signed in by their email, with no name picker, and site admins turn it on in the admin settings."
++
+ #: src/app/release-highlights.ts
+ msgid "**Spot clashes**: a Clashes filter lists your overlapping sessions and 1-on-1s, and clashing blocks get a warning icon."
+ msgstr "**Spot clashes**: a Clashes filter lists your overlapping sessions and 1-on-1s, and clashing blocks get a warning icon."
+diff --git a/apps/web/locales/es-ES/messages.po b/apps/web/locales/es-ES/messages.po
+index a8a071b2..3dfa3194 100644
+--- a/apps/web/locales/es-ES/messages.po
++++ b/apps/web/locales/es-ES/messages.po
+@@ -659,6 +659,10 @@ msgstr "**Consulta el programa con antelación**: los asistentes pueden explorar
+ msgid "**Shared moments**: organizers mark lunch or a keynote as a striped band across every room, so hosts see when most people are away, and can still book there."
+ msgstr "**Momentos compartidos**: los organizadores marcan el almuerzo o una conferencia inaugural como una banda rayada que cruza todas las salas, para que los anfitriones vean cuándo la mayoría está ausente, y aun así pueden reservar ahí."
+ 
++#: src/app/release-highlights.ts
++msgid "**Sign in with your SSO proxy**: people are signed in by their email, with no name picker, and site admins turn it on in the admin settings."
++msgstr "**Inicia sesión con tu proxy SSO**: las personas se identifican por su correo, sin selector de nombre, y los administradores del sitio lo activan en los ajustes de administración."
++
+ #: src/app/release-highlights.ts
+ msgid "**Spot clashes**: a Clashes filter lists your overlapping sessions and 1-on-1s, and clashing blocks get a warning icon."
+ msgstr "**Detecta solapamientos**: un filtro «Solapamientos» lista tus sesiones y 1 a 1 que coinciden en el tiempo, y los bloques solapados muestran un icono de aviso."
+diff --git a/apps/web/locales/pseudo-LOCALE/messages.po b/apps/web/locales/pseudo-LOCALE/messages.po
+index 4379fcff..9cdafa7a 100644
+--- a/apps/web/locales/pseudo-LOCALE/messages.po
++++ b/apps/web/locales/pseudo-LOCALE/messages.po
+@@ -659,6 +659,10 @@ msgstr ""
+ msgid "**Shared moments**: organizers mark lunch or a keynote as a striped band across every room, so hosts see when most people are away, and can still book there."
+ msgstr ""
+ 
++#: src/app/release-highlights.ts
++msgid "**Sign in with your SSO proxy**: people are signed in by their email, with no name picker, and site admins turn it on in the admin settings."
++msgstr ""
++
+ #: src/app/release-highlights.ts
+ msgid "**Spot clashes**: a Clashes filter lists your overlapping sessions and 1-on-1s, and clashing blocks get a warning icon."
+ msgstr ""
+diff --git a/apps/web/locales/pt-PT/messages.po b/apps/web/locales/pt-PT/messages.po
+index 77a9e759..b1b2783a 100644
+--- a/apps/web/locales/pt-PT/messages.po
++++ b/apps/web/locales/pt-PT/messages.po
+@@ -659,6 +659,10 @@ msgstr "**Vê o programa com antecedência**: os participantes podem explorar, g
+ msgid "**Shared moments**: organizers mark lunch or a keynote as a striped band across every room, so hosts see when most people are away, and can still book there."
+ msgstr "**Momentos partilhados**: os organizadores marcam o almoço ou uma conferência de abertura como uma faixa às riscas que atravessa todas as salas, para que os anfitriões vejam quando a maioria está ausente, e ainda assim podem marcar aí."
+ 
++#: src/app/release-highlights.ts
++msgid "**Sign in with your SSO proxy**: people are signed in by their email, with no name picker, and site admins turn it on in the admin settings."
++msgstr "**Início de sessão com o teu proxy SSO**: as pessoas são identificadas pelo email, sem escolha de nome, e os administradores do site ativam-no nas definições de administração."
++
+ #: src/app/release-highlights.ts
+ msgid "**Spot clashes**: a Clashes filter lists your overlapping sessions and 1-on-1s, and clashing blocks get a warning icon."
+ msgstr "**Deteta sobreposições**: um filtro «Sobreposições» lista as tuas sessões e 1 a 1 que coincidem no tempo, e os blocos sobrepostos mostram um ícone de aviso."
+diff --git a/apps/web/src/app/release-highlights.ts b/apps/web/src/app/release-highlights.ts
+index b7afdfd6..171bac5f 100644
+--- a/apps/web/src/app/release-highlights.ts
++++ b/apps/web/src/app/release-highlights.ts
+@@ -3,7 +3,9 @@ import { msg } from "@lingui/core/macro";
+ 
+ /** Source text is English; the dates live in the domain's `releaseNotes`. */
+ export const releaseHighlights: Record<string, MessageDescriptor[]> = {
+-  Unreleased: [],
++  Unreleased: [
++    msg`**Sign in with your SSO proxy**: people are signed in by their email, with no name picker, and site admins turn it on in the admin settings.`,
++  ],
+   "5.3.0": [
+     msg`**SchellingBoard in German, Spanish and Portuguese**: choose Deutsch, Español or Português in Settings or the footer, and the app, emails and notifications follow, on every device you use.`,
+     msg`**Shared moments**: organizers mark lunch or a keynote as a striped band across every room, so hosts see when most people are away, and can still book there.`,

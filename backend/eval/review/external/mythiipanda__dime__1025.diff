@@ -1,0 +1,33 @@
+diff --git a/frontend/generative-ui.test.tsx b/frontend/generative-ui.test.tsx
+index 469d5934..34d6c090 100644
+--- a/frontend/generative-ui.test.tsx
++++ b/frontend/generative-ui.test.tsx
+@@ -115,7 +115,7 @@ test("generative replay is development-only and completes through the real strea
+     await replayStream("generative", { onEvent: (type, data) => stream.handle(type, data), onDone: () => stream.finish(), onError: message => assert.fail(message) });
+     assert.equal(stream.snapshot().done, true);
+     assert.match(stream.snapshot().text, /Fictional players/);
+-    assert.deepEqual(stream.snapshot().artifacts.map(a => a.kind), ["player_card", "chart", "chart", "table", "compare", "scatter", "shot_chart", "team_card", "memo"]);
++    assert.deepEqual(stream.snapshot().artifacts.map(a => a.kind), ["player_card", "chart", "chart", "table", "compare", "scatter", "shot_chart", "team_card", "memo", "report_link"]);
+   } finally { Object.assign(process.env, { NODE_ENV: previous }); }
+ });
+ 
+diff --git a/frontend/lib/generative-fixture.ts b/frontend/lib/generative-fixture.ts
+index 297e0eec..7ff7eec4 100644
+--- a/frontend/lib/generative-fixture.ts
++++ b/frontend/lib/generative-fixture.ts
+@@ -71,6 +71,7 @@ export const generativeFixtures: DimeArtifact[] = [
+       { heading: "Watchouts", body: "Midrange attempts are down but efficiency there lags both corners." },
+     ],
+     footnote: "Fictional memo. Section citations reference fixture rows only." },
++  { kind: "report_link", title: "Illustrative compiled report", object_id: "fixture-report-object" },
+ ];
+ 
+ export const generativeEvents: [string, unknown][] = [
+@@ -146,6 +147,7 @@ const generativeTurn4Events: [string, unknown][] = [
+     { kind: "cap_summary", title: "Illustrative cap scenario", team: "BOS", season: "2026-27", sourceRef: "design-capscenario-fixture",
+       payrollBefore: 168.2, payrollAfter: 174.9, delta: 6.7, capRoom: -12.1, roomApron1: 6.4,
+       construction: { team: "BOS", season: "2026-27", moves: [{ kind: "signing", label: "Fixture signing", amount: 6.7 }] } },
++    { kind: "report_link", title: "Illustrative compiled report", object_id: "fixture-report-object" },
+   ] }],
+   ["final_answer", { text: "## Workbench handoff fixture\n\nFictional trade evaluation with an embedded construction. No provider or warehouse call was made.", carry: { verification: "unknown", verified_claims: 0, gaps: [] } }],
+   ["graph_end", {}],

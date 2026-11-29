@@ -34,6 +34,13 @@ Open a [Feature Request](.github/ISSUE_TEMPLATE/feature_request.md). Describe th
 - Preserve subsystem boundaries. Do not move ownership between packages.
 - Update documentation when changing behavior.
 
+## Recommended Lint Rules
+
+RIP's review checks (`rip review --staged`, see [Review](docs/architecture/backend/review.md)) judge what a commit changed. They do not replace linters, which judge whole files. Turn these on alongside RIP:
+
+- ruff: `PGH003`, `PGH004`, `BLE001` and `S110`
+- eslint: `jest/no-disabled-tests`, `jest/no-focused-tests` and `@typescript-eslint/ban-ts-comment`
+
 ## Code of Conduct
 
 This project follows a standard open-source code of conduct. Be respectful, constructive, and professional.

@@ -1,0 +1,809 @@
+diff --git a/CHANGELOG.md b/CHANGELOG.md
+new file mode 100644
+index 0000000..657691c
+--- /dev/null
++++ b/CHANGELOG.md
+@@ -0,0 +1,11 @@
++# Changelog
++
++Versions follow [Semantic Versioning](https://semver.org/). A tool name, a tool argument and a field in a tool result are all part of the public interface: removing or renaming one is a breaking change and needs a new major version.
++
++## 0.1.0 (2026-11-28)
++
++First version.
++
++- Tools: `datagov_search_datasets`, `datagov_get_dataset`, `datagov_list_organizations`.
++- Prompt `find_data` and resource `datagov://about`.
++- Streamable HTTP on `/mcp`, stateless, with `/health`, `/live` and `/version`.
+diff --git a/DEPRECATION.md b/DEPRECATION.md
+new file mode 100644
+index 0000000..1a8daba
+--- /dev/null
++++ b/DEPRECATION.md
+@@ -0,0 +1,21 @@
++# Deprecation plan
++
++How users are told before a tool, or the whole server, is retired.
++
++## Retiring or changing a tool
++
++1. Announce at least 60 days ahead: an entry in `CHANGELOG.md`, a GitHub release, and a pinned issue in this repository.
++2. On the same day, the tool's description starts with "Deprecated, use X instead. Removal on DATE." A model reads the description on every call, so this is the notice that reaches every user.
++3. The tool keeps working, unchanged, until the removal date.
++4. The removal ships in a new major version.
++
++## Retiring the server
++
++1. Announce at least 90 days ahead, in the same three places, and tell the registry and gateway owners.
++2. Set `status` to `archived` in the registry entry on the announcement date.
++3. In the last 30 days, `/health` stays truthful and the server instructions carry the shutdown date.
++4. On the date, remove the gateway route, then stop the app. The repository is archived, not deleted.
++
++## If Data.gov changes its API
++
++This server depends on `https://catalog.data.gov/api/v1/`. If Data.gov announces a change, open an issue here the same week and follow the tool process above for any tool that cannot keep its current result shape.
+diff --git a/Dockerfile b/Dockerfile
+index afe9441..a592b4d 100644
+--- a/Dockerfile
++++ b/Dockerfile
+@@ -6,9 +6,11 @@
+ #   - cloud.gov (docker image path) and any other container host
+ #
+ # The server serves MCP over streamable-HTTP at :8080/mcp with a health check
+-# at :8080/health. app.py auto-selects HTTP because PORT is set below.
++# at :8080/health (and a liveness check at :8080/live). app.py auto-selects HTTP because PORT is set below.
+ 
+ FROM python:3.11-slim
++# Lets the MCP Registry confirm this image belongs to the server in server.json.
++LABEL io.modelcontextprotocol.server.name="io.github.COG-GTM/datagov-catalog-mcp"
+ 
+ ENV PYTHONDONTWRITEBYTECODE=1
+ ENV PYTHONUNBUFFERED=1
+diff --git a/README.md b/README.md
+index 3c7e05c..407d263 100644
+--- a/README.md
++++ b/README.md
+@@ -72,7 +72,7 @@ src/datagov_catalog_mcp/
+   app.py         builds the server and picks the transport
+   config.py      settings from environment variables
+   utils.py       HTTP client, fixed to the catalog API origin
+-  routes.py      /health and /version
++  routes.py      /health, /live and /version
+   tools/         one file per tool
+   prompts/       find_data
+   resources/     datagov://about
+@@ -82,6 +82,20 @@ deploy/          deployment kits from the template
+ manifest.yaml    cloud.gov deployment
+ ```
+ 
++## Gateway readiness
++
++| Item | Where |
++|------|-------|
++| 1. Health endpoint that reflects upstream reachability | `/health`, in `src/datagov_catalog_mcp/routes.py` |
++| 2. Streamable HTTP on `/mcp`, no state in one replica | `HTTP_OPTIONS` in `src/datagov_catalog_mcp/app.py` |
++| 3. No public route, TLS at the gateway | [deploy/gateway/](deploy/gateway/README.md) |
++| 4. Complete `server.json` | [server.json](server.json) |
++| 5. Tool annotations that match the code | `tests/test_gateway_ready.py` |
++| 6. A working way to report a vulnerability | [SECURITY.md](SECURITY.md) |
++| 7. Version, changelog, deprecation plan | [CHANGELOG.md](CHANGELOG.md), [DEPRECATION.md](DEPRECATION.md) |
++
++The registry entry is in [registry/](registry/README.md).
++
+ ## Known gaps
+ 
+ This is where we stopped at the end of the hackathon.
+@@ -90,8 +104,6 @@ This is where we stopped at the end of the hackathon.
+ - Tool results do not say where the data came from or how fresh it is.
+ - No rate limiting. Every tool call goes straight to Data.gov.
+ - Only tested on localhost. Not yet deployed behind a real hostname.
+-- `/health` reports that the process is up. It does not check Data.gov.
+-- `server.json` and `SECURITY.md` still hold template placeholders.
+ - No evaluation of how well a model uses the tools.
+ - Continuous integration (CI) runs lint and tests only.
+ 
+diff --git a/SECURITY.md b/SECURITY.md
+index 26ddb53..afa5a56 100644
+--- a/SECURITY.md
++++ b/SECURITY.md
+@@ -1,48 +1,31 @@
+-# Security Policy
++# Security policy
+ 
+-As a U.S. Government agency, the General Services Administration (GSA) takes seriously our responsibility to protect the public's information, including financial and personal information, from unwarranted disclosure.
++## Report a vulnerability
+ 
+-Software developed by the U.S. General Services Administration (GSA) is subject to the GSA Vulnerability Disclosure Policy.
++Use GitHub private vulnerability reporting for this repository:
+ 
+-Please consult our policy for:
++https://github.com/COG-GTM/gsa-mcp-hackathon-template/security/advisories/new
+ 
+-How to submit a report if you believe you have discovered a vulnerability.
+-GSA's coordinated disclosure policy.
+-Information on how you may conduct security research on GSA developed software and systems.
+-Important legal and policy guidelines.
++The report goes to the repository maintainers and is not public. Do not open a public issue for a vulnerability.
+ 
+-## Supported Versions
++Please include the version (from `/version` or `server.json`), what you sent, and what came back.
+ 
+-Use this section to tell people about which versions of your project are
+-currently being supported with security updates.
++What to expect:
+ 
+-| Version (Branch) | Supported          |
+-| ------- | ------------------ |
+-| main   | :white_check_mark: |
+-| other  | :x:
++- An acknowledgement within 3 business days.
++- An assessment, and a fix date if we confirm the problem, within 10 business days.
++- Credit in the release notes if you want it.
+ 
+-## Security Researchers
++Please do not run tests that degrade the service, and do not use a flaw to reach data beyond what is needed to show it exists.
+ 
+-Security researchers shall:
++## Supported versions
+ 
+-- Make every effort to avoid privacy violations, degradation of user experience, disruption to production systems, and destruction or manipulation of data.
+-- Only use exploits to the extent necessary to confirm a vulnerability. Do not use an exploit to compromise or exfiltrate data, establish command line access and/or persistence, or use the exploit to "pivot" to other systems. Once you've established that a vulnerability exists, or encountered any of the sensitive data outlined above, you must stop your test and notify us immediately.
+-- Keep confidential any information about discovered vulnerabilities for up to 90 calendar days after you have notified GSA. For details, please review Coordinated Disclosure.
++| Version | Supported |
++|---------|-----------|
++| 0.1.x | Yes |
+ 
+-## Hackathon note
++## What this server handles
+ 
+-MCP servers built from this template expose their `/mcp` endpoint **without authentication** by default (matching the public-data pilot posture). This is acceptable for a hackathon over public data. Before any non-hackathon use, front the endpoint with authentication and review your agency's ATO requirements. Never commit secrets — keep API keys in environment variables / `.env` (git-ignored), not in source.
+-
+-The starter HTTP helper uses a fixed API origin, rejects absolute or escaping paths,
+-disables redirects and environment proxies, and sanitizes upstream failures. Do not
+-replace its relative path with a tool-supplied URL. If a tool must fetch arbitrary
+-URLs, require exact destination allowlists, connection-time validation of every
+-resolved IPv4/IPv6 address, validation at every redirect hop, credential stripping
+-across origins, and network-level egress controls. A DNS lookup followed by a normal
+-hostname request is vulnerable to DNS rebinding.
+-
+-Treat all tool arguments, retrieved content, and agent-to-agent messages as
+-untrusted. Do not include upstream response bodies, headers, full URLs, query
+-strings, stack traces, credentials, names, SSNs, dates of birth, addresses, or other
+-sensitive values in MCP errors or logs. Use structured logs with explicitly
+-allowlisted fields and define retention and access controls before processing PII.
++- Public data only. It reads the Data.gov catalog and holds no credentials.
++- The `/mcp` endpoint has no authentication of its own. It is meant to run with no public route, behind a gateway that authenticates callers. See [deploy/gateway/README.md](deploy/gateway/README.md).
++- Outbound requests go to one fixed origin, `catalog.data.gov`. Redirects and environment proxies are off, and upstream failures are reduced to a short message before they reach a client.
+diff --git a/deploy/gateway/README.md b/deploy/gateway/README.md
+new file mode 100644
+index 0000000..c5ff3a0
+--- /dev/null
++++ b/deploy/gateway/README.md
+@@ -0,0 +1,33 @@
++# Running behind GSA's gateway
++
++Behind the gateway, clients never reach this server directly. The gateway holds the public hostname and the Transport Layer Security (TLS) certificate, authenticates the caller, and forwards the request to the server over the platform's internal network.
++
++```
++client --HTTPS--> GSA's gateway --internal network--> this server :8080
++```
++
++## What the server provides
++
++| Path | Use |
++|------|-----|
++| `/mcp` | Streamable HTTP. Stateless: no session, nothing kept in one replica's memory, so the gateway can send each request to any replica. |
++| `/health` | 200 when the server can reach Data.gov, 503 when it cannot. The gateway and the registry poll this. |
++| `/live` | 200 when the process is up. The platform's restart check uses this, so a Data.gov outage does not restart the app. |
++
++## No public route
++
++`manifest.yaml` in this directory deploys to cloud.gov with an internal route only (`apps.internal`). There is no `app.cloud.gov` route, so the server has no public address. The app is named `datagov-catalog-mcp-internal` so that it is a separate app from the public deployment in the root `manifest.yaml`. If that public app exists, delete it (`cf delete datagov-catalog-mcp -r`) once the gateway is serving.
++
++```bash
++cf push -f deploy/gateway/manifest.yaml
++# allow the gateway app, and nothing else, to reach the server
++cf add-network-policy GATEWAY_APP datagov-catalog-mcp-internal --protocol tcp --port 8080
++```
++
++The gateway then registers `http://datagov-catalog-mcp.apps.internal:8080/mcp` as the upstream.
++
++## What the server leaves to the gateway
++
++- TLS. The server speaks plain HTTP on the internal network.
++- Authentication and per-caller rate limits. On this tier the data is public and the server holds no credentials, so there is no token for the server to validate or exchange.
++- The `Origin` check for browser clients, if the gateway serves any.
+diff --git a/deploy/gateway/manifest.yaml b/deploy/gateway/manifest.yaml
+new file mode 100644
+index 0000000..c33b2c3
+--- /dev/null
++++ b/deploy/gateway/manifest.yaml
+@@ -0,0 +1,19 @@
++---
++# cloud.gov deployment with no public route, for use behind a gateway.
++# See README.md in this directory.
++applications:
++  # A different name from the public deployment in the root manifest.yaml.
++  # Pushing over that app would add this route and keep its public one.
++  - name: datagov-catalog-mcp-internal
++    buildpacks:
++      - python_buildpack
++    command: PYTHONPATH=src python -m datagov_catalog_mcp.app
++    instances: 2
++    health-check-type: http
++    health-check-http-endpoint: /live
++    env:
++      PYTHONUNBUFFERED: 1
++    routes:
++      - route: datagov-catalog-mcp.apps.internal
++    disk_quota: 1G
++    memory: 256M
+diff --git a/manifest.yaml b/manifest.yaml
+index 6f35c87..486ddd6 100644
+--- a/manifest.yaml
++++ b/manifest.yaml
+@@ -15,7 +15,7 @@ applications:
+       - python_buildpack
+     command: PYTHONPATH=src python -m datagov_catalog_mcp.app
+     health-check-type: http
+-    health-check-http-endpoint: /health
++    health-check-http-endpoint: /live
+     env:
+       PYTHONUNBUFFERED: 1
+     routes:
+diff --git a/pyproject.toml b/pyproject.toml
+index e5a6a0e..4076107 100644
+--- a/pyproject.toml
++++ b/pyproject.toml
+@@ -5,7 +5,7 @@ description = "MCP server for searching the Data.gov dataset catalog"
+ readme = "README.md"
+ requires-python = ">=3.11"
+ dependencies = [
+-    "fastmcp>=2.0.0",
++    "fastmcp>=4.2.0",
+     "httpx>=0.27.0",
+     "pydantic>=2.0.0",
+     "pydantic-settings>=2.0.0",
+@@ -27,6 +27,7 @@ packages = ["src/datagov_catalog_mcp"]
+ # The Phoenix evaluation harness (see eval/) is not scaffolded in this template
+ # on purpose — add these when you build it per the mcp-eval skill.
+ dev = [
++    "jsonschema>=4.0.0",
+     "pytest>=8.0.0",
+     "pytest-asyncio>=0.23.0",
+     "ruff>=0.6.0",
+diff --git a/registry/README.md b/registry/README.md
+new file mode 100644
+index 0000000..bab5740
+--- /dev/null
++++ b/registry/README.md
+@@ -0,0 +1,7 @@
++# Registry listing
++
++`catalog-entry.json` is the entry for this server in the form the federal data MCP registry uses: one object in the `servers` list of `catalog.json` in https://github.com/GSA-TTS/fed-data-mcp-registry. Listing is a pull request to that repository that adds this object.
++
++`catalog.schema.json` is a copy of the registry's schema, taken on 2026-11-28, so the test can check the entry offline.
++
++The entry has no `remote_url`, because behind GSA's gateway this server has no public address. The registry requires `health_endpoint` only when `remote_url` is published. If the server is ever given a public address, add both: `remote_url` ending in `/mcp` and `health_endpoint` ending in `/health`.
+diff --git a/registry/catalog-entry.json b/registry/catalog-entry.json
+new file mode 100644
+index 0000000..e0d1bb5
+--- /dev/null
++++ b/registry/catalog-entry.json
+@@ -0,0 +1,16 @@
++{
++  "id": "datagov-catalog",
++  "name": "Data.gov Catalog MCP Server",
++  "agency": "U.S. General Services Administration",
++  "dataset": "Data.gov catalog",
++  "description": "Search the Data.gov catalog of U.S. government open datasets: keyword search, one dataset's record and file links, and the list of publishing organizations.",
++  "repository": "https://github.com/COG-GTM/gsa-mcp-hackathon-template",
++  "license": "MIT",
++  "tags": [
++    "data.gov",
++    "open-data",
++    "catalog",
++    "datasets"
++  ],
++  "status": "experimental"
++}
+diff --git a/registry/catalog.schema.json b/registry/catalog.schema.json
+new file mode 100644
+index 0000000..fcc8ad5
+--- /dev/null
++++ b/registry/catalog.schema.json
+@@ -0,0 +1,93 @@
++{
++  "$schema": "http://json-schema.org/draft-07/schema#",
++  "type": "object",
++  "required": ["version", "servers"],
++  "properties": {
++    "version": {
++      "type": "string",
++      "pattern": "^\\d+\\.\\d+$"
++    },
++    "updated": {
++      "type": "string",
++      "format": "date"
++    },
++    "servers": {
++      "type": "array",
++      "items": {
++        "$ref": "#/definitions/server"
++      }
++    }
++  },
++  "definitions": {
++    "server": {
++      "type": "object",
++      "required": ["id", "name", "agency", "dataset", "description", "repository"],
++      "properties": {
++        "id": {
++          "type": "string",
++          "pattern": "^[a-z0-9-]+$",
++          "description": "Unique identifier (lowercase, hyphens only)"
++        },
++        "name": {
++          "type": "string",
++          "minLength": 1,
++          "description": "Display name"
++        },
++        "agency": {
++          "type": "string",
++          "minLength": 1,
++          "description": "Government agency"
++        },
++        "dataset": {
++          "type": "string",
++          "minLength": 1,
++          "description": "Primary dataset name"
++        },
++        "description": {
++          "type": "string",
++          "minLength": 10,
++          "maxLength": 500,
++          "description": "Brief description"
++        },
++        "repository": {
++          "type": "string",
++          "format": "uri",
++          "description": "Repository URL (e.g., GitHub, GitLab)"
++        },
++        "remote_url": {
++          "type": "string",
++          "format": "uri",
++          "description": "Hosted endpoint (optional)"
++        },
++        "health_endpoint": {
++          "type": "string",
++          "format": "uri",
++          "description": "Health check URL (required if remote_url is set)"
++        },
++        "license": {
++          "type": "string",
++          "description": "SPDX license identifier"
++        },
++        "tags": {
++          "type": "array",
++          "items": {
++            "type": "string"
++          },
++          "minItems": 1,
++          "description": "Keywords"
++        },
++        "status": {
++          "type": "string",
++          "enum": ["active", "experimental", "archived"],
++          "default": "active"
++        }
++      },
++      "if": {
++        "required": ["remote_url"]
++      },
++      "then": {
++        "required": ["health_endpoint"]
++      }
++    }
++  }
++}
+\ No newline at end of file
+diff --git a/requirements.txt b/requirements.txt
+index f08453e..5eadbb5 100644
+--- a/requirements.txt
++++ b/requirements.txt
+@@ -3,7 +3,7 @@
+ # Needed by buildpack-based hosts that do not read pyproject.toml
+ # (e.g. the cloud.gov Python buildpack). Container hosts use the Dockerfile,
+ # which installs from pyproject.toml instead.
+-fastmcp>=2.0.0
++fastmcp>=4.2.0
+ httpx>=0.27.0
+ pydantic>=2.0.0
+ pydantic-settings>=2.0.0
+diff --git a/server.json b/server.json
+index 24c4ef0..06539c5 100644
+--- a/server.json
++++ b/server.json
+@@ -1,16 +1,20 @@
+ {
+-  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-09-29/server.schema.json",
+-  "name": "io.github.GSA-TTS/example-mcp-server",
+-  "description": "Starter MCP server for the GSA MCP hackathon. Replace this description and the coordinates below with your own server.",
++  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
++  "name": "io.github.COG-GTM/datagov-catalog-mcp",
++  "description": "Search the Data.gov catalog of U.S. government open datasets. Read-only, public data, no key.",
+   "repository": {
+-    "url": "https://github.com/GSA-TTS/example-mcp-server",
++    "url": "https://github.com/COG-GTM/gsa-mcp-hackathon-template",
+     "source": "github"
+   },
+   "version": "0.1.0",
+-  "remotes": [
++  "packages": [
+     {
+-      "type": "streamable-http",
+-      "url": "https://example-mcp-server.app.cloud.gov/mcp"
++      "registryType": "oci",
++      "identifier": "ghcr.io/cog-gtm/datagov-catalog-mcp:0.1.0",
++      "transport": {
++        "type": "streamable-http",
++        "url": "http://localhost:8080/mcp"
++      }
+     }
+   ]
+ }
+diff --git a/src/datagov_catalog_mcp/app.py b/src/datagov_catalog_mcp/app.py
+index 7e0758a..2bf056d 100644
+--- a/src/datagov_catalog_mcp/app.py
++++ b/src/datagov_catalog_mcp/app.py
+@@ -43,6 +43,11 @@
+ register_routes(mcp)
+ 
+ 
++# Stateless: no session is created and nothing about a client is kept in this
++# process, so any replica can answer any request.
++HTTP_OPTIONS = {"stateless_http": True}
++
++
+ def main() -> None:
+     """Start the server, choosing a transport based on the environment.
+ 
+@@ -57,12 +62,15 @@ def main() -> None:
+     platform_port = os.getenv("DATABRICKS_APP_PORT") or os.getenv("PORT")
+ 
+     if platform_port:
+-        mcp.run(transport="http", host="0.0.0.0", port=int(platform_port))
++        mcp.run(
++            transport="http", host="0.0.0.0", port=int(platform_port), **HTTP_OPTIONS
++        )
+     elif settings.mcp_transport == "streamable-http":
+         mcp.run(
+             transport="streamable-http",
+             host=settings.mcp_host,
+             port=settings.mcp_port,
++            **HTTP_OPTIONS,
+         )
+     else:
+         mcp.run(transport="stdio")
+diff --git a/src/datagov_catalog_mcp/routes.py b/src/datagov_catalog_mcp/routes.py
+index 44a786a..293e619 100644
+--- a/src/datagov_catalog_mcp/routes.py
++++ b/src/datagov_catalog_mcp/routes.py
+@@ -1,28 +1,76 @@
+ """Custom HTTP routes for the MCP server.
+ 
+-These are only active when the server runs over HTTP (streamable-http). They
+-sit alongside the `/mcp` endpoint on the same app.
++These are only active when the server runs over HTTP. They sit alongside the
++`/mcp` endpoint on the same app.
+ 
+-The `/health` route matters for cloud deploys: cloud.gov, IBM Code Engine, and
+-Databricks Apps all use an HTTP health check to decide the app started
+-correctly. Keep it fast and dependency-free.
++  /live     the process is up. Point the platform's restart check here.
++  /health   the process is up and can reach Data.gov. A gateway or registry
++            polls this to decide whether to send traffic or show the server
++            as available.
++  /version  the running version.
+ """
+ 
+ from __future__ import annotations
+ 
++import asyncio
++import time
++
+ from fastmcp import FastMCP
+ from starlette.requests import Request
+ from starlette.responses import JSONResponse
+ 
+ from datagov_catalog_mcp import __version__
++from datagov_catalog_mcp.utils import UpstreamServiceError, fetch_json
++
++SERVICE = "datagov-catalog-mcp"
++UPSTREAM_CHECK_TIMEOUT = 3.0
++# One upstream check serves every poll for this long, so that health polling
++# does not become load on Data.gov.
++UPSTREAM_CHECK_TTL = 15.0
++
++_last_check: tuple[float, bool] | None = None
++_check_lock = asyncio.Lock()
++
++
++async def upstream_reachable() -> bool:
++    """Whether Data.gov's catalog answers and reports its search index up."""
++    global _last_check
++    # One check at a time: polls that arrive together share one upstream call.
++    async with _check_lock:
++        now = time.monotonic()
++        if _last_check and now - _last_check[0] < UPSTREAM_CHECK_TTL:
++            return _last_check[1]
++        try:
++            body = await fetch_json("opensearch/health", timeout=UPSTREAM_CHECK_TIMEOUT)
++            ok = isinstance(body, dict) and body.get("status") in ("green", "yellow")
++        except UpstreamServiceError:
++            ok = False
++        _last_check = (now, ok)
++        return ok
++
++
++def reset_upstream_check() -> None:
++    global _last_check
++    _last_check = None
+ 
+ 
+ def register_routes(mcp: FastMCP) -> None:
+     """Register custom HTTP routes with the server."""
+ 
++    @mcp.custom_route("/live", methods=["GET"])
++    async def live(request: Request) -> JSONResponse:
++        return JSONResponse({"status": "alive", "service": SERVICE})
++
+     @mcp.custom_route("/health", methods=["GET"])
+     async def health_check(request: Request) -> JSONResponse:
+-        return JSONResponse({"status": "healthy", "service": "datagov-catalog-mcp"})
++        if await upstream_reachable():
++            return JSONResponse(
++                {"status": "healthy", "service": SERVICE, "upstream": "reachable"}
++            )
++        return JSONResponse(
++            {"status": "unhealthy", "service": SERVICE, "upstream": "unreachable"},
++            status_code=503,
++        )
+ 
+     @mcp.custom_route("/version", methods=["GET"])
+     async def version(request: Request) -> JSONResponse:
+diff --git a/src/datagov_catalog_mcp/tools/get_dataset.py b/src/datagov_catalog_mcp/tools/get_dataset.py
+index 5e2c398..be40a8d 100644
+--- a/src/datagov_catalog_mcp/tools/get_dataset.py
++++ b/src/datagov_catalog_mcp/tools/get_dataset.py
+@@ -13,7 +13,13 @@
+ def register(mcp: FastMCP) -> None:
+     @mcp.tool(
+         name="datagov_get_dataset",
+-        annotations={"title": "Get a Data.gov dataset", "readOnlyHint": True},
++        annotations={
++            "title": "Get a Data.gov dataset",
++            "readOnlyHint": True,
++            "destructiveHint": False,
++            "idempotentHint": True,
++            "openWorldHint": True,
++        },
+     )
+     async def datagov_get_dataset(
+         dataset: Annotated[str, "Dataset slug or identifier from a search result."],
+diff --git a/src/datagov_catalog_mcp/tools/list_organizations.py b/src/datagov_catalog_mcp/tools/list_organizations.py
+index d9448cd..7253e95 100644
+--- a/src/datagov_catalog_mcp/tools/list_organizations.py
++++ b/src/datagov_catalog_mcp/tools/list_organizations.py
+@@ -10,7 +10,16 @@
+ 
+ 
+ def register(mcp: FastMCP) -> None:
+-    @mcp.tool(name="datagov_list_organizations")
++    @mcp.tool(
++        name="datagov_list_organizations",
++        annotations={
++            "title": "List Data.gov organizations",
++            "readOnlyHint": True,
++            "destructiveHint": False,
++            "idempotentHint": True,
++            "openWorldHint": True,
++        },
++    )
+     async def datagov_list_organizations() -> dict[str, Any]:
+         """List every organization on Data.gov with its dataset count."""
+         return await fetch_json("organizations")
+diff --git a/tests/conftest.py b/tests/conftest.py
+index 294636f..697f675 100644
+--- a/tests/conftest.py
++++ b/tests/conftest.py
+@@ -41,6 +41,8 @@ def _route(request: httpx.Request) -> httpx.Response:
+         return httpx.Response(200, json=load_fixture("dataset_ca_broadband_map.json"))
+     if path.startswith("dataset/"):
+         return httpx.Response(404, json=load_fixture("dataset_not_found.json"))
++    if path == "opensearch/health":
++        return httpx.Response(200, json=load_fixture("opensearch_health.json"))
+     if path == "organizations":
+         return httpx.Response(200, json=load_fixture("organizations.json"))
+     return httpx.Response(404, json={"message": "Not Found"})
+diff --git a/tests/fixtures/opensearch_health.json b/tests/fixtures/opensearch_health.json
+new file mode 100644
+index 0000000..e7818c6
+--- /dev/null
++++ b/tests/fixtures/opensearch_health.json
+@@ -0,0 +1 @@
++{"status":"green"}
+diff --git a/tests/test_gateway_ready.py b/tests/test_gateway_ready.py
+new file mode 100644
+index 0000000..1438cb7
+--- /dev/null
++++ b/tests/test_gateway_ready.py
+@@ -0,0 +1,139 @@
++"""Gateway readiness: one test group per checklist item that code can check."""
++
++from __future__ import annotations
++
++import json
++import re
++from pathlib import Path
++
++import jsonschema
++import pytest
++from starlette.testclient import TestClient
++
++from datagov_catalog_mcp import __version__, routes, utils
++from datagov_catalog_mcp.app import HTTP_OPTIONS, mcp
++
++ROOT = Path(__file__).parent.parent
++MCP_HEADERS = {"Accept": "application/json, text/event-stream"}
++PLACEHOLDER = re.compile(r"example|placeholder|your[-_ ]|todo|changeme", re.I)
++
++
++@pytest.fixture(autouse=True)
++def fresh_upstream_check():
++    routes.reset_upstream_check()
++
++
++@pytest.fixture
++def client():
++    with TestClient(mcp.http_app(**HTTP_OPTIONS)) as test_client:
++        yield test_client
++
++
++# 1. Health endpoint reflects upstream reachability
++
++
++def test_health_is_200_when_datagov_answers(catalog, client):
++    response = client.get("/health")
++    assert response.status_code == 200
++    assert response.json()["upstream"] == "reachable"
++    assert catalog[0].url.path == "/api/v1/opensearch/health"
++
++
++def test_health_is_503_when_datagov_is_down(monkeypatch, client):
++    async def down(*args, **kwargs):
++        raise utils.UpstreamServiceError("down")
++
++    monkeypatch.setattr(routes, "fetch_json", down)
++    response = client.get("/health")
++    assert response.status_code == 503
++    assert response.json()["upstream"] == "unreachable"
++
++
++def test_live_does_not_depend_on_datagov(monkeypatch, client):
++    async def down(*args, **kwargs):
++        raise utils.UpstreamServiceError("down")
++
++    monkeypatch.setattr(routes, "fetch_json", down)
++    assert client.get("/live").status_code == 200
++
++
++def test_health_polling_does_not_hammer_datagov(catalog, client):
++    for _ in range(5):
++        client.get("/health")
++    assert len(catalog) == 1
++
++
++# 2. Streamable HTTP on /mcp with no state in one replica
++
++
++def test_any_replica_can_answer_a_request_it_has_never_seen(client):
++    """A tools/list with no initialize and no session works, and none is issued."""
++    response = client.post(
++        "/mcp",
++        json={"jsonrpc": "2.0", "id": 1, "method": "tools/list"},
++        headers=MCP_HEADERS,
++    )
++    assert response.status_code == 200
++    assert "datagov_search_datasets" in response.text
++    assert "mcp-session-id" not in response.headers
++
++
++# 4. server.json is complete
++
++
++def test_server_json_is_complete_with_no_placeholders():
++    text = (ROOT / "server.json").read_text()
++    server = json.loads(text)
++    for field in ("name", "description", "version", "repository"):
++        assert server[field]
++    assert server.get("remotes") or server.get("packages")
++    assert server["version"] == __version__
++    assert not PLACEHOLDER.search(text.replace("$schema", ""))
++    assert "GSA-TTS" not in server["name"]
++
++
++# 5. Tool annotations match what the code does
++
++
++@pytest.mark.asyncio
++async def test_every_tool_declares_honest_annotations():
++    tools = await mcp.list_tools()
++    assert len(tools) == 3
++    for tool in tools:
++        hints = tool.annotations
++        # Every tool here only sends GET requests to Data.gov.
++        assert hints.read_only_hint is True, tool.name
++        assert hints.destructive_hint is False, tool.name
++        assert hints.idempotent_hint is True, tool.name
++
++
++def test_the_server_can_only_send_get_requests():
++    source = (ROOT / "src/datagov_catalog_mcp/utils.py").read_text()
++    assert re.findall(r'client\.stream\(\s*"(\w+)"', source) == ["GET"]
++    assert not re.search(r"\.(post|put|patch|delete)\(", source)
++
++
++# 6. SECURITY.md gives a way to report
++
++
++def test_security_md_gives_a_reporting_link():
++    text = (ROOT / "SECURITY.md").read_text()
++    assert "/security/advisories/new" in text
++    assert "Technology Transformation Services" not in text
++
++
++# 7. Version, changelog, deprecation plan
++
++
++def test_version_changelog_and_deprecation_plan_exist():
++    assert f"## {__version__} " in (ROOT / "CHANGELOG.md").read_text()
++    assert "60 days" in (ROOT / "DEPRECATION.md").read_text()
++
++
++# Registry listing
++
++
++def test_registry_entry_meets_the_registry_schema():
++    schema = json.loads((ROOT / "registry/catalog.schema.json").read_text())
++    entry = json.loads((ROOT / "registry/catalog-entry.json").read_text())
++    jsonschema.validate({"version": "1.0", "servers": [entry]}, schema)
+diff --git a/uv.lock b/uv.lock
+index d9c6291..dc4cf1a 100644
+--- a/uv.lock
++++ b/uv.lock
+@@ -350,6 +350,7 @@ dependencies = [
+ 
+ [package.dev-dependencies]
+ dev = [
++    { name = "jsonschema" },
+     { name = "pytest" },
+     { name = "pytest-asyncio" },
+     { name = "ruff" },
+@@ -357,7 +358,7 @@ dev = [
+ 
+ [package.metadata]
+ requires-dist = [
+-    { name = "fastmcp", specifier = ">=2.0.0" },
++    { name = "fastmcp", specifier = ">=4.2.0" },
+     { name = "httpx", specifier = ">=0.27.0" },
+     { name = "pydantic", specifier = ">=2.0.0" },
+     { name = "pydantic-settings", specifier = ">=2.0.0" },
+@@ -365,6 +366,7 @@ requires-dist = [
+ 
+ [package.metadata.requires-dev]
+ dev = [
++    { name = "jsonschema", specifier = ">=4.0.0" },
+     { name = "pytest", specifier = ">=8.0.0" },
+     { name = "pytest-asyncio", specifier = ">=0.23.0" },
+     { name = "ruff", specifier = ">=0.6.0" },

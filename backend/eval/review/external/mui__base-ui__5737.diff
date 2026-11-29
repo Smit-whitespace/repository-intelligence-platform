@@ -1,0 +1,1440 @@
+diff --git a/docs/src/app/(docs)/react/components/checkbox-group/demos/nested/index.ts b/docs/src/app/(docs)/react/components/checkbox-group/demos/nested/index.ts
+index 722d2591b0b..b7c1129f127 100644
+--- a/docs/src/app/(docs)/react/components/checkbox-group/demos/nested/index.ts
++++ b/docs/src/app/(docs)/react/components/checkbox-group/demos/nested/index.ts
+@@ -1,4 +1,8 @@
+ import { createDemoWithVariants } from 'docs/src/utils/createDemo';
+ import CssModules from './css-modules';
++import Tailwind from './tailwind';
+ 
+-export const DemoCheckboxGroupNested = createDemoWithVariants(import.meta.url, { CssModules });
++export const DemoCheckboxGroupNested = createDemoWithVariants(import.meta.url, {
++  CssModules,
++  Tailwind,
++});
+diff --git a/docs/src/app/(docs)/react/components/checkbox-group/demos/nested/tailwind/index.tsx b/docs/src/app/(docs)/react/components/checkbox-group/demos/nested/tailwind/index.tsx
+new file mode 100644
+index 00000000000..cba64665d3c
+--- /dev/null
++++ b/docs/src/app/(docs)/react/components/checkbox-group/demos/nested/tailwind/index.tsx
+@@ -0,0 +1,202 @@
++'use client';
++import * as React from 'react';
++import { Checkbox } from '@base-ui/react/checkbox';
++import { CheckboxGroup } from '@base-ui/react/checkbox-group';
++
++const mainPermissions = ['view-dashboard', 'manage-users', 'access-reports'];
++const userManagementPermissions = ['create-user', 'edit-user', 'delete-user', 'assign-roles'];
++
++export default function PermissionsForm() {
++  const id = React.useId();
++  const [mainValue, setMainValue] = React.useState<string[]>([]);
++  const [managementValue, setManagementValue] = React.useState<string[]>([]);
++
++  return (
++    <CheckboxGroup
++      aria-labelledby={id}
++      value={mainValue}
++      onValueChange={(value) => {
++        if (value.includes('manage-users')) {
++          setManagementValue(userManagementPermissions);
++        } else if (managementValue.length === userManagementPermissions.length) {
++          setManagementValue([]);
++        }
++        setMainValue(value);
++      }}
++      allValues={mainPermissions}
++      className="flex flex-col items-start gap-1 text-neutral-950 dark:text-white"
++      style={{ marginLeft: '1rem' }}
++    >
++      <label
++        className="flex items-center gap-2 text-sm font-normal"
++        id={id}
++        style={{ marginLeft: '-1rem' }}
++      >
++        <Checkbox.Root
++          className="box-border m-0 flex size-4 shrink-0 items-center justify-center rounded-none border border-neutral-950 bg-white p-0 text-white dark:border-white dark:bg-neutral-950 dark:text-neutral-950 data-checked:bg-neutral-950 data-checked:text-white data-indeterminate:bg-neutral-950 data-indeterminate:text-white dark:data-checked:bg-white dark:data-checked:text-neutral-950 dark:data-indeterminate:bg-white dark:data-indeterminate:text-neutral-950 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-neutral-950 dark:focus-visible:outline-white"
++          parent
++          indeterminate={
++            managementValue.length > 0 &&
++            managementValue.length !== userManagementPermissions.length
++          }
++        >
++          <Checkbox.Indicator
++            className="flex data-unchecked:hidden"
++            render={(props, state) => (
++              <span {...props}>{state.indeterminate ? <HorizontalRuleIcon /> : <CheckIcon />}</span>
++            )}
++          />
++        </Checkbox.Root>
++        User Permissions
++      </label>
++
++      <label className="flex items-center gap-2 text-sm font-normal">
++        <Checkbox.Root
++          value="view-dashboard"
++          className="box-border m-0 flex size-4 shrink-0 items-center justify-center rounded-none border border-neutral-950 bg-white p-0 text-white dark:border-white dark:bg-neutral-950 dark:text-neutral-950 data-checked:bg-neutral-950 data-checked:text-white data-indeterminate:bg-neutral-950 data-indeterminate:text-white dark:data-checked:bg-white dark:data-checked:text-neutral-950 dark:data-indeterminate:bg-white dark:data-indeterminate:text-neutral-950 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-neutral-950 dark:focus-visible:outline-white"
++        >
++          <Checkbox.Indicator className="flex data-unchecked:hidden">
++            <CheckIcon />
++          </Checkbox.Indicator>
++        </Checkbox.Root>
++        View Dashboard
++      </label>
++
++      <label className="flex items-center gap-2 text-sm font-normal">
++        <Checkbox.Root
++          value="access-reports"
++          className="box-border m-0 flex size-4 shrink-0 items-center justify-center rounded-none border border-neutral-950 bg-white p-0 text-white dark:border-white dark:bg-neutral-950 dark:text-neutral-950 data-checked:bg-neutral-950 data-checked:text-white data-indeterminate:bg-neutral-950 data-indeterminate:text-white dark:data-checked:bg-white dark:data-checked:text-neutral-950 dark:data-indeterminate:bg-white dark:data-indeterminate:text-neutral-950 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-neutral-950 dark:focus-visible:outline-white"
++        >
++          <Checkbox.Indicator className="flex data-unchecked:hidden">
++            <CheckIcon />
++          </Checkbox.Indicator>
++        </Checkbox.Root>
++        Access Reports
++      </label>
++
++      <CheckboxGroup
++        aria-labelledby="manage-users-caption"
++        className="flex flex-col items-start gap-1 text-neutral-950 dark:text-white"
++        value={managementValue}
++        onValueChange={(value) => {
++          if (value.length === userManagementPermissions.length) {
++            setMainValue((prev) => Array.from(new Set([...prev, 'manage-users'])));
++          } else {
++            setMainValue((prev) => prev.filter((v) => v !== 'manage-users'));
++          }
++          setManagementValue(value);
++        }}
++        allValues={userManagementPermissions}
++        style={{ marginLeft: '1rem' }}
++      >
++        <label
++          className="flex items-center gap-2 text-sm font-normal"
++          id="manage-users-caption"
++          style={{ marginLeft: '-1rem' }}
++        >
++          <Checkbox.Root
++            className="box-border m-0 flex size-4 shrink-0 items-center justify-center rounded-none border border-neutral-950 bg-white p-0 text-white dark:border-white dark:bg-neutral-950 dark:text-neutral-950 data-checked:bg-neutral-950 data-checked:text-white data-indeterminate:bg-neutral-950 data-indeterminate:text-white dark:data-checked:bg-white dark:data-checked:text-neutral-950 dark:data-indeterminate:bg-white dark:data-indeterminate:text-neutral-950 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-neutral-950 dark:focus-visible:outline-white"
++            parent
++          >
++            <Checkbox.Indicator
++              className="flex data-unchecked:hidden"
++              render={(props, state) => (
++                <span {...props}>
++                  {state.indeterminate ? <HorizontalRuleIcon /> : <CheckIcon />}
++                </span>
++              )}
++            />
++          </Checkbox.Root>
++          Manage Users
++        </label>
++
++        <label className="flex items-center gap-2 text-sm font-normal">
++          <Checkbox.Root
++            value="create-user"
++            className="box-border m-0 flex size-4 shrink-0 items-center justify-center rounded-none border border-neutral-950 bg-white p-0 text-white dark:border-white dark:bg-neutral-950 dark:text-neutral-950 data-checked:bg-neutral-950 data-checked:text-white data-indeterminate:bg-neutral-950 data-indeterminate:text-white dark:data-checked:bg-white dark:data-checked:text-neutral-950 dark:data-indeterminate:bg-white dark:data-indeterminate:text-neutral-950 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-neutral-950 dark:focus-visible:outline-white"
++          >
++            <Checkbox.Indicator className="flex data-unchecked:hidden">
++              <CheckIcon />
++            </Checkbox.Indicator>
++          </Checkbox.Root>
++          Create User
++        </label>
++
++        <label className="flex items-center gap-2 text-sm font-normal">
++          <Checkbox.Root
++            value="edit-user"
++            className="box-border m-0 flex size-4 shrink-0 items-center justify-center rounded-none border border-neutral-950 bg-white p-0 text-white dark:border-white dark:bg-neutral-950 dark:text-neutral-950 data-checked:bg-neutral-950 data-checked:text-white data-indeterminate:bg-neutral-950 data-indeterminate:text-white dark:data-checked:bg-white dark:data-checked:text-neutral-950 dark:data-indeterminate:bg-white dark:data-indeterminate:text-neutral-950 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-neutral-950 dark:focus-visible:outline-white"
++          >
++            <Checkbox.Indicator className="flex data-unchecked:hidden">
++              <CheckIcon />
++            </Checkbox.Indicator>
++          </Checkbox.Root>
++          Edit User
++        </label>
++
++        <label className="flex items-center gap-2 text-sm font-normal">
++          <Checkbox.Root
++            value="delete-user"
++            className="box-border m-0 flex size-4 shrink-0 items-center justify-center rounded-none border border-neutral-950 bg-white p-0 text-white dark:border-white dark:bg-neutral-950 dark:text-neutral-950 data-checked:bg-neutral-950 data-checked:text-white data-indeterminate:bg-neutral-950 data-indeterminate:text-white dark:data-checked:bg-white dark:data-checked:text-neutral-950 dark:data-indeterminate:bg-white dark:data-indeterminate:text-neutral-950 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-neutral-950 dark:focus-visible:outline-white"
++          >
++            <Checkbox.Indicator className="flex data-unchecked:hidden">
++              <CheckIcon />
++            </Checkbox.Indicator>
++          </Checkbox.Root>
++          Delete User
++        </label>
++
++        <label className="flex items-center gap-2 text-sm font-normal">
++          <Checkbox.Root
++            value="assign-roles"
++            className="box-border m-0 flex size-4 shrink-0 items-center justify-center rounded-none border border-neutral-950 bg-white p-0 text-white dark:border-white dark:bg-neutral-950 dark:text-neutral-950 data-checked:bg-neutral-950 data-checked:text-white data-indeterminate:bg-neutral-950 data-indeterminate:text-white dark:data-checked:bg-white dark:data-checked:text-neutral-950 dark:data-indeterminate:bg-white dark:data-indeterminate:text-neutral-950 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-neutral-950 dark:focus-visible:outline-white"
++          >
++            <Checkbox.Indicator className="flex data-unchecked:hidden">
++              <CheckIcon />
++            </Checkbox.Indicator>
++          </Checkbox.Root>
++          Assign Roles
++        </label>
++      </CheckboxGroup>
++    </CheckboxGroup>
++  );
++}
++
++function CheckIcon(props: React.ComponentProps<'svg'>) {
++  return (
++    <svg
++      width="16"
++      height="16"
++      viewBox="0 0 16 16"
++      fill="none"
++      stroke="currentColor"
++      {...props}
++      style={{ display: 'block', ...props.style }}
++    >
++      <path d="m2.5 8.5 4 4 7-9" />
++    </svg>
++  );
++}
++
++function HorizontalRuleIcon(props: React.ComponentProps<'svg'>) {
++  return (
++    <svg
++      width="12"
++      height="12"
++      viewBox="0 0 24 24"
++      fill="currentColor"
++      strokeWidth={1}
++      {...props}
++      style={{ display: 'block', ...props.style }}
++    >
++      <line
++        x1="3"
++        y1="12"
++        x2="21"
++        y2="12"
++        stroke="currentColor"
++        vectorEffect="non-scaling-stroke"
++      />
++    </svg>
++  );
++}
+diff --git a/docs/src/app/(docs)/react/components/checkbox-group/demos/parent/index.ts b/docs/src/app/(docs)/react/components/checkbox-group/demos/parent/index.ts
+index 2ae2cc32b8c..613e017ea9e 100644
+--- a/docs/src/app/(docs)/react/components/checkbox-group/demos/parent/index.ts
++++ b/docs/src/app/(docs)/react/components/checkbox-group/demos/parent/index.ts
+@@ -1,4 +1,8 @@
+ import { createDemoWithVariants } from 'docs/src/utils/createDemo';
+ import CssModules from './css-modules';
++import Tailwind from './tailwind';
+ 
+-export const DemoCheckboxGroupParent = createDemoWithVariants(import.meta.url, { CssModules });
++export const DemoCheckboxGroupParent = createDemoWithVariants(import.meta.url, {
++  CssModules,
++  Tailwind,
++});
+diff --git a/docs/src/app/(docs)/react/components/checkbox-group/demos/parent/tailwind/index.tsx b/docs/src/app/(docs)/react/components/checkbox-group/demos/parent/tailwind/index.tsx
+new file mode 100644
+index 00000000000..c302aa873e2
+--- /dev/null
++++ b/docs/src/app/(docs)/react/components/checkbox-group/demos/parent/tailwind/index.tsx
+@@ -0,0 +1,116 @@
++'use client';
++import * as React from 'react';
++import { Checkbox } from '@base-ui/react/checkbox';
++import { CheckboxGroup } from '@base-ui/react/checkbox-group';
++
++const fruits = ['fuji-apple', 'gala-apple', 'granny-smith-apple'];
++
++export default function ExampleCheckboxGroup() {
++  const id = React.useId();
++  const [value, setValue] = React.useState<string[]>([]);
++
++  return (
++    <CheckboxGroup
++      aria-labelledby={id}
++      value={value}
++      onValueChange={setValue}
++      allValues={fruits}
++      className="flex flex-col items-start gap-1 text-neutral-950 dark:text-white"
++      style={{ marginLeft: '1rem' }}
++    >
++      <label
++        className="flex items-center gap-2 text-sm font-normal"
++        id={id}
++        style={{ marginLeft: '-1rem' }}
++      >
++        <Checkbox.Root
++          className="box-border m-0 flex size-4 shrink-0 items-center justify-center rounded-none border border-neutral-950 bg-white p-0 text-white dark:border-white dark:bg-neutral-950 dark:text-neutral-950 data-checked:bg-neutral-950 data-checked:text-white data-indeterminate:bg-neutral-950 data-indeterminate:text-white dark:data-checked:bg-white dark:data-checked:text-neutral-950 dark:data-indeterminate:bg-white dark:data-indeterminate:text-neutral-950 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-neutral-950 dark:focus-visible:outline-white"
++          parent
++        >
++          <Checkbox.Indicator
++            className="flex data-unchecked:hidden"
++            render={(props, state) => (
++              <span {...props}>{state.indeterminate ? <HorizontalRuleIcon /> : <CheckIcon />}</span>
++            )}
++          />
++        </Checkbox.Root>
++        Apples
++      </label>
++
++      <label className="flex items-center gap-2 text-sm font-normal">
++        <Checkbox.Root
++          value="fuji-apple"
++          className="box-border m-0 flex size-4 shrink-0 items-center justify-center rounded-none border border-neutral-950 bg-white p-0 text-white dark:border-white dark:bg-neutral-950 dark:text-neutral-950 data-checked:bg-neutral-950 data-checked:text-white data-indeterminate:bg-neutral-950 data-indeterminate:text-white dark:data-checked:bg-white dark:data-checked:text-neutral-950 dark:data-indeterminate:bg-white dark:data-indeterminate:text-neutral-950 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-neutral-950 dark:focus-visible:outline-white"
++        >
++          <Checkbox.Indicator className="flex data-unchecked:hidden">
++            <CheckIcon />
++          </Checkbox.Indicator>
++        </Checkbox.Root>
++        Fuji
++      </label>
++
++      <label className="flex items-center gap-2 text-sm font-normal">
++        <Checkbox.Root
++          value="gala-apple"
++          className="box-border m-0 flex size-4 shrink-0 items-center justify-center rounded-none border border-neutral-950 bg-white p-0 text-white dark:border-white dark:bg-neutral-950 dark:text-neutral-950 data-checked:bg-neutral-950 data-checked:text-white data-indeterminate:bg-neutral-950 data-indeterminate:text-white dark:data-checked:bg-white dark:data-checked:text-neutral-950 dark:data-indeterminate:bg-white dark:data-indeterminate:text-neutral-950 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-neutral-950 dark:focus-visible:outline-white"
++        >
++          <Checkbox.Indicator className="flex data-unchecked:hidden">
++            <CheckIcon />
++          </Checkbox.Indicator>
++        </Checkbox.Root>
++        Gala
++      </label>
++
++      <label className="flex items-center gap-2 text-sm font-normal">
++        <Checkbox.Root
++          value="granny-smith-apple"
++          className="box-border m-0 flex size-4 shrink-0 items-center justify-center rounded-none border border-neutral-950 bg-white p-0 text-white dark:border-white dark:bg-neutral-950 dark:text-neutral-950 data-checked:bg-neutral-950 data-checked:text-white data-indeterminate:bg-neutral-950 data-indeterminate:text-white dark:data-checked:bg-white dark:data-checked:text-neutral-950 dark:data-indeterminate:bg-white dark:data-indeterminate:text-neutral-950 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-neutral-950 dark:focus-visible:outline-white"
++        >
++          <Checkbox.Indicator className="flex data-unchecked:hidden">
++            <CheckIcon />
++          </Checkbox.Indicator>
++        </Checkbox.Root>
++        Granny Smith
++      </label>
++    </CheckboxGroup>
++  );
++}
++
++function CheckIcon(props: React.ComponentProps<'svg'>) {
++  return (
++    <svg
++      width="16"
++      height="16"
++      viewBox="0 0 16 16"
++      fill="none"
++      stroke="currentColor"
++      {...props}
++      style={{ display: 'block', ...props.style }}
++    >
++      <path d="m2.5 8.5 4 4 7-9" />
++    </svg>
++  );
++}
++
++function HorizontalRuleIcon(props: React.ComponentProps<'svg'>) {
++  return (
++    <svg
++      width="12"
++      height="12"
++      viewBox="0 0 24 24"
++      fill="currentColor"
++      strokeWidth={1}
++      {...props}
++      style={{ display: 'block', ...props.style }}
++    >
++      <line
++        x1="3"
++        y1="12"
++        x2="21"
++        y2="12"
++        stroke="currentColor"
++        vectorEffect="non-scaling-stroke"
++      />
++    </svg>
++  );
++}
+diff --git a/docs/src/app/(docs)/react/components/otp-field/demos/custom-sanitize/index.ts b/docs/src/app/(docs)/react/components/otp-field/demos/custom-sanitize/index.ts
+index 6593c6878cd..9b891e64a19 100644
+--- a/docs/src/app/(docs)/react/components/otp-field/demos/custom-sanitize/index.ts
++++ b/docs/src/app/(docs)/react/components/otp-field/demos/custom-sanitize/index.ts
+@@ -1,6 +1,8 @@
+ import { createDemoWithVariants } from 'docs/src/utils/createDemo';
+ import CssModules from './css-modules';
++import Tailwind from './tailwind';
+ 
+ export const DemoOTPFieldCustomNormalize = createDemoWithVariants(import.meta.url, {
+   CssModules,
++  Tailwind,
+ });
+diff --git a/docs/src/app/(docs)/react/components/otp-field/demos/custom-sanitize/tailwind/index.css b/docs/src/app/(docs)/react/components/otp-field/demos/custom-sanitize/tailwind/index.css
+new file mode 100644
+index 00000000000..a569a95bfd3
+--- /dev/null
++++ b/docs/src/app/(docs)/react/components/otp-field/demos/custom-sanitize/tailwind/index.css
+@@ -0,0 +1,29 @@
++@keyframes otp-field-shake-a {
++  0%,
++  100% {
++    transform: translateX(0);
++  }
++
++  25% {
++    transform: translateX(-4px);
++  }
++
++  75% {
++    transform: translateX(4px);
++  }
++}
++
++@keyframes otp-field-shake-b {
++  0%,
++  100% {
++    transform: translateX(0);
++  }
++
++  25% {
++    transform: translateX(-4px);
++  }
++
++  75% {
++    transform: translateX(4px);
++  }
++}
+diff --git a/docs/src/app/(docs)/react/components/otp-field/demos/custom-sanitize/tailwind/index.tsx b/docs/src/app/(docs)/react/components/otp-field/demos/custom-sanitize/tailwind/index.tsx
+new file mode 100644
+index 00000000000..4bc7bc169a7
+--- /dev/null
++++ b/docs/src/app/(docs)/react/components/otp-field/demos/custom-sanitize/tailwind/index.tsx
+@@ -0,0 +1,74 @@
++'use client';
++import './index.css';
++import * as React from 'react';
++import { OTPField } from '@base-ui/react/otp-field';
++import { useInvalidFeedback } from '../useInvalidFeedback';
++
++const CODE_LENGTH = 6;
++
++function normalizeRecoveryCode(value: string) {
++  return value.toUpperCase();
++}
++
++function getInvalidClassName(invalidPulse: number, evenClassName: string, oddClassName: string) {
++  if (invalidPulse === 0) {
++    return '';
++  }
++
++  return invalidPulse % 2 === 0 ? evenClassName : oddClassName;
++}
++
++export default function OTPFieldCustomNormalizeDemo() {
++  const id = React.useId();
++  const descriptionId = `${id}-description`;
++
++  const {
++    activeInvalidIndex,
++    handleValueChange,
++    handleValueInvalid,
++    invalidPulse,
++    setFocusedIndex,
++    statusMessage,
++  } = useInvalidFeedback();
++
++  const invalidClassName = getInvalidClassName(
++    invalidPulse,
++    'border-red-700 outline-2 -outline-offset-1 outline-red-700 dark:border-red-400 dark:outline-red-400 focus:outline-red-700 dark:focus:outline-red-400 animate-[otp-field-shake-b_180ms_ease-in-out]',
++    'border-red-700 outline-2 -outline-offset-1 outline-red-700 dark:border-red-400 dark:outline-red-400 focus:outline-red-700 dark:focus:outline-red-400 animate-[otp-field-shake-a_180ms_ease-in-out]',
++  );
++
++  return (
++    <div className="flex w-full max-w-80 flex-col items-start gap-1">
++      <label htmlFor={id} className="text-sm font-bold text-neutral-950 dark:text-white">
++        Recovery code
++      </label>
++      <OTPField.Root
++        id={id}
++        length={CODE_LENGTH}
++        validationType="alphanumeric"
++        normalizeValue={normalizeRecoveryCode}
++        onValueChange={handleValueChange}
++        onValueInvalid={handleValueInvalid}
++        aria-describedby={descriptionId}
++        className="flex w-full gap-2"
++      >
++        {Array.from({ length: CODE_LENGTH }, (_, index) => (
++          <OTPField.Input
++            key={index}
++            className={`box-border m-0 size-10 rounded-none border bg-white p-0 font-[inherit] text-base font-normal text-center text-neutral-950 dark:bg-neutral-950 dark:text-white focus:outline-2 focus:-outline-offset-1 ${activeInvalidIndex === index ? invalidClassName : 'border-neutral-950 dark:border-white focus:outline-neutral-950 dark:focus:outline-white'}`.trim()}
++            aria-label={index === 0 ? undefined : `Character ${index + 1} of ${CODE_LENGTH}`}
++            onFocus={() => {
++              setFocusedIndex(index);
++            }}
++          />
++        ))}
++      </OTPField.Root>
++      <p id={descriptionId} className="m-0 text-sm text-neutral-600 dark:text-neutral-400">
++        Letters and digits only. Letters are converted to uppercase.
++      </p>
++      <span aria-live="polite" className="sr-only">
++        {statusMessage}
++      </span>
++    </div>
++  );
++}
+diff --git a/docs/src/app/(docs)/react/components/toast/demos/custom/index.ts b/docs/src/app/(docs)/react/components/toast/demos/custom/index.ts
+index eee2b969b9c..41dd75aeb52 100644
+--- a/docs/src/app/(docs)/react/components/toast/demos/custom/index.ts
++++ b/docs/src/app/(docs)/react/components/toast/demos/custom/index.ts
+@@ -1,4 +1,5 @@
+ import { createDemoWithVariants } from 'docs/src/utils/createDemo';
+ import CssModules from './css-modules';
++import Tailwind from './tailwind';
+ 
+-export const DemoToastCustom = createDemoWithVariants(import.meta.url, { CssModules });
++export const DemoToastCustom = createDemoWithVariants(import.meta.url, { CssModules, Tailwind });
+diff --git a/docs/src/app/(docs)/react/components/toast/demos/custom/tailwind/index.tsx b/docs/src/app/(docs)/react/components/toast/demos/custom/tailwind/index.tsx
+new file mode 100644
+index 00000000000..ba5c642feb5
+--- /dev/null
++++ b/docs/src/app/(docs)/react/components/toast/demos/custom/tailwind/index.tsx
+@@ -0,0 +1,78 @@
++'use client';
++import * as React from 'react';
++import { Toast } from '@base-ui/react/toast';
++
++interface CustomToastData {
++  userId: string;
++}
++
++function isCustomToast(
++  toast: Toast.Root.ToastObject,
++): toast is Toast.Root.ToastObject<CustomToastData> {
++  return toast.data?.userId !== undefined;
++}
++
++export default function CustomToastExample() {
++  return (
++    <Toast.Provider>
++      <CustomToast />
++      <Toast.Portal>
++        <Toast.Viewport className="fixed top-auto right-4 bottom-4 left-auto z-1 mx-auto w-[calc(100vw-2rem)] min-[500px]:right-8 min-[500px]:bottom-8 min-[500px]:w-[22.5rem]">
++          <ToastList />
++        </Toast.Viewport>
++      </Toast.Portal>
++    </Toast.Provider>
++  );
++}
++
++function CustomToast() {
++  const toastManager = Toast.useToastManager();
++
++  function action() {
++    const data: CustomToastData = {
++      userId: '123',
++    };
++
++    toastManager.add({
++      title: 'Toast with custom data',
++      data,
++    });
++  }
++
++  return (
++    <button
++      type="button"
++      onClick={action}
++      className="box-border m-0 flex h-8 items-center justify-center gap-2 rounded-none border border-neutral-950 bg-white text-neutral-950 dark:border-white dark:bg-neutral-950 dark:text-white px-3 py-0 font-[inherit] text-sm leading-none font-normal whitespace-nowrap select-none hover:bg-neutral-100 active:bg-neutral-200 dark:hover:bg-neutral-800 dark:active:bg-neutral-700 focus-visible:outline-2 focus-visible:-outline-offset-1 focus-visible:outline-neutral-950 dark:focus-visible:outline-white"
++    >
++      Create custom toast
++    </button>
++  );
++}
++
++function ToastList() {
++  const { toasts } = Toast.useToastManager();
++  return toasts.map((toast) => (
++    <Toast.Root
++      key={toast.id}
++      toast={toast}
++      className="[--gap:0.75rem] [--peek:0.75rem] [--scale:calc(max(0,1-(var(--toast-index)*0.1)))] [--shrink:calc(1-var(--scale))] [--height:var(--toast-frontmost-height,var(--toast-height))] [--offset-y:calc(var(--toast-offset-y)*-1+calc(var(--toast-index)*var(--gap)*-1)+var(--toast-swipe-movement-y))] absolute right-0 bottom-0 left-auto z-[calc(1000-var(--toast-index))] mr-0 w-full origin-bottom [transform:translateX(var(--toast-swipe-movement-x))_translateY(calc(var(--toast-swipe-movement-y)-(var(--toast-index)*var(--peek))-(var(--shrink)*var(--height))))_scale(var(--scale))] border border-neutral-950 bg-white text-neutral-950 shadow-[0.25rem_0.25rem_0] shadow-black/12 select-none dark:border-white dark:bg-neutral-950 dark:text-white dark:shadow-none after:absolute after:top-full after:left-0 after:h-[calc(var(--gap)+1px)] after:w-full after:content-[''] data-ending-style:opacity-0 data-expanded:not-data-starting-style:not-data-ending-style:[transform:translateX(var(--toast-swipe-movement-x))_translateY(calc(var(--offset-y)))] data-limited:opacity-0 data-starting-style:[transform:translateY(150%)] data-ending-style:[transform:translateY(150%)] data-ending-style:data-[swipe-direction=down]:[transform:translateY(calc(var(--toast-swipe-movement-y)+150%))] data-ending-style:data-[swipe-direction=left]:[transform:translateX(calc(var(--toast-swipe-movement-x)-150%))_translateY(var(--offset-y))] data-ending-style:data-[swipe-direction=right]:[transform:translateX(calc(var(--toast-swipe-movement-x)+150%))_translateY(var(--offset-y))] data-ending-style:data-[swipe-direction=up]:[transform:translateY(calc(var(--toast-swipe-movement-y)-150%))] h-[var(--height)] data-expanded:h-[var(--toast-height)] [transition:transform_0.5s_cubic-bezier(0.22,1,0.36,1),opacity_0.5s,height_0.15s] box-border mx-auto cursor-default focus-visible:outline-2 focus-visible:-outline-offset-1 focus-visible:outline-neutral-950 dark:focus-visible:outline-white"
++    >
++      <Toast.Content className="box-border flex items-center gap-4 p-3 overflow-hidden transition-opacity duration-250 ease-[cubic-bezier(0.22,1,0.36,1)] data-behind:opacity-0 data-expanded:opacity-100 data-behind:data-expanded:opacity-100">
++        <div className="flex min-w-0 flex-1 flex-col gap-1">
++          <Toast.Title className="m-0 text-sm font-bold">{toast.title}</Toast.Title>
++          {isCustomToast(toast) && toast.data ? (
++            <Toast.Description className="m-0 text-sm">
++              data.userId is {toast.data.userId}
++            </Toast.Description>
++          ) : (
++            <Toast.Description className="m-0 text-sm" />
++          )}
++        </div>
++        <Toast.Close className="flex h-8 shrink-0 items-center justify-center gap-2 rounded-none border border-neutral-950 bg-white text-neutral-950 dark:border-white dark:bg-neutral-950 dark:text-white px-3 py-0 font-[inherit] text-sm leading-none font-normal whitespace-nowrap hover:not-data-disabled:bg-neutral-100 active:not-data-disabled:bg-neutral-200 dark:hover:not-data-disabled:bg-neutral-800 dark:active:not-data-disabled:bg-neutral-700 data-disabled:border-neutral-500 data-disabled:text-neutral-500 dark:data-disabled:border-neutral-400 dark:data-disabled:text-neutral-400 focus-visible:outline-2 focus-visible:-outline-offset-1 focus-visible:outline-neutral-950 dark:focus-visible:outline-white">
++          Dismiss
++        </Toast.Close>
++      </Toast.Content>
++    </Toast.Root>
++  ));
++}
+diff --git a/docs/src/app/(docs)/react/components/toast/demos/deduplicate/index.ts b/docs/src/app/(docs)/react/components/toast/demos/deduplicate/index.ts
+index a76156b0ad2..be1bdebb53a 100644
+--- a/docs/src/app/(docs)/react/components/toast/demos/deduplicate/index.ts
++++ b/docs/src/app/(docs)/react/components/toast/demos/deduplicate/index.ts
+@@ -1,4 +1,8 @@
+ import { createDemoWithVariants } from 'docs/src/utils/createDemo';
+ import CssModules from './css-modules';
++import Tailwind from './tailwind';
+ 
+-export const DemoToastDeduplicate = createDemoWithVariants(import.meta.url, { CssModules });
++export const DemoToastDeduplicate = createDemoWithVariants(import.meta.url, {
++  CssModules,
++  Tailwind,
++});
+diff --git a/docs/src/app/(docs)/react/components/toast/demos/deduplicate/tailwind/index.css b/docs/src/app/(docs)/react/components/toast/demos/deduplicate/tailwind/index.css
+new file mode 100644
+index 00000000000..66be29c41f2
+--- /dev/null
++++ b/docs/src/app/(docs)/react/components/toast/demos/deduplicate/tailwind/index.css
+@@ -0,0 +1,21 @@
++@keyframes toast-pulse-even {
++  0%,
++  100% {
++    scale: 1;
++  }
++
++  50% {
++    scale: 1.04;
++  }
++}
++
++@keyframes toast-pulse-odd {
++  0%,
++  100% {
++    scale: 1;
++  }
++
++  50% {
++    scale: 1.04;
++  }
++}
+diff --git a/docs/src/app/(docs)/react/components/toast/demos/deduplicate/tailwind/index.tsx b/docs/src/app/(docs)/react/components/toast/demos/deduplicate/tailwind/index.tsx
+new file mode 100644
+index 00000000000..fd5c03b4e65
+--- /dev/null
++++ b/docs/src/app/(docs)/react/components/toast/demos/deduplicate/tailwind/index.tsx
+@@ -0,0 +1,71 @@
++'use client';
++import './index.css';
++import { Toast } from '@base-ui/react/toast';
++
++export default function PulseToast() {
++  return (
++    <Toast.Provider>
++      <PulseToastButton />
++      <Toast.Portal>
++        <Toast.Viewport className="fixed top-auto right-4 bottom-4 left-auto z-1 mx-auto w-[calc(100vw-2rem)] min-[500px]:right-8 min-[500px]:bottom-8 min-[500px]:w-[22.5rem]">
++          <ToastList />
++        </Toast.Viewport>
++      </Toast.Portal>
++    </Toast.Provider>
++  );
++}
++
++function PulseToastButton() {
++  const toastManager = Toast.useToastManager();
++
++  function createToast() {
++    toastManager.add({
++      id: 'save-status',
++      title: 'Draft saved',
++      description: 'Click again while it is visible to replay the pulse.',
++    });
++  }
++
++  return (
++    <button
++      type="button"
++      onClick={createToast}
++      className="box-border m-0 flex h-8 items-center justify-center gap-2 rounded-none border border-neutral-950 bg-white text-neutral-950 dark:border-white dark:bg-neutral-950 dark:text-white px-3 py-0 font-[inherit] text-sm leading-none font-normal whitespace-nowrap select-none hover:bg-neutral-100 active:bg-neutral-200 dark:hover:bg-neutral-800 dark:active:bg-neutral-700 focus-visible:outline-2 focus-visible:-outline-offset-1 focus-visible:outline-neutral-950 dark:focus-visible:outline-white"
++    >
++      Save draft
++    </button>
++  );
++}
++
++function ToastList() {
++  const { toasts } = Toast.useToastManager();
++  return toasts.map((toast) => <PulseToastItem key={toast.id} toast={toast} />);
++}
++
++function PulseToastItem({ toast }: { toast: Toast.Root.ToastObject }) {
++  let animation: string | undefined;
++
++  // New toasts start with `updateKey: 0`, so the first add skips the replay pulse.
++  if (toast.updateKey) {
++    animation =
++      toast.updateKey % 2 === 0 ? 'toast-pulse-even 0.28s ease' : 'toast-pulse-odd 0.28s ease';
++  }
++
++  return (
++    <Toast.Root
++      toast={toast}
++      className="[--gap:0.75rem] [--peek:0.75rem] [--scale:calc(max(0,1-(var(--toast-index)*0.1)))] [--shrink:calc(1-var(--scale))] [--height:var(--toast-frontmost-height,var(--toast-height))] [--offset-y:calc(var(--toast-offset-y)*-1+calc(var(--toast-index)*var(--gap)*-1)+var(--toast-swipe-movement-y))] absolute right-0 bottom-0 left-auto z-[calc(1000-var(--toast-index))] mr-0 w-full origin-bottom [transform:translateX(var(--toast-swipe-movement-x))_translateY(calc(var(--toast-swipe-movement-y)-(var(--toast-index)*var(--peek))-(var(--shrink)*var(--height))))_scale(var(--scale))] border border-neutral-950 bg-white text-neutral-950 shadow-[0.25rem_0.25rem_0] shadow-black/12 select-none dark:border-white dark:bg-neutral-950 dark:text-white dark:shadow-none after:absolute after:top-full after:left-0 after:h-[calc(var(--gap)+1px)] after:w-full after:content-[''] data-ending-style:opacity-0 data-expanded:not-data-starting-style:not-data-ending-style:[transform:translateX(var(--toast-swipe-movement-x))_translateY(calc(var(--offset-y)))] data-limited:opacity-0 data-starting-style:[transform:translateY(150%)] data-ending-style:[transform:translateY(150%)] data-ending-style:data-[swipe-direction=down]:[transform:translateY(calc(var(--toast-swipe-movement-y)+150%))] data-ending-style:data-[swipe-direction=left]:[transform:translateX(calc(var(--toast-swipe-movement-x)-150%))_translateY(var(--offset-y))] data-ending-style:data-[swipe-direction=right]:[transform:translateX(calc(var(--toast-swipe-movement-x)+150%))_translateY(var(--offset-y))] data-ending-style:data-[swipe-direction=up]:[transform:translateY(calc(var(--toast-swipe-movement-y)-150%))] h-[var(--height)] data-expanded:h-[var(--toast-height)] [transition:transform_0.5s_cubic-bezier(0.22,1,0.36,1),opacity_0.5s,height_0.15s] box-border mx-auto cursor-default focus-visible:outline-2 focus-visible:-outline-offset-1 focus-visible:outline-neutral-950 dark:focus-visible:outline-white"
++      style={{ animation }}
++    >
++      <Toast.Content className="box-border flex items-center gap-4 p-3 overflow-hidden transition-opacity duration-250 ease-[cubic-bezier(0.22,1,0.36,1)] data-behind:opacity-0 data-expanded:opacity-100 data-behind:data-expanded:opacity-100">
++        <div className="flex min-w-0 flex-1 flex-col gap-1">
++          <Toast.Title className="m-0 text-sm font-bold" />
++          <Toast.Description className="m-0 text-sm" />
++        </div>
++        <Toast.Close className="flex h-8 shrink-0 items-center justify-center gap-2 rounded-none border border-neutral-950 bg-white text-neutral-950 dark:border-white dark:bg-neutral-950 dark:text-white px-3 py-0 font-[inherit] text-sm leading-none font-normal whitespace-nowrap hover:not-data-disabled:bg-neutral-100 active:not-data-disabled:bg-neutral-200 dark:hover:not-data-disabled:bg-neutral-800 dark:active:not-data-disabled:bg-neutral-700 data-disabled:border-neutral-500 data-disabled:text-neutral-500 dark:data-disabled:border-neutral-400 dark:data-disabled:text-neutral-400 focus-visible:outline-2 focus-visible:-outline-offset-1 focus-visible:outline-neutral-950 dark:focus-visible:outline-white">
++          Dismiss
++        </Toast.Close>
++      </Toast.Content>
++    </Toast.Root>
++  );
++}
+diff --git a/docs/src/app/(docs)/react/components/toast/demos/promise/index.ts b/docs/src/app/(docs)/react/components/toast/demos/promise/index.ts
+index 7c6ae0a86de..e9a9a6dfc8f 100644
+--- a/docs/src/app/(docs)/react/components/toast/demos/promise/index.ts
++++ b/docs/src/app/(docs)/react/components/toast/demos/promise/index.ts
+@@ -1,4 +1,5 @@
+ import { createDemoWithVariants } from 'docs/src/utils/createDemo';
+ import CssModules from './css-modules';
++import Tailwind from './tailwind';
+ 
+-export const DemoToastPromise = createDemoWithVariants(import.meta.url, { CssModules });
++export const DemoToastPromise = createDemoWithVariants(import.meta.url, { CssModules, Tailwind });
+diff --git a/docs/src/app/(docs)/react/components/toast/demos/promise/tailwind/index.tsx b/docs/src/app/(docs)/react/components/toast/demos/promise/tailwind/index.tsx
+new file mode 100644
+index 00000000000..429c4b413d4
+--- /dev/null
++++ b/docs/src/app/(docs)/react/components/toast/demos/promise/tailwind/index.tsx
+@@ -0,0 +1,72 @@
++'use client';
++import * as React from 'react';
++import { Toast } from '@base-ui/react/toast';
++
++export default function PromiseToastExample() {
++  return (
++    <Toast.Provider>
++      <PromiseDemo />
++      <Toast.Portal>
++        <Toast.Viewport className="fixed top-auto right-4 bottom-4 left-auto z-1 mx-auto w-[calc(100vw-2rem)] min-[500px]:right-8 min-[500px]:bottom-8 min-[500px]:w-[22.5rem]">
++          <ToastList />
++        </Toast.Viewport>
++      </Toast.Portal>
++    </Toast.Provider>
++  );
++}
++
++function PromiseDemo() {
++  const toastManager = Toast.useToastManager();
++
++  function runPromise() {
++    toastManager.promise(
++      // Simulate an API request with a promise that resolves after 2 seconds
++      new Promise<string>((resolve, reject) => {
++        const shouldSucceed = Math.random() > 0.3; // 70% success rate
++        setTimeout(() => {
++          if (shouldSucceed) {
++            resolve('operation completed');
++          } else {
++            reject(new Error('operation failed'));
++          }
++        }, 2000);
++      }),
++      {
++        loading: 'Loading data…',
++        success: (data: string) => `Success: ${data}`,
++        error: (err: Error) => `Error: ${err.message}`,
++      },
++    );
++  }
++
++  return (
++    <button
++      type="button"
++      onClick={runPromise}
++      className="box-border m-0 flex h-8 items-center justify-center gap-2 rounded-none border border-neutral-950 bg-white text-neutral-950 dark:border-white dark:bg-neutral-950 dark:text-white px-3 py-0 font-[inherit] text-sm leading-none font-normal whitespace-nowrap select-none hover:bg-neutral-100 active:bg-neutral-200 dark:hover:bg-neutral-800 dark:active:bg-neutral-700 focus-visible:outline-2 focus-visible:-outline-offset-1 focus-visible:outline-neutral-950 dark:focus-visible:outline-white"
++    >
++      Run promise
++    </button>
++  );
++}
++
++function ToastList() {
++  const { toasts } = Toast.useToastManager();
++  return toasts.map((toast) => (
++    <Toast.Root
++      key={toast.id}
++      toast={toast}
++      className="group [--gap:0.75rem] [--peek:0.75rem] [--scale:calc(max(0,1-(var(--toast-index)*0.1)))] [--shrink:calc(1-var(--scale))] [--height:var(--toast-frontmost-height,var(--toast-height))] [--offset-y:calc(var(--toast-offset-y)*-1+calc(var(--toast-index)*var(--gap)*-1)+var(--toast-swipe-movement-y))] absolute right-0 bottom-0 left-auto z-[calc(1000-var(--toast-index))] mr-0 w-full origin-bottom [transform:translateX(var(--toast-swipe-movement-x))_translateY(calc(var(--toast-swipe-movement-y)-(var(--toast-index)*var(--peek))-(var(--shrink)*var(--height))))_scale(var(--scale))] border border-neutral-950 bg-white text-neutral-950 shadow-[0.25rem_0.25rem_0] shadow-black/12 select-none dark:border-white dark:bg-neutral-950 dark:text-white dark:shadow-none after:absolute after:top-full after:left-0 after:h-[calc(var(--gap)+1px)] after:w-full after:content-[''] data-ending-style:opacity-0 data-expanded:not-data-starting-style:not-data-ending-style:[transform:translateX(var(--toast-swipe-movement-x))_translateY(calc(var(--offset-y)))] data-limited:opacity-0 data-starting-style:[transform:translateY(150%)] data-ending-style:[transform:translateY(150%)] data-ending-style:data-[swipe-direction=down]:[transform:translateY(calc(var(--toast-swipe-movement-y)+150%))] data-ending-style:data-[swipe-direction=left]:[transform:translateX(calc(var(--toast-swipe-movement-x)-150%))_translateY(var(--offset-y))] data-ending-style:data-[swipe-direction=right]:[transform:translateX(calc(var(--toast-swipe-movement-x)+150%))_translateY(var(--offset-y))] data-ending-style:data-[swipe-direction=up]:[transform:translateY(calc(var(--toast-swipe-movement-y)-150%))] h-[var(--height)] data-expanded:h-[var(--toast-height)] [transition:transform_0.5s_cubic-bezier(0.22,1,0.36,1),opacity_0.5s,height_0.15s] box-border mx-auto cursor-default focus-visible:outline-2 focus-visible:-outline-offset-1 focus-visible:outline-neutral-950 dark:focus-visible:outline-white"
++    >
++      <Toast.Content className="box-border flex items-center gap-4 p-3 overflow-hidden transition-opacity duration-250 ease-[cubic-bezier(0.22,1,0.36,1)] data-behind:opacity-0 data-expanded:opacity-100 data-behind:data-expanded:opacity-100">
++        <div className="flex min-w-0 flex-1 flex-col gap-1 group-data-[type=success]:text-green-700 dark:group-data-[type=success]:text-green-400 group-data-[type=error]:text-red-700 dark:group-data-[type=error]:text-red-400">
++          <Toast.Title className="m-0 text-sm font-bold" />
++          <Toast.Description className="m-0 text-sm" />
++        </div>
++        <Toast.Close className="flex h-8 shrink-0 items-center justify-center gap-2 rounded-none border border-neutral-950 bg-white text-neutral-950 dark:border-white dark:bg-neutral-950 dark:text-white px-3 py-0 font-[inherit] text-sm leading-none font-normal whitespace-nowrap hover:not-data-disabled:bg-neutral-100 active:not-data-disabled:bg-neutral-200 dark:hover:not-data-disabled:bg-neutral-800 dark:active:not-data-disabled:bg-neutral-700 data-disabled:border-neutral-500 data-disabled:text-neutral-500 dark:data-disabled:border-neutral-400 dark:data-disabled:text-neutral-400 focus-visible:outline-2 focus-visible:-outline-offset-1 focus-visible:outline-neutral-950 dark:focus-visible:outline-white">
++          Dismiss
++        </Toast.Close>
++      </Toast.Content>
++    </Toast.Root>
++  ));
++}
+diff --git a/docs/src/app/(docs)/react/components/toast/demos/undo/index.ts b/docs/src/app/(docs)/react/components/toast/demos/undo/index.ts
+index 12ac2c4d2d3..2cdfa7fe47a 100644
+--- a/docs/src/app/(docs)/react/components/toast/demos/undo/index.ts
++++ b/docs/src/app/(docs)/react/components/toast/demos/undo/index.ts
+@@ -1,4 +1,5 @@
+ import { createDemoWithVariants } from 'docs/src/utils/createDemo';
+ import CssModules from './css-modules';
++import Tailwind from './tailwind';
+ 
+-export const DemoToastUndo = createDemoWithVariants(import.meta.url, { CssModules });
++export const DemoToastUndo = createDemoWithVariants(import.meta.url, { CssModules, Tailwind });
+diff --git a/docs/src/app/(docs)/react/components/toast/demos/undo/tailwind/index.tsx b/docs/src/app/(docs)/react/components/toast/demos/undo/tailwind/index.tsx
+new file mode 100644
+index 00000000000..12d50e8bddb
+--- /dev/null
++++ b/docs/src/app/(docs)/react/components/toast/demos/undo/tailwind/index.tsx
+@@ -0,0 +1,69 @@
++'use client';
++import * as React from 'react';
++import { Toast } from '@base-ui/react/toast';
++
++export default function UndoToastExample() {
++  return (
++    <Toast.Provider>
++      <Form />
++      <Toast.Portal>
++        <Toast.Viewport className="fixed top-auto right-4 bottom-4 left-auto z-1 mx-auto w-[calc(100vw-2rem)] min-[500px]:right-8 min-[500px]:bottom-8 min-[500px]:w-[22.5rem]">
++          <ToastList />
++        </Toast.Viewport>
++      </Toast.Portal>
++    </Toast.Provider>
++  );
++}
++
++function Form() {
++  const toastManager = Toast.useToastManager();
++
++  function action() {
++    const id = toastManager.add({
++      title: 'Action performed',
++      description: 'You can undo this action.',
++      type: 'success',
++      timeout: 10000,
++      actionProps: {
++        children: 'Undo',
++        onClick() {
++          toastManager.close(id);
++          toastManager.add({
++            title: 'Action undone',
++          });
++        },
++      },
++    });
++  }
++
++  return (
++    <button
++      type="button"
++      onClick={action}
++      className="box-border m-0 flex h-8 items-center justify-center gap-2 rounded-none border border-neutral-950 bg-white text-neutral-950 dark:border-white dark:bg-neutral-950 dark:text-white px-3 py-0 font-[inherit] text-sm leading-none font-normal whitespace-nowrap select-none hover:bg-neutral-100 active:bg-neutral-200 dark:hover:bg-neutral-800 dark:active:bg-neutral-700 focus-visible:outline-2 focus-visible:-outline-offset-1 focus-visible:outline-neutral-950 dark:focus-visible:outline-white"
++    >
++      Perform action
++    </button>
++  );
++}
++
++function ToastList() {
++  const { toasts } = Toast.useToastManager();
++  return toasts.map((toast) => (
++    <Toast.Root
++      key={toast.id}
++      toast={toast}
++      className="[--gap:0.75rem] [--peek:0.75rem] [--scale:calc(max(0,1-(var(--toast-index)*0.1)))] [--shrink:calc(1-var(--scale))] [--height:var(--toast-frontmost-height,var(--toast-height))] [--offset-y:calc(var(--toast-offset-y)*-1+calc(var(--toast-index)*var(--gap)*-1)+var(--toast-swipe-movement-y))] absolute right-0 bottom-0 left-auto z-[calc(1000-var(--toast-index))] mr-0 w-full origin-bottom [transform:translateX(var(--toast-swipe-movement-x))_translateY(calc(var(--toast-swipe-movement-y)-(var(--toast-index)*var(--peek))-(var(--shrink)*var(--height))))_scale(var(--scale))] border border-neutral-950 bg-white text-neutral-950 shadow-[0.25rem_0.25rem_0] shadow-black/12 select-none dark:border-white dark:bg-neutral-950 dark:text-white dark:shadow-none after:absolute after:top-full after:left-0 after:h-[calc(var(--gap)+1px)] after:w-full after:content-[''] data-ending-style:opacity-0 data-expanded:not-data-starting-style:not-data-ending-style:[transform:translateX(var(--toast-swipe-movement-x))_translateY(calc(var(--offset-y)))] data-limited:opacity-0 data-starting-style:[transform:translateY(150%)] data-ending-style:[transform:translateY(150%)] data-ending-style:data-[swipe-direction=down]:[transform:translateY(calc(var(--toast-swipe-movement-y)+150%))] data-ending-style:data-[swipe-direction=left]:[transform:translateX(calc(var(--toast-swipe-movement-x)-150%))_translateY(var(--offset-y))] data-ending-style:data-[swipe-direction=right]:[transform:translateX(calc(var(--toast-swipe-movement-x)+150%))_translateY(var(--offset-y))] data-ending-style:data-[swipe-direction=up]:[transform:translateY(calc(var(--toast-swipe-movement-y)-150%))] h-[var(--height)] data-expanded:h-[var(--toast-height)] [transition:transform_0.5s_cubic-bezier(0.22,1,0.36,1),opacity_0.5s,height_0.15s] box-border mx-auto cursor-default focus-visible:outline-2 focus-visible:-outline-offset-1 focus-visible:outline-neutral-950 dark:focus-visible:outline-white"
++    >
++      <Toast.Content className="box-border flex items-center gap-4 p-3 overflow-hidden transition-opacity duration-250 ease-[cubic-bezier(0.22,1,0.36,1)] data-behind:opacity-0 data-expanded:opacity-100 data-behind:data-expanded:opacity-100">
++        <div className="flex min-w-0 flex-1 flex-col items-start gap-3">
++          <div className="flex flex-col gap-1">
++            <Toast.Title className="m-0 text-sm font-bold" />
++            <Toast.Description className="m-0 text-sm" />
++          </div>
++          <Toast.Action className="inline-flex h-8 items-center justify-center gap-2 rounded-none border border-neutral-950 bg-white text-neutral-950 dark:border-white dark:bg-neutral-950 dark:text-white px-3 py-0 font-[inherit] text-sm leading-none font-normal whitespace-nowrap hover:not-data-disabled:bg-neutral-100 active:not-data-disabled:bg-neutral-200 dark:hover:not-data-disabled:bg-neutral-800 dark:active:not-data-disabled:bg-neutral-700 data-disabled:border-neutral-500 data-disabled:text-neutral-500 dark:data-disabled:border-neutral-400 dark:data-disabled:text-neutral-400 focus-visible:outline-2 focus-visible:-outline-offset-1 focus-visible:outline-neutral-950 dark:focus-visible:outline-white" />
++        </div>
++      </Toast.Content>
++    </Toast.Root>
++  ));
++}
+diff --git a/docs/src/app/(docs)/react/components/toast/demos/varying-heights/index.ts b/docs/src/app/(docs)/react/components/toast/demos/varying-heights/index.ts
+index be745297091..537f021da1c 100644
+--- a/docs/src/app/(docs)/react/components/toast/demos/varying-heights/index.ts
++++ b/docs/src/app/(docs)/react/components/toast/demos/varying-heights/index.ts
+@@ -1,4 +1,8 @@
+ import { createDemoWithVariants } from 'docs/src/utils/createDemo';
+ import CssModules from './css-modules';
++import Tailwind from './tailwind';
+ 
+-export const DemoToastVaryingHeights = createDemoWithVariants(import.meta.url, { CssModules });
++export const DemoToastVaryingHeights = createDemoWithVariants(import.meta.url, {
++  CssModules,
++  Tailwind,
++});
+diff --git a/docs/src/app/(docs)/react/components/toast/demos/varying-heights/tailwind/index.tsx b/docs/src/app/(docs)/react/components/toast/demos/varying-heights/tailwind/index.tsx
+new file mode 100644
+index 00000000000..f796c9c1ae8
+--- /dev/null
++++ b/docs/src/app/(docs)/react/components/toast/demos/varying-heights/tailwind/index.tsx
+@@ -0,0 +1,68 @@
++'use client';
++import * as React from 'react';
++import { Toast } from '@base-ui/react/toast';
++
++export default function VaryingHeightsToast() {
++  return (
++    <Toast.Provider>
++      <ToastButton />
++      <Toast.Portal>
++        <Toast.Viewport className="fixed top-auto right-4 bottom-4 left-auto z-1 mx-auto w-[calc(100vw-2rem)] min-[500px]:right-8 min-[500px]:bottom-8 min-[500px]:w-[22.5rem]">
++          <ToastList />
++        </Toast.Viewport>
++      </Toast.Portal>
++    </Toast.Provider>
++  );
++}
++
++function ToastButton() {
++  const toastManager = Toast.useToastManager();
++  const [count, setCount] = React.useState(0);
++
++  function createToast() {
++    setCount((prev) => prev + 1);
++    const description = TEXTS[Math.floor(Math.random() * TEXTS.length)];
++    toastManager.add({
++      title: `Toast ${count + 1} created`,
++      description,
++    });
++  }
++
++  return (
++    <button
++      type="button"
++      className="box-border m-0 flex h-8 items-center justify-center gap-2 rounded-none border border-neutral-950 bg-white text-neutral-950 dark:border-white dark:bg-neutral-950 dark:text-white px-3 py-0 font-[inherit] text-sm leading-none font-normal whitespace-nowrap select-none hover:bg-neutral-100 active:bg-neutral-200 dark:hover:bg-neutral-800 dark:active:bg-neutral-700 focus-visible:outline-2 focus-visible:-outline-offset-1 focus-visible:outline-neutral-950 dark:focus-visible:outline-white"
++      onClick={createToast}
++    >
++      Create varying height toast
++    </button>
++  );
++}
++
++function ToastList() {
++  const { toasts } = Toast.useToastManager();
++  return toasts.map((toast) => (
++    <Toast.Root
++      key={toast.id}
++      toast={toast}
++      className="[--gap:0.75rem] [--peek:0.75rem] [--scale:calc(max(0,1-(var(--toast-index)*0.1)))] [--shrink:calc(1-var(--scale))] [--height:var(--toast-frontmost-height,var(--toast-height))] [--offset-y:calc(var(--toast-offset-y)*-1+calc(var(--toast-index)*var(--gap)*-1)+var(--toast-swipe-movement-y))] absolute right-0 bottom-0 left-auto z-[calc(1000-var(--toast-index))] mr-0 w-full origin-bottom [transform:translateX(var(--toast-swipe-movement-x))_translateY(calc(var(--toast-swipe-movement-y)-(var(--toast-index)*var(--peek))-(var(--shrink)*var(--height))))_scale(var(--scale))] border border-neutral-950 bg-white text-neutral-950 shadow-[0.25rem_0.25rem_0] shadow-black/12 select-none dark:border-white dark:bg-neutral-950 dark:text-white dark:shadow-none after:absolute after:top-full after:left-0 after:h-[calc(var(--gap)+1px)] after:w-full after:content-[''] data-ending-style:opacity-0 data-expanded:not-data-starting-style:not-data-ending-style:[transform:translateX(var(--toast-swipe-movement-x))_translateY(calc(var(--offset-y)))] data-limited:opacity-0 data-starting-style:[transform:translateY(150%)] data-ending-style:[transform:translateY(150%)] data-ending-style:data-[swipe-direction=down]:[transform:translateY(calc(var(--toast-swipe-movement-y)+150%))] data-ending-style:data-[swipe-direction=left]:[transform:translateX(calc(var(--toast-swipe-movement-x)-150%))_translateY(var(--offset-y))] data-ending-style:data-[swipe-direction=right]:[transform:translateX(calc(var(--toast-swipe-movement-x)+150%))_translateY(var(--offset-y))] data-ending-style:data-[swipe-direction=up]:[transform:translateY(calc(var(--toast-swipe-movement-y)-150%))] h-[var(--height)] data-expanded:h-[var(--toast-height)] [transition:transform_0.5s_cubic-bezier(0.22,1,0.36,1),opacity_0.5s,height_0.15s] box-border mx-auto cursor-default focus-visible:outline-2 focus-visible:-outline-offset-1 focus-visible:outline-neutral-950 dark:focus-visible:outline-white"
++    >
++      <Toast.Content className="box-border flex items-center gap-4 p-3 overflow-hidden transition-opacity duration-250 ease-[cubic-bezier(0.22,1,0.36,1)] data-behind:opacity-0 data-expanded:opacity-100 data-behind:data-expanded:opacity-100">
++        <div className="flex min-w-0 flex-1 flex-col gap-1">
++          <Toast.Title className="m-0 text-sm font-bold" />
++          <Toast.Description className="m-0 text-sm" />
++        </div>
++        <Toast.Close className="flex h-8 shrink-0 items-center justify-center gap-2 rounded-none border border-neutral-950 bg-white text-neutral-950 dark:border-white dark:bg-neutral-950 dark:text-white px-3 py-0 font-[inherit] text-sm leading-none font-normal whitespace-nowrap hover:not-data-disabled:bg-neutral-100 active:not-data-disabled:bg-neutral-200 dark:hover:not-data-disabled:bg-neutral-800 dark:active:not-data-disabled:bg-neutral-700 data-disabled:border-neutral-500 data-disabled:text-neutral-500 dark:data-disabled:border-neutral-400 dark:data-disabled:text-neutral-400 focus-visible:outline-2 focus-visible:-outline-offset-1 focus-visible:outline-neutral-950 dark:focus-visible:outline-white">
++          Dismiss
++        </Toast.Close>
++      </Toast.Content>
++    </Toast.Root>
++  ));
++}
++
++const TEXTS = [
++  'Short message.',
++  'A bit longer message that spans two lines.',
++  'This is a longer description that intentionally takes more vertical space to demonstrate stacking with varying heights.',
++  'An even longer description that should span multiple lines so we can verify the clamped collapsed height and smooth expansion animation when hovering or focusing the viewport.',
++];
+diff --git a/docs/src/app/(docs)/react/handbook/animation/demos/animated-popover-motion-keep-mounted-false/index.ts b/docs/src/app/(docs)/react/handbook/animation/demos/animated-popover-motion-keep-mounted-false/index.ts
+index 2075fb09bf5..f66826be1ca 100644
+--- a/docs/src/app/(docs)/react/handbook/animation/demos/animated-popover-motion-keep-mounted-false/index.ts
++++ b/docs/src/app/(docs)/react/handbook/animation/demos/animated-popover-motion-keep-mounted-false/index.ts
+@@ -1,6 +1,8 @@
+ import { createDemoWithVariants } from 'docs/src/utils/createDemo';
+ import CssModules from './css-modules';
++import Tailwind from './tailwind';
+ 
+ export const DemoAnimatedPopoverMotionKeepMountedFalse = createDemoWithVariants(import.meta.url, {
+   CssModules,
++  Tailwind,
+ });
+diff --git a/docs/src/app/(docs)/react/handbook/animation/demos/animated-popover-motion-keep-mounted-false/tailwind/index.tsx b/docs/src/app/(docs)/react/handbook/animation/demos/animated-popover-motion-keep-mounted-false/tailwind/index.tsx
+new file mode 100644
+index 00000000000..dcdca2479b5
+--- /dev/null
++++ b/docs/src/app/(docs)/react/handbook/animation/demos/animated-popover-motion-keep-mounted-false/tailwind/index.tsx
+@@ -0,0 +1,39 @@
++'use client';
++import * as React from 'react';
++import { Popover } from '@base-ui/react/popover';
++import { AnimatePresence, motion } from 'motion/react';
++
++export default function AnimatedPopoverMotionKeepMountedFalseDemo() {
++  const [open, setOpen] = React.useState(false);
++
++  return (
++    <Popover.Root open={open} onOpenChange={setOpen}>
++      <Popover.Trigger className="box-border m-0 inline-flex h-8 items-center justify-center border border-neutral-950 bg-white text-neutral-950 dark:border-white dark:bg-neutral-950 dark:text-white px-3 py-0 font-[inherit] text-sm leading-5 font-normal select-none hover:bg-neutral-100 active:bg-neutral-200 dark:hover:bg-neutral-800 dark:active:bg-neutral-700 focus-visible:outline-2 focus-visible:-outline-offset-1 focus-visible:outline-neutral-950 dark:focus-visible:outline-white outline-0 data-pressed:bg-neutral-100 dark:data-pressed:bg-neutral-800">
++        Trigger
++      </Popover.Trigger>
++      <AnimatePresence>
++        {open && (
++          <Popover.Portal keepMounted>
++            <Popover.Positioner
++              className="w-[var(--positioner-width)] h-[var(--positioner-height)] max-w-[var(--available-width)]"
++              sideOffset={8}
++            >
++              <Popover.Popup
++                className="box-border px-4 py-3 border border-neutral-950 bg-white text-neutral-950 dark:border-white dark:bg-neutral-950 dark:text-white text-sm origin-[var(--transform-origin)] shadow-[0.25rem_0.25rem_0_rgb(0_0_0_/_12%)] dark:shadow-none w-[var(--popup-width,auto)] h-[var(--popup-height,auto)] max-w-[500px] outline-none"
++                render={
++                  <motion.div
++                    initial={{ opacity: 0, scale: 0.8 }}
++                    animate={{ opacity: 1, scale: 1 }}
++                    exit={{ opacity: 0, scale: 0.8 }}
++                  />
++                }
++              >
++                Popup
++              </Popover.Popup>
++            </Popover.Positioner>
++          </Popover.Portal>
++        )}
++      </AnimatePresence>
++    </Popover.Root>
++  );
++}
+diff --git a/docs/src/app/(docs)/react/handbook/animation/demos/animated-popover-motion-keep-mounted-true/index.ts b/docs/src/app/(docs)/react/handbook/animation/demos/animated-popover-motion-keep-mounted-true/index.ts
+index 8c1fe6803be..36496c9fa20 100644
+--- a/docs/src/app/(docs)/react/handbook/animation/demos/animated-popover-motion-keep-mounted-true/index.ts
++++ b/docs/src/app/(docs)/react/handbook/animation/demos/animated-popover-motion-keep-mounted-true/index.ts
+@@ -1,6 +1,8 @@
+ import { createDemoWithVariants } from 'docs/src/utils/createDemo';
+ import CssModules from './css-modules';
++import Tailwind from './tailwind';
+ 
+ export const DemoAnimatedPopoverMotionKeepMountedTrue = createDemoWithVariants(import.meta.url, {
+   CssModules,
++  Tailwind,
+ });
+diff --git a/docs/src/app/(docs)/react/handbook/animation/demos/animated-popover-motion-keep-mounted-true/tailwind/index.tsx b/docs/src/app/(docs)/react/handbook/animation/demos/animated-popover-motion-keep-mounted-true/tailwind/index.tsx
+new file mode 100644
+index 00000000000..fc8cce6c07d
+--- /dev/null
++++ b/docs/src/app/(docs)/react/handbook/animation/demos/animated-popover-motion-keep-mounted-true/tailwind/index.tsx
+@@ -0,0 +1,37 @@
++'use client';
++import * as React from 'react';
++import { Popover } from '@base-ui/react/popover';
++import { motion } from 'motion/react';
++import type { HTMLMotionProps } from 'motion/react';
++
++export default function AnimatedPopoverMotionKeepMountedTrueDemo() {
++  return (
++    <Popover.Root>
++      <Popover.Trigger className="box-border m-0 inline-flex h-8 items-center justify-center border border-neutral-950 bg-white text-neutral-950 dark:border-white dark:bg-neutral-950 dark:text-white px-3 py-0 font-[inherit] text-sm leading-5 font-normal select-none hover:bg-neutral-100 active:bg-neutral-200 dark:hover:bg-neutral-800 dark:active:bg-neutral-700 focus-visible:outline-2 focus-visible:-outline-offset-1 focus-visible:outline-neutral-950 dark:focus-visible:outline-white outline-0 data-pressed:bg-neutral-100 dark:data-pressed:bg-neutral-800">
++        Trigger
++      </Popover.Trigger>
++      <Popover.Portal keepMounted>
++        <Popover.Positioner
++          className="w-[var(--positioner-width)] h-[var(--positioner-height)] max-w-[var(--available-width)]"
++          sideOffset={8}
++        >
++          <Popover.Popup
++            className="box-border px-4 py-3 border border-neutral-950 bg-white text-neutral-950 dark:border-white dark:bg-neutral-950 dark:text-white text-sm origin-[var(--transform-origin)] shadow-[0.25rem_0.25rem_0_rgb(0_0_0_/_12%)] dark:shadow-none w-[var(--popup-width,auto)] h-[var(--popup-height,auto)] max-w-[500px] outline-none"
++            render={(props, state) => (
++              <motion.div
++                {...(props as HTMLMotionProps<'div'>)}
++                initial={false}
++                animate={{
++                  opacity: state.open ? 1 : 0,
++                  scale: state.open ? 1 : 0.8,
++                }}
++              />
++            )}
++          >
++            Popup
++          </Popover.Popup>
++        </Popover.Positioner>
++      </Popover.Portal>
++    </Popover.Root>
++  );
++}
+diff --git a/docs/src/app/(docs)/react/handbook/animation/demos/animated-select-motion/index.ts b/docs/src/app/(docs)/react/handbook/animation/demos/animated-select-motion/index.ts
+index fda2c28a974..46820767bef 100644
+--- a/docs/src/app/(docs)/react/handbook/animation/demos/animated-select-motion/index.ts
++++ b/docs/src/app/(docs)/react/handbook/animation/demos/animated-select-motion/index.ts
+@@ -1,6 +1,8 @@
+ import { createDemoWithVariants } from 'docs/src/utils/createDemo';
+ import CssModules from './css-modules';
++import Tailwind from './tailwind';
+ 
+ export const DemoAnimatedSelectMotion = createDemoWithVariants(import.meta.url, {
+   CssModules,
++  Tailwind,
+ });
+diff --git a/docs/src/app/(docs)/react/handbook/animation/demos/animated-select-motion/tailwind/index.tsx b/docs/src/app/(docs)/react/handbook/animation/demos/animated-select-motion/tailwind/index.tsx
+new file mode 100644
+index 00000000000..dcc2c2242fa
+--- /dev/null
++++ b/docs/src/app/(docs)/react/handbook/animation/demos/animated-select-motion/tailwind/index.tsx
+@@ -0,0 +1,117 @@
++'use client';
++import * as React from 'react';
++import { Select } from '@base-ui/react/select';
++import { AnimatePresence, motion } from 'motion/react';
++
++const fonts = [
++  { label: 'Select font', value: null },
++  { label: 'Sans-serif', value: 'sans' },
++  { label: 'Serif', value: 'serif' },
++  { label: 'Monospace', value: 'mono' },
++  { label: 'Cursive', value: 'cursive' },
++];
++
++export default function AnimatedSelectMotionDemo() {
++  const [open, setOpen] = React.useState(false);
++  const [mounted, setMounted] = React.useState(false);
++
++  const positionerRef = React.useCallback(() => {
++    setMounted(true);
++  }, []);
++
++  const portalMounted = open || mounted;
++
++  // Once the trigger has been interacted with, the popup will always be
++  // mounted in the DOM. We can use this to determine which animation variant
++  // to use: if it's already mounted, we switch to use "keepMounted" animations.
++  const motionElement = mounted ? (
++    <motion.div
++      initial={false}
++      animate={{
++        opacity: open ? 1 : 0,
++        scale: open ? 1 : 0.8,
++      }}
++    />
++  ) : (
++    <motion.div
++      initial={{ opacity: 0, scale: 0.8 }}
++      animate={{ opacity: 1, scale: 1 }}
++      exit={{ opacity: 0, scale: 0.8 }}
++    />
++  );
++
++  return (
++    <Select.Root items={fonts} open={open} onOpenChange={setOpen}>
++      <Select.Trigger className="box-border m-0 flex h-8 min-w-36 items-center justify-between gap-3 py-px pl-2 pr-1 outline-0 border border-neutral-950 bg-white text-neutral-950 dark:border-white dark:bg-neutral-950 dark:text-white font-[inherit] text-sm font-normal select-none hover:bg-neutral-100 active:bg-neutral-200 dark:hover:bg-neutral-800 dark:active:bg-neutral-700 data-pressed:bg-neutral-100 dark:data-pressed:bg-neutral-800 focus-visible:outline-2 focus-visible:-outline-offset-1 focus-visible:outline-neutral-950 dark:focus-visible:outline-white">
++        <Select.Value className="data-placeholder:text-neutral-500 dark:data-placeholder:text-neutral-400" />
++        <Select.Icon>
++          <CaretUpDownIcon />
++        </Select.Icon>
++      </Select.Trigger>
++      <AnimatePresence>
++        {portalMounted && (
++          <Select.Portal>
++            <Select.Positioner
++              className="z-10 outline-none select-none"
++              sideOffset={4}
++              ref={positionerRef}
++            >
++              <Select.Popup
++                className="box-border outline-0 border border-neutral-950 bg-white text-neutral-950 dark:border-white dark:bg-neutral-950 dark:text-white bg-clip-padding min-w-[var(--anchor-width)] origin-[var(--transform-origin)] shadow-[0.25rem_0.25rem_0_rgb(0_0_0_/_12%)] dark:shadow-none data-[side=none]:min-w-[calc(var(--anchor-width)+1.75rem)]"
++                render={motionElement}
++              >
++                <Select.ScrollUpArrow className="w-full bg-white z-1 text-center cursor-default h-4 text-xs flex items-center justify-center dark:bg-neutral-950 before:content-[''] before:absolute before:w-full before:h-full before:left-0 data-[direction=up]:top-0 data-[direction=up]:data-[side=none]:before:-top-full data-[direction=down]:bottom-0 data-[direction=down]:data-[side=none]:before:-bottom-full" />
++                <Select.List className="box-border relative py-1 overflow-y-auto max-h-[var(--available-height)] scroll-py-6">
++                  {fonts.map(({ label, value }) => (
++                    <Select.Item
++                      key={label}
++                      value={value}
++                      className="box-border outline-0 text-sm py-1.5 pl-2.5 pr-4 grid gap-2 items-center grid-cols-[1rem_1fr] cursor-default select-none data-highlighted:bg-neutral-950 data-highlighted:text-white dark:data-highlighted:bg-white dark:data-highlighted:text-neutral-950"
++                    >
++                      <Select.ItemIndicator className="col-start-1">
++                        <CheckIcon />
++                      </Select.ItemIndicator>
++                      <Select.ItemText className="col-start-2">{label}</Select.ItemText>
++                    </Select.Item>
++                  ))}
++                </Select.List>
++                <Select.ScrollDownArrow className="w-full bg-white z-1 text-center cursor-default h-4 text-xs flex items-center justify-center dark:bg-neutral-950 before:content-[''] before:absolute before:w-full before:h-full before:left-0 data-[direction=up]:top-0 data-[direction=up]:data-[side=none]:before:-top-full data-[direction=down]:bottom-0 data-[direction=down]:data-[side=none]:before:-bottom-full" />
++              </Select.Popup>
++            </Select.Positioner>
++          </Select.Portal>
++        )}
++      </AnimatePresence>
++    </Select.Root>
++  );
++}
++
++function CaretUpDownIcon(props: React.ComponentProps<'svg'>) {
++  return (
++    <svg
++      width="16"
++      height="16"
++      viewBox="0 0 16 16"
++      fill="currentColor"
++      {...props}
++      style={{ display: 'block', ...props.style }}
++    >
++      <path d="M11 10H5l3 3.5zm0-4H5l3-3.5z" />
++    </svg>
++  );
++}
++
++function CheckIcon(props: React.ComponentProps<'svg'>) {
++  return (
++    <svg
++      width="16"
++      height="16"
++      viewBox="0 0 16 16"
++      fill="none"
++      stroke="currentColor"
++      {...props}
++      style={{ display: 'block', ...props.style }}
++    >
++      <path d="m2.5 8.5 4 4 7-9" />
++    </svg>
++  );
++}
+diff --git a/docs/src/app/(docs)/react/utils/merge-props/demos/prevent-base-ui-handler/index.ts b/docs/src/app/(docs)/react/utils/merge-props/demos/prevent-base-ui-handler/index.ts
+index 1c5a15b9e6e..e71b81cd21e 100644
+--- a/docs/src/app/(docs)/react/utils/merge-props/demos/prevent-base-ui-handler/index.ts
++++ b/docs/src/app/(docs)/react/utils/merge-props/demos/prevent-base-ui-handler/index.ts
+@@ -1,4 +1,8 @@
+ import { createDemoWithVariants } from 'docs/src/utils/createDemo';
+ import CssModules from './css-modules';
++import Tailwind from './tailwind';
+ 
+-export const DemoPreventBaseUIHandler = createDemoWithVariants(import.meta.url, { CssModules });
++export const DemoPreventBaseUIHandler = createDemoWithVariants(import.meta.url, {
++  CssModules,
++  Tailwind,
++});
+diff --git a/docs/src/app/(docs)/react/utils/merge-props/demos/prevent-base-ui-handler/tailwind/index.tsx b/docs/src/app/(docs)/react/utils/merge-props/demos/prevent-base-ui-handler/tailwind/index.tsx
+new file mode 100644
+index 00000000000..9909e962742
+--- /dev/null
++++ b/docs/src/app/(docs)/react/utils/merge-props/demos/prevent-base-ui-handler/tailwind/index.tsx
+@@ -0,0 +1,79 @@
++'use client';
++import * as React from 'react';
++import { mergeProps } from '@base-ui/react/merge-props';
++import { Toggle } from '@base-ui/react/toggle';
++
++export default function ExamplePreventBaseUIHandler() {
++  const [locked, setLocked] = React.useState(true);
++  const [pressed, setPressed] = React.useState(true);
++  const getToggleProps = (props: React.ComponentProps<'button'>) =>
++    mergeProps<'button'>(props, {
++      onClick(event) {
++        if (locked) {
++          event.preventBaseUIHandler();
++        }
++      },
++    });
++
++  return (
++    <div className="flex items-center gap-4">
++      <div className="flex items-center gap-2">
++        <Toggle
++          aria-label="Favorite"
++          pressed={pressed}
++          onPressedChange={setPressed}
++          className="box-border m-0 flex size-8 items-center justify-center rounded-none border-0 bg-transparent p-0 text-neutral-950 select-none dark:text-white hover:not-data-disabled:bg-neutral-100 active:not-data-disabled:bg-neutral-200 dark:hover:not-data-disabled:bg-neutral-800 dark:active:not-data-disabled:bg-neutral-700 focus-visible:outline-2 focus-visible:-outline-offset-1 focus-visible:outline-neutral-950 dark:focus-visible:outline-white"
++          render={(props, state) => (
++            <button type="button" {...getToggleProps(props)}>
++              {state.pressed ? <HeartFilledIcon /> : <HeartOutlineIcon />}
++            </button>
++          )}
++        />
++        <span className="text-sm text-neutral-950 dark:text-white">
++          Favorite {locked ? '(locked)' : '(unlocked)'}
++        </span>
++      </div>
++      <button
++        type="button"
++        className="box-border m-0 flex h-8 items-center justify-center rounded-none border border-neutral-950 bg-white text-neutral-950 dark:border-white dark:bg-neutral-950 dark:text-white px-3 py-0 font-[inherit] text-sm leading-none font-normal whitespace-nowrap select-none hover:bg-neutral-100 active:bg-neutral-200 dark:hover:bg-neutral-800 dark:active:bg-neutral-700 focus-visible:outline-2 focus-visible:-outline-offset-1 focus-visible:outline-neutral-950 dark:focus-visible:outline-white"
++        onClick={() => setLocked((l) => !l)}
++      >
++        {locked ? 'Unlock' : 'Lock'}
++      </button>
++    </div>
++  );
++}
++
++function HeartFilledIcon(props: React.ComponentProps<'svg'>) {
++  return (
++    <svg
++      width="16"
++      height="16"
++      viewBox="0 0 16 16"
++      fill="currentColor"
++      {...props}
++      style={{ display: 'block', ...props.style }}
++    >
++      <path d="M7.99961 13.8667C7.88761 13.8667 7.77561 13.8315 7.68121 13.7611C7.43321 13.5766 1.59961 9.1963 1.59961 5.8667C1.59961 3.80856 3.27481 2.13336 5.33294 2.13336C6.59054 2.13336 7.49934 2.81176 7.99961 3.3131C8.49988 2.81176 9.40868 2.13336 10.6663 2.13336C12.7244 2.13336 14.3996 3.80803 14.3996 5.8667C14.3996 9.1963 8.56601 13.5766 8.31801 13.7616C8.22361 13.8315 8.11161 13.8667 7.99961 13.8667Z" />
++    </svg>
++  );
++}
++
++function HeartOutlineIcon(props: React.ComponentProps<'svg'>) {
++  return (
++    <svg
++      width="16"
++      height="16"
++      viewBox="0 0 16 16"
++      fill="currentColor"
++      {...props}
++      style={{ display: 'block', ...props.style }}
++    >
++      <path
++        fillRule="evenodd"
++        clipRule="evenodd"
++        d="m7.99961 4.8232-.75505-.75666c-.40333-.40419-1.0559-.86651-1.91162-.86651-1.46903 0-2.66666 1.19764-2.66666 2.66667 0 .5412.24648 1.2356.75339 2.04713.49581.79376 1.17682 1.59861 1.89311 2.33647 1.06989 1.1022 2.1604 1.9962 2.68705 2.4102.52751-.4149 1.61735-1.3085 2.68657-2.4101.7163-.73792 1.3973-1.54278 1.8932-2.33656.5069-.81154.7533-1.50594.7533-2.04714 0-1.46947-1.1975-2.66667-2.6666-2.66667-.85574 0-1.50831.46232-1.91164.86651zm-.01387-1.52394c-.5031-.49988-1.40673-1.1659-2.6528-1.1659-2.05813 0-3.73333 1.6752-3.73333 3.73334 0 3.3296 5.8336 7.7099 6.0816 7.8944a.532.532 0 0 0 .3184.1056c.112 0 .224-.0352.3184-.1051.248-.185 6.08159-4.5653 6.08159-7.8949 0-2.05867-1.6752-3.73334-3.7333-3.73334-1.24617 0-2.14985.66611-2.65293 1.166q-.0069.00686-.0137.01367c.00002-.00003-.00002.00002 0 0-.00459-.0046-.00927-.00914-.01393-.01377"
++      />
++    </svg>
++  );
++}
+diff --git a/docs/src/app/(docs)/react/utils/use-render/demos/render-callback/index.ts b/docs/src/app/(docs)/react/utils/use-render/demos/render-callback/index.ts
+index 700bd19e416..7e4f44d33bd 100644
+--- a/docs/src/app/(docs)/react/utils/use-render/demos/render-callback/index.ts
++++ b/docs/src/app/(docs)/react/utils/use-render/demos/render-callback/index.ts
+@@ -1,6 +1,8 @@
+ import { createDemoWithVariants } from 'docs/src/utils/createDemo';
+ import CssModules from './css-modules';
++import Tailwind from './tailwind';
+ 
+ export const DemoUseRenderRenderCallback = createDemoWithVariants(import.meta.url, {
+   CssModules,
++  Tailwind,
+ });
+diff --git a/docs/src/app/(docs)/react/utils/use-render/demos/render-callback/tailwind/index.tsx b/docs/src/app/(docs)/react/utils/use-render/demos/render-callback/tailwind/index.tsx
+new file mode 100644
+index 00000000000..69f4deec25a
+--- /dev/null
++++ b/docs/src/app/(docs)/react/utils/use-render/demos/render-callback/tailwind/index.tsx
+@@ -0,0 +1,57 @@
++'use client';
++import * as React from 'react';
++import { useRender } from '@base-ui/react/use-render';
++import { mergeProps } from '@base-ui/react/merge-props';
++
++interface CounterState {
++  odd: boolean;
++}
++
++interface CounterProps extends useRender.ComponentProps<'button', CounterState> {}
++
++function Counter(props: CounterProps) {
++  const { render, ...otherProps } = props;
++
++  const [count, setCount] = React.useState(0);
++  const odd = count % 2 === 1;
++  const state = React.useMemo(() => ({ odd }), [odd]);
++
++  const defaultProps: useRender.ElementProps<'button'> = {
++    className:
++      'box-border m-0 flex h-8 items-center justify-center gap-1 rounded-none border border-neutral-950 bg-white text-neutral-950 dark:border-white dark:bg-neutral-950 dark:text-white px-3 py-0 font-[inherit] text-sm leading-5 font-normal select-none hover:bg-neutral-100 active:bg-neutral-200 dark:hover:bg-neutral-800 dark:active:bg-neutral-700 focus-visible:outline-2 focus-visible:-outline-offset-1 focus-visible:outline-neutral-950 dark:focus-visible:outline-white outline-0',
++    type: 'button',
++    children: (
++      <React.Fragment>
++        Counter: <span className="inline-block min-w-[2ch] text-end tabular-nums">{count}</span>
++      </React.Fragment>
++    ),
++    onClick() {
++      setCount((prev) => prev + 1);
++    },
++    'aria-label': `Count is ${count}, click to increase.`,
++  };
++
++  const element = useRender({
++    defaultTagName: 'button',
++    render,
++    state,
++    props: mergeProps<'button'>(defaultProps, otherProps),
++  });
++
++  return element;
++}
++
++export default function ExampleCounter() {
++  return (
++    <Counter
++      render={(props, state) => (
++        <button {...props}>
++          {props.children}
++          <span className="ml-2 border-l border-current pl-2 text-xs font-bold uppercase">
++            {state.odd ? '👎' : '👍'}
++          </span>
++        </button>
++      )}
++    />
++  );
++}
+diff --git a/docs/src/app/(docs)/react/utils/use-render/demos/render/index.ts b/docs/src/app/(docs)/react/utils/use-render/demos/render/index.ts
+index b231a731d5f..ad80864b613 100644
+--- a/docs/src/app/(docs)/react/utils/use-render/demos/render/index.ts
++++ b/docs/src/app/(docs)/react/utils/use-render/demos/render/index.ts
+@@ -1,8 +1,9 @@
+ import { createDemoWithVariants } from 'docs/src/utils/createDemo';
+ import CssModules from './css-modules';
++import Tailwind from './tailwind';
+ 
+ export const DemoUseRenderRender = createDemoWithVariants(
+   import.meta.url,
+-  { CssModules },
++  { CssModules, Tailwind },
+   { highlightAfter: 'init', enhanceAfter: 'init' },
+ );
+diff --git a/docs/src/app/(docs)/react/utils/use-render/demos/render/tailwind/index.tsx b/docs/src/app/(docs)/react/utils/use-render/demos/render/tailwind/index.tsx
+new file mode 100644
+index 00000000000..218e34723c0
+--- /dev/null
++++ b/docs/src/app/(docs)/react/utils/use-render/demos/render/tailwind/index.tsx
+@@ -0,0 +1,32 @@
++'use client';
++import { useRender } from '@base-ui/react/use-render';
++import { mergeProps } from '@base-ui/react/merge-props';
++
++interface TextProps extends useRender.ComponentProps<'p'> {}
++
++function Text(props: TextProps) {
++  const { render, ...otherProps } = props;
++
++  const element = useRender({
++    defaultTagName: 'p',
++    render,
++    props: mergeProps<'p'>(
++      {
++        className:
++          '[p&]:my-[1em] text-sm leading-4 text-neutral-950 dark:text-white [strong&]:font-bold',
++      },
++      otherProps,
++    ),
++  });
++
++  return element;
++}
++
++export default function ExampleText() {
++  return (
++    <div>
++      <Text>Text component rendered as a paragraph tag</Text>
++      <Text render={<strong />}>Text component rendered as a strong tag</Text>
++    </div>
++  );
++}

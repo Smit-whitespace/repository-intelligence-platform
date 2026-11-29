@@ -1,0 +1,256 @@
+diff --git a/swarms/structs/agent_rearrange.py b/swarms/structs/agent_rearrange.py
+index ccf4391b4b..df77bd46ce 100644
+--- a/swarms/structs/agent_rearrange.py
++++ b/swarms/structs/agent_rearrange.py
+@@ -1,7 +1,7 @@
+ import asyncio
+ import copy
+ import os
+-from concurrent.futures import as_completed
++from concurrent.futures import as_completed, wait
+ from typing import Any, Dict, List, Optional, get_args
+ 
+ from swarms.structs.agent import Agent
+@@ -16,6 +16,7 @@
+ )
+ from swarms.structs.conversation import Conversation
+ from swarms.structs.execution_utils import run_concurrently
++from swarms.structs.executor_utils import ReusableExecutorMixin
+ from swarms.structs.ma_blocks import find_agent_by_name
+ from swarms.structs.serialization import SerializableMixin
+ from swarms.telemetry.otel import (
+@@ -146,7 +147,7 @@ def _as_member(member: Any) -> Any:
+ _VALID_OUTPUT_TYPES = set(get_args(OutputType))
+ 
+ 
+-class AgentRearrange(SerializableMixin):
++class AgentRearrange(ReusableExecutorMixin, SerializableMixin):
+     """
+     A sophisticated multi-agent system for task rearrangement and orchestration.
+ 
+@@ -718,25 +719,26 @@ def _run_concurrent_workflow(
+ 
+         # Built per agent, not shared: each sees its own turns as `assistant`.
+         results = [None] * len(agents_to_run)
+-        with ContextThreadPoolExecutor(
+-            max_workers=len(agents_to_run)
+-        ) as executor:
+-            future_to_index = {}
+-            for index, (agent, name) in enumerate(
+-                zip(agents_to_run, agent_names)
+-            ):
+-                prior, step_task = self._messages_for(name)
+-                future = executor.submit(
+-                    agent.run,
+-                    task=step_task,
+-                    messages=prior,
+-                    img=img,
+-                    **kwargs,
+-                )
+-                future_to_index[future] = index
++        executor = self._get_executor(len(agents_to_run))
++        future_to_index = {}
++        for index, (agent, name) in enumerate(
++            zip(agents_to_run, agent_names)
++        ):
++            prior, step_task = self._messages_for(name)
++            future = executor.submit(
++                agent.run,
++                task=step_task,
++                messages=prior,
++                img=img,
++                **kwargs,
++            )
++            future_to_index[future] = index
+ 
++        try:
+             for future in as_completed(future_to_index):
+                 results[future_to_index[future]] = future.result()
++        finally:
++            wait(future_to_index)
+ 
+         response_dict = {}
+         for i, agent_name in enumerate(agent_names):
+@@ -1026,6 +1028,7 @@ def _clone_for_task(self) -> "AgentRearrange":
+         """
+         clone = self.__class__.__new__(self.__class__)
+         clone.__dict__.update(self.__dict__)
++        clone._executor = None
+         clone.workspace = WorkspaceManager(clone, enabled=False)
+ 
+         clone.conversation = Conversation(
+diff --git a/swarms/structs/council_as_judge.py b/swarms/structs/council_as_judge.py
+index 0da6ce723b..46c40a20b2 100644
+--- a/swarms/structs/council_as_judge.py
++++ b/swarms/structs/council_as_judge.py
+@@ -1,5 +1,5 @@
+ import os
+-from concurrent.futures import as_completed
++from concurrent.futures import as_completed, wait
+ from functools import lru_cache
+ from typing import Dict, Optional, Tuple
+ 
+@@ -11,13 +11,13 @@
+     split_last_turn,
+ )
+ from swarms.structs.conversation import Conversation
++from swarms.structs.executor_utils import ReusableExecutorMixin
+ from swarms.structs.ma_utils import set_random_models_for_agents
+ from swarms.utils.history_output_formatter import (
+     history_output_formatter,
+ )
+ 
+ from swarms.telemetry.otel import (
+-    ContextThreadPoolExecutor,
+     capture_init,
+     trace_run,
+ )
+@@ -207,7 +207,7 @@ def aggregator_system_prompt() -> str:
+ Focus on synthesizing the input feedback without adding new analysis."""
+ 
+ 
+-class CouncilAsAJudge:
++class CouncilAsAJudge(ReusableExecutorMixin):
+     """
+     A council of AI agents that evaluates task responses across multiple dimensions.
+ 
+@@ -442,20 +442,18 @@ def run(self, task: str) -> None:
+             ]
+ 
+             # Run evaluations in parallel using ThreadPoolExecutor
+-            with ContextThreadPoolExecutor(
+-                max_workers=self.max_workers
+-            ) as executor:
+-                # Submit all tasks
+-                future_to_dim = {
+-                    executor.submit(
+-                        self._evaluate_dimension,
+-                        dim,
+-                        agent,
+-                        task,
+-                    ): dim
+-                    for dim, agent, _ in tasks
+-                }
++            executor = self._get_executor(self.max_workers)
++            future_to_dim = {
++                executor.submit(
++                    self._evaluate_dimension,
++                    dim,
++                    agent,
++                    task,
++                ): dim
++                for dim, agent, _ in tasks
++            }
+ 
++            try:
+                 for future in as_completed(future_to_dim):
+                     try:
+                         future.result()
+@@ -467,6 +465,8 @@ def run(self, task: str) -> None:
+                         raise DimensionEvaluationError(
+                             f"Failed to evaluate dimension {dim}: {str(e)}"
+                         )
++            finally:
++                wait(future_to_dim)
+ 
+             prior, aggregation_task = split_last_turn(
+                 messages_for(
+diff --git a/swarms/structs/executor_utils.py b/swarms/structs/executor_utils.py
+new file mode 100644
+index 0000000000..1adc5d7902
+--- /dev/null
++++ b/swarms/structs/executor_utils.py
+@@ -0,0 +1,27 @@
++from typing import Optional
++
++from swarms.telemetry.otel import ContextThreadPoolExecutor
++
++
++class ReusableExecutorMixin:
++    _executor: Optional[ContextThreadPoolExecutor] = None
++    _executor_workers: int = 0
++
++    def _get_executor(self, size: int) -> ContextThreadPoolExecutor:
++        executor = self._executor
++        if executor is None or size > self._executor_workers:
++            executor = ContextThreadPoolExecutor(size)
++            self._executor = executor
++            self._executor_workers = size
++        return executor
++
++    def close(self) -> None:
++        executor, self._executor = self._executor, None
++        if executor is not None:
++            executor.shutdown(wait=True)
++
++    def __enter__(self):
++        return self
++
++    def __exit__(self, *exc_info) -> None:
++        self.close()
+diff --git a/tests/structs/test_agent_rearrange.py b/tests/structs/test_agent_rearrange.py
+index e678d5af3e..ea23d9c4ce 100644
+--- a/tests/structs/test_agent_rearrange.py
++++ b/tests/structs/test_agent_rearrange.py
+@@ -1712,3 +1712,26 @@ def test_nested_swarm_without_a_name_is_rejected():
+     """A swarm needs a name for the flow to reference it."""
+     with pytest.raises(ValueError, match="needs a name"):
+         AgentRearrange(agents=[_RecordingSwarm("")], flow="x")
++
++
++def test_agent_rearrange_reuses_its_pool_until_closed():
++    threads = []
++
++    def run(task, *args, **kwargs):
++        threads.append(threading.current_thread())
++        return "ok"
++
++    agents = [_make_agent("A"), _make_agent("B")]
++    for agent in agents:
++        agent.run = run
++
++    swarm = AgentRearrange(agents=agents, flow="A, B", max_loops=1)
++
++    swarm.run("first filing")
++    first = set(threads)
++    threads.clear()
++    swarm.run("second filing")
++    assert first & set(threads)
++
++    swarm.close()
++    assert not any(t.is_alive() for t in first)
+diff --git a/tests/structs/test_council_as_judge.py b/tests/structs/test_council_as_judge.py
+index b4c3c36047..5fb9e7285b 100644
+--- a/tests/structs/test_council_as_judge.py
++++ b/tests/structs/test_council_as_judge.py
+@@ -1,3 +1,4 @@
++import threading
+ from types import SimpleNamespace
+ 
+ import swarms.utils.litellm_wrapper as litellm_wrapper
+@@ -35,3 +36,25 @@ def fake_completion(**params):
+     assert len(second_run) == first_run
+     assert all("SECOND-TASK-BETA" in r for r in second_run)
+     assert not any("FIRST-TASK-ALPHA" in r for r in second_run)
++
++
++def test_council_reuses_its_pool_until_closed():
++    threads = []
++
++    def run(*args, **kwargs):
++        threads.append(threading.current_thread())
++        return "ok"
++
++    council = CouncilAsAJudge(model_name="gpt-4o-mini")
++    for agent in council.judge_agents.values():
++        agent.run = run
++    council.aggregator_agent.run = run
++
++    council.run("FIRST-TASK-ALPHA")
++    first = {t for t in threads if t is not threading.main_thread()}
++    threads.clear()
++    council.run("SECOND-TASK-BETA")
++    assert first & set(threads)
++
++    council.close()
++    assert not any(t.is_alive() for t in first)

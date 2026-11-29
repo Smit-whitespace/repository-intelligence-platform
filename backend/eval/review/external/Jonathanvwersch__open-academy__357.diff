@@ -1,0 +1,1309 @@
+diff --git a/content/concepts/deep-learning.yaml b/content/concepts/deep-learning.yaml
+index 9cf2a20c4..231102087 100644
+--- a/content/concepts/deep-learning.yaml
++++ b/content/concepts/deep-learning.yaml
+@@ -345,11 +345,28 @@ concepts:
+     objectives:
+       [
+         {
+-          text: "Explain the reconstruction and KL terms in a variational autoencoder",
++          text: "Distinguish the encoder, decoder and prior when reconstructing an input or generating data",
+           dimension: conceptual,
+         },
++        { text: "Explain the ELBO and its gap to the exact log-likelihood", dimension: conceptual },
++        {
++          text: "Compute a Gaussian code draw, its KL penalty to a standard Gaussian prior, and the negative ELBO",
++          dimension: math,
++        },
++        {
++          text: "Implement a Gaussian code draw and the VAE loss in plain Python",
++          dimension: implementation,
++        },
+       ]
+-    status: stub
++    encompassings:
++      [
++        { id: autoencoders, weight: 0.01 },
++        { id: maximum-likelihood, weight: 0.02 },
++        { id: information-theory, weight: 0.02 },
++        { id: gaussian-distribution, weight: 0.03 },
++        { id: probability-basics, weight: 0.04 },
++      ]
++    status: authored
+   - id: gans
+     supplemental: true
+     title: Generative adversarial networks
+diff --git a/content/exercises/vaes.yaml b/content/exercises/vaes.yaml
+new file mode 100644
+index 000000000..884a832af
+--- /dev/null
++++ b/content/exercises/vaes.yaml
+@@ -0,0 +1,927 @@
++concept: vaes
++exercises:
++  - id: vaes-distributions
++    dimension: conceptual
++    type: mc
++    role: basics
++    difficulty: 1
++    est_minutes: 0.5
++    prompt: A VAE trained on handwritten digits receives an image of a digit. Which distribution does its encoder specify for that input?
++    options:
++      - {
++          id: a,
++          text: "A distribution over images for a given code",
++          correct: false,
++          feedback: "That is the decoder's output. The encoder runs from an observed image toward a code.",
++        }
++      - {
++          id: b,
++          text: "A distribution over codes for the given image",
++          correct: true,
++          feedback: "The encoder takes the observed image and gives possible codes for it.",
++        }
++      - {
++          id: c,
++          text: "A distribution over codes before any image",
++          correct: false,
++          feedback: "That is the prior. The encoder uses the image it was given.",
++        }
++    solution: The encoder supplies an approximate posterior over codes that could account for that digit.
++  - id: vaes-icon-likelihood
++    dimension: math
++    type: numeric
++    role: practice
++    difficulty: 2
++    est_minutes: 1
++    prompt: |
++      An icon model's prior gives code $a$ probability $1/4$ and code $b$ probability $3/4$. The decoder gives a dot probability $3/4$ with $a$ and $1/4$ with $b$. What is the model's overall probability of generating a dot? Give a fraction or decimal.
++    answer: 0.375
++    tolerance: { abs: 0.000001 }
++    solution: |
++      Weight each decoder probability by the prior probability for its code. The two routes give $(1/4)(3/4)+(3/4)(1/4)=3/8$.
++  - id: vaes-worked-routes
++    dimension: conceptual
++    type: mc
++    role: practice
++    lesson_only: true
++    difficulty: 1
++    est_minutes: 0.5
++    prompt: In the worked example, why is the decoder's stripe probability for code $b$ multiplied by $1/2$?
++    options:
++      - {
++          id: a,
++          text: "Half the stripes are assigned code b by the encoder.",
++          correct: false,
++          feedback: "The calculation describes generation before any stripe is seen. It uses a prior probability.",
++        }
++      - {
++          id: b,
++          text: "Half the images from code b are stripes.",
++          correct: false,
++          feedback: "The decoder's stripe probability from code b is three quarters.",
++        }
++      - { id: c, text: "Half the prior draws produce code b.", correct: true }
++    solution: Only half the prior draws take the route through code $b$, so only that half gets the decoder's stripe probability for $b$.
++  - id: vaes-icon-template
++    dimension: math
++    type: numeric
++    role: practice
++    difficulty: 2
++    est_minutes: 1
++    params:
++      a: { min: 2, max: 3 }
++      b: { min: 6, max: 8 }
++    answer_expr: "(a + b) / 20"
++    tolerance: { abs: 0.000001 }
++    prompt: |
++      A VAE has two equally likely prior codes, low and high. The decoder gives a triangle probability ${{=a}}/10$ with the low code and ${{=b}}/10$ with the high code. What is the model's overall probability of generating a triangle? Give a fraction or decimal.
++    solution: |
++      Each code has prior probability $1/2$. Weight both decoder probabilities by $1/2$ and add to get ${{= a + b}}/20$.
++  - id: vaes-generate-icons
++    dimension: conceptual
++    type: mc
++    role: practice
++    difficulty: 2
++    est_minutes: 0.5
++    prompt: A designer wants new icons from a trained VAE without choosing any starting image. Which procedure should the designer use?
++    options:
++      - {
++          id: a,
++          text: "Draw a code from the prior and sample an icon with the decoder.",
++          correct: true,
++        }
++      - {
++          id: b,
++          text: "Draw a training icon and sample a code with the encoder.",
++          correct: false,
++          feedback: "That gives a code for an existing input. The requested result is a newly generated icon.",
++        }
++      - {
++          id: c,
++          text: "Draw a training icon and sample its reconstruction with the decoder.",
++          correct: false,
++          feedback: "A reconstruction starts from a chosen input. Generation from scratch starts with a prior code.",
++        }
++    solution: The prior supplies a code without an input image, and the decoder supplies the distribution to draw a new icon.
++  - id: vaes-rebuild-glyph
++    dimension: math
++    type: numeric
++    role: practice
++    difficulty: 3
++    est_minutes: 1
++    prompt: |
++      A glyph has three pixel values $(1,0,1)$. Sampling an image from the decoder gives $(0,1,0)$ after a prior code draw and $(1,1,0)$ after a code draw from the glyph's encoder distribution. What is the total squared pixel error of the reconstruction?
++    answer: 2
++    tolerance: { abs: 0.000001 }
++    solution: |
++      The reconstruction comes from the encoder draw, which uses the given glyph. The squared pixel misses add to $0^2+1^2+(-1)^2=2$.
++  - id: vaes-new-audio
++    dimension: conceptual
++    type: mc
++    role: practice
++    difficulty: 3
++    est_minutes: 1
++    prompt: A VAE generates short audio clips. The model can produce the same clip from very different codes. Given that clip, which distribution is its learned encoder meant to approximate?
++    options:
++      - {
++          id: a,
++          text: "The model's distribution of clips given one of those codes",
++          correct: false,
++          feedback: "That conditions on a code. Here the clip has already been observed.",
++        }
++      - {
++          id: b,
++          text: "The model's distribution of codes before observing any clip",
++          correct: false,
++          feedback: "That is the prior, which does not use the observed clip.",
++        }
++      - { id: c, text: "The model's distribution of codes after observing the clip", correct: true }
++    solution: The encoder approximates the true posterior, which describes how plausible each code is once the clip is known.
++  - id: vaes-bound-meaning
++    dimension: conceptual
++    type: mc
++    role: basics
++    difficulty: 1
++    est_minutes: 0.5
++    prompt: Which pair of changes both help raise a VAE's ELBO for a training image?
++    options:
++      - {
++          id: a,
++          text: "Lower the reconstruction score and lower the KL penalty.",
++          correct: false,
++          feedback: "Lowering the penalty helps, but a lower reconstruction log score hurts.",
++        }
++      - {
++          id: b,
++          text: "Raise the reconstruction score and raise the KL penalty.",
++          correct: false,
++          feedback: "A higher reconstruction score helps, but a higher penalty hurts.",
++        }
++      - {
++          id: c,
++          text: "Raise the reconstruction score and lower the KL penalty.",
++          correct: true,
++          feedback: "Both changes improve the reconstruction score minus the KL penalty.",
++        }
++    solution: The ELBO starts with the average reconstruction log score and subtracts the KL penalty to the prior.
++  - id: vaes-elbo-template
++    dimension: math
++    type: numeric
++    role: practice
++    difficulty: 2
++    est_minutes: 1
++    params:
++      r: { min: 2, max: 5 }
++      k: { min: 1, max: 3 }
++    answer_expr: "-r - k"
++    tolerance: { abs: 0.000001 }
++    prompt: |
++      On one icon, the decoder's average reconstruction log-likelihood under the encoder is $-{{=r}}$. The KL divergence from the encoder's distribution to the prior is ${{=k}}$. What is the ELBO for this icon?
++    solution: |
++      Subtract the KL penalty from the reconstruction log score. This gives $(-{{=r}})-{{=k}}={{= -r-k}}$.
++  - id: vaes-worked-setting
++    dimension: conceptual
++    type: mc
++    role: practice
++    lesson_only: true
++    difficulty: 1
++    est_minutes: 0.5
++    prompt: Why does setting B win on the stripe in the worked example?
++    options:
++      - {
++          id: a,
++          text: "It saves more on the penalty than it loses on reconstruction.",
++          correct: true,
++        }
++      - {
++          id: b,
++          text: "It raises the reconstruction score by paying a larger penalty.",
++          correct: false,
++          feedback: "B has a lower decoder score and a smaller penalty.",
++        }
++      - {
++          id: c,
++          text: "It brings the two settings to the same reconstruction score.",
++          correct: false,
++          feedback: "The two reconstruction scores differ. B wins after the penalty is included.",
++        }
++    solution: B gives up one point on reconstruction and saves two points on KL, improving the bound by one point.
++  - id: vaes-bound-gap
++    dimension: math
++    type: numeric
++    role: practice
++    difficulty: 2
++    est_minutes: 1
++    prompt: |
++      For one input, the VAE's ELBO is $-8$ and the true log-likelihood is $-5$. What is the KL divergence from the encoder's distribution to the true posterior?
++    answer: 3
++    tolerance: { abs: 0.000001 }
++    solution: |
++      This KL divergence is the gap from the ELBO up to the true log-likelihood, which is $-5-(-8)=3$.
++  - id: vaes-bound-kl-order
++    dimension: conceptual
++    type: mc
++    role: practice
++    difficulty: 2
++    est_minutes: 1
++    prompt: A training report lists the KL penalty subtracted in the ELBO. Which distribution supplies the averaging weights inside that KL?
++    options:
++      - {
++          id: a,
++          text: "The model's true posterior for the observed input",
++          correct: false,
++          feedback: "The true posterior enters the KL for the gap to the log-likelihood.",
++        }
++      - { id: b, text: "The encoder's distribution for the observed input", correct: true }
++      - {
++          id: c,
++          text: "The model's prior before the input is observed",
++          correct: false,
++          feedback: "The prior is on the right of this KL. The KL averages under its left-hand distribution.",
++        }
++    solution: In $\mathrm{KL}(q(z\mid x)\Vert p(z))$, the encoder's distribution is on the left, so it supplies the averaging weights.
++  - id: vaes-rank-scores
++    dimension: conceptual
++    type: mc
++    role: practice
++    difficulty: 3
++    est_minutes: 1.5
++    prompt: |
++      Two VAEs score the same icon. Model A has ELBO $-6$ and encoder-to-true-posterior KL $4$. Model B has ELBO $-5$ and encoder-to-true-posterior KL $1$. Which model gives the icon higher likelihood?
++    options:
++      - { id: a, text: "Model A, because its true log-likelihood is higher.", correct: true }
++      - {
++          id: b,
++          text: "Model B, because its ELBO by itself is higher.",
++          correct: false,
++          feedback: "The two models have different gaps from the ELBO to the true log-likelihood.",
++        }
++      - {
++          id: c,
++          text: "Model B, because its bound is closer to its log-likelihood.",
++          correct: false,
++          feedback: "A tighter bound tells us about the gap. Compare the actual log-likelihoods for the ranking.",
++        }
++    solution: |
++      Add each posterior KL to the corresponding ELBO. A gives $-2$, which exceeds B's $-4$, and taking the log preserves the likelihood ranking.
++  - id: vaes-noise-source
++    dimension: conceptual
++    type: mc
++    role: basics
++    difficulty: 1
++    est_minutes: 0.5
++    prompt: A Gaussian VAE encoder gives each input its own mean and spread. What stays fixed across inputs in the reparameterized sampling procedure?
++    options:
++      - {
++          id: a,
++          text: "The mean and spread of the codes after the transform",
++          correct: false,
++          feedback: "The transform gives the code the input's encoder mean and spread.",
++        }
++      - {
++          id: b,
++          text: "The distribution from which the noise values are drawn",
++          correct: true,
++          feedback: "The standard Gaussian stays fixed while the encoder chooses how to scale and shift each draw.",
++        }
++      - {
++          id: c,
++          text: "The sampled noise value used in every training pass",
++          correct: false,
++          feedback: "Training can draw fresh noise. Its distribution is the fixed part.",
++        }
++    solution: The noise always comes from a standard Gaussian. The encoder controls the scale and shift applied to each draw.
++  - id: vaes-sample-template
++    dimension: math
++    type: numeric
++    role: practice
++    difficulty: 2
++    est_minutes: 1
++    params:
++      m: { min: 1, max: 2 }
++      s: { min: 3, max: 4 }
++      n: { min: -3, max: -2 }
++    answer_expr: "m + s * n"
++    tolerance: { abs: 0.000001 }
++    constraints: ["m + s * n != n"]
++    prompt: |
++      An encoder gives mean ${{=m}}$ and standard deviation ${{=s}}$ for an icon's Gaussian code. The standard Gaussian noise draw is ${{=n}}$. What code reaches the decoder?
++    solution: |
++      Scale the noise by the encoder's standard deviation, then add the mean. The code is ${{=m}}+{{=s}}\cdot({{=n}})={{= m + s*n}}$.
++  - id: vaes-worked-scale
++    dimension: conceptual
++    type: mc
++    role: practice
++    lesson_only: true
++    difficulty: 1
++    est_minutes: 0.5
++    prompt: Why does the worked example multiply the noise draw by the encoder's standard deviation?
++    options:
++      - {
++          id: a,
++          text: "To move the centre to the encoder's mean",
++          correct: false,
++          feedback: "Adding the mean moves the centre. Scaling changes the spread.",
++        }
++      - {
++          id: b,
++          text: "To make the draw independent of the input",
++          correct: false,
++          feedback: "The noise was drawn independently before the multiplication.",
++        }
++      - { id: c, text: "To express the draw in units of the encoder's spread", correct: true }
++    solution: The multiplier converts a displacement measured in standard deviations into a displacement in code units.
++  - id: vaes-sample-code
++    dimension: implementation
++    type: code_read
++    role: practice
++    difficulty: 2
++    est_minutes: 1
++    prompt: A VAE keeps the noise draw fixed while comparing two values of the encoder's standard deviation. What number does this code print?
++    code: |
++      def latent_code(mean, std, noise):
++          return mean + std * noise
++
++      before = latent_code(4, 2, -1.5)
++      after = latent_code(4, 5, -1.5)
++      print(after - before)
++    answer: -4.5
++    tolerance: { abs: 0.000001 }
++    solution: The same negative noise gives codes $1$ and $-3.5$ in the two calls. The change is $-3.5-1=-4.5$.
++  - id: vaes-sample-complete
++    dimension: implementation
++    type: code_complete
++    role: practice
++    difficulty: 2
++    est_minutes: 1
++    prompt: |
++      Complete the return expression for a VAE's Gaussian code draw. `mean` and `std` are the encoder outputs, and `noise` is a standard Gaussian draw.
++    code: |
++      def latent_code(mean, std, noise):
++          return ____
++    accept:
++      [
++        "mean + std * noise",
++        "mean + noise * std",
++        "std * noise + mean",
++        "noise * std + mean",
++        "mean + (std * noise)",
++        "mean + (noise * std)",
++        "(std * noise) + mean",
++        "(noise * std) + mean",
++        "(mean + std * noise)",
++        "(mean + noise * std)",
++        "(std * noise + mean)",
++        "(noise * std + mean)",
++        "(mean + (std * noise))",
++        "(mean + (noise * std))",
++        "((std * noise) + mean)",
++        "((noise * std) + mean)",
++      ]
++    solution: Multiplying by the encoder's standard deviation stretches the original draw. Adding the mean moves it to the encoder's centre.
++  - id: vaes-sample-paired
++    dimension: math
++    type: numeric
++    role: practice
++    difficulty: 3
++    est_minutes: 1.5
++    prompt: |
++      Two encoders give a Gaussian code for the same audio clip. Both report mean $1$. Their variances are $9$ and $4$, in that order. With a shared standard Gaussian noise draw of $-2$, how much greater is the second encoder's code than the first one's?
++    answer: 2
++    tolerance: { abs: 0.000001 }
++    solution: |
++      The square roots of the variances give standard deviations $3$ and $2$, so the codes are $-5$ and $-3$. The second code is greater by $2$.
++  - id: vaes-kl-match
++    dimension: conceptual
++    type: mc
++    role: basics
++    difficulty: 1
++    est_minutes: 0.5
++    prompt: A VAE uses a standard Gaussian prior for one code coordinate. Which encoder mean and standard deviation give zero KL penalty for that coordinate?
++    options:
++      - {
++          id: a,
++          text: "$0$ and $2$",
++          correct: false,
++          feedback: "This sets the centre correctly but makes the encoder's bell wider than the prior.",
++        }
++      - {
++          id: b,
++          text: "$1$ and $1$",
++          correct: false,
++          feedback: "This sets the spread correctly but shifts the centre away from the prior.",
++        }
++      - {
++          id: c,
++          text: "$0$ and $1$",
++          correct: true,
++          feedback: "This matches the prior in both centre and spread.",
++        }
++    solution: A standard Gaussian has mean zero and standard deviation one. Matching both makes the distributions equal, so KL is zero.
++  - id: vaes-kl-template
++    dimension: math
++    type: numeric
++    role: practice
++    difficulty: 2
++    est_minutes: 1
++    params:
++      m: { min: 3, max: 6 }
++    answer_expr: "m ^ 2 / 2"
++    tolerance: { abs: 0.000001 }
++    prompt: |
++      A Gaussian VAE has encoder mean ${{=m}}$ and variance $1$ for one code, with a standard Gaussian prior. What is its KL penalty using natural logs?
++    solution: |
++      Unit variance removes the spread contribution, since $\ln 1=0$. The penalty is half the squared mean, or ${{= m*m/2}}$.
++  - id: vaes-worked-loss
++    dimension: conceptual
++    type: mc
++    role: practice
++    lesson_only: true
++    difficulty: 1
++    est_minutes: 0.5
++    prompt: What gave the worked example a positive KL penalty for the icon?
++    options:
++      - { id: a, text: "The encoder's centre differs from the prior's centre.", correct: true }
++      - {
++          id: b,
++          text: "The encoder's spread differs from the prior's spread.",
++          correct: false,
++          feedback: "The encoder and prior both have variance one in this case.",
++        }
++      - {
++          id: c,
++          text: "The decoder gives the original icon a negative log score.",
++          correct: false,
++          feedback: "That affects the reconstruction part of the loss. This KL only compares the code distributions.",
++        }
++    solution: At variance one the spread contribution is zero. The mean is two units from the prior's centre, which gives the penalty.
++  - id: vaes-kl-code
++    dimension: implementation
++    type: code_read
++    role: practice
++    difficulty: 2
++    est_minutes: 1
++    prompt: |
++      A VAE uses a standard Gaussian prior. This code evaluates the KL penalty for a Gaussian encoder with mean zero and variance four, using $1.386$ for $\ln 4$. What does it print?
++    code: |
++      def gaussian_kl(mean, variance, log_var):
++          return (mean ** 2 + variance - 1 - log_var) / 2
++
++      print(round(gaussian_kl(0, 4, 1.386), 2))
++    answer: 0.81
++    tolerance: { abs: 0.000001 }
++    solution: |
++      The mean contributes zero, and the spread contributes $(4-1-1.386)/2=0.807$. The call rounds that to $0.81$.
++  - id: vaes-loss-code
++    dimension: implementation
++    type: code_complete
++    role: practice
++    difficulty: 2
++    est_minutes: 1
++    prompt: |
++      Fill in the return expression to compute the VAE loss that training minimises. `log_score` is the average reconstruction log-likelihood and `kl` is the penalty to the prior.
++    code: |
++      def training_loss(log_score, kl):
++          return ____
++    accept:
++      [
++        "kl - log_score",
++        "-log_score + kl",
++        "kl + (-log_score)",
++        "(-log_score) + kl",
++        "-(log_score - kl)",
++        "(kl - log_score)",
++        "(-log_score + kl)",
++        "(kl + (-log_score))",
++        "((-log_score) + kl)",
++        "(-(log_score - kl))",
++      ]
++    solution: The loss is the negative ELBO, so negate the reconstruction log score and add the penalty.
++  - id: vaes-kl-unused
++    dimension: conceptual
++    type: mc
++    role: practice
++    difficulty: 3
++    est_minutes: 1
++    prompt: |
++      On every image in a test set, a VAE encoder returns mean $0$ and variance $1$ for one code coordinate. The prior for that coordinate is standard Gaussian. What can the team infer about that coordinate on these images?
++    options:
++      - {
++          id: a,
++          text: "It identifies the image with the best reconstruction score.",
++          correct: false,
++          feedback: "Its distribution is the same for every image, so the coordinate cannot identify which image scored best.",
++        }
++      - {
++          id: b,
++          text: "It varies across draws but carries no information about the input.",
++          correct: true,
++        }
++      - {
++          id: c,
++          text: "It stays at zero on every draw because its KL is zero.",
++          correct: false,
++          feedback: "Zero KL means two distributions match. A Gaussian with unit variance still produces varied draws.",
++        }
++    solution: This coordinate has the same distribution for every test image. Its value varies due to Gaussian noise, independently of which of these images was encoded.
++  - id: vaes-review-order
++    dimension: conceptual
++    type: mc
++    role: review
++    difficulty: 2
++    est_minutes: 0.5
++    prompt: A VAE's average reconstruction log score stays fixed while its encoder distribution moves closer to the prior in KL. What happens to the negative ELBO?
++    options:
++      - { id: a, text: "It falls by the reduction in KL.", correct: true }
++      - {
++          id: b,
++          text: "It rises by the reduction in KL.",
++          correct: false,
++          feedback: "The negative ELBO adds the KL penalty, so a smaller penalty lowers it.",
++        }
++      - {
++          id: c,
++          text: "It stays fixed with the log score.",
++          correct: false,
++          feedback: "The loss also includes the KL penalty, which has changed.",
++        }
++    solution: The negative ELBO adds KL to the negative reconstruction log score. A drop in KL lowers the loss by the same amount.
++  - id: vaes-review-average
++    dimension: conceptual
++    type: mc
++    role: review
++    difficulty: 2
++    est_minutes: 1
++    prompt: A VAE trainer wants to estimate the reconstruction term of the ELBO for one specific input. Which values should it average?
++    options:
++      - {
++          id: a,
++          text: "Decoder log scores for new images drawn from the decoder",
++          correct: false,
++          feedback: "Score the specific observed input each time. Sampling new images changes the object being scored.",
++        }
++      - {
++          id: b,
++          text: "Decoder log scores for that input using codes from the prior",
++          correct: false,
++          feedback: "The reconstruction average uses the encoder's distribution for this input.",
++        }
++      - {
++          id: c,
++          text: "Decoder log scores for that input using codes from the encoder",
++          correct: true,
++        }
++    solution: Draw several codes using the encoder for the given input, score that same input at each code and average the log scores.
++  - id: vaes-review-shift
++    dimension: math
++    type: numeric
++    role: review
++    difficulty: 2
++    est_minutes: 1
++    prompt: |
++      An encoder for a Gaussian VAE outputs mean $-2$ and standard deviation $3$. A standard Gaussian noise draw produces code $4$. What was the noise draw?
++    answer: 2
++    tolerance: { abs: 0.000001 }
++    solution: The code is the mean plus the scaled draw, so the scaled draw is $4-(-2)=6$. Divide by the standard deviation to get $2$.
++  - id: vaes-review-variance
++    dimension: math
++    type: numeric
++    role: review
++    difficulty: 3
++    est_minutes: 1.5
++    prompt: |
++      A VAE uses a single Gaussian code with encoder mean $1$ and standard deviation $2$. The prior is standard Gaussian. Use $1.386$ for $\ln 4$. The average reconstruction log score is $-2$. What is the negative ELBO? Round to two decimal places.
++    answer: 3.31
++    tolerance: { abs: 0.000001 }
++    solution: Square the standard deviation to get variance $4$. The KL is $(1^2+4-1-1.386)/2=1.307$. Subtract the average reconstruction log score to get $1.307-(-2)=3.307$, which rounds to $3.31$.
++  - id: vaes-review-bug
++    dimension: implementation
++    type: debug
++    role: review
++    difficulty: 3
++    est_minutes: 1.5
++    prompt: |
++      This function should draw a code for an encoder specified by its mean and variance. `noise` is a standard Gaussian draw. Select the buggy line and the replacement that fixes it.
++    code: |
++      def latent_code(mean, variance, noise):
++          std = variance ** 2
++          displacement = std * noise
++          return mean + displacement
++    buggy_line: 2
++    fix_options:
++      - {
++          id: a,
++          text: "std = variance / 2",
++          correct: false,
++          feedback: "Dividing by two does not recover the standard deviation from the variance.",
++        }
++      - { id: b, text: "std = variance ** 0.5", correct: true }
++      - {
++          id: c,
++          text: "std = 1 / variance",
++          correct: false,
++          feedback: "Taking a reciprocal changes the scale in the wrong way. Take the square root.",
++        }
++    solution: The code needs the standard deviation, the square root of the variance. Raising the variance to the power `0.5` calculates that square root.
++  - id: vaes-review-kl-log
++    dimension: implementation
++    type: code_complete
++    role: review
++    difficulty: 2
++    est_minutes: 1
++    prompt: |
++      Complete the variance-dependent part of the KL penalty before dividing by two. The prior is standard Gaussian. `var` is the encoder variance and `log_var` is its natural logarithm. Use `var` and `log_var`.
++    code: |
++      def gaussian_kl(mean, var, log_var):
++          spread_part = ____
++          return (mean ** 2 + spread_part) / 2
++    accept:
++      [
++        "var - 1 - log_var",
++        "var - log_var - 1",
++        "var - (1 + log_var)",
++        "var - (log_var + 1)",
++        "-1 + var - log_var",
++        "-log_var + var - 1",
++        "-1 - log_var + var",
++        "-log_var - 1 + var",
++        "(var - 1 - log_var)",
++        "(var - log_var - 1)",
++        "(var - (1 + log_var))",
++        "(var - (log_var + 1))",
++        "((var - 1) - log_var)",
++        "((var - log_var) - 1)",
++        "(var - 1) - log_var",
++        "(var - log_var) - 1",
++        "(-1 + var - log_var)",
++        "(-log_var + var - 1)",
++        "(-1 - log_var + var)",
++        "(-log_var - 1 + var)",
++      ]
++    solution: The spread contribution before dividing by two is variance minus one minus log-variance. The squared mean is handled on the next line.
++  - id: vaes-final
++    dimension: conceptual
++    type: explain
++    role: core
++    difficulty: 3
++    est_minutes: 2
++    prompt: In your own words, explain how a VAE draws a code when reconstructing an input, how it generates a fresh example, and what its two ELBO terms reward or penalise.
++    rubric:
++      - {
++          id: encoder,
++          criterion: "Explain that the encoder uses the observed input to specify a distribution and the reconstruction code is drawn from it.",
++          weight: 1,
++          required: true,
++        }
++      - {
++          id: generation,
++          criterion: "Explain that generation draws a code from the prior and then draws an example from the decoder's distribution for that code.",
++          weight: 1,
++          required: true,
++        }
++      - {
++          id: reconstruction,
++          criterion: "State that the reconstruction term rewards a higher average decoder log score for the observed input.",
++          weight: 1,
++          required: true,
++        }
++      - {
++          id: kl,
++          criterion: "State that the ELBO subtracts the KL penalty from the encoder's distribution to the prior.",
++          weight: 1,
++          required: true,
++        }
++    exemplar: |
++      For a reconstruction, the encoder gives a distribution over codes for the observed input and draws a code from it. To generate from scratch, draw from the prior and sample an example from the decoder's distribution for that code. The ELBO rewards a higher average decoder log-likelihood for the observed input and subtracts the KL divergence from the encoder's distribution to the prior.
++  - id: vaes-recall-model-say
++    dimension: conceptual
++    type: explain
++    role: recall
++    knowledge_point: vae-probabilistic-model
++    difficulty: 1
++    est_minutes: 1
++    prompt: In one or two sentences, what do a VAE's encoder and decoder each take in, and what distribution does each specify?
++    rubric:
++      - {
++          id: encoder,
++          criterion: "Explain that the encoder takes the observed input and gives a distribution over possible codes for that input.",
++          weight: 1,
++          required: true,
++        }
++      - {
++          id: decoder,
++          criterion: "Explain that the decoder takes a code and gives a distribution over possible examples for that code.",
++          weight: 1,
++          required: true,
++        }
++    exemplar: The encoder takes an observed example and gives a distribution over possible codes for it. The decoder takes one of the codes and gives a distribution over possible examples.
++  - id: vaes-recall-model-contrast
++    dimension: conceptual
++    type: mc
++    role: recall
++    knowledge_point: vae-probabilistic-model
++    difficulty: 1
++    est_minutes: 0.5
++    prompt: What does the marginal likelihood of one image measure in a VAE with discrete images?
++    options:
++      - { id: a, text: "The probability of that image across prior codes", correct: true }
++      - {
++          id: b,
++          text: "The probability of that image given a fixed code",
++          correct: false,
++          feedback: "That is one conditional decoder probability. The marginal likelihood accounts for every possible code.",
++        }
++      - {
++          id: c,
++          text: "The probability of a given code after seeing that image",
++          correct: false,
++          feedback: "That describes the posterior over codes. The marginal likelihood scores the image itself.",
++        }
++    solution: The probability of the image is averaged over the model's prior for the unknown code.
++  - id: vaes-recall-model-formula
++    dimension: math
++    type: expression
++    role: recall
++    knowledge_point: vae-probabilistic-model
++    difficulty: 1
++    est_minutes: 0.5
++    prompt: |
++      A VAE can use two codes, low and high. The prior probability of low is $a$. The decoder's probabilities of a stripe with low and high are $b$ and $c$, respectively. Write the model's overall stripe probability in terms of $a$, $b$ and $c$. Type `*` for multiplication.
++    answer: "a*b + (1-a)*c"
++    variables: { a: [0.1, 0.9], b: [0.1, 0.4], c: [0.5, 0.9] }
++    solution: The high code gets the remaining prior probability $1-a$. Weight each decoder probability by its code's prior and add the results.
++  - id: vaes-recall-bound-say
++    dimension: conceptual
++    type: explain
++    role: recall
++    knowledge_point: vae-training-bound
++    difficulty: 1
++    est_minutes: 1
++    prompt: In one or two sentences, what two terms define a VAE's ELBO for one input, and how do they combine?
++    rubric:
++      - {
++          id: reconstruction,
++          criterion: "State that the first term is the decoder's log-likelihood for the observed input, averaged over codes from the encoder's distribution for that input.",
++          weight: 1,
++          required: true,
++        }
++      - {
++          id: penalty,
++          criterion: "State that we subtract the KL divergence from the encoder's distribution to the prior.",
++          weight: 1,
++          required: true,
++        }
++    exemplar: Average the decoder's log-likelihood for the observed input over codes from the encoder. Subtract the KL divergence from that encoder distribution to the prior.
++  - id: vaes-recall-bound-contrast
++    dimension: conceptual
++    type: mc
++    role: recall
++    knowledge_point: vae-training-bound
++    difficulty: 1
++    est_minutes: 0.5
++    prompt: When does a VAE's ELBO equal the exact log-likelihood of a given input?
++    options:
++      - {
++          id: a,
++          text: "The encoder distribution matches the prior for that input.",
++          correct: false,
++          feedback: "That sets the KL penalty to the prior to zero. The gap compares with a different distribution.",
++        }
++      - {
++          id: b,
++          text: "The decoder distribution breaks even on the reconstruction term.",
++          correct: false,
++          feedback: "A zero reconstruction term does not determine the gap between the ELBO and log-likelihood.",
++        }
++      - {
++          id: c,
++          text: "The encoder distribution matches the true posterior for that input.",
++          correct: true,
++        }
++    solution: The log-likelihood equals the ELBO plus the KL to the true posterior. That KL becomes zero when the distributions match.
++  - id: vaes-recall-bound-formula
++    dimension: math
++    type: expression
++    role: recall
++    knowledge_point: vae-training-bound
++    difficulty: 1
++    est_minutes: 0.5
++    prompt: |
++      For one input, $r$ is the decoder's average log-likelihood over codes from the encoder, and $k$ is the KL divergence from the encoder's distribution to the prior. Write the ELBO in terms of $r$ and $k$.
++    answer: "r - k"
++    variables: { r: [-9, -1], k: [0, 5] }
++    solution: The bound rewards the reconstruction log score and subtracts the KL penalty, giving $r-k$.
++  - id: vaes-recall-sampling-say
++    dimension: conceptual
++    type: explain
++    role: recall
++    knowledge_point: vae-sample-a-code
++    difficulty: 1
++    est_minutes: 1
++    prompt: In one or two sentences, what do you draw first when reparameterizing a Gaussian code sample, and how do you turn it into the code?
++    rubric:
++      - {
++          id: noise,
++          criterion: "State that the first draw is noise from a standard Gaussian.",
++          weight: 1,
++          required: true,
++        }
++      - {
++          id: transform,
++          criterion: "Explain that we multiply the noise by the encoder's standard deviation and then add the encoder's mean.",
++          weight: 1,
++          required: true,
++        }
++    exemplar: Draw noise from a standard Gaussian. Multiply it by the encoder's standard deviation, then add the encoder's mean.
++  - id: vaes-recall-sampling-contrast
++    dimension: conceptual
++    type: mc
++    role: recall
++    knowledge_point: vae-sample-a-code
++    difficulty: 1
++    est_minutes: 0.5
++    prompt: Two Gaussian encoders use the same noise draw and the same standard deviation. One has a higher mean. How does its code compare?
++    options:
++      - {
++          id: a,
++          text: "It is lower by the increase in mean.",
++          correct: false,
++          feedback: "The scaled noise is the same in both cases, and a larger mean shifts the code up.",
++        }
++      - { id: b, text: "It is higher by the increase in mean.", correct: true }
++      - {
++          id: c,
++          text: "It is equal because the noise draw is shared.",
++          correct: false,
++          feedback: "Sharing noise keeps the displacement the same. The centre still changes.",
++        }
++    solution: Both codes have the same scaled displacement. The larger mean shifts one code up by exactly the change in mean.
++  - id: vaes-recall-sampling-formula
++    dimension: math
++    type: expression
++    role: recall
++    knowledge_point: vae-sample-a-code
++    difficulty: 1
++    est_minutes: 0.5
++    prompt: |
++      A VAE's Gaussian encoder outputs mean $m$ and standard deviation $s$. A standard Gaussian supplies noise draw $n$. Write the sampled code in terms of these quantities. Type `*` for multiplication.
++    answer: "m + s*n"
++    variables: { m: [-5, 5], s: [0.5, 4], n: [-3, 3] }
++    solution: Multiply the draw by the standard deviation and add the mean, giving $m+sn$.
++  - id: vaes-recall-kl-say
++    dimension: conceptual
++    type: explain
++    role: recall
++    knowledge_point: vae-gaussian-penalty
++    difficulty: 1
++    est_minutes: 1
++    prompt: In one or two sentences, which two properties of the encoder distribution can contribute a positive Gaussian KL penalty against the standard Gaussian prior, and how?
++    rubric:
++      - {
++          id: centre,
++          criterion: "Explain that moving the encoder mean away from zero produces a positive contribution.",
++          weight: 1,
++          required: true,
++        }
++      - {
++          id: spread,
++          criterion: "Explain that moving the encoder variance away from one produces a positive contribution.",
++          weight: 1,
++          required: true,
++        }
++    exemplar: Moving the encoder's mean away from zero gives a positive contribution from the shifted centre. Moving its variance away from one gives a positive contribution from the changed spread.
++  - id: vaes-recall-kl-contrast
++    dimension: conceptual
++    type: mc
++    role: recall
++    knowledge_point: vae-gaussian-penalty
++    difficulty: 1
++    est_minutes: 0.5
++    prompt: How does a VAE combine Gaussian KL penalties when its code coordinates are independent under both the encoder and the prior?
++    options:
++      - {
++          id: a,
++          text: "Average the coordinate penalties.",
++          correct: false,
++          feedback: "Averaging would divide the total by the number of coordinates. Each coordinate's full penalty contributes.",
++        }
++      - {
++          id: b,
++          text: "Multiply the coordinate penalties.",
++          correct: false,
++          feedback: "The KL formula adds independent coordinate contributions. A zero contribution leaves the others in place.",
++        }
++      - { id: c, text: "Add the coordinate penalties.", correct: true }
++    solution: With independent coordinates, each Gaussian KL contributes to the total by addition.
++  - id: vaes-recall-kl-formula
++    dimension: math
++    type: expression
++    role: recall
++    knowledge_point: vae-gaussian-penalty
++    difficulty: 2
++    est_minutes: 0.5
++    prompt: |
++      A VAE uses a standard Gaussian prior for one code coordinate. Its encoder gives that coordinate mean $m$ and variance $v$. Write the KL penalty to the prior in terms of $m$ and $v$. Type `log(...)` for the natural log, `^` for power and `*` for multiplication.
++    answer: "(m^2 + v - 1 - log(v)) / 2"
++    variables: { m: [-4, 4], v: [0.2, 5] }
++    solution: Half the squared mean accounts for the shift. The spread contributes half of variance minus one minus its natural log.
+diff --git a/content/lessons/vaes.yaml b/content/lessons/vaes.yaml
+new file mode 100644
+index 000000000..3a3af3836
+--- /dev/null
++++ b/content/lessons/vaes.yaml
+@@ -0,0 +1,279 @@
++concept: vaes
++version: 1
++objective: |
++  **Goal:** explain how a variational autoencoder reconstructs and generates data, and compute its training score and Gaussian latent samples.
++recap:
++  - concept: autoencoders
++    text: An encoder maps an input to a latent code, a shorter representation that a decoder uses to rebuild the input.
++  - concept: maximum-likelihood
++    text: Maximum likelihood chooses the model settings that make the observed data most likely. The same settings give the highest log-likelihood.
++  - concept: information-theory
++    text: KL divergence measures how one probability distribution differs from another. It is never negative and is zero when the distributions match.
++  - concept: gaussian-distribution
++    text: A Gaussian's mean sets the centre of its bell, and its standard deviation sets the spread. The variance is the square of the standard deviation.
++where_this_fits: |
++  ### What is a variational autoencoder?
++
++  A **variational autoencoder**, or **VAE**, is a probabilistic model that generates data from hidden codes. Its encoder learns to approximate the model's distribution of codes given an observed input. For example, it can describe the possible codes for an image with a bell curve. **Variational** refers to fitting that approximation by optimising a training score.
++
++  An ordinary autoencoder learns to copy an input through a code. A VAE also has a starting distribution of codes. Drawing from it lets the VAE generate an example without an input image.
++knowledge_points:
++  - id: vae-probabilistic-model
++    key_prereqs: [autoencoders, probability-basics]
++    title: Find codes and generate images
++    tldr: |
++      - The encoder takes an image and gives a distribution over possible codes.
++      - The decoder takes a code and gives a distribution over possible images.
++      - To generate an image from scratch, draw a code from a distribution chosen in advance. Then draw an image using the chances the decoder gives for that code.
++    explain: |
++      ### Which codes could explain an image?
++
++      The encoder describes how likely different codes are for an image. The decoder describes how likely different images are for a code. Call the observed image $x$ and a possible **latent code** $z$. The code is latent, or hidden, because the training data contain only the images.
++
++      We write $p$ for the prior, decoder and true posterior below, and $q$ for the encoder. A **discrete** variable has separate possible values, each with its own probability. A continuous variable has a density, the height of its probability curve. A bar means “given,” so $p(x\mid z)$ describes images given a code.
++
++      - The **prior** $p(z)$ is the model's distribution of codes before seeing an input.
++      - The **decoder** specifies $p(x\mid z)$, the model's distribution of images for a given code.
++      - The **true posterior** $p(z\mid x)$ describes which codes could explain the observed image under the model. For discrete images, imagine keeping model draws that produce $x$ and looking at their codes. It can be hard to calculate this distribution, so the encoder gives an **approximate posterior** $q(z\mid x)$ directly from the image.
++
++      ### Two ways to reach the decoder
++
++      A toy model generates two tiny icons, a dot and a stripe. Its prior gives codes $a$ and $b$ equal chances. For a stripe, imagine the encoder estimates a $2/3$ chance of $b$ and $1/3$ of $a$. Draw from that estimate for reconstruction or from the prior for generation. If you draw $b$, the decoder gives a $3/4$ chance of a stripe and a $1/4$ chance of a dot. A reconstruction draw can still give a dot. In training we'll score the original stripe using the decoder's $3/4$.
++
++      ```svg
++      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 380 179" aria-label="For reconstruction, an input image goes to the encoder and a code is drawn. For generation, a code is drawn from the prior. Both routes send the drawn code to the decoder, which gives the probabilities used to draw an image.">
++      <g font-family="ui-sans-serif, system-ui, sans-serif" font-size="14" fill="#171717">
++      <rect x="8" y="32" width="134" height="43" rx="5" fill-opacity="0" stroke="#3b82f6" />
++      <rect x="8" y="119" width="134" height="38" rx="5" fill-opacity="0" stroke="#10b981" />
++      <rect x="166" y="58" width="83" height="43" rx="5" fill-opacity="0" stroke="#d4d4d4" />
++      <rect x="272" y="58" width="100" height="43" rx="5" fill-opacity="0" stroke="#d4d4d4" />
++      <path d="M142 53 H153 V70 H165 M159 65 L165 70 L159 75" fill-opacity="0" stroke="#3b82f6" />
++      <path d="M142 138 H153 V89 H165 M159 84 L165 89 L159 94" fill-opacity="0" stroke="#10b981" />
++      <path d="M249 80 H271 M265 75 L271 80 L265 85 M322 101 V130 M317 124 L322 130 L327 124" fill-opacity="0" stroke="#737373" />
++      <text x="75" y="22" text-anchor="middle">Reconstruction</text>
++      <text x="75" y="50" text-anchor="middle">Input image</text>
++      <text x="75" y="67" text-anchor="middle">through encoder</text>
++      <text x="75" y="109" text-anchor="middle">Generation</text>
++      <text x="75" y="143" text-anchor="middle">Prior</text>
++      <text x="207.5" y="85" text-anchor="middle">Draw code</text>
++      <text x="322" y="85" text-anchor="middle">Decoder</text>
++      <text x="322" y="151" text-anchor="middle">Draw image</text>
++      <text x="322" y="168" text-anchor="middle">using its chances</text>
++      </g>
++      </svg>
++      ```
++
++      The **marginal likelihood** $p(x)$ is the overall likelihood of an image when the code comes from the prior. It tells us how well the generation process explains an image we observed. For each code, multiply its prior probability by the decoder's chance of a stripe for that code, then add the contributions.
++    worked: |
++      Let's find the chance of a stripe when we draw from the prior and then the decoder. Codes $a$ and $b$ are equally likely under the prior. The decoder gives a stripe probability $1/4$ with $a$ and $3/4$ with $b$.
++
++      1. **Find the chance of code $a$ and a stripe.** Multiply the chance of drawing $a$ by the chance of drawing a stripe given $a$.
++         $$\frac12\cdot\frac14=\frac18$$
++      2. **Find the chance of code $b$ and a stripe.** The two codes are equally likely under the prior. The decoder produces stripes more often with $b$.
++         $$\frac12\cdot\frac34=\frac38$$
++      3. **Add the two routes.** Either code can give us a stripe.
++         $$p(\text{stripe})=\frac18+\frac38=\frac12$$
++      4. **Find the chance of code $b$ given a stripe.** Restrict attention to stripe draws. Divide the chance of draws that were both $b$ and a stripe by the total chance of draws that were stripes.
++         $$p(b\mid\text{stripe})=\frac{3/8}{1/2}=\frac34$$
++
++      The encoder's estimate of $2/3$ is close to the true posterior of $3/4$ for $b$. We could check it by adding two contributions. For a continuous code, finding the overall stripe chance means averaging decoder chances along the whole code number line, weighted by the prior density. That can be hard to calculate. The next step introduces a score that lets us train the encoder without calculating the true posterior first.
++    problems:
++      [
++        vaes-distributions,
++        vaes-worked-routes,
++        vaes-icon-likelihood,
++        vaes-icon-template,
++        vaes-generate-icons,
++        vaes-rebuild-glyph,
++        vaes-new-audio,
++      ]
++  - id: vae-training-bound
++    key_prereqs: [maximum-likelihood, information-theory]
++    title: Score how well the VAE explains an image
++    tldr: |
++      - Use the encoder to draw codes for an image. Ask the decoder to score the observed image for each code.
++      - The encoder pays a penalty for moving its distribution away from the prior.
++      - The resulting score can reach the model's log-likelihood for the input or fall below it.
++    explain: |
++      ### Score the observed image
++
++      The **evidence lower bound**, or **ELBO**, is a training score at or below $\ln p(x)$. Here **evidence** means the marginal likelihood $p(x)$. We can estimate the ELBO using encoder draws even when $p(x)$ is hard to compute. Raising the ELBO raises the floor on $\ln p(x)$, and the gap can change.
++
++      To get the **reconstruction term**, keep the image fixed and average its decoder log scores over encoder codes. For the stripe, this gives $\tfrac13\ln(1/4)+\tfrac23\ln(3/4)$.
++
++      The **KL term** penalises a difference between the encoder and prior. It discourages relying on codes that generation would rarely use.
++
++      Write the ELBO as $\mathcal L(x)$. Here $\mathbb E$ denotes an average and $z\sim q(z\mid x)$ says $z$ is drawn from the encoder's distribution.
++
++      $$\mathcal L(x)=\mathbb E_{z\sim q(z\mid x)}[\ln p(x\mid z)]-\mathrm{KL}(q(z\mid x)\Vert p(z))$$
++
++      KL averages the log of a ratio. The distribution before the double bar supplies the numerator and the weights. The distribution after it supplies the denominator. Use probabilities for discrete codes and densities for continuous codes. Both terms use natural logs.
++
++      ### What makes it a bound?
++
++      Let's find the gap $\ln p(x)-\mathcal L(x)$ by comparing the encoder with the true posterior.
++
++      1. Use the stripe calculation in symbols. The true posterior is $p(z)p(x\mid z)/p(x)$. Take logs.
++         $$\ln p(z\mid x)=\ln p(z)+\ln p(x\mid z)-\ln p(x)$$
++      2. Before averaging for the KL, expand its log ratio.
++         $$\begin{aligned}
++         \ln q(z\mid x)-\ln p(z\mid x)
++           &=\ln q(z\mid x)-\ln p(z)\\
++           &\quad-\ln p(x\mid z)+\ln p(x).
++         \end{aligned}$$
++      3. Average over encoder draws. The first two logs become KL to the prior. The third becomes minus the reconstruction term. Together they give $-\mathcal L(x)$. The last term stays $\ln p(x)$ because the image is fixed. Rearranging gives
++         $$\ln p(x)=\mathcal L(x)+\mathrm{KL}(q(z\mid x)\Vert p(z\mid x))$$
++
++      This KL is nonnegative. When the encoder matches the true posterior, the KL is zero and the bound reaches $\ln p(x)$.
++    worked: |
++      Imagine two trained versions of a VAE with a continuous code. Both versions score the same stripe. Suppose version A gets an average decoder log score of $-2$ and a KL penalty of $3$. Version B gets a score of $-3$ and a penalty of $1$.
++
++      1. **Score setting A.** Start with its decoder score and subtract the penalty for moving its encoder distribution away from the prior.
++         $$\mathcal L_A=-2-3=-5$$
++      2. **Score setting B.** Apply the same rule to the other setting.
++         $$\mathcal L_B=-3-1=-4$$
++
++      Training favours the higher score, so B wins. A's better reconstruction score did not make up for its larger penalty.
++    problems:
++      [
++        vaes-bound-meaning,
++        vaes-worked-setting,
++        vaes-elbo-template,
++        vaes-bound-gap,
++        vaes-bound-kl-order,
++        vaes-rank-scores,
++      ]
++  - id: vae-sample-a-code
++    key_prereqs: [gaussian-distribution]
++    title: Draw a code from a bell curve
++    tldr: |
++      - The encoder can give a bell-shaped distribution by choosing a centre and spread.
++      - To sample a code, draw a number from a fixed bell curve. Scale the number by the encoder's spread and add the encoder's centre.
++      - We can reuse the same random number to see how changing the encoder changes the sampled code.
++    explain: |
++      ### Stretch and shift a Gaussian draw
++
++      Imagine an icon decoder that gives a chance of a stripe for every value on a number line. The encoder describes its code distribution with mean $\mu$ and positive standard deviation $\sigma$. We write $\mathcal N(\mu,\sigma^2)$ for this Gaussian. Choosing an explicit formula for the draw lets us see how the sampled code changes when the mean or spread changes.
++
++      **Reparameterization** means expressing a sample as a function of the numbers that specify its distribution and a random draw from a fixed distribution. For a Gaussian code, draw a number $\epsilon$ (epsilon) from the **standard Gaussian** $\mathcal N(0,1)$, whose mean is zero and standard deviation is one. We call this number noise because it supplies the randomness. Then compute the code $z$.
++
++      $$z=\mu+\sigma\epsilon$$
++
++      Scaling by $\sigma$ changes the spread to $\sigma$, and adding $\mu$ moves the centre to $\mu$. If the encoder says $\mu=2$ and $\sigma=3$, a noise draw of $-1$ lands one standard deviation below $2$. A draw of $1$ lands one standard deviation above it.
++
++      ```svg
++      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 360 177" aria-label="The noise number line marks minus one, zero and one. The code number line marks minus one, two and five, with more room between marks. Scaling by three and shifting by two sends minus one to minus one, zero to two and one to five.">
++      <g font-family="ui-sans-serif, system-ui, sans-serif" font-size="14" fill="#171717">
++      <text x="8" y="21">Noise</text>
++      <text x="8" y="126">Code</text>
++      <path d="M57 43 H334 M57 128 H334" fill-opacity="0" stroke="#737373" />
++      <path d="M167 33 V53 M195 33 V53 M223 33 V53 M111 118 V138 M195 118 V138 M279 118 V138" fill-opacity="0" stroke="#737373" />
++      <path d="M167 69 L114 110 M116 102 L114 110 L122 109 M195 69 V110 M190 103 L195 110 L200 103 M223 69 L276 110 M268 109 L276 110 L274 102" fill-opacity="0" stroke="#3b82f6" />
++      <g text-anchor="middle">
++      <text x="167" y="27">−1</text><text x="195" y="27">0</text><text x="223" y="27">1</text>
++      <text x="111" y="158">−1</text><text x="195" y="158">2</text><text x="279" y="158">5</text>
++      </g>
++      </g>
++      </svg>
++      ```
++
++      ### Change the encoder and reuse the noise
++
++      Keep $\epsilon$ fixed and increase the encoder's mean by $0.1$. The code increases by $0.1$. If the decoder's score improves as the code increases, that points toward raising the encoder's mean to improve reconstruction. In training, the KL penalty also affects the update.
++
++      To estimate the average reconstruction term, we want several codes from the same encoder distribution. Draw $\epsilon$ independently for each code, then average the decoder log scores for those codes.
++
++      ### When one bell is too simple
++
++      Suppose the decoder often makes stripes for codes near $-2$ or $2$ and seldom for codes in between. If the prior assigns enough probability near both regions, the true posterior can have two peaks. A single Gaussian has one peak.
++    worked: |
++      The icon encoder gives a mean of $2$ and a standard deviation of $3$. Suppose the standard Gaussian draw gives about $-1$. Use that rounded value to work out one code.
++
++      1. **Scale the draw.** Multiply by the encoder's standard deviation to get the distance and direction from the mean.
++         $$3\cdot(-1)=-3$$
++      2. **Shift to the encoder's centre.** Add the mean to place that step on the code number line.
++         $$z=2+(-3)=-1$$
++
++      The Python function takes the mean, standard deviation and an already sampled noise value in that order. We supply the draw so we can repeat the calculation with a different mean or spread.
++
++      ```python
++      def latent_code(mean, std, noise):
++          return mean + std * noise
++
++      print(latent_code(2, 3, -1))
++      # -1
++      ```
++    problems:
++      [
++        vaes-noise-source,
++        vaes-worked-scale,
++        vaes-sample-template,
++        vaes-sample-code,
++        vaes-sample-complete,
++        vaes-sample-paired,
++      ]
++  - id: vae-gaussian-penalty
++    key_prereqs: [gaussian-distribution, information-theory]
++    title: Compute the penalty for a Gaussian code
++    tldr: |
++      - A standard Gaussian prior gives us a fixed centre and spread to compare against.
++      - Moving the encoder's centre or changing its spread adds a penalty.
++      - To turn the ELBO into a loss to minimise, reverse its sign.
++    explain: |
++      ### Compare two Gaussian bells
++
++      The ELBO compares the encoder's distribution with the prior. Choose a standard Gaussian prior for one continuous code. For generation, a draw from this prior is itself a code. For reconstruction, the standard Gaussian supplies the noise that we scale and shift. The **Gaussian KL penalty** $K$ averages the log ratio of encoder and prior densities. For a Gaussian encoder with mean $\mu$ and variance $v=\sigma^2$, we can use this formula.
++
++      $$K=\tfrac12(\mu^2+v-1-\ln v)$$
++
++      At variance $v=1$, both $v-1$ and $\ln v$ are zero. A mean of $0$ then gives zero penalty, and moving the mean to $2$ gives a penalty of $2$. If the mean stays at zero but the variance moves away from one, the penalty rises because the distributions now differ in spread.
++
++      For a code with several coordinates, imagine drawing each number separately. If the encoder and prior both draw the coordinates independently, each density for the whole code is a product of coordinate densities. Taking the log of the density ratio gives a sum of log ratios. Averaging each term gives that coordinate's KL penalty, so add them to get the total.
++
++      ### Write a loss to minimise
++
++      A loss is a score we want to make smaller. Flip the sign of the ELBO so that raising the ELBO lowers the loss. If $R$ is the average decoder log-likelihood and $K$ is the KL penalty, the **negative ELBO** is the loss $K-R$. We can use an estimate of $R$ from sampled codes. The Gaussian formula gives $K$ without sampling.
++
++      ### When a code stops carrying information
++
++      If every image gives the same distribution for a coordinate, seeing a value from it gives you no clue which image the encoder saw. If that distribution matches the prior, the penalty is zero. Training can favour a more informative distribution when the reconstruction gain outweighs the extra penalty.
++    worked: |
++      To estimate the loss for a stripe image, suppose its encoder gives a mean of $-2$ and variance $1$. With one noise draw of $1$, the code is $-2+1\cdot1=-1$. Suppose the decoder gives the observed stripe a log score of $-3$ at that code. We use that one score to estimate the average over all codes.
++
++      1. **Work out the KL penalty.** With variance $1$, the penalty comes entirely from the shifted mean.
++         $$K=\tfrac12((-2)^2+1-1-\ln 1)=2$$
++      2. **Estimate the loss.** Subtract the sampled reconstruction log score from the penalty.
++         $$2-(-3)=5$$
++
++      In this estimate, $2$ comes from the exact KL and $3$ comes from subtracting the sampled score of $-3$. A different draw can change that score.
++
++      An encoder can output the log of the variance and exponentiate it to get a positive variance. Here we already know both values, $0$ and $1$, so the Python example takes both as inputs. In Python, `mean ** 2` squares the mean.
++
++      ```python
++      def gaussian_kl(mean, variance, log_var):
++          return (mean ** 2 + variance - 1 - log_var) / 2
++
++      def vae_loss(reconstruction_log_score, kl):
++          return kl - reconstruction_log_score
++
++      kl = gaussian_kl(-2, 1, 0)
++      print(vae_loss(-3, kl))
++      # 5.0
++      ```
++    problems:
++      [
++        vaes-kl-match,
++        vaes-worked-loss,
++        vaes-kl-template,
++        vaes-kl-code,
++        vaes-loss-code,
++        vaes-kl-unused,
++      ]
++final: vaes-final
++summary: |
++  - A VAE learns an encoder distribution over codes for a given input. To generate a new example, draw a code from the prior and then draw data from the decoder.
++  - The ELBO is the average reconstruction log-likelihood minus the KL penalty to the prior. Its gap to the exact log-likelihood is the KL divergence to the true posterior.
++  - For a Gaussian encoder, draw standard Gaussian noise $\epsilon$ and compute $z=\mu+\sigma\epsilon$ so the sampled code depends on the encoder's mean and spread through arithmetic.
++  - For one Gaussian code with a standard Gaussian prior, the penalty is $\tfrac12(\mu^2+v-1-\ln v)$, where $v$ is the encoder's variance. Add this penalty to the negative reconstruction score to get the loss.
++
++  **Next:** Generative adversarial networks train an image generator using feedback from a second network that tries to distinguish generated examples from real ones.
+diff --git a/content/notation.yaml b/content/notation.yaml
+index 77b2ca286..aeab391a4 100644
+--- a/content/notation.yaml
++++ b/content/notation.yaml
+@@ -755,3 +755,51 @@ terms:
+       match: ['\bstronger[- ]judge\b'],
+       introduced_by: [reward-hacking],
+     }
++  - {
++      id: variational-autoencoder,
++      label: "variational autoencoder (VAE)",
++      match: ['\bvariational auto[- ]?encoders?\b', '\bVAEs?\b'],
++      introduced_by: [vaes],
++    }
++  - {
++      id: vae-posterior,
++      label: "true and approximate posteriors",
++      match: ['\b(?:true|approximate) posteriors?\b'],
++      introduced_by: [vaes],
++    }
++  - {
++      id: marginal-likelihood,
++      label: "marginal likelihood",
++      match: ['\bmarginal likelihood\b'],
++      introduced_by: [vaes],
++    }
++  - {
++      id: elbo,
++      label: "evidence lower bound (ELBO)",
++      match: ['\bELBO\b', '\bevidence lower bound\b'],
++      introduced_by: [vaes],
++    }
++  - {
++      id: expectation-notation,
++      label: "expectation notation",
++      match: ['\\mathbb\s*\{?E'],
++      introduced_by: [vaes],
++    }
++  - {
++      id: gaussian-notation,
++      label: "Gaussian mean and variance notation",
++      match: ['\\mathcal\s*\{?N'],
++      introduced_by: [vaes],
++    }
++  - {
++      id: gaussian-reparameterization,
++      label: "Gaussian reparameterization",
++      match: ['\breparamet(?:er|r)i[sz]'],
++      introduced_by: [vaes],
++    }
++  - {
++      id: gaussian-kl,
++      label: "Gaussian KL penalty",
++      match: ['\bGaussian KL\b'],
++      introduced_by: [vaes],
++    }

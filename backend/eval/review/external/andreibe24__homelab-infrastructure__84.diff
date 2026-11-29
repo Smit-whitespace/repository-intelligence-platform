@@ -1,0 +1,1633 @@
+diff --git a/.github/workflows/lint-infrastructure.yaml b/.github/workflows/lint-infrastructure.yaml
+index 6881b3c..af5da1f 100644
+--- a/.github/workflows/lint-infrastructure.yaml
++++ b/.github/workflows/lint-infrastructure.yaml
+@@ -51,5 +51,8 @@ jobs:
+       - name: Check network policy coverage
+         run: ruby infrastructure/test_networkpolicies.rb
+ 
++      - name: Check messaging lab manifests
++        run: ruby apps/messaging-lab/test_manifests.rb
++
+       - name: Check homelab bootstrap
+         run: ruby clusters/homelab/test_bootstrap.rb
+diff --git a/.github/workflows/lint-src.yaml b/.github/workflows/lint-src.yaml
+index 2d69990..70c6547 100644
+--- a/.github/workflows/lint-src.yaml
++++ b/.github/workflows/lint-src.yaml
+@@ -11,6 +11,24 @@ permissions:
+   contents: read
+ 
+ jobs:
++  messaging-lab:
++    runs-on: ubuntu-latest
++    steps:
++      - name: Checkout
++        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
++        with:
++          persist-credentials: false
++      - name: Set up Python
++        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
++        with:
++          python-version: "3.14"
++      - name: Test messaging client
++        working-directory: src/messaging-lab
++        run: |
++          python -m pip install -r requirements.txt ruff==0.17.3
++          ruff check .
++          python -m unittest
++
+   lint:
+     runs-on: ubuntu-latest
+     steps:
+diff --git a/.github/workflows/messaging-lab-image.yaml b/.github/workflows/messaging-lab-image.yaml
+new file mode 100644
+index 0000000..bd793ad
+--- /dev/null
++++ b/.github/workflows/messaging-lab-image.yaml
+@@ -0,0 +1,42 @@
++name: Build messaging lab image
++on:
++  pull_request:
++    paths:
++      - src/messaging-lab/**
++      - .github/workflows/messaging-lab-image.yaml
++  push:
++    branches: [main]
++    paths:
++      - src/messaging-lab/**
++      - .github/workflows/messaging-lab-image.yaml
++permissions:
++  contents: read
++  packages: write
++jobs:
++  build:
++    runs-on: ubuntu-latest
++    steps:
++      - name: Checkout
++        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
++        with:
++          persist-credentials: false
++      - name: Set up QEMU
++        uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
++      - name: Set up Buildx
++        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
++      - name: Log in to GitHub Container Registry
++        if: github.event_name == 'push'
++        uses: docker/login-action@81c6f93d4bc991e510b342a00b419b3bb4efc5c6 # v4.7.0
++        with:
++          registry: ghcr.io
++          username: ${{ github.actor }}
++          password: ${{ secrets.GITHUB_TOKEN }}
++      - name: Build and publish
++        uses: docker/build-push-action@263435318d21b8e681c14492fe198d362a7d2c83 # v6.18.0
++        with:
++          context: src/messaging-lab
++          platforms: linux/amd64,linux/arm64
++          push: ${{ github.event_name == 'push' }}
++          tags: |
++            ghcr.io/${{ github.repository }}/messaging-lab:main
++            ghcr.io/${{ github.repository }}/messaging-lab:${{ github.sha }}
+diff --git a/apps/kustomization.yaml b/apps/kustomization.yaml
+index 9556308..aeec72d 100644
+--- a/apps/kustomization.yaml
++++ b/apps/kustomization.yaml
+@@ -8,6 +8,8 @@ resources:
+   - ./sample-http3/sample-http3.ks.yaml
+   - ./webapp-django-vite/webapp-django-vite.namespace.yaml
+   - ./webapp-django-vite/webapp-django-vite.ks.yaml
++  - ./messaging-lab/messaging-lab.namespace.yaml
++  - ./messaging-lab/messaging-lab.ks.yaml
+ patches:
+   - target:
+       version: v1
+diff --git a/apps/messaging-lab/kustomization.yaml b/apps/messaging-lab/kustomization.yaml
+new file mode 100644
+index 0000000..1f8e5a8
+--- /dev/null
++++ b/apps/messaging-lab/kustomization.yaml
+@@ -0,0 +1,9 @@
++apiVersion: kustomize.config.k8s.io/v1beta1
++kind: Kustomization
++namespace: messaging-lab
++resources:
++  - messaging-lab.certificate.yaml
++  - messaging-lab-dragonfly.dragonfly.yaml
++  - messaging-lab.topology.yaml
++  - messaging-lab.deployment.yaml
++  - messaging-lab.networkpolicy.yaml
+diff --git a/apps/messaging-lab/messaging-lab-dragonfly.dragonfly.yaml b/apps/messaging-lab/messaging-lab-dragonfly.dragonfly.yaml
+new file mode 100644
+index 0000000..005996f
+--- /dev/null
++++ b/apps/messaging-lab/messaging-lab-dragonfly.dragonfly.yaml
+@@ -0,0 +1,53 @@
++apiVersion: dragonflydb.io/v1alpha1
++kind: Dragonfly
++metadata:
++  name: messaging-lab-dragonfly
++spec:
++  replicas: 1
++  image: docker.dragonflydb.io/dragonflydb/dragonfly:v2.0.2@sha256:061f00b201b58e12f974e4e96c761a881ee1c05e9d8ee967466a604b7299753b
++  serviceAccountName: messaging-lab-dragonfly
++  podMetadata:
++    annotations:
++      linkerd.io/inject: disabled
++  authentication:
++    passwordFromSecret:
++      name: messaging-lab-dragonfly
++      key: password
++  tlsSecretRef:
++    name: messaging-lab-dragonfly-tls
++  args:
++    - --maxmemory=128mb
++    - --cache_mode=false
++    - --proactor_threads=1
++  snapshot:
++    cron: "*/5 * * * *"
++    persistentVolumeClaimSpec:
++      accessModes: [ReadWriteOnce]
++      resources:
++        requests:
++          storage: 1Gi
++  podSecurityContext:
++    runAsNonRoot: true
++    runAsUser: 999
++    runAsGroup: 999
++    fsGroup: 999
++    fsGroupChangePolicy: OnRootMismatch
++    seccompProfile:
++      type: RuntimeDefault
++  containerSecurityContext:
++    allowPrivilegeEscalation: false
++    readOnlyRootFilesystem: true
++    capabilities:
++      drop: [ALL]
++  resources:
++    requests:
++      cpu: 50m
++      memory: 256Mi
++    limits:
++      memory: 512Mi
++---
++apiVersion: v1
++kind: ServiceAccount
++metadata:
++  name: messaging-lab-dragonfly
++automountServiceAccountToken: false
+diff --git a/apps/messaging-lab/messaging-lab.certificate.yaml b/apps/messaging-lab/messaging-lab.certificate.yaml
+new file mode 100644
+index 0000000..c4927d1
+--- /dev/null
++++ b/apps/messaging-lab/messaging-lab.certificate.yaml
+@@ -0,0 +1,12 @@
++apiVersion: cert-manager.io/v1
++kind: Certificate
++metadata:
++  name: messaging-lab-dragonfly
++spec:
++  secretName: messaging-lab-dragonfly-tls
++  dnsNames:
++    - messaging-lab-dragonfly.messaging-lab.svc
++    - messaging-lab-dragonfly.messaging-lab.svc.cluster.local
++  issuerRef:
++    name: root-ca-issuer
++    kind: ClusterIssuer
+diff --git a/apps/messaging-lab/messaging-lab.deployment.yaml b/apps/messaging-lab/messaging-lab.deployment.yaml
+new file mode 100644
+index 0000000..6771f7e
+--- /dev/null
++++ b/apps/messaging-lab/messaging-lab.deployment.yaml
+@@ -0,0 +1,86 @@
++apiVersion: apps/v1
++kind: Deployment
++metadata:
++  name: messaging-lab
++  annotations:
++    reloader.stakater.com/auto: "true"
++spec:
++  replicas: 1
++  selector:
++    matchLabels:
++      app: messaging-lab
++  template:
++    metadata:
++      labels:
++        app: messaging-lab
++      annotations:
++        linkerd.io/inject: disabled
++    spec:
++      automountServiceAccountToken: false
++      securityContext:
++        runAsNonRoot: true
++        runAsUser: 10001
++        runAsGroup: 10001
++        seccompProfile:
++          type: RuntimeDefault
++      containers:
++        - name: lab
++          image: ghcr.io/andreibe24/homelab-infrastructure/messaging-lab:main
++          imagePullPolicy: Always
++          securityContext:
++            allowPrivilegeEscalation: false
++            readOnlyRootFilesystem: true
++            capabilities:
++              drop: [ALL]
++          env:
++            - name: REDIS_HOST
++              value: messaging-lab-dragonfly.messaging-lab.svc
++            - name: REDIS_PASSWORD_FILE
++              value: /var/run/lab/redis/password
++            - name: REDIS_CA_FILE
++              value: /var/run/lab/ca/ca.crt
++            - name: RABBITMQ_HOST
++              value: rabbitmq.rabbitmq.svc
++            - name: RABBITMQ_VHOST
++              value: messaging-lab
++            - name: RABBITMQ_USERNAME_FILE
++              value: /var/run/lab/rabbitmq/username
++            - name: RABBITMQ_PASSWORD_FILE
++              value: /var/run/lab/rabbitmq/password
++            - name: AMQP_CA_FILE
++              value: /var/run/lab/ca/ca.crt
++          volumeMounts:
++            - name: redis-credentials
++              mountPath: /var/run/lab/redis
++              readOnly: true
++            - name: rabbitmq-credentials
++              mountPath: /var/run/lab/rabbitmq
++              readOnly: true
++            - name: ca
++              mountPath: /var/run/lab/ca
++              readOnly: true
++          readinessProbe:
++            exec:
++              command: [python, /app/lab.py, check]
++            periodSeconds: 30
++            timeoutSeconds: 30
++            failureThreshold: 2
++          resources:
++            requests:
++              cpu: 20m
++              memory: 64Mi
++            limits:
++              memory: 128Mi
++      volumes:
++        - name: redis-credentials
++          secret:
++            secretName: messaging-lab-dragonfly
++        - name: rabbitmq-credentials
++          secret:
++            secretName: messaging-lab-user-credentials
++        - name: ca
++          secret:
++            secretName: messaging-lab-dragonfly-tls
++            items:
++              - key: ca.crt
++                path: ca.crt
+diff --git a/apps/messaging-lab/messaging-lab.ks.yaml b/apps/messaging-lab/messaging-lab.ks.yaml
+new file mode 100644
+index 0000000..3b54cbe
+--- /dev/null
++++ b/apps/messaging-lab/messaging-lab.ks.yaml
+@@ -0,0 +1,30 @@
++apiVersion: kustomize.toolkit.fluxcd.io/v1
++kind: Kustomization
++metadata:
++  name: messaging-lab
++  namespace: messaging-lab
++spec:
++  dependsOn:
++    - name: dragonfly-operator
++      namespace: redis-operator
++    - name: rabbitmq
++      namespace: rabbitmq
++    - name: reflector
++      namespace: reflector
++    - name: secrets
++      namespace: flux-system
++  interval: 1h
++  retryInterval: 1m
++  timeout: 15m
++  path: ./apps/messaging-lab
++  prune: true
++  wait: true
++  healthCheckExprs:
++    - apiVersion: dragonflydb.io/v1alpha1
++      kind: Dragonfly
++      inProgress: "!has(status.phase) || status.phase != 'Ready'"
++      current: "has(status.phase) && status.phase == 'Ready'"
++  sourceRef:
++    kind: GitRepository
++    name: homelab-infrastructure
++    namespace: flux-system
+diff --git a/apps/messaging-lab/messaging-lab.namespace.yaml b/apps/messaging-lab/messaging-lab.namespace.yaml
+new file mode 100644
+index 0000000..902ffb7
+--- /dev/null
++++ b/apps/messaging-lab/messaging-lab.namespace.yaml
+@@ -0,0 +1,4 @@
++apiVersion: v1
++kind: Namespace
++metadata:
++  name: messaging-lab
+diff --git a/apps/messaging-lab/messaging-lab.networkpolicy.yaml b/apps/messaging-lab/messaging-lab.networkpolicy.yaml
+new file mode 100644
+index 0000000..6346bc1
+--- /dev/null
++++ b/apps/messaging-lab/messaging-lab.networkpolicy.yaml
+@@ -0,0 +1,83 @@
++apiVersion: networking.k8s.io/v1
++kind: NetworkPolicy
++metadata:
++  name: application-ingress
++spec:
++  podSelector: {}
++  policyTypes: [Ingress]
++  ingress:
++    - from:
++        - podSelector:
++            matchLabels:
++              app: messaging-lab
++      ports:
++        - port: 6379
++          protocol: TCP
++    - from:
++        - namespaceSelector:
++            matchLabels:
++              kubernetes.io/metadata.name: redis-operator
++          podSelector:
++            matchLabels:
++              control-plane: controller-manager
++      ports:
++        - port: 9999
++          protocol: TCP
++---
++apiVersion: networking.k8s.io/v1
++kind: NetworkPolicy
++metadata:
++  name: messaging-lab-egress
++spec:
++  podSelector:
++    matchLabels:
++      app: messaging-lab
++  policyTypes: [Egress]
++  egress:
++    - to:
++        - podSelector:
++            matchLabels:
++              app: messaging-lab-dragonfly
++      ports:
++        - port: 6379
++          protocol: TCP
++    - to:
++        - namespaceSelector:
++            matchLabels:
++              kubernetes.io/metadata.name: rabbitmq
++          podSelector:
++            matchLabels:
++              app.kubernetes.io/component: rabbitmq
++              app.kubernetes.io/name: rabbitmq
++      ports:
++        - port: 5671
++          protocol: TCP
++    - to:
++        - namespaceSelector:
++            matchLabels:
++              kubernetes.io/metadata.name: kube-system
++      ports:
++        - port: 53
++          protocol: UDP
++        - port: 53
++          protocol: TCP
++---
++apiVersion: networking.k8s.io/v1
++kind: NetworkPolicy
++metadata:
++  name: messaging-lab-dragonfly-egress
++spec:
++  podSelector:
++    matchLabels:
++      app: messaging-lab-dragonfly
++  policyTypes: [Egress]
++  egress:
++    - to:
++        - namespaceSelector:
++            matchLabels:
++              kubernetes.io/metadata.name: kube-system
++      ports:
++        - port: 53
++          protocol: UDP
++        - port: 53
++          protocol: TCP
+diff --git a/apps/messaging-lab/messaging-lab.topology.yaml b/apps/messaging-lab/messaging-lab.topology.yaml
+new file mode 100644
+index 0000000..ac92e46
+--- /dev/null
++++ b/apps/messaging-lab/messaging-lab.topology.yaml
+@@ -0,0 +1,105 @@
++apiVersion: rabbitmq.com/v1beta1
++kind: Vhost
++metadata:
++  name: messaging-lab
++spec:
++  name: messaging-lab
++  deletionPolicy: retain
++  rabbitmqClusterReference:
++    name: rabbitmq
++    namespace: rabbitmq
++---
++apiVersion: rabbitmq.com/v1beta1
++kind: User
++metadata:
++  name: messaging-lab
++spec:
++  usernameFromMeta: true
++  rabbitmqClusterReference:
++    name: rabbitmq
++    namespace: rabbitmq
++---
++apiVersion: rabbitmq.com/v1beta1
++kind: Permission
++metadata:
++  name: messaging-lab
++spec:
++  vhost: messaging-lab
++  userReference:
++    name: messaging-lab
++  permissions:
++    configure: "^$"
++    write: "^lab\\.events$"
++    read: "^lab\\.jobs$"
++  rabbitmqClusterReference:
++    name: rabbitmq
++    namespace: rabbitmq
++---
++apiVersion: rabbitmq.com/v1beta1
++kind: Exchange
++metadata:
++  name: messaging-lab-events
++spec:
++  name: lab.events
++  vhost: messaging-lab
++  type: direct
++  durable: true
++  autoDelete: false
++  rabbitmqClusterReference:
++    name: rabbitmq
++    namespace: rabbitmq
++---
++apiVersion: rabbitmq.com/v1beta1
++kind: Queue
++metadata:
++  name: messaging-lab-jobs
++spec:
++  name: lab.jobs
++  vhost: messaging-lab
++  type: quorum
++  durable: true
++  autoDelete: false
++  deletionPolicy: retain
++  arguments:
++    x-dead-letter-exchange: ""
++    x-dead-letter-routing-key: lab.dead
++    x-dead-letter-strategy: at-least-once
++    x-overflow: reject-publish
++    x-max-length: 1000
++    x-max-length-bytes: 10485760
++  rabbitmqClusterReference:
++    name: rabbitmq
++    namespace: rabbitmq
++---
++apiVersion: rabbitmq.com/v1beta1
++kind: Queue
++metadata:
++  name: messaging-lab-dead
++spec:
++  name: lab.dead
++  vhost: messaging-lab
++  type: quorum
++  durable: true
++  autoDelete: false
++  deletionPolicy: retain
++  arguments:
++    x-max-length: 1000
++    x-max-length-bytes: 10485760
++    x-overflow: reject-publish
++  rabbitmqClusterReference:
++    name: rabbitmq
++    namespace: rabbitmq
++---
++apiVersion: rabbitmq.com/v1beta1
++kind: Binding
++metadata:
++  name: messaging-lab-jobs
++spec:
++  vhost: messaging-lab
++  source: lab.events
++  destination: lab.jobs
++  destinationType: queue
++  routingKey: job
++  rabbitmqClusterReference:
++    name: rabbitmq
++    namespace: rabbitmq
+diff --git a/apps/messaging-lab/test_manifests.rb b/apps/messaging-lab/test_manifests.rb
+new file mode 100644
+index 0000000..eda6d4d
+--- /dev/null
++++ b/apps/messaging-lab/test_manifests.rb
+@@ -0,0 +1,103 @@
++#!/usr/bin/env ruby
++require "open3"
++require "yaml"
++
++root = File.expand_path("../..", __dir__)
++kustomize = ENV["KUSTOMIZE"]
++
++def build(root, path, kustomize)
++  command = kustomize ? [kustomize, "build", path] : ["kubectl", "kustomize", path]
++  output, status = Open3.capture2e(*command, chdir: root)
++  abort output unless status.success?
++  YAML.load_stream(output).compact
++end
++
++def assert(condition, message)
++  abort message unless condition
++end
++
++def resource(resources, kind, name)
++  resources.find { |item| item["kind"] == kind && item.dig("metadata", "name") == name } ||
++    abort("Missing #{kind}/#{name}")
++end
++
++app = build(root, "apps/messaging-lab", kustomize)
++broker = build(root, "infrastructure/components/rabbitmq", kustomize)
++registrations = build(root, "apps", kustomize) + build(root, "infrastructure/components", kustomize)
++
++dependencies = resource(registrations, "Kustomization", "messaging-lab").dig("spec", "dependsOn")
++[
++  { "name" => "rabbitmq", "namespace" => "rabbitmq" },
++  { "name" => "dragonfly-operator", "namespace" => "redis-operator" },
++  { "name" => "secrets", "namespace" => "flux-system" },
++  { "name" => "reflector", "namespace" => "reflector" }
++].each do |dependency|
++  assert(dependencies.include?(dependency), "Application is missing dependency #{dependency}")
++end
++cluster = resource(broker, "RabbitmqCluster", "rabbitmq")
++assert(cluster.dig("metadata", "namespace") == "rabbitmq" &&
++       cluster.dig("metadata", "annotations", "rabbitmq.com/topology-allowed-namespaces") == "messaging-lab" &&
++       cluster.dig("spec", "tls", "disableNonTLSListeners") == true,
++       "RabbitMQ must allow only the lab tenant and require TLS")
++broker_policy = resource(broker, "NetworkPolicy", "rabbitmq")
++assert(broker_policy.dig("spec", "podSelector", "matchLabels") == {
++  "app.kubernetes.io/component" => "rabbitmq", "app.kubernetes.io/name" => "rabbitmq"
++}, "Broker policy must select broker pods")
++ingress = broker_policy.dig("spec", "ingress")
++assert(ingress.size == 2 &&
++       ingress.any? { |rule| rule["from"] == [{
++         "namespaceSelector" => { "matchLabels" => { "kubernetes.io/metadata.name" => "messaging-lab" } },
++         "podSelector" => { "matchLabels" => { "app" => "messaging-lab" } }
++       }] && rule["ports"] == [{ "protocol" => "TCP", "port" => 5671 }] } &&
++       ingress.any? { |rule| rule["from"] == [{
++         "podSelector" => { "matchLabels" => { "app.kubernetes.io/name" => "messaging-topology-operator" } }
++       }] && rule["ports"] == [{ "protocol" => "TCP", "port" => 15671 }] },
++       "Broker must only accept TLS client and topology operator traffic")
++api_policy = resource(broker, "CiliumNetworkPolicy", "rabbitmq-api-server")
++assert(api_policy.dig("spec", "endpointSelector", "matchLabels") == broker_policy.dig("spec", "podSelector", "matchLabels") &&
++       api_policy.dig("spec", "egress").all? { |rule| rule["toEntities"] == ["kube-apiserver"] } &&
++       api_policy.dig("spec", "egress").flat_map { |rule| rule.fetch("toPorts", []).flat_map { |ports| ports.fetch("ports", []) } } ==
++         [{ "port" => "443", "protocol" => "TCP" }, { "port" => "6443", "protocol" => "TCP" }],
++       "Broker API access must be restricted to the Cilium API-server entity")
++broker.select { |item| item["kind"].end_with?("WebhookConfiguration") }.each do |webhook|
++  assert(webhook.dig("metadata", "annotations", "cert-manager.io/inject-ca-from").start_with?("rabbitmq/"),
++         "Webhook CA must reference the renamed namespace")
++  assert(webhook.fetch("webhooks").all? { |entry| entry.dig("clientConfig", "service", "namespace") == "rabbitmq" },
++         "Webhook service must use the renamed namespace")
++end
++broker.select { |item| item["kind"] == "Certificate" }.each do |cert|
++  assert(cert.dig("spec", "dnsNames").to_a.all? { |name| name.include?(".rabbitmq.svc") },
++         "Certificate DNS names must use the RabbitMQ namespace")
++end
++operator = resource(broker, "Deployment", "messaging-topology-operator")
++container = operator.dig("spec", "template", "spec", "containers").find { |item| item["name"] == "manager" }
++assert(container.fetch("volumeMounts").any? { |item| item["name"] == "broker-ca" },
++       "Topology operator must trust the broker CA")
++app.select { |item| item["apiVersion"] == "rabbitmq.com/v1beta1" }.each do |item|
++  assert(item.dig("spec", "rabbitmqClusterReference") == { "name" => "rabbitmq", "namespace" => "rabbitmq" },
++         "#{item['kind']} must target the shared RabbitMQ")
++end
++permission = resource(app, "Permission", "messaging-lab")
++assert(permission.dig("spec", "permissions") == {
++  "configure" => "^$", "write" => "^lab\\.events$", "read" => "^lab\\.jobs$"
++}, "Tenant permissions must be restricted")
++queue = resource(app, "Queue", "messaging-lab-jobs")
++assert(queue.dig("spec", "type") == "quorum" &&
++       queue.dig("spec", "arguments", "x-dead-letter-routing-key") == "lab.dead" &&
++       queue.dig("spec", "arguments", "x-dead-letter-strategy") == "at-least-once",
++       "Jobs must be durable and have a dead-letter destination")
++dragonfly = resource(app, "Dragonfly", "messaging-lab-dragonfly")
++assert(dragonfly.dig("spec", "authentication", "passwordFromSecret", "name") == "messaging-lab-dragonfly" &&
++       dragonfly.dig("spec", "tlsSecretRef", "name") == "messaging-lab-dragonfly-tls",
++       "Dragonfly must require authentication and TLS")
++deployment = resource(app, "Deployment", "messaging-lab")
++assert(deployment.dig("spec", "template", "spec", "automountServiceAccountToken") == false,
++       "The lab client must not have a Kubernetes API token")
++ca = deployment.dig("spec", "template", "spec", "volumes").find { |volume| volume["name"] == "ca" }
++assert(ca.dig("secret", "items") == [{ "key" => "ca.crt", "path" => "ca.crt" }],
++       "The client must not mount the Dragonfly server private key")
++secret = YAML.load_file(File.join(root, "clusters/dev/init-manifests/secrets/messaging-lab-dragonfly.secret.yaml"))
++assert(secret.dig("stringData", "password").start_with?("ENC[") &&
++       secret.dig("metadata", "annotations", "reflector.v1.k8s.emberstack.com/reflection-allowed-namespaces") == "messaging-lab",
++       "Development password must be encrypted and reflection restricted")
++puts "Messaging lab manifest checks passed"
+diff --git a/clusters/dev/init-manifests/secrets/kustomization.yaml b/clusters/dev/init-manifests/secrets/kustomization.yaml
+index 850e0d0..523fde4 100644
+--- a/clusters/dev/init-manifests/secrets/kustomization.yaml
++++ b/clusters/dev/init-manifests/secrets/kustomization.yaml
+@@ -8,3 +8,4 @@ resources:
+   - copilot-token.secret.yaml
+   - agentgateway-client-keys.secret.yaml
+   - webapp-django-vite.secret.yaml
++  - messaging-lab-dragonfly.secret.yaml
+diff --git a/clusters/dev/init-manifests/secrets/messaging-lab-dragonfly.secret.yaml b/clusters/dev/init-manifests/secrets/messaging-lab-dragonfly.secret.yaml
+new file mode 100644
+index 0000000..01774ad
+--- /dev/null
++++ b/clusters/dev/init-manifests/secrets/messaging-lab-dragonfly.secret.yaml
+@@ -0,0 +1,27 @@
++apiVersion: v1
++kind: Secret
++metadata:
++    name: messaging-lab-dragonfly
++    annotations:
++        reflector.v1.k8s.emberstack.com/reflection-allowed: "true"
++        reflector.v1.k8s.emberstack.com/reflection-allowed-namespaces: messaging-lab
++        reflector.v1.k8s.emberstack.com/reflection-auto-enabled: "true"
++        reflector.v1.k8s.emberstack.com/reflection-auto-namespaces: messaging-lab
++type: Opaque
++stringData:
++    password: ENC[AES256_GCM,data:DTUyuxLIdOPL5YixOo3wahcw2beAM3n5z6dUyR2gw69RxYyEfNyKpl7MElGuT/93Demuzv1iJyI4iU3SQuJ76Q==,iv:MEy4pvLsoG/T/lLSdBG3qTaXa16pnAOxDTsHQG0DKVU=,tag:MiNYNMD8Xw33aEMUDMlaGw==,type:str]
++sops:
++    age:
++        - recipient: age1x4zvv324m49ca3xwmv7ukknrnxkcthzf780nu8hkuykfdn0h4upqger5a3
++          enc: |
++            -----BEGIN AGE ENCRYPTED FILE-----
++            YWdlLWVuY3J5cHRpb24ub3JnL3YxCi0+IFgyNTUxOSBZRnJ1eW9sSk4zK1ZKdFZx
++            Y2VSclZHNStSUVFxMjFFQ3B5ZlBOVkM5ZlQwCkZMWlVnRm5aZ3gzTkNFNVcvZ1Vu
++            OSt6YkVXODBzK05teWV3eTA5VHJCbnMKLS0tIGtUWElMM09YY3d1b1g5L2ZvRFFj
++            aTVncGM0R2xqcTl2TVFWLzZqdFpxSUEKynIKD9IeQmKd26/MX79ELu6M7gCFQsXT
++            ytuB92czsUSA65PBsL/u/fXUarhxuBzI9dM51P8CSfQibBZSx7UG1w==
++            -----END AGE ENCRYPTED FILE-----
++    lastmodified: "2026-10-31T21:46:28Z"
++    mac: ENC[AES256_GCM,data:P7szDLJ/GRdUJruzS/K/yURMdeCmbldVG31rBV6hjQvr2IElAj78PCrjOYFnzP18LqrvOJTGnSDozOl3bL0VLIv9F1BlYSRkoItnfcmpHt/xbfsGCtebcbYGXqA3wDCuak2RHScnGwBaeNIPIV6xFVEz7Jxdimw12zWdsG4g5zo=,iv:wCtCI8LbB2IUHVLsyKkqEUyfMrjwGEtCEN/zZZx3cxk=,tag:HCPP30npCSGpJ6VRhjQxSw==,type:str]
++    encrypted_regex: ^(data|stringData)$
++    version: 3.10.2
+diff --git a/docs/README.md b/docs/README.md
+index f4804bb..cc6bcc6 100644
+--- a/docs/README.md
++++ b/docs/README.md
+@@ -22,6 +22,7 @@ Paths in the guides are relative to the repository root unless stated otherwise.
+ 
+ - [Campfire (Django + Vite)](apps/webapp-django-vite.md).
+ - [Campfire source-code map](apps/webapp-django-vite-source.md).
++- [Messaging lab](apps/messaging-lab.md).
+ - [Agentgateway](components/agentgateway.md).
+ - [Linkerd](components/linkerd.md).
+ - [KEDA autoscaling and high availability](components/keda.md).
+diff --git a/docs/apps/messaging-lab.md b/docs/apps/messaging-lab.md
+new file mode 100644
+index 0000000..ef550ee
+--- /dev/null
++++ b/docs/apps/messaging-lab.md
+@@ -0,0 +1,106 @@
++# Messaging lab
++
++Messaging lab is a private command-line application for experimenting with a
++dedicated Dragonfly instance and a RabbitMQ tenant. It has no HTTP endpoint.
++Its Kubernetes Deployment runs an idle container so an authorized operator can
++run the exercises with `kubectl exec`. Access to `pods/exec` is privileged:
++the container can read the lab's credentials and communicate with both stores.
++
++## Prerequisites and deployment
++
++The dev cluster reconciles the app through `apps/`. The app waits for the
++Dragonfly operator, RabbitMQ, Reflector, and the dev `flux-system/secrets`
++Kustomization. The dev Dragonfly password is SOPS-encrypted and reflected only
++to `messaging-lab`. RabbitMQ's topology operator generates a separate user and
++password in `messaging-lab-user-credentials`; the app never uses the broker's
++administrator credentials.
++
++The image workflow builds the app on pull requests and publishes
++`ghcr.io/andreibe24/homelab-infrastructure/messaging-lab:main` and a commit-SHA
++tag on pushes to `main`. Make that GHCR package public, or provision a suitable
++image pull secret before reconciliation. The `main` tag bootstraps the first
++image before a digest exists; after publication, pin its digest in the
++Deployment and let Renovate maintain it. Subsequent source changes need a new
++digest in the manifest (or, while using the mutable tag, a rollout restart).
++Flux may initially report the Deployment as not ready until the image is
++published and the topology is reconciled.
++
++The homelab shared roots are currently suspended. Before enabling this app
++there, provision a **different** Dragonfly password and a SOPS recipient and
++`flux-system/secrets` reconciliation for that cluster; do not copy the dev
++secret or key. Review storage, certificate trust, networking, package access,
++and the RabbitMQ single-node limitation first. See [secrets](../secrets.md)
++and [Talos bootstrap](../homelab-talos.md).
++
++## Exercises
++
++Once the Deployment is ready, run:
++
++```sh
++kubectl -n messaging-lab exec deploy/messaging-lab -- python /app/lab.py cache-put greeting hello --ttl 60
++kubectl -n messaging-lab exec deploy/messaging-lab -- python /app/lab.py cache-get greeting
++kubectl -n messaging-lab exec deploy/messaging-lab -- python /app/lab.py count
++kubectl -n messaging-lab exec deploy/messaging-lab -- python /app/lab.py publish hello
++kubectl -n messaging-lab exec deploy/messaging-lab -- python /app/lab.py consume
++```
++
++Wait for the TTL and repeat `cache-get` to see a miss; repeat `count` to see an
++atomic increment. Publishing uses a persistent message, a unique ID, publisher
++confirms and mandatory routing. `consume` fetches one message and acknowledges
++only after printing it. Delivery is **at least once**: interruption after
++printing but before acknowledgement may cause redelivery. A real consumer must
++make its side effects idempotent. Jobs without an ID or with invalid UTF-8 are
++rejected to `lab.dead`; output errors are requeued. The jobs and dead-letter
++queues are bounded at 1,000 messages and 10 MiB each. Quorum dead-lettering is
++configured for at-least-once transfer; if the dead-letter queue fills, rejected
++jobs remain in the source queue and publishing can eventually be rejected.
++Investigate and drain dead letters with an authorized RabbitMQ administrator.
++
++Dragonfly snapshots to a 1 GiB PVC every five minutes; recent writes can be
++lost between snapshots. RabbitMQ has one replica and a 2 GiB PVC. These are
++learning defaults, not highly available or backup solutions. Queue and vhost
++resources use `deletionPolicy: retain`; deleting the app does not constitute a
++backup and requires deliberate cleanup of retained RabbitMQ objects and PVCs.
++Queue arguments are immutable; changing them for an existing retained queue
++requires an explicit migration or recreation after preserving any data.
++
++## Security and operations
++
++Both data connections use TLS with hostname verification and the cert-manager
++root CA. The app only mounts the public CA certificate, not the Dragonfly
++server's private key. RabbitMQ permits the lab identity to publish only to
++`lab.events` and read only `lab.jobs`; it cannot configure topology or access
++other vhosts. NetworkPolicies restrict data ports to the lab and the Dragonfly
++admin port to the operator. RabbitMQ operator admission webhooks retain the
++infrastructure namespace's baseline ingress; RabbitMQ itself is excluded from
++that broader policy. RabbitMQ egress permits DNS and TCP 443/6443 to Cilium's
++`kube-apiserver` entity for Kubernetes peer discovery.
++
++The lab and RabbitMQ pods explicitly opt out of Linkerd injection because
++their own TLS protects data traffic and webhook/peer discovery do not use
++Linkerd. These policies assume Cilium enforcement; review host-network and
++control-plane traffic on other clusters. Do not expose broker management or
++the app publicly. Inspect reconciliation and readiness with:
++
++```sh
++kubectl -n rabbitmq get rabbitmqcluster,deploy,pods
++kubectl -n messaging-lab get dragonfly,vhost,user,permission,exchange,queue,binding,deploy,pods
++kubectl -n messaging-lab describe kustomization messaging-lab
++```
++
++Credentials are mounted as files. The app reloads them for each command;
++Reloader restarts it when its Secrets change. Dragonfly reads its password at
++startup: coordinate a password rotation and restart its StatefulSet after the
++reflected Secret is updated. Certificate and CA rotation should be followed by
++checking both services and restarting affected workloads; in particular, the
++topology operator mounts the CA using `subPath` and needs a restart after CA
++rotation.
++
++For local development, install `src/messaging-lab/requirements.txt` in a
++virtual environment and run `python src/messaging-lab/lab.py --help`. Set
++`REDIS_URL` and `AMQP_URL` using credentials provisioned outside Git, plus
++`REDIS_CA_FILE` or `AMQP_CA_FILE` for private CAs. TLS is required by default
++(`rediss://` and `amqps://`). Only for an isolated local experiment without
++TLS, explicitly set `LAB_ALLOW_INSECURE=1`. Do not paste credentials into shell
++history or commit them. Local RabbitMQ must have the topology and permissions
++listed above before publishing or consuming.
+diff --git a/docs/architecture.md b/docs/architecture.md
+index 1809f3a..5626090 100644
+--- a/docs/architecture.md
++++ b/docs/architecture.md
+@@ -57,9 +57,12 @@ policies alongside workloads. Application pods accept traffic from their own
+ namespace, the gateway and monitoring namespaces, and, for the database
+ application, the PostgreSQL operator. Infrastructure pods accept ingress from
+ cluster namespaces. These are namespace-level baselines, not per-port or
+-per-workload isolation; egress remains unrestricted except for the existing
+-agentgateway rate-limiter and Dragonfly policies. Their pods are excluded from
+-the broader agentgateway baseline because NetworkPolicies are additive.
++per-workload isolation. The messaging lab and its Dragonfly instance use
++restricted per-port policies; RabbitMQ broker pods are excluded from their
++namespace's broader baseline. Egress is also restricted for these workloads
++and for the agentgateway rate-limiter and its Dragonfly instance. Their pods
++are excluded from the broader agentgateway baseline because NetworkPolicies are
++additive.
+ Flux's bootstrap configuration enables its own generated policies; no broader
+ policy is added to `flux-system`.
+ 
+diff --git a/infrastructure/components/kustomization.yaml b/infrastructure/components/kustomization.yaml
+index 1753e01..7728a50 100644
+--- a/infrastructure/components/kustomization.yaml
++++ b/infrastructure/components/kustomization.yaml
+@@ -34,6 +34,8 @@ resources:
+   - ./postgres-operator/cloudnative-pg.kustomization.yaml
+   - ./redis-operator/redis-operator.namespace.yaml
+   - ./redis-operator/dragonfly-operator.kustomization.yaml
++  - ./rabbitmq/rabbitmq.namespace.yaml
++  - ./rabbitmq/rabbitmq.ks.yaml
+ patches:
+   - target:
+       version: v1
+diff --git a/infrastructure/components/rabbitmq/cluster-operator/kustomization.yaml b/infrastructure/components/rabbitmq/cluster-operator/kustomization.yaml
+new file mode 100644
+index 0000000..bb8b91d
+--- /dev/null
++++ b/infrastructure/components/rabbitmq/cluster-operator/kustomization.yaml
+@@ -0,0 +1,29 @@
++apiVersion: kustomize.config.k8s.io/v1beta1
++kind: Kustomization
++resources:
++  - https://github.com/rabbitmq/cluster-operator/releases/download/v2.23.2/cluster-operator.yml
++patches:
++  - target:
++      version: v1
++      kind: Namespace
++    patch: |-
++      $patch: delete
++      apiVersion: v1
++      kind: Namespace
++      metadata:
++        name: ignored
++  - target:
++      group: apps
++      version: v1
++      kind: Deployment
++      name: rabbitmq-cluster-operator
++    patch: |-
++      apiVersion: apps/v1
++      kind: Deployment
++      metadata:
++        name: rabbitmq-cluster-operator
++      spec:
++        template:
++          metadata:
++            annotations:
++              linkerd.io/inject: disabled
+diff --git a/infrastructure/components/rabbitmq/kustomization.yaml b/infrastructure/components/rabbitmq/kustomization.yaml
+new file mode 100644
+index 0000000..54dc156
+--- /dev/null
++++ b/infrastructure/components/rabbitmq/kustomization.yaml
+@@ -0,0 +1,98 @@
++apiVersion: kustomize.config.k8s.io/v1beta1
++kind: Kustomization
++namespace: rabbitmq
++resources:
++  - cluster-operator
++  - topology-operator
++  - rabbitmq.certificate.yaml
++  - rabbitmq.rabbitmqcluster.yaml
++  - rabbitmq.networkpolicy.yaml
++  - rabbitmq.ciliumnetworkpolicy.yaml
++images:
++  - name: ghcr.io/rabbitmq/cluster-operator
++    newTag: 2.23.2
++    digest: sha256:820447d180185ad0a37da04a2668440ad56149f226d25f7aea9cb648d6fcfc57
++  - name: ghcr.io/rabbitmq/messaging-topology-operator
++    newTag: 1.20.5
++    digest: sha256:71f12676c3de569da893cfae0f5094e89b9665d938d17a2491891d481989c083
++patches:
++  - target:
++      group: cert-manager.io
++      version: v1
++      kind: Certificate
++      name: cluster-operator-serving-cert
++    patch: |-
++      - op: replace
++        path: /spec/dnsNames
++        value:
++          - cluster-operator-webhook-service.rabbitmq.svc
++          - cluster-operator-webhook-service.rabbitmq.svc.cluster.local
++  - target:
++      group: cert-manager.io
++      version: v1
++      kind: Certificate
++      name: messaging-topology-serving-cert
++    patch: |-
++      - op: replace
++        path: /spec/dnsNames
++        value:
++          - messaging-topology-webhook-service.rabbitmq.svc
++          - messaging-topology-webhook-service.rabbitmq.svc.cluster.local
++  - target:
++      group: cert-manager.io
++      version: v1
++      kind: Certificate
++      name: metrics-certs
++    patch: |-
++      - op: replace
++        path: /spec/dnsNames
++        value:
++          - rabbitmq-cluster-operator-metrics-service.rabbitmq.svc
++          - rabbitmq-cluster-operator-metrics-service.rabbitmq.svc.cluster.local
++  - target:
++      group: cert-manager.io
++      version: v1
++      kind: Certificate
++      name: messaging-topology-metrics-certs
++    patch: |-
++      - op: replace
++        path: /spec/dnsNames
++        value:
++          - messaging-topology-controller-metrics-service.rabbitmq.svc
++          - messaging-topology-controller-metrics-service.rabbitmq.svc.cluster.local
++  - target:
++      group: admissionregistration.k8s.io
++      version: v1
++      kind: MutatingWebhookConfiguration
++      name: cluster-operator-mutating-webhook-configuration
++    patch: |-
++      - op: replace
++        path: /metadata/annotations/cert-manager.io~1inject-ca-from
++        value: rabbitmq/cluster-operator-serving-cert
++  - target:
++      group: admissionregistration.k8s.io
++      version: v1
++      kind: ValidatingWebhookConfiguration
++      name: cluster-operator-validating-webhook-configuration
++    patch: |-
++      - op: replace
++        path: /metadata/annotations/cert-manager.io~1inject-ca-from
++        value: rabbitmq/cluster-operator-serving-cert
++  - target:
++      group: admissionregistration.k8s.io
++      version: v1
++      kind: MutatingWebhookConfiguration
++      name: messaging-topology-mutating-webhook-configuration
++    patch: |-
++      - op: replace
++        path: /metadata/annotations/cert-manager.io~1inject-ca-from
++        value: rabbitmq/messaging-topology-serving-cert
++  - target:
++      group: admissionregistration.k8s.io
++      version: v1
++      kind: ValidatingWebhookConfiguration
++      name: messaging-topology-validating-webhook-configuration
++    patch: |-
++      - op: replace
++        path: /metadata/annotations/cert-manager.io~1inject-ca-from
++        value: rabbitmq/messaging-topology-serving-cert
+diff --git a/infrastructure/components/rabbitmq/rabbitmq.certificate.yaml b/infrastructure/components/rabbitmq/rabbitmq.certificate.yaml
+new file mode 100644
+index 0000000..36a2b32
+--- /dev/null
++++ b/infrastructure/components/rabbitmq/rabbitmq.certificate.yaml
+@@ -0,0 +1,12 @@
++apiVersion: cert-manager.io/v1
++kind: Certificate
++metadata:
++  name: rabbitmq-server
++spec:
++  secretName: rabbitmq-server-tls
++  dnsNames:
++    - rabbitmq.rabbitmq.svc
++    - rabbitmq.rabbitmq.svc.cluster.local
++  issuerRef:
++    name: root-ca-issuer
++    kind: ClusterIssuer
+diff --git a/infrastructure/components/rabbitmq/rabbitmq.ciliumnetworkpolicy.yaml b/infrastructure/components/rabbitmq/rabbitmq.ciliumnetworkpolicy.yaml
+new file mode 100644
+index 0000000..f9c7073
+--- /dev/null
++++ b/infrastructure/components/rabbitmq/rabbitmq.ciliumnetworkpolicy.yaml
+@@ -0,0 +1,18 @@
++apiVersion: cilium.io/v2
++kind: CiliumNetworkPolicy
++metadata:
++  name: rabbitmq-api-server
++spec:
++  endpointSelector:
++    matchLabels:
++      app.kubernetes.io/component: rabbitmq
++      app.kubernetes.io/name: rabbitmq
++  egress:
++    - toEntities:
++        - kube-apiserver
++      toPorts:
++        - ports:
++            - port: "443"
++              protocol: TCP
++            - port: "6443"
++              protocol: TCP
+diff --git a/infrastructure/components/rabbitmq/rabbitmq.ks.yaml b/infrastructure/components/rabbitmq/rabbitmq.ks.yaml
+new file mode 100644
+index 0000000..331c93f
+--- /dev/null
++++ b/infrastructure/components/rabbitmq/rabbitmq.ks.yaml
+@@ -0,0 +1,26 @@
++apiVersion: kustomize.toolkit.fluxcd.io/v1
++kind: Kustomization
++metadata:
++  name: rabbitmq
++  namespace: rabbitmq
++spec:
++  dependsOn:
++    - name: cert-manager-issuers
++      namespace: cert-manager
++    - name: linkerd
++      namespace: linkerd
++  interval: 1h
++  retryInterval: 1m
++  timeout: 15m
++  path: ./infrastructure/components/rabbitmq
++  prune: true
++  wait: true
++  healthCheckExprs:
++    - apiVersion: rabbitmq.com/v1beta1
++      kind: RabbitmqCluster
++      current: "has(status.conditions) && status.conditions.exists(c, c.type == 'AllReplicasReady' && c.status == 'True')"
++      inProgress: "!has(status.conditions) || !status.conditions.exists(c, c.type == 'AllReplicasReady' && c.status == 'True')"
++  sourceRef:
++    kind: GitRepository
++    name: homelab-infrastructure
++    namespace: flux-system
+diff --git a/infrastructure/components/rabbitmq/rabbitmq.namespace.yaml b/infrastructure/components/rabbitmq/rabbitmq.namespace.yaml
+new file mode 100644
+index 0000000..5b43cef
+--- /dev/null
++++ b/infrastructure/components/rabbitmq/rabbitmq.namespace.yaml
+@@ -0,0 +1,4 @@
++apiVersion: v1
++kind: Namespace
++metadata:
++  name: rabbitmq
+diff --git a/infrastructure/components/rabbitmq/rabbitmq.networkpolicy.yaml b/infrastructure/components/rabbitmq/rabbitmq.networkpolicy.yaml
+new file mode 100644
+index 0000000..816f14d
+--- /dev/null
++++ b/infrastructure/components/rabbitmq/rabbitmq.networkpolicy.yaml
+@@ -0,0 +1,53 @@
++apiVersion: networking.k8s.io/v1
++kind: NetworkPolicy
++metadata:
++  name: cluster-ingress
++spec:
++  podSelector:
++    matchExpressions:
++      - key: app.kubernetes.io/component
++        operator: NotIn
++        values: [rabbitmq]
++  policyTypes: [Ingress]
++  ingress:
++    - from:
++        - namespaceSelector: {}
++---
++apiVersion: networking.k8s.io/v1
++kind: NetworkPolicy
++metadata:
++  name: rabbitmq
++spec:
++  podSelector:
++    matchLabels:
++      app.kubernetes.io/component: rabbitmq
++      app.kubernetes.io/name: rabbitmq
++  policyTypes: [Ingress, Egress]
++  ingress:
++    - from:
++        - namespaceSelector:
++            matchLabels:
++              kubernetes.io/metadata.name: messaging-lab
++          podSelector:
++            matchLabels:
++              app: messaging-lab
++      ports:
++        - protocol: TCP
++          port: 5671
++    - from:
++        - podSelector:
++            matchLabels:
++              app.kubernetes.io/name: messaging-topology-operator
++      ports:
++        - protocol: TCP
++          port: 15671
++  egress:
++    - to:
++        - namespaceSelector:
++            matchLabels:
++              kubernetes.io/metadata.name: kube-system
++      ports:
++        - protocol: UDP
++          port: 53
++        - protocol: TCP
++          port: 53
+diff --git a/infrastructure/components/rabbitmq/rabbitmq.rabbitmqcluster.yaml b/infrastructure/components/rabbitmq/rabbitmq.rabbitmqcluster.yaml
+new file mode 100644
+index 0000000..cbab48e
+--- /dev/null
++++ b/infrastructure/components/rabbitmq/rabbitmq.rabbitmqcluster.yaml
+@@ -0,0 +1,35 @@
++apiVersion: rabbitmq.com/v1beta1
++kind: RabbitmqCluster
++metadata:
++  name: rabbitmq
++  annotations:
++    rabbitmq.com/topology-allowed-namespaces: messaging-lab
++spec:
++  replicas: 1
++  image: rabbitmq:4.3.4-management@sha256:eb5295d083325da5929a5ade766684d4019ffd2bce8bc7e43d6f9a05cafc8646
++  persistence:
++    storage: 2Gi
++  resources:
++    requests:
++      cpu: 200m
++      memory: 1Gi
++    limits:
++      memory: 1Gi
++  tls:
++    secretName: rabbitmq-server-tls
++    disableNonTLSListeners: true
++  override:
++    statefulSet:
++      spec:
++        template:
++          metadata:
++            annotations:
++              linkerd.io/inject: disabled
++          spec:
++            containers:
++              - name: rabbitmq
++                env:
++                  - name: RABBITMQ_SERVER_ADDITIONAL_ERL_ARGS
++                    value: "+S 2:2 +A 4"
++                  - name: RABBITMQ_CTL_ERL_ARGS
++                    value: "+S 2:2 +A 4"
+diff --git a/infrastructure/components/rabbitmq/topology-operator/kustomization.yaml b/infrastructure/components/rabbitmq/topology-operator/kustomization.yaml
+new file mode 100644
+index 0000000..1123526
+--- /dev/null
++++ b/infrastructure/components/rabbitmq/topology-operator/kustomization.yaml
+@@ -0,0 +1,44 @@
++apiVersion: kustomize.config.k8s.io/v1beta1
++kind: Kustomization
++resources:
++  - https://github.com/rabbitmq/messaging-topology-operator/releases/download/v1.20.5/messaging-topology-operator-with-certmanager.yaml
++patches:
++  - target:
++      version: v1
++      kind: Namespace
++    patch: |-
++      $patch: delete
++      apiVersion: v1
++      kind: Namespace
++      metadata:
++        name: ignored
++  - target:
++      group: apps
++      version: v1
++      kind: Deployment
++      name: messaging-topology-operator
++    patch: |-
++      apiVersion: apps/v1
++      kind: Deployment
++      metadata:
++        name: messaging-topology-operator
++      spec:
++        template:
++          metadata:
++            annotations:
++              linkerd.io/inject: disabled
++          spec:
++            containers:
++              - name: manager
++                volumeMounts:
++                  - name: broker-ca
++                    mountPath: /etc/ssl/certs/homelab-rabbitmq-ca.crt
++                    subPath: ca.crt
++                    readOnly: true
++            volumes:
++              - name: broker-ca
++                secret:
++                  secretName: rabbitmq-server-tls
++                  items:
++                    - key: ca.crt
++                      path: ca.crt
+diff --git a/infrastructure/test_networkpolicies.rb b/infrastructure/test_networkpolicies.rb
+index 14c1c05..52b557f 100644
+--- a/infrastructure/test_networkpolicies.rb
++++ b/infrastructure/test_networkpolicies.rb
+@@ -53,6 +53,17 @@ def assert(condition, message)
+   policy = policies.find { |item| item.dig("metadata", "namespace") == namespace && item.dig("metadata", "name") == "application-ingress" }
+   assert(policy && policy.dig("spec", "podSelector") == {} && policy.dig("spec", "policyTypes") == ["Ingress"],
+          "Missing ingress isolation for #{namespace}")
++  if namespace == "messaging-lab"
++    rules = policy.dig("spec", "ingress")
++    assert(rules.size == 2 &&
++           rules.any? { |rule| rule["from"] == [{ "podSelector" => { "matchLabels" => { "app" => "messaging-lab" } } }] &&
++             rule["ports"] == [{ "port" => 6379, "protocol" => "TCP" }] } &&
++           rules.any? { |rule| rule["from"] == [{ "namespaceSelector" => { "matchLabels" => { "kubernetes.io/metadata.name" => "redis-operator" } },
++                                                    "podSelector" => { "matchLabels" => { "control-plane" => "controller-manager" } } }] &&
++             rule["ports"] == [{ "port" => 9999, "protocol" => "TCP" }] },
++           "Messaging lab must only accept the client and Dragonfly operator")
++    next
++  end
+   peers = policy.dig("spec", "ingress").flat_map { |rule| rule.fetch("from", []) }
+   allowed_names = peers.filter_map { |peer| peer.dig("namespaceSelector", "matchLabels", "kubernetes.io/metadata.name") }
+   expected = %w[gateway monitoring]
+@@ -71,6 +82,10 @@ def assert(condition, message)
+     assert(selector == { "matchExpressions" => [{ "key" => "app", "operator" => "NotIn",
+                                                    "values" => %w[agentgateway-ratelimit agentgateway-ratelimit-dragonfly] }] },
+            "Cluster policy must not widen rate-limiter ingress")
++  elsif namespace == "rabbitmq"
++    assert(selector == { "matchExpressions" => [{ "key" => "app.kubernetes.io/component", "operator" => "NotIn",
++                                                 "values" => ["rabbitmq"] }] },
++           "Cluster policy must not widen RabbitMQ ingress")
+   else
+     assert(selector == {}, "Cluster policy must select all pods in #{namespace}")
+   end
+diff --git a/renovate.json b/renovate.json
+index eb577ad..4c99600 100644
+--- a/renovate.json
++++ b/renovate.json
+@@ -88,6 +88,18 @@
+       "groupName": "linkerd charts",
+       "automerge": false
+     },
++    {
++      "description": "Update RabbitMQ cluster operator manifest and image together",
++      "matchPackageNames": ["rabbitmq/cluster-operator", "ghcr.io/rabbitmq/cluster-operator"],
++      "groupName": "rabbitmq cluster operator",
++      "automerge": false
++    },
++    {
++      "description": "Update RabbitMQ topology operator manifest and image together",
++      "matchPackageNames": ["rabbitmq/messaging-topology-operator", "ghcr.io/rabbitmq/messaging-topology-operator"],
++      "groupName": "rabbitmq topology operator",
++      "automerge": false
++    },
+     {
+       "description": "Update forum images together using plain X.Y.Z release image tags",
+       "matchDatasources": ["docker"],
+@@ -137,6 +149,44 @@
+     }
+   ],
+   "customManagers": [
++    {
++      "customType": "regex",
++      "description": "Update the messaging lab Dragonfly image in its custom resource",
++      "managerFilePatterns": ["/^apps\\/messaging-lab\\/messaging-lab-dragonfly\\.dragonfly\\.yaml$/"],
++      "matchStrings": [
++        "image: (?<depName>docker\\.dragonflydb\\.io/dragonflydb/dragonfly):(?<currentValue>[^@\\s]+)@(?<currentDigest>sha256:[a-f0-9]+)"
++      ],
++      "datasourceTemplate": "docker"
++    },
++    {
++      "customType": "regex",
++      "description": "Update the pinned RabbitMQ broker image in its custom resource",
++      "managerFilePatterns": ["/^infrastructure\\/components\\/rabbitmq\\/rabbitmq\\.rabbitmqcluster\\.yaml$/"],
++      "matchStrings": [
++        "image: (?<depName>rabbitmq):(?<currentValue>[^@\\s]+)@(?<currentDigest>sha256:[a-f0-9]+)"
++      ],
++      "datasourceTemplate": "docker"
++    },
++    {
++      "customType": "regex",
++      "description": "Update the RabbitMQ cluster operator release manifest",
++      "managerFilePatterns": ["/^infrastructure\\/components\\/rabbitmq\\/cluster-operator\\/kustomization\\.yaml$/"],
++      "matchStrings": [
++        "https://github\\.com/rabbitmq/cluster-operator/releases/download/(?<currentValue>[^/\\s]+)/cluster-operator\\.yml"
++      ],
++      "datasourceTemplate": "github-releases",
++      "depNameTemplate": "rabbitmq/cluster-operator"
++    },
++    {
++      "customType": "regex",
++      "description": "Update the RabbitMQ topology operator release manifest",
++      "managerFilePatterns": ["/^infrastructure\\/components\\/rabbitmq\\/topology-operator\\/kustomization\\.yaml$/"],
++      "matchStrings": [
++        "https://github\\.com/rabbitmq/messaging-topology-operator/releases/download/(?<currentValue>[^/\\s]+)/messaging-topology-operator-with-certmanager\\.yaml"
++      ],
++      "datasourceTemplate": "github-releases",
++      "depNameTemplate": "rabbitmq/messaging-topology-operator"
++    },
+     {
+       "customType": "regex",
+       "description": "Update the Dragonfly operator's remote manifest tag",
+diff --git a/src/messaging-lab/.dockerignore b/src/messaging-lab/.dockerignore
+new file mode 100644
+index 0000000..7f0fc7d
+--- /dev/null
++++ b/src/messaging-lab/.dockerignore
+@@ -0,0 +1,4 @@
++__pycache__
++*.pyc
++.venv
++test_*.py
+diff --git a/src/messaging-lab/Dockerfile b/src/messaging-lab/Dockerfile
+new file mode 100644
+index 0000000..22dafb9
+--- /dev/null
++++ b/src/messaging-lab/Dockerfile
+@@ -0,0 +1,8 @@
++FROM python:3.14-slim@sha256:cd89c30eda26ee911a4611b18680086e0ea42e6f5f8cbe653d07fa7958c9cec8
++WORKDIR /app
++COPY requirements.txt .
++RUN pip install --no-cache-dir -r requirements.txt
++COPY lab.py .
++USER 10001:10001
++ENV PYTHONDONTWRITEBYTECODE=1
++CMD ["python", "-c", "import time; time.sleep(2147483647)"]
+diff --git a/src/messaging-lab/lab.py b/src/messaging-lab/lab.py
+new file mode 100644
+index 0000000..66dc260
+--- /dev/null
++++ b/src/messaging-lab/lab.py
+@@ -0,0 +1,176 @@
++"""Small command-line exercises for Redis and RabbitMQ."""
++
++import argparse
++import os
++import ssl
++import sys
++import uuid
++from urllib.parse import parse_qs, urlsplit
++
++import pika
++import redis
++
++QUEUE = "lab.jobs"
++EXCHANGE = "lab.events"
++ROUTING_KEY = "job"
++
++
++def required(name):
++    value = os.environ.get(name)
++    if not value:
++        raise ValueError(f"{name} must be set")
++    return value
++
++
++def connection_url(name, secure_scheme, insecure_scheme):
++    value = required(name)
++    parsed = urlsplit(value)
++    if parsed.scheme != secure_scheme and (
++        parsed.scheme != insecure_scheme or os.environ.get("LAB_ALLOW_INSECURE") != "1"
++    ):
++        raise ValueError(f"{name} must use {secure_scheme}")
++    if name == "REDIS_URL" and any(key.startswith("ssl_") for key in parse_qs(parsed.query)):
++        raise ValueError("REDIS_URL must not override TLS options")
++    return value
++
++
++def secret_file(name):
++    with open(required(name), encoding="utf-8") as secret:
++        value = secret.read().strip()
++    if not value:
++        raise ValueError(f"{name} refers to an empty secret")
++    return value
++
++
++def port(name, default):
++    value = int(os.environ.get(name, default))
++    if not 1 <= value <= 65535:
++        raise ValueError(f"{name} must be a valid TCP port")
++    return value
++
++
++def redis_client():
++    if os.environ.get("REDIS_PASSWORD_FILE"):
++        return redis.Redis(
++            host=required("REDIS_HOST"),
++            port=port("REDIS_PORT", 6379),
++            password=secret_file("REDIS_PASSWORD_FILE"),
++            ssl=True,
++            ssl_ca_certs=required("REDIS_CA_FILE"),
++            ssl_check_hostname=True,
++            socket_connect_timeout=5,
++            socket_timeout=5,
++            decode_responses=True,
++        )
++    url = connection_url("REDIS_URL", "rediss", "redis")
++    options = {}
++    if urlsplit(url).scheme == "rediss":
++        options["ssl_ca_certs"] = os.environ.get("REDIS_CA_FILE")
++    return redis.Redis.from_url(
++        url,
++        socket_connect_timeout=5,
++        socket_timeout=5,
++        decode_responses=True,
++        **options,
++    )
++
++
++def rabbit_connection():
++    if os.environ.get("RABBITMQ_PASSWORD_FILE"):
++        host = required("RABBITMQ_HOST")
++        context = ssl.create_default_context(cafile=required("AMQP_CA_FILE"))
++        params = pika.ConnectionParameters(
++            host=host,
++            port=port("RABBITMQ_PORT", 5671),
++            virtual_host=required("RABBITMQ_VHOST"),
++            credentials=pika.PlainCredentials(
++                secret_file("RABBITMQ_USERNAME_FILE"),
++                secret_file("RABBITMQ_PASSWORD_FILE"),
++            ),
++            ssl_options=pika.SSLOptions(context, host),
++        )
++    else:
++        params = pika.URLParameters(connection_url("AMQP_URL", "amqps", "amqp"))
++    params.socket_timeout = 5
++    params.stack_timeout = 10
++    params.blocked_connection_timeout = 10
++    if params.ssl_options:
++        context = ssl.create_default_context(cafile=os.environ.get("AMQP_CA_FILE"))
++        params.ssl_options = pika.SSLOptions(context, params.host)
++    return pika.BlockingConnection(params)
++
++
++def main(argv=None):
++    parser = argparse.ArgumentParser(description=__doc__)
++    commands = parser.add_subparsers(dest="command", required=True)
++    put = commands.add_parser("cache-put", help="cache a value with a TTL")
++    put.add_argument("key")
++    put.add_argument("value")
++    put.add_argument("--ttl", type=int, default=60)
++    get = commands.add_parser("cache-get", help="read a cached value")
++    get.add_argument("key")
++    commands.add_parser("count", help="increment an atomic counter")
++    commands.add_parser("check", help="check both connections")
++    publish = commands.add_parser("publish", help="publish a persistent job")
++    publish.add_argument("message")
++    commands.add_parser("consume", help="process one job with manual acknowledgement")
++    args = parser.parse_args(argv)
++
++    if args.command == "cache-put":
++        if args.ttl < 1:
++            parser.error("--ttl must be positive")
++        redis_client().set("lab:cache:" + args.key, args.value, ex=args.ttl)
++        print("stored")
++    elif args.command == "cache-get":
++        value = redis_client().get("lab:cache:" + args.key)
++        print(value if value is not None else "(cache miss)")
++    elif args.command == "count":
++        print(redis_client().incr("lab:counter"))
++    elif args.command == "check":
++        redis_client().ping()
++        with rabbit_connection():
++            pass
++        print("connections ready")
++    elif args.command == "publish":
++        if len(args.message.encode("utf-8")) > 4096:
++            parser.error("message must be at most 4096 bytes")
++        message_id = str(uuid.uuid4())
++        with rabbit_connection() as connection:
++            channel = connection.channel()
++            channel.confirm_delivery()
++            channel.basic_publish(
++                exchange=EXCHANGE,
++                routing_key=ROUTING_KEY,
++                body=args.message.encode("utf-8"),
++                properties=pika.BasicProperties(delivery_mode=2, message_id=message_id),
++                mandatory=True,
++            )
++        print(f"published {message_id}")
++    else:
++        with rabbit_connection() as connection:
++            channel = connection.channel()
++            method, properties, body = channel.basic_get(QUEUE, auto_ack=False)
++            if method is None:
++                print("(queue empty)")
++                return
++            try:
++                if not properties.message_id:
++                    raise ValueError("job has no message ID")
++                message = body.decode("utf-8")
++            except ValueError:
++                channel.basic_nack(method.delivery_tag, requeue=False)
++                raise
++            try:
++                print(f"job {properties.message_id!r}: {message!r}", flush=True)
++                channel.basic_ack(method.delivery_tag)
++            except Exception:
++                channel.basic_nack(method.delivery_tag, requeue=True)
++                raise
++
++
++if __name__ == "__main__":
++    try:
++        main()
++    except (ValueError, redis.RedisError, pika.exceptions.AMQPError, OSError) as exc:
++        print(f"messaging lab failed: {type(exc).__name__}", file=sys.stderr)
++        sys.exit(1)
+diff --git a/src/messaging-lab/requirements.txt b/src/messaging-lab/requirements.txt
+new file mode 100644
+index 0000000..dc8da69
+--- /dev/null
++++ b/src/messaging-lab/requirements.txt
+@@ -0,0 +1,2 @@
++pika==1.4.4
++redis==8.1.0
+diff --git a/src/messaging-lab/test_lab.py b/src/messaging-lab/test_lab.py
+new file mode 100644
+index 0000000..ccda499
+--- /dev/null
++++ b/src/messaging-lab/test_lab.py
+@@ -0,0 +1,98 @@
++import unittest
++from unittest.mock import MagicMock, mock_open, patch
++
++import lab
++
++
++class LabTests(unittest.TestCase):
++    @patch.dict("os.environ", {"REDIS_URL": "redis://localhost:6379"}, clear=True)
++    def test_insecure_connection_requires_explicit_opt_in(self):
++        with self.assertRaises(ValueError):
++            lab.redis_client()
++
++    @patch.dict("os.environ", {"REDIS_URL": "rediss://localhost?ssl_cert_reqs=none"}, clear=True)
++    def test_certificate_verification_cannot_be_disabled(self):
++        with self.assertRaises(ValueError):
++            lab.redis_client()
++
++    @patch.dict("os.environ", {"AMQP_URL": "amqp://localhost"}, clear=True)
++    def test_insecure_amqp_requires_explicit_opt_in(self):
++        with self.assertRaises(ValueError):
++            lab.rabbit_connection()
++
++    @patch.dict("os.environ", {
++        "REDIS_HOST": "redis.example",
++        "REDIS_PASSWORD_FILE": "/credentials/password",
++        "REDIS_CA_FILE": "/ca/ca.crt",
++    }, clear=True)
++    @patch("lab.redis.Redis")
++    @patch("builtins.open", new_callable=mock_open, read_data="password")
++    def test_cluster_redis_uses_verified_tls_and_secret_file(self, _open, client):
++        lab.redis_client()
++        self.assertEqual(client.call_args.kwargs["password"], "password")
++        self.assertTrue(client.call_args.kwargs["ssl"])
++        self.assertTrue(client.call_args.kwargs["ssl_check_hostname"])
++        self.assertEqual(client.call_args.kwargs["ssl_ca_certs"], "/ca/ca.crt")
++
++    @patch.dict("os.environ", {"RABBITMQ_PORT": "70000"}, clear=True)
++    def test_invalid_port_rejected(self):
++        with self.assertRaises(ValueError):
++            lab.port("RABBITMQ_PORT", 5671)
++
++    @patch("lab.redis_client")
++    def test_cache_has_expiry(self, client):
++        lab.main(["cache-put", "key", "value", "--ttl", "15"])
++        client.return_value.set.assert_called_once_with("lab:cache:key", "value", ex=15)
++
++    @patch("lab.redis_client")
++    def test_counter_is_atomic(self, client):
++        lab.main(["count"])
++        client.return_value.incr.assert_called_once_with("lab:counter")
++
++    @patch("lab.rabbit_connection")
++    def test_publish_is_confirmed_persistent_and_mandatory(self, connect):
++        channel = connect.return_value.__enter__.return_value.channel.return_value
++        lab.main(["publish", "hello"])
++        channel.confirm_delivery.assert_called_once()
++        kwargs = channel.basic_publish.call_args.kwargs
++        self.assertTrue(kwargs["mandatory"])
++        self.assertEqual(kwargs["properties"].delivery_mode, 2)
++        self.assertTrue(kwargs["properties"].message_id)
++
++    @patch("lab.rabbit_connection")
++    def test_oversized_publish_is_rejected_without_connecting(self, connect):
++        with self.assertRaises(SystemExit):
++            lab.main(["publish", "x" * 4097])
++        connect.assert_not_called()
++
++    @patch("lab.rabbit_connection")
++    def test_consume_acknowledges_after_processing(self, connect):
++        channel = connect.return_value.__enter__.return_value.channel.return_value
++        method = MagicMock(delivery_tag=42)
++        props = MagicMock(message_id="job-1")
++        channel.basic_get.return_value = (method, props, b"hello")
++        lab.main(["consume"])
++        channel.basic_ack.assert_called_once_with(42)
++        channel.basic_nack.assert_not_called()
++
++    @patch("lab.rabbit_connection")
++    def test_bad_message_is_dead_lettered(self, connect):
++        channel = connect.return_value.__enter__.return_value.channel.return_value
++        channel.basic_get.return_value = (MagicMock(delivery_tag=42), MagicMock(message_id=""), b"hello")
++        with self.assertRaises(ValueError):
++            lab.main(["consume"])
++        channel.basic_nack.assert_called_once_with(42, requeue=False)
++        channel.basic_ack.assert_not_called()
++
++    @patch("lab.rabbit_connection")
++    @patch("builtins.print", side_effect=OSError("output unavailable"))
++    def test_failed_processing_is_requeued(self, _print, connect):
++        channel = connect.return_value.__enter__.return_value.channel.return_value
++        channel.basic_get.return_value = (MagicMock(delivery_tag=42), MagicMock(message_id="job-1"), b"hello")
++        with self.assertRaises(OSError):
++            lab.main(["consume"])
++        channel.basic_nack.assert_called_once_with(42, requeue=True)
++
++
++if __name__ == "__main__":
++    unittest.main()

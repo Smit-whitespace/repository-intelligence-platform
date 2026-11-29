@@ -1,0 +1,529 @@
+diff --git a/apps/web/locales/de/messages.po b/apps/web/locales/de/messages.po
+index ced9af07c..8d3ffbb74 100644
+--- a/apps/web/locales/de/messages.po
++++ b/apps/web/locales/de/messages.po
+@@ -3260,6 +3260,7 @@ msgstr "Zur Anmeldung"
+ msgid "Go to the events"
+ msgstr "Zu den Veranstaltungen"
+ 
++#: src/app/account-pages.tsx
+ #: src/features/sign-in/join-screen.tsx
+ msgid "Go to the start page"
+ msgstr "Zur Startseite"
+@@ -3921,6 +3922,7 @@ msgstr "Orte"
+ msgid "Locations to leave out"
+ msgstr "Auszulassende Orte"
+ 
++#: src/app/account-pages.tsx
+ #: src/app/user-menu.tsx
+ #: src/features/sign-in/guest-login-form.tsx
+ msgid "Log in"
+@@ -6601,10 +6603,23 @@ msgstr "Die vorhergesagten Spalten stammen aus dem Teilnahmemodell, an einer Ver
+ msgid "The proposal phase is over."
+ msgstr "Die Vorschlagsphase ist vorbei."
+ 
++#: src/features/sign-in/join-screen.tsx
++msgid "The proxy decides who you are on this site, so this link for someone else cannot sign you in."
++msgstr "Der Proxy bestimmt, wer du auf dieser Seite bist; dieser Link für eine andere Person kann dich daher nicht anmelden."
++
+ #: src/features/admin/proxy-sign-in-card.tsx
+ msgid "The proxy sends the secret in the X-SchellingBoard-Proxy-Secret header. Requests without it are not signed in."
+ msgstr "Der Proxy sendet das Geheimnis im Header X-SchellingBoard-Proxy-Secret. Anfragen ohne es werden nicht angemeldet."
+ 
++#. placeholder {0}: me.name
++#: src/app/account-pages.tsx
++msgid "The proxy signs you in as {0}. There is nothing to log in to here."
++msgstr "Der Proxy meldet dich als {0} an. Hier gibt es nichts anzumelden."
++
++#: src/app/account-pages.tsx
++msgid "The proxy signs you in. There is nothing to log in to here."
++msgstr "Der Proxy meldet dich an. Hier gibt es nichts anzumelden."
++
+ #: src/features/people/prompt-text.ts
+ msgid "The rabbit hole I fell down recently"
+ msgstr "Das Kaninchenloch, in das ich kürzlich gefallen bin"
+diff --git a/apps/web/locales/en/messages.po b/apps/web/locales/en/messages.po
+index 0371276ec..c77d8b62f 100644
+--- a/apps/web/locales/en/messages.po
++++ b/apps/web/locales/en/messages.po
+@@ -3260,6 +3260,7 @@ msgstr "Go to sign in"
+ msgid "Go to the events"
+ msgstr "Go to the events"
+ 
++#: src/app/account-pages.tsx
+ #: src/features/sign-in/join-screen.tsx
+ msgid "Go to the start page"
+ msgstr "Go to the start page"
+@@ -3921,6 +3922,7 @@ msgstr "Locations"
+ msgid "Locations to leave out"
+ msgstr "Locations to leave out"
+ 
++#: src/app/account-pages.tsx
+ #: src/app/user-menu.tsx
+ #: src/features/sign-in/guest-login-form.tsx
+ msgid "Log in"
+@@ -6601,10 +6603,23 @@ msgstr "The predicted columns come from the attendance model, fitted on one even
+ msgid "The proposal phase is over."
+ msgstr "The proposal phase is over."
+ 
++#: src/features/sign-in/join-screen.tsx
++msgid "The proxy decides who you are on this site, so this link for someone else cannot sign you in."
++msgstr "The proxy decides who you are on this site, so this link for someone else cannot sign you in."
++
+ #: src/features/admin/proxy-sign-in-card.tsx
+ msgid "The proxy sends the secret in the X-SchellingBoard-Proxy-Secret header. Requests without it are not signed in."
+ msgstr "The proxy sends the secret in the X-SchellingBoard-Proxy-Secret header. Requests without it are not signed in."
+ 
++#. placeholder {0}: me.name
++#: src/app/account-pages.tsx
++msgid "The proxy signs you in as {0}. There is nothing to log in to here."
++msgstr "The proxy signs you in as {0}. There is nothing to log in to here."
++
++#: src/app/account-pages.tsx
++msgid "The proxy signs you in. There is nothing to log in to here."
++msgstr "The proxy signs you in. There is nothing to log in to here."
++
+ #: src/features/people/prompt-text.ts
+ msgid "The rabbit hole I fell down recently"
+ msgstr "The rabbit hole I fell down recently"
+diff --git a/apps/web/locales/es-ES/messages.po b/apps/web/locales/es-ES/messages.po
+index 2acdb46a8..65f694378 100644
+--- a/apps/web/locales/es-ES/messages.po
++++ b/apps/web/locales/es-ES/messages.po
+@@ -3260,6 +3260,7 @@ msgstr "Ir a iniciar sesión"
+ msgid "Go to the events"
+ msgstr "Ir a los eventos"
+ 
++#: src/app/account-pages.tsx
+ #: src/features/sign-in/join-screen.tsx
+ msgid "Go to the start page"
+ msgstr "Ir a la página de inicio"
+@@ -3921,6 +3922,7 @@ msgstr "Ubicaciones"
+ msgid "Locations to leave out"
+ msgstr "Ubicaciones que se excluyen"
+ 
++#: src/app/account-pages.tsx
+ #: src/app/user-menu.tsx
+ #: src/features/sign-in/guest-login-form.tsx
+ msgid "Log in"
+@@ -6601,10 +6603,23 @@ msgstr "Las columnas previstas salen del modelo de asistencia, ajustado con un e
+ msgid "The proposal phase is over."
+ msgstr "La fase de propuestas ha terminado."
+ 
++#: src/features/sign-in/join-screen.tsx
++msgid "The proxy decides who you are on this site, so this link for someone else cannot sign you in."
++msgstr "El proxy decide quién eres en este sitio, así que este enlace de otra persona no puede iniciar tu sesión."
++
+ #: src/features/admin/proxy-sign-in-card.tsx
+ msgid "The proxy sends the secret in the X-SchellingBoard-Proxy-Secret header. Requests without it are not signed in."
+ msgstr "El proxy envía el secreto en la cabecera X-SchellingBoard-Proxy-Secret. Las solicitudes sin él no inician sesión."
+ 
++#. placeholder {0}: me.name
++#: src/app/account-pages.tsx
++msgid "The proxy signs you in as {0}. There is nothing to log in to here."
++msgstr "El proxy te identifica como {0}. Aquí no hay nada que iniciar."
++
++#: src/app/account-pages.tsx
++msgid "The proxy signs you in. There is nothing to log in to here."
++msgstr "El proxy te identifica. Aquí no hay nada que iniciar."
++
+ #: src/features/people/prompt-text.ts
+ msgid "The rabbit hole I fell down recently"
+ msgstr "La madriguera en la que caí hace poco"
+diff --git a/apps/web/locales/pseudo-LOCALE/messages.po b/apps/web/locales/pseudo-LOCALE/messages.po
+index 2d168905f..1897fb08f 100644
+--- a/apps/web/locales/pseudo-LOCALE/messages.po
++++ b/apps/web/locales/pseudo-LOCALE/messages.po
+@@ -3260,6 +3260,7 @@ msgstr ""
+ msgid "Go to the events"
+ msgstr ""
+ 
++#: src/app/account-pages.tsx
+ #: src/features/sign-in/join-screen.tsx
+ msgid "Go to the start page"
+ msgstr ""
+@@ -3921,6 +3922,7 @@ msgstr ""
+ msgid "Locations to leave out"
+ msgstr ""
+ 
++#: src/app/account-pages.tsx
+ #: src/app/user-menu.tsx
+ #: src/features/sign-in/guest-login-form.tsx
+ msgid "Log in"
+@@ -6601,10 +6603,23 @@ msgstr ""
+ msgid "The proposal phase is over."
+ msgstr ""
+ 
++#: src/features/sign-in/join-screen.tsx
++msgid "The proxy decides who you are on this site, so this link for someone else cannot sign you in."
++msgstr ""
++
+ #: src/features/admin/proxy-sign-in-card.tsx
+ msgid "The proxy sends the secret in the X-SchellingBoard-Proxy-Secret header. Requests without it are not signed in."
+ msgstr ""
+ 
++#. placeholder {0}: me.name
++#: src/app/account-pages.tsx
++msgid "The proxy signs you in as {0}. There is nothing to log in to here."
++msgstr ""
++
++#: src/app/account-pages.tsx
++msgid "The proxy signs you in. There is nothing to log in to here."
++msgstr ""
++
+ #: src/features/people/prompt-text.ts
+ msgid "The rabbit hole I fell down recently"
+ msgstr ""
+diff --git a/apps/web/locales/pt-PT/messages.po b/apps/web/locales/pt-PT/messages.po
+index 7561e6f1b..d6676a63e 100644
+--- a/apps/web/locales/pt-PT/messages.po
++++ b/apps/web/locales/pt-PT/messages.po
+@@ -3260,6 +3260,7 @@ msgstr "Ir para iniciar sessão"
+ msgid "Go to the events"
+ msgstr "Ir para os eventos"
+ 
++#: src/app/account-pages.tsx
+ #: src/features/sign-in/join-screen.tsx
+ msgid "Go to the start page"
+ msgstr "Ir para a página inicial"
+@@ -3921,6 +3922,7 @@ msgstr "Locais"
+ msgid "Locations to leave out"
+ msgstr "Locais a excluir"
+ 
++#: src/app/account-pages.tsx
+ #: src/app/user-menu.tsx
+ #: src/features/sign-in/guest-login-form.tsx
+ msgid "Log in"
+@@ -6601,10 +6603,23 @@ msgstr "As colunas previstas vêm do modelo de presença, ajustado com um evento
+ msgid "The proposal phase is over."
+ msgstr "A fase de propostas terminou."
+ 
++#: src/features/sign-in/join-screen.tsx
++msgid "The proxy decides who you are on this site, so this link for someone else cannot sign you in."
++msgstr "O proxy decide quem és neste site, por isso esta ligação de outra pessoa não te pode iniciar sessão."
++
+ #: src/features/admin/proxy-sign-in-card.tsx
+ msgid "The proxy sends the secret in the X-SchellingBoard-Proxy-Secret header. Requests without it are not signed in."
+ msgstr "O proxy envia o segredo no cabeçalho X-SchellingBoard-Proxy-Secret. Os pedidos sem ele não iniciam sessão."
+ 
++#. placeholder {0}: me.name
++#: src/app/account-pages.tsx
++msgid "The proxy signs you in as {0}. There is nothing to log in to here."
++msgstr "O proxy identifica-te como {0}. Aqui não há nada para iniciar."
++
++#: src/app/account-pages.tsx
++msgid "The proxy signs you in. There is nothing to log in to here."
++msgstr "O proxy identifica-te. Aqui não há nada para iniciar."
++
+ #: src/features/people/prompt-text.ts
+ msgid "The rabbit hole I fell down recently"
+ msgstr "A toca de coelho em que caí recentemente"
+diff --git a/apps/web/src/app/account-pages.test.tsx b/apps/web/src/app/account-pages.test.tsx
+index 5fc339e83..91e3cc360 100644
+--- a/apps/web/src/app/account-pages.test.tsx
++++ b/apps/web/src/app/account-pages.test.tsx
+@@ -95,6 +95,44 @@ const withBo = (call: FakeCall): Response | undefined =>
+     ? Response.json({ items: [bo], nextCursor: null })
+     : answers(call);
+ 
++describe(
++  "login and join links for a proxy person",
++  { tags: ["025-US2"] },
++  () => {
++    const fixed = (call: FakeCall): Response | undefined =>
++      call.path === "/api/v1/me/identity"
++        ? Response.json({
++            guestId: "bo",
++            fixedBy: { logoutUrl: "", siteAdmin: false },
++          })
++        : withBo(call);
++
++    it("shows the fixed name instead of the login form", async () => {
++      await open({ handler: fixed, path: "/auth/login", identity: "bo" });
++
++      expect(
++        await screen.findByText(/The proxy signs you in as Bo/)
++      ).toBeTruthy();
++      expect(screen.queryByLabelText("Password")).toBeNull();
++    });
++
++    it("says so when the join link is another person's", async () => {
++      await open({
++        handler: (call) =>
++          call.path === "/api/v1/auth/join"
++            ? problem(403, "identity.fixed")
++            : fixed(call),
++        path: "/join/tok",
++        identity: "bo",
++      });
++
++      expect(
++        await screen.findByText(/The proxy decides who you are/)
++      ).toBeTruthy();
++    });
++  }
++);
++
+ describe("the site password page", { tags: ["002-US1"] }, () => {
+   it("is the screen at /login, not an event of that name", async () => {
+     await open({ path: "/login", identity: null });
+diff --git a/apps/web/src/app/account-pages.tsx b/apps/web/src/app/account-pages.tsx
+index 33aaa32e1..ec5829870 100644
+--- a/apps/web/src/app/account-pages.tsx
++++ b/apps/web/src/app/account-pages.tsx
+@@ -281,6 +281,38 @@ function Login({
+ }: { api: AppServices["api"] } & Pick<Shell, "entries" | "loaded" | "failed">) {
+   const { params } = useUrlSearchParams();
+   const calls = useMemo(() => signInCalls(api), [api]);
++  const viewer = useViewer();
++  if (viewer.guestId === undefined)
++    return (
++      <p role="status">
++        <Trans>Loading…</Trans>
++      </p>
++    );
++  if (viewer.fixed) {
++    const me = entries.find((e) => e.id === viewer.guestId);
++    return (
++      <div className="mx-auto flex w-full max-w-2xl flex-col gap-4 px-4 sm:px-0">
++        <h1 className="text-2xl font-bold">
++          <Trans>Log in</Trans>
++        </h1>
++        <p role="status" className="text-fg-muted">
++          {me ? (
++            <Trans>
++              The proxy signs you in as {me.name}. There is nothing to log in to
++              here.
++            </Trans>
++          ) : (
++            <Trans>
++              The proxy signs you in. There is nothing to log in to here.
++            </Trans>
++          )}
++        </p>
++        <a href="/" className="self-start text-sm underline">
++          <Trans>Go to the start page</Trans>
++        </a>
++      </div>
++    );
++  }
+   const guestId = params.get("guest");
+   const named = entries.find((e) => e.id === guestId);
+   if (guestId && !named && !loaded) return <DirectoryWait failed={failed} />;
+diff --git a/apps/web/src/features/sign-in/join-screen.tsx b/apps/web/src/features/sign-in/join-screen.tsx
+index 30b2a5f70..a0346f952 100644
+--- a/apps/web/src/features/sign-in/join-screen.tsx
++++ b/apps/web/src/features/sign-in/join-screen.tsx
+@@ -8,7 +8,7 @@ import { useCredentialForm } from "./use-credential-form";
+ type Outcome =
+   | { kind: "working" }
+   | { kind: "signIn"; guestId: string }
+-  | { kind: "failed"; message: string; replaced: boolean };
++  | { kind: "failed"; message: string; replaced: boolean; fixed: boolean };
+ 
+ export function JoinScreen({
+   calls,
+@@ -36,6 +36,7 @@ export function JoinScreen({
+           message: result.message,
+           replaced:
+             result.kind === "refused" && result.code === "join.tokenWrong",
++          fixed: result.kind === "refused" && result.code === "identity.fixed",
+         });
+       const joined = result.data;
+       if (!joined) return;
+@@ -66,7 +67,9 @@ export function JoinScreen({
+           <p role="alert" className="text-danger-fg">
+             {outcome.replaced
+               ? t`This link no longer works: a newer one replaced it. Ask an organizer for a new link.`
+-              : outcome.message}
++              : outcome.fixed
++                ? t`The proxy decides who you are on this site, so this link for someone else cannot sign you in.`
++                : outcome.message}
+           </p>
+           <a href="/" className="self-start text-sm underline">
+             <Trans>Go to the start page</Trans>
+diff --git a/server/modules/people/application/identity.ts b/server/modules/people/application/identity.ts
+index 3de6e5bea..0bbd31e67 100644
+--- a/server/modules/people/application/identity.ts
++++ b/server/modules/people/application/identity.ts
+@@ -56,6 +56,9 @@ export const signIn =
+     return { guestId, level, sessionToken: token };
+   };
+ 
++export const proxyFixed = () =>
++  forbidden("identity.fixed", "The proxy decides who you are on this site");
++
+ export const chooseGuest = (deps: PeopleDeps) => {
+   const start = signIn(deps);
+   const withLocale = async (signed: SignedIn) => ({
+@@ -67,11 +70,7 @@ export const chooseGuest = (deps: PeopleDeps) => {
+     actor: Actor,
+     { guestId, device }: { guestId: string; device?: string | null }
+   ): Promise<Result<SignedIn & { locale: string | null }>> => {
+-    if (actor.guest?.via === "proxy")
+-      return forbidden(
+-        "identity.fixed",
+-        "The proxy decides who you are on this site"
+-      );
++    if (actor.guest?.via === "proxy") return proxyFixed();
+     const creds = await deps.repos.guests.getAuthCredentials(guestId);
+     if (!creds) return notFound("guest.notFound", "Unknown user");
+     if (!creds.authProtected)
+diff --git a/server/modules/people/application/join-links.ts b/server/modules/people/application/join-links.ts
+index 24b6ffef5..e31f209f8 100644
+--- a/server/modules/people/application/join-links.ts
++++ b/server/modules/people/application/join-links.ts
+@@ -17,7 +17,7 @@ import { realNow } from "@/utils/real-clock";
+ 
+ import type { PeopleDeps } from "../ports";
+ import { adminRequired, eventNotFound } from "./admin-guests";
+-import { type SignedIn, signIn } from "./identity";
++import { proxyFixed, type SignedIn, signIn } from "./identity";
+ 
+ const tokenWrong = () =>
+   forbidden("join.tokenWrong", "This link is invalid or was replaced");
+@@ -140,10 +140,13 @@ export const joinWithLink = (deps: PeopleDeps) => {
+     const event = await repos.events.findById(link.eventId);
+     if (!event) return tokenWrong();
+     const base = { guestId: link.guestId, eventSlug: event.slug };
++    const viaProxy = actor.guest?.via === "proxy";
++    if (viaProxy && actor.guest?.id !== link.guestId) return proxyFixed();
+ 
+     const passwordSetAt = await repos.guests.getPasswordSetAt(link.guestId);
+     const signedInAlready =
+-      actor.guest?.id === link.guestId && actor.guest.level === "verified";
++      actor.guest?.id === link.guestId &&
++      (viaProxy || actor.guest.level === "verified");
+     // A link that signed a site admin in would hand out admin rights.
+     const trusted =
+       (!passwordSetAt || passwordSetAt <= link.createdAt) &&
+diff --git a/server/modules/people/application/sign-in.ts b/server/modules/people/application/sign-in.ts
+index d1a503ed8..247811667 100644
+--- a/server/modules/people/application/sign-in.ts
++++ b/server/modules/people/application/sign-in.ts
+@@ -36,14 +36,15 @@ import {
+   recentlyIssued,
+   resolveTarget,
+ } from "./auth-tokens";
+-import { type SignedIn, signIn } from "./identity";
++import { proxyFixed, type SignedIn, signIn } from "./identity";
+ 
+ let dummy: Promise<string> | undefined;
+ const dummyHash = () => (dummy ??= hashUserPassword("no such guest"));
+ 
+ export const requestLoginCode =
+   ({ repos, loginMail }: PeopleDeps) =>
+-  async (target: GuestTarget): Promise<Result<null>> => {
++  async (actor: Actor, target: GuestTarget): Promise<Result<null>> => {
++    if (actor.guest?.via === "proxy") return proxyFixed();
+     if (!loginMail.configured())
+       return unavailable(
+         "auth.mailUnavailable",
+@@ -135,6 +136,7 @@ export const logIn = (deps: PeopleDeps) => {
+       device?: string | null;
+     }
+   ): Promise<Result<SignedIn>> => {
++    if (actor.guest?.via === "proxy") return proxyFixed();
+     let guestId = named;
+     if (identifier !== undefined) {
+       // Unknown identifiers share a bucket per spelling, so guessing them is
+diff --git a/server/modules/people/http/auth-routes.ts b/server/modules/people/http/auth-routes.ts
+index 6b0c4ac30..10c9cf319 100644
+--- a/server/modules/people/http/auth-routes.ts
++++ b/server/modules/people/http/auth-routes.ts
+@@ -105,6 +105,7 @@ const join = createRoute({
+ export function addAuthRoutes(app: App, people: () => PeopleUseCases) {
+   app.openapi(requestLoginCode, async (c) => {
+     const result = await people().requestLoginCode(
++      c.var.actor,
+       targetOf(c.req.valid("json"))
+     );
+     if (!result.ok) return problem(result.error);
+diff --git a/tests/integration/api-proxy-sign-in.test.ts b/tests/integration/api-proxy-sign-in.test.ts
+index 9ccf34029..d07190857 100644
+--- a/tests/integration/api-proxy-sign-in.test.ts
++++ b/tests/integration/api-proxy-sign-in.test.ts
+@@ -20,6 +20,7 @@ import { handleRequest } from "@/server/http/handler";
+ import { makePerson } from "@/server/kernel/make-person";
+ import { hashProxySecret } from "@/server/kernel/proxy-sign-in";
+ import { unitOfWork } from "@/server/kernel/unit-of-work";
++import { hashSessionToken } from "@/utils/login-session-token";
+ 
+ import {
+   createEventAction,
+@@ -318,6 +319,75 @@ describe("sign-in through a proxy", { tags: ["025-US2"] }, () => {
+   });
+ });
+ 
++describe("login and join screens for a proxy person", () => {
++  const post = (path: string, body: unknown) =>
++    request(
++      path,
++      { "content-type": "application/json", "X-Forwarded-Email": EMAIL },
++      { method: "POST", body: JSON.stringify(body) }
++    );
++  const code = async (res: Response) =>
++    ((await res.json()) as { code: string }).code;
++
++  it("refuses a login and a login code", { tags: ["025-US2"] }, async () => {
++    const other = await createGuest();
++    await createGuest({ email: EMAIL });
++    await configure();
++
++    const login = await post("/api/v1/auth/login", {
++      guestId: other.id,
++      credential: "x",
++    });
++    expect(login.status).toBe(403);
++    expect(await code(login)).toBe("identity.fixed");
++    const mail = await post("/api/v1/auth/login-code", { guestId: other.id });
++    expect(mail.status).toBe(403);
++    expect(await code(mail)).toBe("identity.fixed");
++  });
++
++  it(
++    "joins the event through a link but signs no one in",
++    { tags: ["025-US2"] },
++    async () => {
++      const ada = await adminGuest();
++      const other = await createGuest();
++      const event = await createEvent();
++      await configure();
++      const token = "join-token-for-the-test";
++      await getRepositories().joinTokens.replace({
++        hash: hashSessionToken(token),
++        guestId: other.id,
++        eventId: event.id,
++        createdAt: new Date(),
++      });
++
++      const res = await post("/api/v1/auth/join", { token });
++      expect(res.status).toBe(403);
++      expect(await code(res)).toBe("identity.fixed");
++      expect(res.headers.get("set-cookie")).toBeNull();
++      expect(
++        (await getRepositories().guests.listByEvent(event.id)).map((g) => g.id)
++      ).not.toContain(other.id);
++
++      const own = hashSessionToken("own-token-for-the-test");
++      await getRepositories().joinTokens.replace({
++        hash: own,
++        guestId: ada.id,
++        eventId: event.id,
++        createdAt: new Date(),
++      });
++      const ownRes = await post("/api/v1/auth/join", {
++        token: "own-token-for-the-test",
++      });
++      expect(ownRes.status).toBe(200);
++      expect(ownRes.headers.get("set-cookie")).toBeNull();
++      expect(
++        (await getRepositories().guests.listByEvent(event.id)).map((g) => g.id)
++      ).toContain(ada.id);
++    }
++  );
++});
++
+ describe("the identity the web app reads", { tags: ["025-US2"] }, () => {
+   const identity = async (headers: Record<string, string>) =>
+     (await (await request("/api/v1/me/identity", headers)).json()) as {

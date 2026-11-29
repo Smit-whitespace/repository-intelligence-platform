@@ -1,0 +1,2423 @@
+diff --git a/CHANGELOG.md b/CHANGELOG.md
+index e5198aca2..13c40f57a 100644
+--- a/CHANGELOG.md
++++ b/CHANGELOG.md
+@@ -14,6 +14,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
+ ### Added
+ 
+ - **Public demo**: try SchellingBoard with sample data at demo.schellingboard.org, reset daily.
++- **Sign in through a proxy**: sites behind an SSO proxy (oauth2-proxy, Authelia) can sign people in
++  by their email, with no name picker or code. Organizers set it up under Settings.
+ 
+ ### Changed
+ 
+diff --git a/apps/web/locales/de/messages.po b/apps/web/locales/de/messages.po
+index d4ee99130..76ec6ad46 100644
+--- a/apps/web/locales/de/messages.po
++++ b/apps/web/locales/de/messages.po
+@@ -879,6 +879,10 @@ msgstr "Ein Ritual, das mich bei Verstand hält"
+ msgid "A rule I always break"
+ msgstr "Eine Regel, die ich immer breche"
+ 
++#: src/features/admin/proxy-sign-in-card.tsx
++msgid "A secret is set."
++msgstr "Ein Geheimnis ist gesetzt."
++
+ #: src/features/people/profile-form.tsx
+ msgid "A sentence or two"
+ msgstr "Ein oder zwei Sätze"
+@@ -1251,6 +1255,10 @@ msgstr "Jede Person kann derzeit unter deinem Namen handeln. Aktiviere den Schut
+ msgid "Anyone can currently act under your name. Protect it so switching to your name requires your password."
+ msgstr "Jede Person kann derzeit unter deinem Namen handeln. Schütze ihn, damit das Wechseln zu deinem Namen dein Passwort erfordert."
+ 
++#: src/features/admin/proxy-sign-in-card.tsx
++msgid "Anyone who reaches the app without the proxy can send the header and become any person. Set a secret or proxy addresses, unless no other path to the app exists."
++msgstr "Wer die App ohne den Proxy erreicht, kann den Header selbst senden und jede Person werden. Lege ein Geheimnis oder Proxy-Adressen fest, außer es gibt keinen anderen Weg zur App."
++
+ #: src/features/settings/settings-screen.tsx
+ msgid "Appearance (this device)"
+ msgstr "Darstellung (dieses Gerät)"
+@@ -2118,10 +2126,18 @@ msgstr "Link für {guestName} kopieren"
+ msgid "Copy of {title}"
+ msgstr "Kopie von {title}"
+ 
++#: src/features/admin/proxy-sign-in-card.tsx
++msgid "Copy secret"
++msgstr "Geheimnis kopieren"
++
+ #: src/ui/copy-link-button.tsx
+ msgid "Copy the address of this page, to share it or open it again later"
+ msgstr "Die Adresse dieser Seite kopieren, um sie zu teilen oder später wieder zu öffnen"
+ 
++#: src/features/admin/proxy-sign-in-card.tsx
++msgid "Copy the secret now. It is shown only once; the app keeps only a fingerprint."
++msgstr "Kopiere das Geheimnis jetzt. Es wird nur einmal angezeigt; die App speichert nur einen Fingerabdruck."
++
+ #: src/features/meetings/meeting-request-fields.tsx
+ msgid "Could not ask {name} for {slotLabel} on {dayLabel}. {error}"
+ msgstr "{name} konnte nicht für {slotLabel} am {dayLabel} angefragt werden. {error}"
+@@ -2162,6 +2178,10 @@ msgstr "Das 1:1-Gespräch konnte nicht abgesagt werden."
+ msgid "Could not copy the link"
+ msgstr "Der Link konnte nicht kopiert werden"
+ 
++#: src/features/admin/proxy-sign-in-card.tsx
++msgid "Could not copy the secret"
++msgstr "Das Geheimnis konnte nicht kopiert werden"
++
+ #: src/commands/session-mark.ts
+ msgid "Could not hide {session}."
+ msgstr "{session} konnte nicht ausgeblendet werden."
+@@ -2224,6 +2244,10 @@ msgstr "Die Namen konnten nicht geladen werden. Lade die Seite neu, um es erneut
+ msgid "Could not load the proposals."
+ msgstr "Die Vorschläge konnten nicht geladen werden."
+ 
++#: src/app/admin-pages.tsx
++msgid "Could not load the proxy sign-in settings."
++msgstr "Die Einstellungen für die Anmeldung über einen Proxy konnten nicht geladen werden."
++
+ #: src/features/admin/event-sessions.tsx
+ msgid "Could not load the RSVPs."
+ msgstr "Die Zusagen konnten nicht geladen werden."
+@@ -3288,6 +3312,10 @@ msgstr "Er/Ihm/Sein/Sie/usw."
+ msgid "He/They"
+ msgstr "Er/They"
+ 
++#: src/features/admin/proxy-sign-in-card.tsx
++msgid "Header with the email"
++msgstr "Header mit der E-Mail-Adresse"
++
+ #: src/features/admin/stats-text.ts
+ msgid "Headline numbers"
+ msgstr "Kennzahlen"
+@@ -3529,6 +3557,10 @@ msgstr "Symbol"
+ msgid "Identity"
+ msgstr "Identität"
+ 
++#: src/features/admin/proxy-sign-in-card.tsx
++msgid "If a sign-in proxy (oauth2-proxy, Authelia, and similar) sits in front of this site, people it has signed in act as the person with the email it sends. They pick no name."
++msgstr "Steht ein Anmelde-Proxy (oauth2-proxy, Authelia und ähnliche) vor dieser Website, handeln die von ihm angemeldeten Personen als die Person mit der gesendeten E-Mail-Adresse. Sie wählen keinen Namen."
++
+ #: src/features/people/prompt-text.ts
+ msgid "If I had a second career, it would be"
+ msgstr "Wenn ich eine zweite Karriere hätte, wäre sie"
+@@ -3932,6 +3964,10 @@ msgstr "Auf der Suche nach einem Co-Host: {cohostNote}"
+ msgid "Mail new links to all guests"
+ msgstr "Neue Links an alle Gäste mailen"
+ 
++#: src/features/admin/proxy-sign-in-card.tsx
++msgid "Make secret"
++msgstr "Geheimnis erzeugen"
++
+ #: src/features/admin/guests-screen.tsx
+ msgid "Make site admin"
+ msgstr "Zum Site-Admin machen"
+@@ -4437,6 +4473,10 @@ msgstr "Noch keine Vorschläge"
+ msgid "No RSVPs."
+ msgstr "Keine Zusagen."
+ 
++#: src/features/admin/proxy-sign-in-card.tsx
++msgid "No secret is set."
++msgstr "Kein Geheimnis ist gesetzt."
++
+ #: src/features/schedule/day-agenda.tsx
+ msgid "No sessions"
+ msgstr "Keine Sessions"
+@@ -4573,6 +4613,10 @@ msgstr "Jetzt"
+ msgid "Now · {at}"
+ msgstr "Jetzt · {at}"
+ 
++#: src/features/admin/proxy-sign-in-card.tsx
++msgid "Off: a site admin behind the proxy is a normal person and signs in with a password to administer."
++msgstr "Aus: Ein Site-Admin hinter dem Proxy ist eine normale Person und meldet sich zum Verwalten mit einem Passwort an."
++
+ #: src/features/people/prompt-text.ts
+ msgid "Offering"
+ msgstr "Ich biete"
+@@ -4605,6 +4649,10 @@ msgstr "Ein Punkt pro Session mit gemeldeter Zahl: ihre Zusagen (quer) gegen die
+ msgid "One dot per session: how many other sessions ran at the same time (across) against its RSVPs (up). A falling trend means crowded slots were weaker."
+ msgstr "Ein Punkt pro Session: wie viele andere Sessions zur gleichen Zeit liefen (quer) gegen ihre Zusagen (nach oben). Ein fallender Trend bedeutet, dass volle Zeitfenster schwächer waren."
+ 
++#: src/features/admin/proxy-sign-in-card.tsx
++msgid "One IP address or range (10.0.0.0/8) per line. Empty means no address check."
++msgstr "Eine IP-Adresse oder ein Bereich (10.0.0.0/8) pro Zeile. Leer bedeutet keine Adressprüfung."
++
+ #: src/features/admin/stats-figures.tsx
+ msgid "One row per person with RSVPs: sessions, days, hours booked, back-to-back pairs, overlapping pairs (double bookings) and the median gap."
+ msgstr "Eine Zeile pro Person mit Zusagen: Sessions, Tage, gebuchte Stunden, direkt aufeinanderfolgende Paare, überlappende Paare (Doppelbuchungen) und die mittlere Lücke."
+@@ -5141,6 +5189,14 @@ msgstr "Der Schutz deines Namens wurde gerade ausgeschaltet — bis du ihn wiede
+ msgid "Protection turned off"
+ msgstr "Schutz ausgeschaltet"
+ 
++#: src/features/admin/proxy-sign-in-card.tsx
++msgid "Proxy addresses"
++msgstr "Proxy-Adressen"
++
++#: src/features/admin/proxy-sign-in-card.tsx
++msgid "Proxy sign-in saved."
++msgstr "Proxy-Anmeldung gespeichert."
++
+ #: src/ui/label-badge.tsx
+ msgid "Purple"
+ msgstr "Lila"
+@@ -5224,6 +5280,10 @@ msgstr "Aktuelle Karte entfernen"
+ msgid "Remove RSVP {name}"
+ msgstr "Zusage von {name} entfernen"
+ 
++#: src/features/admin/proxy-sign-in-card.tsx
++msgid "Remove secret"
++msgstr "Geheimnis entfernen"
++
+ #: src/ui/data-table.tsx
+ msgid "Remove selected"
+ msgstr "Auswahl entfernen"
+@@ -5240,6 +5300,10 @@ msgstr "Diesen Kommentar entfernen? Die Autorin oder der Autor wird nicht benach
+ msgid "Remove?"
+ msgstr "Entfernen?"
+ 
++#: src/features/admin/proxy-sign-in-card.tsx
++msgid "Replace secret"
++msgstr "Geheimnis ersetzen"
++
+ #: src/features/admin/stats-text.ts
+ msgid "Replies"
+ msgstr "Antworten"
+@@ -5439,6 +5503,10 @@ msgstr "Treffen speichern"
+ msgid "Save phases"
+ msgstr "Phasen speichern"
+ 
++#: src/features/admin/proxy-sign-in-card.tsx
++msgid "Save proxy sign-in"
++msgstr "Proxy-Anmeldung speichern"
++
+ #: src/features/admin/settings-screen.tsx
+ msgid "Save settings"
+ msgstr "Einstellungen speichern"
+@@ -5467,6 +5535,7 @@ msgstr "Gespeichert!"
+ #: src/features/admin/event-sessions.tsx
+ #: src/features/admin/guests-screen.tsx
+ #: src/features/admin/locations-screen.tsx
++#: src/features/admin/proxy-sign-in-card.tsx
+ #: src/features/admin/settings-screen.tsx
+ #: src/features/comments/comments-section.tsx
+ #: src/features/meetings/availability-form.tsx
+@@ -5604,6 +5673,18 @@ msgstr "Suchen …"
+ msgid "Second quarter"
+ msgstr "Zweites Viertel"
+ 
++#: src/features/admin/proxy-sign-in-card.tsx
++msgid "Secret"
++msgstr "Geheimnis"
++
++#: src/features/admin/proxy-sign-in-card.tsx
++msgid "Secret copied"
++msgstr "Geheimnis kopiert"
++
++#: src/features/admin/proxy-sign-in-card.tsx
++msgid "Secret removed."
++msgstr "Geheimnis entfernt."
++
+ #. placeholder {0}: selection.rowLabel(row)
+ #: src/ui/data-table.tsx
+ msgid "Select {0}"
+@@ -5979,6 +6060,10 @@ msgstr "Anmelden"
+ msgid "Sign in as {name}"
+ msgstr "Als {name} anmelden"
+ 
++#: src/features/admin/proxy-sign-in-card.tsx
++msgid "Sign in through a proxy"
++msgstr "Über einen Proxy anmelden"
++
+ #: src/features/sign-in/account-security.tsx
+ msgid "Sign out"
+ msgstr "Abmelden"
+@@ -5988,10 +6073,18 @@ msgstr "Abmelden"
+ msgid "Sign out {device}"
+ msgstr "{device} abmelden"
+ 
++#: src/features/admin/proxy-sign-in-card.tsx
++msgid "Sign out address"
++msgstr "Adresse für die Abmeldung"
++
+ #: src/features/sign-in/account-security.tsx
+ msgid "Sign out unknown browser"
+ msgstr "Unbekannten Browser abmelden"
+ 
++#: src/features/admin/proxy-sign-in-card.tsx
++msgid "Sign-in through a proxy"
++msgstr "Anmeldung über einen Proxy"
++
+ #: src/features/people/contact-labels.ts
+ msgid "Signal"
+ msgstr "Signal"
+@@ -6009,6 +6102,10 @@ msgstr "Seit {0}"
+ msgid "Site admin"
+ msgstr "Site-Admin"
+ 
++#: src/features/admin/proxy-sign-in-card.tsx
++msgid "Site admins sign in through the proxy too"
++msgstr "Site-Admins melden sich auch über den Proxy an"
++
+ #: src/features/admin/settings-screen.tsx
+ msgid "Site settings"
+ msgstr "Website-Einstellungen"
+@@ -6467,6 +6564,10 @@ msgstr "Die vorhergesagten Spalten stammen aus dem Teilnahmemodell, an einer Ver
+ msgid "The proposal phase is over."
+ msgstr "Die Vorschlagsphase ist vorbei."
+ 
++#: src/features/admin/proxy-sign-in-card.tsx
++msgid "The proxy sends the secret in the X-SchellingBoard-Proxy-Secret header. Requests without it are not signed in."
++msgstr "Der Proxy sendet das Geheimnis im Header X-SchellingBoard-Proxy-Secret. Anfragen ohne es werden nicht angemeldet."
++
+ #: src/features/people/prompt-text.ts
+ msgid "The rabbit hole I fell down recently"
+ msgstr "Das Kaninchenloch, in das ich kürzlich gefallen bin"
+@@ -7290,6 +7391,10 @@ msgstr "Wo Mitglieder wohnen. Ein Ort erscheint nur, wenn mindestens 3 Mitgliede
+ msgid "Where people met. Places people typed themselves are counted as Other."
+ msgstr "Wo sich Leute trafen. Orte, die Leute selbst eingetippt haben, zählen als „Andere“."
+ 
++#: src/features/admin/proxy-sign-in-card.tsx
++msgid "Where Sign out leads. Empty hides Sign out."
++msgstr "Wohin „Abmelden“ führt. Leer blendet „Abmelden“ aus."
++
+ #: src/features/meetings/meeting-request-fields.tsx
+ msgid "Where to meet"
+ msgstr "Wo ihr euch trefft"
+@@ -7626,6 +7731,18 @@ msgstr "Deine Anfrage, {session} wieder einzublenden, wurde möglicherweise nich
+ msgid "Your request to show the session again might not have been saved."
+ msgstr "Deine Anfrage, die Session wieder einzublenden, wurde möglicherweise nicht gespeichert."
+ 
++#: src/features/admin/proxy-sign-in-card.tsx
++msgid "Your request to this page carried no {header} header. Check that the proxy sends it."
++msgstr "Deine Anfrage an diese Seite enthielt keinen {header}-Header. Prüfe, ob der Proxy ihn sendet."
++
++#: src/features/admin/proxy-sign-in-card.tsx
++msgid "Your request to this page carried the header and was trusted."
++msgstr "Deine Anfrage an diese Seite enthielt den Header und wurde als vertrauenswürdig angenommen."
++
++#: src/features/admin/proxy-sign-in-card.tsx
++msgid "Your request to this page carried the header, but it did not pass the secret or address check, so it is ignored."
++msgstr "Deine Anfrage an diese Seite enthielt den Header, bestand aber die Prüfung von Geheimnis oder Adresse nicht und wird ignoriert."
++
+ #: src/commands/vote.ts
+ msgid "Your request to vote on {proposal} might not have been saved."
+ msgstr "Deine Stimme für {proposal} wurde möglicherweise nicht gespeichert."
+diff --git a/apps/web/locales/en/messages.po b/apps/web/locales/en/messages.po
+index 6f018ec25..b5f5c00e4 100644
+--- a/apps/web/locales/en/messages.po
++++ b/apps/web/locales/en/messages.po
+@@ -879,6 +879,10 @@ msgstr "A ritual that keeps me sane"
+ msgid "A rule I always break"
+ msgstr "A rule I always break"
+ 
++#: src/features/admin/proxy-sign-in-card.tsx
++msgid "A secret is set."
++msgstr "A secret is set."
++
+ #: src/features/people/profile-form.tsx
+ msgid "A sentence or two"
+ msgstr "A sentence or two"
+@@ -1251,6 +1255,10 @@ msgstr "Anyone can currently act under your name. Enable protection so switching
+ msgid "Anyone can currently act under your name. Protect it so switching to your name requires your password."
+ msgstr "Anyone can currently act under your name. Protect it so switching to your name requires your password."
+ 
++#: src/features/admin/proxy-sign-in-card.tsx
++msgid "Anyone who reaches the app without the proxy can send the header and become any person. Set a secret or proxy addresses, unless no other path to the app exists."
++msgstr "Anyone who reaches the app without the proxy can send the header and become any person. Set a secret or proxy addresses, unless no other path to the app exists."
++
+ #: src/features/settings/settings-screen.tsx
+ msgid "Appearance (this device)"
+ msgstr "Appearance (this device)"
+@@ -2118,10 +2126,18 @@ msgstr "Copy link for {guestName}"
+ msgid "Copy of {title}"
+ msgstr "Copy of {title}"
+ 
++#: src/features/admin/proxy-sign-in-card.tsx
++msgid "Copy secret"
++msgstr "Copy secret"
++
+ #: src/ui/copy-link-button.tsx
+ msgid "Copy the address of this page, to share it or open it again later"
+ msgstr "Copy the address of this page, to share it or open it again later"
+ 
++#: src/features/admin/proxy-sign-in-card.tsx
++msgid "Copy the secret now. It is shown only once; the app keeps only a fingerprint."
++msgstr "Copy the secret now. It is shown only once; the app keeps only a fingerprint."
++
+ #: src/features/meetings/meeting-request-fields.tsx
+ msgid "Could not ask {name} for {slotLabel} on {dayLabel}. {error}"
+ msgstr "Could not ask {name} for {slotLabel} on {dayLabel}. {error}"
+@@ -2162,6 +2178,10 @@ msgstr "Could not cancel the 1-on-1."
+ msgid "Could not copy the link"
+ msgstr "Could not copy the link"
+ 
++#: src/features/admin/proxy-sign-in-card.tsx
++msgid "Could not copy the secret"
++msgstr "Could not copy the secret"
++
+ #: src/commands/session-mark.ts
+ msgid "Could not hide {session}."
+ msgstr "Could not hide {session}."
+@@ -2224,6 +2244,10 @@ msgstr "Could not load the names. Reload the page to try again."
+ msgid "Could not load the proposals."
+ msgstr "Could not load the proposals."
+ 
++#: src/app/admin-pages.tsx
++msgid "Could not load the proxy sign-in settings."
++msgstr "Could not load the proxy sign-in settings."
++
+ #: src/features/admin/event-sessions.tsx
+ msgid "Could not load the RSVPs."
+ msgstr "Could not load the RSVPs."
+@@ -3288,6 +3312,10 @@ msgstr "He/Him/His/They/etc."
+ msgid "He/They"
+ msgstr "He/They"
+ 
++#: src/features/admin/proxy-sign-in-card.tsx
++msgid "Header with the email"
++msgstr "Header with the email"
++
+ #: src/features/admin/stats-text.ts
+ msgid "Headline numbers"
+ msgstr "Headline numbers"
+@@ -3529,6 +3557,10 @@ msgstr "Icon"
+ msgid "Identity"
+ msgstr "Identity"
+ 
++#: src/features/admin/proxy-sign-in-card.tsx
++msgid "If a sign-in proxy (oauth2-proxy, Authelia, and similar) sits in front of this site, people it has signed in act as the person with the email it sends. They pick no name."
++msgstr "If a sign-in proxy (oauth2-proxy, Authelia, and similar) sits in front of this site, people it has signed in act as the person with the email it sends. They pick no name."
++
+ #: src/features/people/prompt-text.ts
+ msgid "If I had a second career, it would be"
+ msgstr "If I had a second career, it would be"
+@@ -3932,6 +3964,10 @@ msgstr "Looking for a co-host: {cohostNote}"
+ msgid "Mail new links to all guests"
+ msgstr "Mail new links to all guests"
+ 
++#: src/features/admin/proxy-sign-in-card.tsx
++msgid "Make secret"
++msgstr "Make secret"
++
+ #: src/features/admin/guests-screen.tsx
+ msgid "Make site admin"
+ msgstr "Make site admin"
+@@ -4437,6 +4473,10 @@ msgstr "No proposals yet"
+ msgid "No RSVPs."
+ msgstr "No RSVPs."
+ 
++#: src/features/admin/proxy-sign-in-card.tsx
++msgid "No secret is set."
++msgstr "No secret is set."
++
+ #: src/features/schedule/day-agenda.tsx
+ msgid "No sessions"
+ msgstr "No sessions"
+@@ -4573,6 +4613,10 @@ msgstr "Now"
+ msgid "Now · {at}"
+ msgstr "Now · {at}"
+ 
++#: src/features/admin/proxy-sign-in-card.tsx
++msgid "Off: a site admin behind the proxy is a normal person and signs in with a password to administer."
++msgstr "Off: a site admin behind the proxy is a normal person and signs in with a password to administer."
++
+ #: src/features/people/prompt-text.ts
+ msgid "Offering"
+ msgstr "Offering"
+@@ -4605,6 +4649,10 @@ msgstr "One dot per session with a reported count: its RSVPs (across) against th
+ msgid "One dot per session: how many other sessions ran at the same time (across) against its RSVPs (up). A falling trend means crowded slots were weaker."
+ msgstr "One dot per session: how many other sessions ran at the same time (across) against its RSVPs (up). A falling trend means crowded slots were weaker."
+ 
++#: src/features/admin/proxy-sign-in-card.tsx
++msgid "One IP address or range (10.0.0.0/8) per line. Empty means no address check."
++msgstr "One IP address or range (10.0.0.0/8) per line. Empty means no address check."
++
+ #: src/features/admin/stats-figures.tsx
+ msgid "One row per person with RSVPs: sessions, days, hours booked, back-to-back pairs, overlapping pairs (double bookings) and the median gap."
+ msgstr "One row per person with RSVPs: sessions, days, hours booked, back-to-back pairs, overlapping pairs (double bookings) and the median gap."
+@@ -5141,6 +5189,14 @@ msgstr "Protection on your name was just turned off — anyone can now act under
+ msgid "Protection turned off"
+ msgstr "Protection turned off"
+ 
++#: src/features/admin/proxy-sign-in-card.tsx
++msgid "Proxy addresses"
++msgstr "Proxy addresses"
++
++#: src/features/admin/proxy-sign-in-card.tsx
++msgid "Proxy sign-in saved."
++msgstr "Proxy sign-in saved."
++
+ #: src/ui/label-badge.tsx
+ msgid "Purple"
+ msgstr "Purple"
+@@ -5224,6 +5280,10 @@ msgstr "Remove current map"
+ msgid "Remove RSVP {name}"
+ msgstr "Remove RSVP {name}"
+ 
++#: src/features/admin/proxy-sign-in-card.tsx
++msgid "Remove secret"
++msgstr "Remove secret"
++
+ #: src/ui/data-table.tsx
+ msgid "Remove selected"
+ msgstr "Remove selected"
+@@ -5240,6 +5300,10 @@ msgstr "Remove this comment? Its author is not notified."
+ msgid "Remove?"
+ msgstr "Remove?"
+ 
++#: src/features/admin/proxy-sign-in-card.tsx
++msgid "Replace secret"
++msgstr "Replace secret"
++
+ #: src/features/admin/stats-text.ts
+ msgid "Replies"
+ msgstr "Replies"
+@@ -5439,6 +5503,10 @@ msgstr "Save meetings"
+ msgid "Save phases"
+ msgstr "Save phases"
+ 
++#: src/features/admin/proxy-sign-in-card.tsx
++msgid "Save proxy sign-in"
++msgstr "Save proxy sign-in"
++
+ #: src/features/admin/settings-screen.tsx
+ msgid "Save settings"
+ msgstr "Save settings"
+@@ -5467,6 +5535,7 @@ msgstr "Saved!"
+ #: src/features/admin/event-sessions.tsx
+ #: src/features/admin/guests-screen.tsx
+ #: src/features/admin/locations-screen.tsx
++#: src/features/admin/proxy-sign-in-card.tsx
+ #: src/features/admin/settings-screen.tsx
+ #: src/features/comments/comments-section.tsx
+ #: src/features/meetings/availability-form.tsx
+@@ -5604,6 +5673,18 @@ msgstr "Search…"
+ msgid "Second quarter"
+ msgstr "Second quarter"
+ 
++#: src/features/admin/proxy-sign-in-card.tsx
++msgid "Secret"
++msgstr "Secret"
++
++#: src/features/admin/proxy-sign-in-card.tsx
++msgid "Secret copied"
++msgstr "Secret copied"
++
++#: src/features/admin/proxy-sign-in-card.tsx
++msgid "Secret removed."
++msgstr "Secret removed."
++
+ #. placeholder {0}: selection.rowLabel(row)
+ #: src/ui/data-table.tsx
+ msgid "Select {0}"
+@@ -5979,6 +6060,10 @@ msgstr "Sign in"
+ msgid "Sign in as {name}"
+ msgstr "Sign in as {name}"
+ 
++#: src/features/admin/proxy-sign-in-card.tsx
++msgid "Sign in through a proxy"
++msgstr "Sign in through a proxy"
++
+ #: src/features/sign-in/account-security.tsx
+ msgid "Sign out"
+ msgstr "Sign out"
+@@ -5988,10 +6073,18 @@ msgstr "Sign out"
+ msgid "Sign out {device}"
+ msgstr "Sign out {device}"
+ 
++#: src/features/admin/proxy-sign-in-card.tsx
++msgid "Sign out address"
++msgstr "Sign out address"
++
+ #: src/features/sign-in/account-security.tsx
+ msgid "Sign out unknown browser"
+ msgstr "Sign out unknown browser"
+ 
++#: src/features/admin/proxy-sign-in-card.tsx
++msgid "Sign-in through a proxy"
++msgstr "Sign-in through a proxy"
++
+ #: src/features/people/contact-labels.ts
+ msgid "Signal"
+ msgstr "Signal"
+@@ -6009,6 +6102,10 @@ msgstr "Since {0}"
+ msgid "Site admin"
+ msgstr "Site admin"
+ 
++#: src/features/admin/proxy-sign-in-card.tsx
++msgid "Site admins sign in through the proxy too"
++msgstr "Site admins sign in through the proxy too"
++
+ #: src/features/admin/settings-screen.tsx
+ msgid "Site settings"
+ msgstr "Site settings"
+@@ -6467,6 +6564,10 @@ msgstr "The predicted columns come from the attendance model, fitted on one even
+ msgid "The proposal phase is over."
+ msgstr "The proposal phase is over."
+ 
++#: src/features/admin/proxy-sign-in-card.tsx
++msgid "The proxy sends the secret in the X-SchellingBoard-Proxy-Secret header. Requests without it are not signed in."
++msgstr "The proxy sends the secret in the X-SchellingBoard-Proxy-Secret header. Requests without it are not signed in."
++
+ #: src/features/people/prompt-text.ts
+ msgid "The rabbit hole I fell down recently"
+ msgstr "The rabbit hole I fell down recently"
+@@ -7290,6 +7391,10 @@ msgstr "Where members are based. A place appears only when at least 3 members sh
+ msgid "Where people met. Places people typed themselves are counted as Other."
+ msgstr "Where people met. Places people typed themselves are counted as Other."
+ 
++#: src/features/admin/proxy-sign-in-card.tsx
++msgid "Where Sign out leads. Empty hides Sign out."
++msgstr "Where Sign out leads. Empty hides Sign out."
++
+ #: src/features/meetings/meeting-request-fields.tsx
+ msgid "Where to meet"
+ msgstr "Where to meet"
+@@ -7626,6 +7731,18 @@ msgstr "Your request to show {session} again might not have been saved."
+ msgid "Your request to show the session again might not have been saved."
+ msgstr "Your request to show the session again might not have been saved."
+ 
++#: src/features/admin/proxy-sign-in-card.tsx
++msgid "Your request to this page carried no {header} header. Check that the proxy sends it."
++msgstr "Your request to this page carried no {header} header. Check that the proxy sends it."
++
++#: src/features/admin/proxy-sign-in-card.tsx
++msgid "Your request to this page carried the header and was trusted."
++msgstr "Your request to this page carried the header and was trusted."
++
++#: src/features/admin/proxy-sign-in-card.tsx
++msgid "Your request to this page carried the header, but it did not pass the secret or address check, so it is ignored."
++msgstr "Your request to this page carried the header, but it did not pass the secret or address check, so it is ignored."
++
+ #: src/commands/vote.ts
+ msgid "Your request to vote on {proposal} might not have been saved."
+ msgstr "Your request to vote on {proposal} might not have been saved."
+diff --git a/apps/web/locales/es-ES/messages.po b/apps/web/locales/es-ES/messages.po
+index c27c183f1..8bc6d48cd 100644
+--- a/apps/web/locales/es-ES/messages.po
++++ b/apps/web/locales/es-ES/messages.po
+@@ -879,6 +879,10 @@ msgstr "Un ritual que me mantiene cuerdo"
+ msgid "A rule I always break"
+ msgstr "Una regla que siempre rompo"
+ 
++#: src/features/admin/proxy-sign-in-card.tsx
++msgid "A secret is set."
++msgstr "Hay un secreto definido."
++
+ #: src/features/people/profile-form.tsx
+ msgid "A sentence or two"
+ msgstr "Una o dos frases"
+@@ -1251,6 +1255,10 @@ msgstr "Ahora cualquiera puede actuar con tu nombre. Activa la protección para
+ msgid "Anyone can currently act under your name. Protect it so switching to your name requires your password."
+ msgstr "Ahora cualquiera puede actuar con tu nombre. Protégelo para que cambiar a tu nombre requiera tu contraseña."
+ 
++#: src/features/admin/proxy-sign-in-card.tsx
++msgid "Anyone who reaches the app without the proxy can send the header and become any person. Set a secret or proxy addresses, unless no other path to the app exists."
++msgstr "Quien llegue a la app sin pasar por el proxy puede enviar la cabecera y hacerse pasar por cualquier persona. Define un secreto o direcciones del proxy, salvo que no exista otra vía de acceso a la app."
++
+ #: src/features/settings/settings-screen.tsx
+ msgid "Appearance (this device)"
+ msgstr "Apariencia (este dispositivo)"
+@@ -2118,10 +2126,18 @@ msgstr "Copiar enlace de {guestName}"
+ msgid "Copy of {title}"
+ msgstr "Copia de {title}"
+ 
++#: src/features/admin/proxy-sign-in-card.tsx
++msgid "Copy secret"
++msgstr "Copiar secreto"
++
+ #: src/ui/copy-link-button.tsx
+ msgid "Copy the address of this page, to share it or open it again later"
+ msgstr "Copia la dirección de esta página para compartirla o volver a abrirla más tarde"
+ 
++#: src/features/admin/proxy-sign-in-card.tsx
++msgid "Copy the secret now. It is shown only once; the app keeps only a fingerprint."
++msgstr "Copia el secreto ahora. Solo se muestra una vez; la app guarda únicamente una huella."
++
+ #: src/features/meetings/meeting-request-fields.tsx
+ msgid "Could not ask {name} for {slotLabel} on {dayLabel}. {error}"
+ msgstr "No se pudo pedir a {name} {slotLabel} el {dayLabel}. {error}"
+@@ -2162,6 +2178,10 @@ msgstr "No se pudo cancelar el 1 a 1."
+ msgid "Could not copy the link"
+ msgstr "No se pudo copiar el enlace"
+ 
++#: src/features/admin/proxy-sign-in-card.tsx
++msgid "Could not copy the secret"
++msgstr "No se pudo copiar el secreto"
++
+ #: src/commands/session-mark.ts
+ msgid "Could not hide {session}."
+ msgstr "No se pudo ocultar {session}."
+@@ -2224,6 +2244,10 @@ msgstr "No se pudieron cargar los nombres. Recarga la página para volver a inte
+ msgid "Could not load the proposals."
+ msgstr "No se pudieron cargar las propuestas."
+ 
++#: src/app/admin-pages.tsx
++msgid "Could not load the proxy sign-in settings."
++msgstr "No se pudieron cargar los ajustes del inicio de sesión mediante proxy."
++
+ #: src/features/admin/event-sessions.tsx
+ msgid "Could not load the RSVPs."
+ msgstr "No se pudieron cargar las confirmaciones."
+@@ -3288,6 +3312,10 @@ msgstr "Él/Ella/Elle/etc."
+ msgid "He/They"
+ msgstr "Él/Elle"
+ 
++#: src/features/admin/proxy-sign-in-card.tsx
++msgid "Header with the email"
++msgstr "Cabecera con el correo electrónico"
++
+ #: src/features/admin/stats-text.ts
+ msgid "Headline numbers"
+ msgstr "Cifras principales"
+@@ -3529,6 +3557,10 @@ msgstr "Icono"
+ msgid "Identity"
+ msgstr "Identidad"
+ 
++#: src/features/admin/proxy-sign-in-card.tsx
++msgid "If a sign-in proxy (oauth2-proxy, Authelia, and similar) sits in front of this site, people it has signed in act as the person with the email it sends. They pick no name."
++msgstr "Si un proxy de inicio de sesión (oauth2-proxy, Authelia y similares) está delante de este sitio, las personas que ha autenticado actúan como la persona con el correo que envía. No eligen ningún nombre."
++
+ #: src/features/people/prompt-text.ts
+ msgid "If I had a second career, it would be"
+ msgstr "Si tuviera una segunda carrera, sería"
+@@ -3932,6 +3964,10 @@ msgstr "Se busca coanfitrión: {cohostNote}"
+ msgid "Mail new links to all guests"
+ msgstr "Enviar nuevos enlaces a todos los invitados"
+ 
++#: src/features/admin/proxy-sign-in-card.tsx
++msgid "Make secret"
++msgstr "Crear secreto"
++
+ #: src/features/admin/guests-screen.tsx
+ msgid "Make site admin"
+ msgstr "Hacer administrador del sitio"
+@@ -4437,6 +4473,10 @@ msgstr "Aún no hay propuestas"
+ msgid "No RSVPs."
+ msgstr "Sin confirmaciones."
+ 
++#: src/features/admin/proxy-sign-in-card.tsx
++msgid "No secret is set."
++msgstr "No hay ningún secreto definido."
++
+ #: src/features/schedule/day-agenda.tsx
+ msgid "No sessions"
+ msgstr "Sin sesiones"
+@@ -4573,6 +4613,10 @@ msgstr "Ahora"
+ msgid "Now · {at}"
+ msgstr "Ahora · {at}"
+ 
++#: src/features/admin/proxy-sign-in-card.tsx
++msgid "Off: a site admin behind the proxy is a normal person and signs in with a password to administer."
++msgstr "Desactivado: un administrador del sitio detrás del proxy es una persona normal y inicia sesión con contraseña para administrar."
++
+ #: src/features/people/prompt-text.ts
+ msgid "Offering"
+ msgstr "Ofrezco"
+@@ -4605,6 +4649,10 @@ msgstr "Un punto por sesión con recuento declarado: sus confirmaciones (horizon
+ msgid "One dot per session: how many other sessions ran at the same time (across) against its RSVPs (up). A falling trend means crowded slots were weaker."
+ msgstr "Un punto por sesión: cuántas otras sesiones coincidieron en el tiempo (horizontal) frente a sus confirmaciones (vertical). Una tendencia a la baja significa que las franjas concurridas fueron más débiles."
+ 
++#: src/features/admin/proxy-sign-in-card.tsx
++msgid "One IP address or range (10.0.0.0/8) per line. Empty means no address check."
++msgstr "Una dirección IP o rango (10.0.0.0/8) por línea. Vacío significa sin comprobación de dirección."
++
+ #: src/features/admin/stats-figures.tsx
+ msgid "One row per person with RSVPs: sessions, days, hours booked, back-to-back pairs, overlapping pairs (double bookings) and the median gap."
+ msgstr "Una fila por persona con confirmaciones: sesiones, días, horas reservadas, pares seguidos, pares solapados (reservas dobles) y hueco mediano."
+@@ -5141,6 +5189,14 @@ msgstr "La protección de tu nombre se acaba de desactivar: cualquiera puede act
+ msgid "Protection turned off"
+ msgstr "Protección desactivada"
+ 
++#: src/features/admin/proxy-sign-in-card.tsx
++msgid "Proxy addresses"
++msgstr "Direcciones del proxy"
++
++#: src/features/admin/proxy-sign-in-card.tsx
++msgid "Proxy sign-in saved."
++msgstr "Inicio de sesión mediante proxy guardado."
++
+ #: src/ui/label-badge.tsx
+ msgid "Purple"
+ msgstr "Morado"
+@@ -5224,6 +5280,10 @@ msgstr "Quitar mapa actual"
+ msgid "Remove RSVP {name}"
+ msgstr "Quitar confirmación de {name}"
+ 
++#: src/features/admin/proxy-sign-in-card.tsx
++msgid "Remove secret"
++msgstr "Quitar secreto"
++
+ #: src/ui/data-table.tsx
+ msgid "Remove selected"
+ msgstr "Quitar seleccionados"
+@@ -5240,6 +5300,10 @@ msgstr "¿Quitar este comentario? Su autor no recibe aviso."
+ msgid "Remove?"
+ msgstr "¿Quitar?"
+ 
++#: src/features/admin/proxy-sign-in-card.tsx
++msgid "Replace secret"
++msgstr "Reemplazar secreto"
++
+ #: src/features/admin/stats-text.ts
+ msgid "Replies"
+ msgstr "Respuestas"
+@@ -5439,6 +5503,10 @@ msgstr "Guardar reuniones"
+ msgid "Save phases"
+ msgstr "Guardar fases"
+ 
++#: src/features/admin/proxy-sign-in-card.tsx
++msgid "Save proxy sign-in"
++msgstr "Guardar inicio de sesión mediante proxy"
++
+ #: src/features/admin/settings-screen.tsx
+ msgid "Save settings"
+ msgstr "Guardar ajustes"
+@@ -5467,6 +5535,7 @@ msgstr "¡Guardado!"
+ #: src/features/admin/event-sessions.tsx
+ #: src/features/admin/guests-screen.tsx
+ #: src/features/admin/locations-screen.tsx
++#: src/features/admin/proxy-sign-in-card.tsx
+ #: src/features/admin/settings-screen.tsx
+ #: src/features/comments/comments-section.tsx
+ #: src/features/meetings/availability-form.tsx
+@@ -5604,6 +5673,18 @@ msgstr "Buscar…"
+ msgid "Second quarter"
+ msgstr "Segundo cuarto"
+ 
++#: src/features/admin/proxy-sign-in-card.tsx
++msgid "Secret"
++msgstr "Secreto"
++
++#: src/features/admin/proxy-sign-in-card.tsx
++msgid "Secret copied"
++msgstr "Secreto copiado"
++
++#: src/features/admin/proxy-sign-in-card.tsx
++msgid "Secret removed."
++msgstr "Secreto eliminado."
++
+ #. placeholder {0}: selection.rowLabel(row)
+ #: src/ui/data-table.tsx
+ msgid "Select {0}"
+@@ -5979,6 +6060,10 @@ msgstr "Iniciar sesión"
+ msgid "Sign in as {name}"
+ msgstr "Iniciar sesión como {name}"
+ 
++#: src/features/admin/proxy-sign-in-card.tsx
++msgid "Sign in through a proxy"
++msgstr "Iniciar sesión mediante proxy"
++
+ #: src/features/sign-in/account-security.tsx
+ msgid "Sign out"
+ msgstr "Cerrar sesión"
+@@ -5988,10 +6073,18 @@ msgstr "Cerrar sesión"
+ msgid "Sign out {device}"
+ msgstr "Cerrar sesión de {device}"
+ 
++#: src/features/admin/proxy-sign-in-card.tsx
++msgid "Sign out address"
++msgstr "Dirección de cierre de sesión"
++
+ #: src/features/sign-in/account-security.tsx
+ msgid "Sign out unknown browser"
+ msgstr "Cerrar sesión del navegador desconocido"
+ 
++#: src/features/admin/proxy-sign-in-card.tsx
++msgid "Sign-in through a proxy"
++msgstr "Inicio de sesión mediante proxy"
++
+ #: src/features/people/contact-labels.ts
+ msgid "Signal"
+ msgstr "Signal"
+@@ -6009,6 +6102,10 @@ msgstr "Desde {0}"
+ msgid "Site admin"
+ msgstr "Administrador del sitio"
+ 
++#: src/features/admin/proxy-sign-in-card.tsx
++msgid "Site admins sign in through the proxy too"
++msgstr "Los administradores del sitio también inician sesión mediante el proxy"
++
+ #: src/features/admin/settings-screen.tsx
+ msgid "Site settings"
+ msgstr "Ajustes del sitio"
+@@ -6467,6 +6564,10 @@ msgstr "Las columnas previstas salen del modelo de asistencia, ajustado con un e
+ msgid "The proposal phase is over."
+ msgstr "La fase de propuestas ha terminado."
+ 
++#: src/features/admin/proxy-sign-in-card.tsx
++msgid "The proxy sends the secret in the X-SchellingBoard-Proxy-Secret header. Requests without it are not signed in."
++msgstr "El proxy envía el secreto en la cabecera X-SchellingBoard-Proxy-Secret. Las solicitudes sin él no inician sesión."
++
+ #: src/features/people/prompt-text.ts
+ msgid "The rabbit hole I fell down recently"
+ msgstr "La madriguera en la que caí hace poco"
+@@ -7290,6 +7391,10 @@ msgstr "Dónde viven los miembros. Un lugar aparece solo cuando al menos 3 miemb
+ msgid "Where people met. Places people typed themselves are counted as Other."
+ msgstr "Dónde se encontró la gente. Los lugares que la gente escribió ella misma cuentan como Otro."
+ 
++#: src/features/admin/proxy-sign-in-card.tsx
++msgid "Where Sign out leads. Empty hides Sign out."
++msgstr "Adónde lleva «Cerrar sesión». Vacío oculta «Cerrar sesión»."
++
+ #: src/features/meetings/meeting-request-fields.tsx
+ msgid "Where to meet"
+ msgstr "Dónde quedar"
+@@ -7626,6 +7731,18 @@ msgstr "Puede que tu solicitud para volver a mostrar {session} no se haya guarda
+ msgid "Your request to show the session again might not have been saved."
+ msgstr "Puede que tu solicitud para volver a mostrar la sesión no se haya guardado."
+ 
++#: src/features/admin/proxy-sign-in-card.tsx
++msgid "Your request to this page carried no {header} header. Check that the proxy sends it."
++msgstr "Tu solicitud a esta página no incluía la cabecera {header}. Comprueba que el proxy la envía."
++
++#: src/features/admin/proxy-sign-in-card.tsx
++msgid "Your request to this page carried the header and was trusted."
++msgstr "Tu solicitud a esta página incluía la cabecera y se consideró de confianza."
++
++#: src/features/admin/proxy-sign-in-card.tsx
++msgid "Your request to this page carried the header, but it did not pass the secret or address check, so it is ignored."
++msgstr "Tu solicitud a esta página incluía la cabecera, pero no superó la comprobación del secreto o de la dirección, así que se ignora."
++
+ #: src/commands/vote.ts
+ msgid "Your request to vote on {proposal} might not have been saved."
+ msgstr "Puede que tu solicitud para votar en {proposal} no se haya guardado."
+diff --git a/apps/web/locales/pseudo-LOCALE/messages.po b/apps/web/locales/pseudo-LOCALE/messages.po
+index 09a02622d..7b6698129 100644
+--- a/apps/web/locales/pseudo-LOCALE/messages.po
++++ b/apps/web/locales/pseudo-LOCALE/messages.po
+@@ -879,6 +879,10 @@ msgstr ""
+ msgid "A rule I always break"
+ msgstr ""
+ 
++#: src/features/admin/proxy-sign-in-card.tsx
++msgid "A secret is set."
++msgstr ""
++
+ #: src/features/people/profile-form.tsx
+ msgid "A sentence or two"
+ msgstr ""
+@@ -1251,6 +1255,10 @@ msgstr ""
+ msgid "Anyone can currently act under your name. Protect it so switching to your name requires your password."
+ msgstr ""
+ 
++#: src/features/admin/proxy-sign-in-card.tsx
++msgid "Anyone who reaches the app without the proxy can send the header and become any person. Set a secret or proxy addresses, unless no other path to the app exists."
++msgstr ""
++
+ #: src/features/settings/settings-screen.tsx
+ msgid "Appearance (this device)"
+ msgstr ""
+@@ -2118,10 +2126,18 @@ msgstr ""
+ msgid "Copy of {title}"
+ msgstr ""
+ 
++#: src/features/admin/proxy-sign-in-card.tsx
++msgid "Copy secret"
++msgstr ""
++
+ #: src/ui/copy-link-button.tsx
+ msgid "Copy the address of this page, to share it or open it again later"
+ msgstr ""
+ 
++#: src/features/admin/proxy-sign-in-card.tsx
++msgid "Copy the secret now. It is shown only once; the app keeps only a fingerprint."
++msgstr ""
++
+ #: src/features/meetings/meeting-request-fields.tsx
+ msgid "Could not ask {name} for {slotLabel} on {dayLabel}. {error}"
+ msgstr ""
+@@ -2162,6 +2178,10 @@ msgstr ""
+ msgid "Could not copy the link"
+ msgstr ""
+ 
++#: src/features/admin/proxy-sign-in-card.tsx
++msgid "Could not copy the secret"
++msgstr ""
++
+ #: src/commands/session-mark.ts
+ msgid "Could not hide {session}."
+ msgstr ""
+@@ -2224,6 +2244,10 @@ msgstr ""
+ msgid "Could not load the proposals."
+ msgstr ""
+ 
++#: src/app/admin-pages.tsx
++msgid "Could not load the proxy sign-in settings."
++msgstr ""
++
+ #: src/features/admin/event-sessions.tsx
+ msgid "Could not load the RSVPs."
+ msgstr ""
+@@ -3288,6 +3312,10 @@ msgstr ""
+ msgid "He/They"
+ msgstr ""
+ 
++#: src/features/admin/proxy-sign-in-card.tsx
++msgid "Header with the email"
++msgstr ""
++
+ #: src/features/admin/stats-text.ts
+ msgid "Headline numbers"
+ msgstr ""
+@@ -3529,6 +3557,10 @@ msgstr ""
+ msgid "Identity"
+ msgstr ""
+ 
++#: src/features/admin/proxy-sign-in-card.tsx
++msgid "If a sign-in proxy (oauth2-proxy, Authelia, and similar) sits in front of this site, people it has signed in act as the person with the email it sends. They pick no name."
++msgstr ""
++
+ #: src/features/people/prompt-text.ts
+ msgid "If I had a second career, it would be"
+ msgstr ""
+@@ -3932,6 +3964,10 @@ msgstr ""
+ msgid "Mail new links to all guests"
+ msgstr ""
+ 
++#: src/features/admin/proxy-sign-in-card.tsx
++msgid "Make secret"
++msgstr ""
++
+ #: src/features/admin/guests-screen.tsx
+ msgid "Make site admin"
+ msgstr ""
+@@ -4437,6 +4473,10 @@ msgstr ""
+ msgid "No RSVPs."
+ msgstr ""
+ 
++#: src/features/admin/proxy-sign-in-card.tsx
++msgid "No secret is set."
++msgstr ""
++
+ #: src/features/schedule/day-agenda.tsx
+ msgid "No sessions"
+ msgstr ""
+@@ -4573,6 +4613,10 @@ msgstr ""
+ msgid "Now · {at}"
+ msgstr ""
+ 
++#: src/features/admin/proxy-sign-in-card.tsx
++msgid "Off: a site admin behind the proxy is a normal person and signs in with a password to administer."
++msgstr ""
++
+ #: src/features/people/prompt-text.ts
+ msgid "Offering"
+ msgstr ""
+@@ -4605,6 +4649,10 @@ msgstr ""
+ msgid "One dot per session: how many other sessions ran at the same time (across) against its RSVPs (up). A falling trend means crowded slots were weaker."
+ msgstr ""
+ 
++#: src/features/admin/proxy-sign-in-card.tsx
++msgid "One IP address or range (10.0.0.0/8) per line. Empty means no address check."
++msgstr ""
++
+ #: src/features/admin/stats-figures.tsx
+ msgid "One row per person with RSVPs: sessions, days, hours booked, back-to-back pairs, overlapping pairs (double bookings) and the median gap."
+ msgstr ""
+@@ -5141,6 +5189,14 @@ msgstr ""
+ msgid "Protection turned off"
+ msgstr ""
+ 
++#: src/features/admin/proxy-sign-in-card.tsx
++msgid "Proxy addresses"
++msgstr ""
++
++#: src/features/admin/proxy-sign-in-card.tsx
++msgid "Proxy sign-in saved."
++msgstr ""
++
+ #: src/ui/label-badge.tsx
+ msgid "Purple"
+ msgstr ""
+@@ -5224,6 +5280,10 @@ msgstr ""
+ msgid "Remove RSVP {name}"
+ msgstr ""
+ 
++#: src/features/admin/proxy-sign-in-card.tsx
++msgid "Remove secret"
++msgstr ""
++
+ #: src/ui/data-table.tsx
+ msgid "Remove selected"
+ msgstr ""
+@@ -5240,6 +5300,10 @@ msgstr ""
+ msgid "Remove?"
+ msgstr ""
+ 
++#: src/features/admin/proxy-sign-in-card.tsx
++msgid "Replace secret"
++msgstr ""
++
+ #: src/features/admin/stats-text.ts
+ msgid "Replies"
+ msgstr ""
+@@ -5439,6 +5503,10 @@ msgstr ""
+ msgid "Save phases"
+ msgstr ""
+ 
++#: src/features/admin/proxy-sign-in-card.tsx
++msgid "Save proxy sign-in"
++msgstr ""
++
+ #: src/features/admin/settings-screen.tsx
+ msgid "Save settings"
+ msgstr ""
+@@ -5467,6 +5535,7 @@ msgstr ""
+ #: src/features/admin/event-sessions.tsx
+ #: src/features/admin/guests-screen.tsx
+ #: src/features/admin/locations-screen.tsx
++#: src/features/admin/proxy-sign-in-card.tsx
+ #: src/features/admin/settings-screen.tsx
+ #: src/features/comments/comments-section.tsx
+ #: src/features/meetings/availability-form.tsx
+@@ -5604,6 +5673,18 @@ msgstr ""
+ msgid "Second quarter"
+ msgstr ""
+ 
++#: src/features/admin/proxy-sign-in-card.tsx
++msgid "Secret"
++msgstr ""
++
++#: src/features/admin/proxy-sign-in-card.tsx
++msgid "Secret copied"
++msgstr ""
++
++#: src/features/admin/proxy-sign-in-card.tsx
++msgid "Secret removed."
++msgstr ""
++
+ #. placeholder {0}: selection.rowLabel(row)
+ #: src/ui/data-table.tsx
+ msgid "Select {0}"
+@@ -5979,6 +6060,10 @@ msgstr ""
+ msgid "Sign in as {name}"
+ msgstr ""
+ 
++#: src/features/admin/proxy-sign-in-card.tsx
++msgid "Sign in through a proxy"
++msgstr ""
++
+ #: src/features/sign-in/account-security.tsx
+ msgid "Sign out"
+ msgstr ""
+@@ -5988,10 +6073,18 @@ msgstr ""
+ msgid "Sign out {device}"
+ msgstr ""
+ 
++#: src/features/admin/proxy-sign-in-card.tsx
++msgid "Sign out address"
++msgstr ""
++
+ #: src/features/sign-in/account-security.tsx
+ msgid "Sign out unknown browser"
+ msgstr ""
+ 
++#: src/features/admin/proxy-sign-in-card.tsx
++msgid "Sign-in through a proxy"
++msgstr ""
++
+ #: src/features/people/contact-labels.ts
+ msgid "Signal"
+ msgstr ""
+@@ -6009,6 +6102,10 @@ msgstr ""
+ msgid "Site admin"
+ msgstr ""
+ 
++#: src/features/admin/proxy-sign-in-card.tsx
++msgid "Site admins sign in through the proxy too"
++msgstr ""
++
+ #: src/features/admin/settings-screen.tsx
+ msgid "Site settings"
+ msgstr ""
+@@ -6467,6 +6564,10 @@ msgstr ""
+ msgid "The proposal phase is over."
+ msgstr ""
+ 
++#: src/features/admin/proxy-sign-in-card.tsx
++msgid "The proxy sends the secret in the X-SchellingBoard-Proxy-Secret header. Requests without it are not signed in."
++msgstr ""
++
+ #: src/features/people/prompt-text.ts
+ msgid "The rabbit hole I fell down recently"
+ msgstr ""
+@@ -7290,6 +7391,10 @@ msgstr ""
+ msgid "Where people met. Places people typed themselves are counted as Other."
+ msgstr ""
+ 
++#: src/features/admin/proxy-sign-in-card.tsx
++msgid "Where Sign out leads. Empty hides Sign out."
++msgstr ""
++
+ #: src/features/meetings/meeting-request-fields.tsx
+ msgid "Where to meet"
+ msgstr ""
+@@ -7626,6 +7731,18 @@ msgstr ""
+ msgid "Your request to show the session again might not have been saved."
+ msgstr ""
+ 
++#: src/features/admin/proxy-sign-in-card.tsx
++msgid "Your request to this page carried no {header} header. Check that the proxy sends it."
++msgstr ""
++
++#: src/features/admin/proxy-sign-in-card.tsx
++msgid "Your request to this page carried the header and was trusted."
++msgstr ""
++
++#: src/features/admin/proxy-sign-in-card.tsx
++msgid "Your request to this page carried the header, but it did not pass the secret or address check, so it is ignored."
++msgstr ""
++
+ #: src/commands/vote.ts
+ msgid "Your request to vote on {proposal} might not have been saved."
+ msgstr ""
+diff --git a/apps/web/locales/pt-PT/messages.po b/apps/web/locales/pt-PT/messages.po
+index a846fb6e8..8117c9091 100644
+--- a/apps/web/locales/pt-PT/messages.po
++++ b/apps/web/locales/pt-PT/messages.po
+@@ -879,6 +879,10 @@ msgstr "Um ritual que me mantém são"
+ msgid "A rule I always break"
+ msgstr "Uma regra que quebro sempre"
+ 
++#: src/features/admin/proxy-sign-in-card.tsx
++msgid "A secret is set."
++msgstr "Há um segredo definido."
++
+ #: src/features/people/profile-form.tsx
+ msgid "A sentence or two"
+ msgstr "Uma ou duas frases"
+@@ -1251,6 +1255,10 @@ msgstr "Neste momento, qualquer pessoa pode agir em teu nome. Ativa a proteção
+ msgid "Anyone can currently act under your name. Protect it so switching to your name requires your password."
+ msgstr "Neste momento, qualquer pessoa pode agir em teu nome. Protege-o para que mudar para o teu nome exija a tua palavra-passe."
+ 
++#: src/features/admin/proxy-sign-in-card.tsx
++msgid "Anyone who reaches the app without the proxy can send the header and become any person. Set a secret or proxy addresses, unless no other path to the app exists."
++msgstr "Quem chegar à app sem passar pelo proxy pode enviar o cabeçalho e passar por qualquer pessoa. Defina um segredo ou endereços do proxy, a menos que não exista outro caminho até à app."
++
+ #: src/features/settings/settings-screen.tsx
+ msgid "Appearance (this device)"
+ msgstr "Aspeto (este dispositivo)"
+@@ -2118,10 +2126,18 @@ msgstr "Copiar ligação de {guestName}"
+ msgid "Copy of {title}"
+ msgstr "Cópia de {title}"
+ 
++#: src/features/admin/proxy-sign-in-card.tsx
++msgid "Copy secret"
++msgstr "Copiar segredo"
++
+ #: src/ui/copy-link-button.tsx
+ msgid "Copy the address of this page, to share it or open it again later"
+ msgstr "Copia o endereço desta página, para o partilhares ou voltares a abrir mais tarde"
+ 
++#: src/features/admin/proxy-sign-in-card.tsx
++msgid "Copy the secret now. It is shown only once; the app keeps only a fingerprint."
++msgstr "Copie o segredo agora. É mostrado só uma vez; a app guarda apenas uma impressão digital."
++
+ #: src/features/meetings/meeting-request-fields.tsx
+ msgid "Could not ask {name} for {slotLabel} on {dayLabel}. {error}"
+ msgstr "Não foi possível pedir a {name} {slotLabel} em {dayLabel}. {error}"
+@@ -2162,6 +2178,10 @@ msgstr "Não foi possível cancelar o 1 a 1."
+ msgid "Could not copy the link"
+ msgstr "Não foi possível copiar a ligação"
+ 
++#: src/features/admin/proxy-sign-in-card.tsx
++msgid "Could not copy the secret"
++msgstr "Não foi possível copiar o segredo"
++
+ #: src/commands/session-mark.ts
+ msgid "Could not hide {session}."
+ msgstr "Não foi possível ocultar {session}."
+@@ -2224,6 +2244,10 @@ msgstr "Não foi possível carregar os nomes. Recarrega a página para tentar no
+ msgid "Could not load the proposals."
+ msgstr "Não foi possível carregar as propostas."
+ 
++#: src/app/admin-pages.tsx
++msgid "Could not load the proxy sign-in settings."
++msgstr "Não foi possível carregar as definições do início de sessão através de proxy."
++
+ #: src/features/admin/event-sessions.tsx
+ msgid "Could not load the RSVPs."
+ msgstr "Não foi possível carregar as confirmações."
+@@ -3288,6 +3312,10 @@ msgstr "Ele/Ela/Elu/etc."
+ msgid "He/They"
+ msgstr "Ele/Elu"
+ 
++#: src/features/admin/proxy-sign-in-card.tsx
++msgid "Header with the email"
++msgstr "Cabeçalho com o e-mail"
++
+ #: src/features/admin/stats-text.ts
+ msgid "Headline numbers"
+ msgstr "Números principais"
+@@ -3529,6 +3557,10 @@ msgstr "Ícone"
+ msgid "Identity"
+ msgstr "Identidade"
+ 
++#: src/features/admin/proxy-sign-in-card.tsx
++msgid "If a sign-in proxy (oauth2-proxy, Authelia, and similar) sits in front of this site, people it has signed in act as the person with the email it sends. They pick no name."
++msgstr "Se um proxy de início de sessão (oauth2-proxy, Authelia e semelhantes) estiver à frente deste site, as pessoas que ele autenticou agem como a pessoa com o e-mail que envia. Não escolhem nenhum nome."
++
+ #: src/features/people/prompt-text.ts
+ msgid "If I had a second career, it would be"
+ msgstr "Se tivesse uma segunda carreira, seria"
+@@ -3932,6 +3964,10 @@ msgstr "Procura-se coanfitrião: {cohostNote}"
+ msgid "Mail new links to all guests"
+ msgstr "Enviar novas ligações a todos os convidados"
+ 
++#: src/features/admin/proxy-sign-in-card.tsx
++msgid "Make secret"
++msgstr "Criar segredo"
++
+ #: src/features/admin/guests-screen.tsx
+ msgid "Make site admin"
+ msgstr "Tornar administrador do site"
+@@ -4437,6 +4473,10 @@ msgstr "Ainda não há propostas"
+ msgid "No RSVPs."
+ msgstr "Sem confirmações."
+ 
++#: src/features/admin/proxy-sign-in-card.tsx
++msgid "No secret is set."
++msgstr "Não há nenhum segredo definido."
++
+ #: src/features/schedule/day-agenda.tsx
+ msgid "No sessions"
+ msgstr "Sem sessões"
+@@ -4573,6 +4613,10 @@ msgstr "Agora"
+ msgid "Now · {at}"
+ msgstr "Agora · {at}"
+ 
++#: src/features/admin/proxy-sign-in-card.tsx
++msgid "Off: a site admin behind the proxy is a normal person and signs in with a password to administer."
++msgstr "Desativado: um administrador do site atrás do proxy é uma pessoa normal e inicia sessão com palavra-passe para administrar."
++
+ #: src/features/people/prompt-text.ts
+ msgid "Offering"
+ msgstr "Ofereço"
+@@ -4605,6 +4649,10 @@ msgstr "Um ponto por sessão com contagem registada: as suas confirmações (hor
+ msgid "One dot per session: how many other sessions ran at the same time (across) against its RSVPs (up). A falling trend means crowded slots were weaker."
+ msgstr "Um ponto por sessão: quantas outras sessões decorreram em simultâneo (horizontal) face às suas confirmações (vertical). Uma tendência descendente significa que os horários concorridos foram mais fracos."
+ 
++#: src/features/admin/proxy-sign-in-card.tsx
++msgid "One IP address or range (10.0.0.0/8) per line. Empty means no address check."
++msgstr "Um endereço IP ou intervalo (10.0.0.0/8) por linha. Vazio significa sem verificação de endereço."
++
+ #: src/features/admin/stats-figures.tsx
+ msgid "One row per person with RSVPs: sessions, days, hours booked, back-to-back pairs, overlapping pairs (double bookings) and the median gap."
+ msgstr "Uma linha por pessoa com confirmações: sessões, dias, horas marcadas, pares seguidos, pares sobrepostos (marcações duplas) e intervalo mediano."
+@@ -5141,6 +5189,14 @@ msgstr "A proteção do teu nome acabou de ser desativada — qualquer pessoa po
+ msgid "Protection turned off"
+ msgstr "Proteção desativada"
+ 
++#: src/features/admin/proxy-sign-in-card.tsx
++msgid "Proxy addresses"
++msgstr "Endereços do proxy"
++
++#: src/features/admin/proxy-sign-in-card.tsx
++msgid "Proxy sign-in saved."
++msgstr "Início de sessão através de proxy guardado."
++
+ #: src/ui/label-badge.tsx
+ msgid "Purple"
+ msgstr "Roxo"
+@@ -5224,6 +5280,10 @@ msgstr "Remover mapa atual"
+ msgid "Remove RSVP {name}"
+ msgstr "Remover confirmação de {name}"
+ 
++#: src/features/admin/proxy-sign-in-card.tsx
++msgid "Remove secret"
++msgstr "Remover segredo"
++
+ #: src/ui/data-table.tsx
+ msgid "Remove selected"
+ msgstr "Remover selecionados"
+@@ -5240,6 +5300,10 @@ msgstr "Remover este comentário? O seu autor não é avisado."
+ msgid "Remove?"
+ msgstr "Remover?"
+ 
++#: src/features/admin/proxy-sign-in-card.tsx
++msgid "Replace secret"
++msgstr "Substituir segredo"
++
+ #: src/features/admin/stats-text.ts
+ msgid "Replies"
+ msgstr "Respostas"
+@@ -5439,6 +5503,10 @@ msgstr "Guardar reuniões"
+ msgid "Save phases"
+ msgstr "Guardar fases"
+ 
++#: src/features/admin/proxy-sign-in-card.tsx
++msgid "Save proxy sign-in"
++msgstr "Guardar início de sessão através de proxy"
++
+ #: src/features/admin/settings-screen.tsx
+ msgid "Save settings"
+ msgstr "Guardar definições"
+@@ -5467,6 +5535,7 @@ msgstr "Guardado!"
+ #: src/features/admin/event-sessions.tsx
+ #: src/features/admin/guests-screen.tsx
+ #: src/features/admin/locations-screen.tsx
++#: src/features/admin/proxy-sign-in-card.tsx
+ #: src/features/admin/settings-screen.tsx
+ #: src/features/comments/comments-section.tsx
+ #: src/features/meetings/availability-form.tsx
+@@ -5604,6 +5673,18 @@ msgstr "Pesquisar…"
+ msgid "Second quarter"
+ msgstr "Segundo quarto"
+ 
++#: src/features/admin/proxy-sign-in-card.tsx
++msgid "Secret"
++msgstr "Segredo"
++
++#: src/features/admin/proxy-sign-in-card.tsx
++msgid "Secret copied"
++msgstr "Segredo copiado"
++
++#: src/features/admin/proxy-sign-in-card.tsx
++msgid "Secret removed."
++msgstr "Segredo removido."
++
+ #. placeholder {0}: selection.rowLabel(row)
+ #: src/ui/data-table.tsx
+ msgid "Select {0}"
+@@ -5979,6 +6060,10 @@ msgstr "Iniciar sessão"
+ msgid "Sign in as {name}"
+ msgstr "Iniciar sessão como {name}"
+ 
++#: src/features/admin/proxy-sign-in-card.tsx
++msgid "Sign in through a proxy"
++msgstr "Iniciar sessão através de proxy"
++
+ #: src/features/sign-in/account-security.tsx
+ msgid "Sign out"
+ msgstr "Terminar sessão"
+@@ -5988,10 +6073,18 @@ msgstr "Terminar sessão"
+ msgid "Sign out {device}"
+ msgstr "Terminar sessão de {device}"
+ 
++#: src/features/admin/proxy-sign-in-card.tsx
++msgid "Sign out address"
++msgstr "Endereço de terminar sessão"
++
+ #: src/features/sign-in/account-security.tsx
+ msgid "Sign out unknown browser"
+ msgstr "Terminar sessão do navegador desconhecido"
+ 
++#: src/features/admin/proxy-sign-in-card.tsx
++msgid "Sign-in through a proxy"
++msgstr "Início de sessão através de proxy"
++
+ #: src/features/people/contact-labels.ts
+ msgid "Signal"
+ msgstr "Signal"
+@@ -6009,6 +6102,10 @@ msgstr "Desde {0}"
+ msgid "Site admin"
+ msgstr "Administrador do site"
+ 
++#: src/features/admin/proxy-sign-in-card.tsx
++msgid "Site admins sign in through the proxy too"
++msgstr "Os administradores do site também iniciam sessão através do proxy"
++
+ #: src/features/admin/settings-screen.tsx
+ msgid "Site settings"
+ msgstr "Definições do site"
+@@ -6467,6 +6564,10 @@ msgstr "As colunas previstas vêm do modelo de presença, ajustado com um evento
+ msgid "The proposal phase is over."
+ msgstr "A fase de propostas terminou."
+ 
++#: src/features/admin/proxy-sign-in-card.tsx
++msgid "The proxy sends the secret in the X-SchellingBoard-Proxy-Secret header. Requests without it are not signed in."
++msgstr "O proxy envia o segredo no cabeçalho X-SchellingBoard-Proxy-Secret. Os pedidos sem ele não iniciam sessão."
++
+ #: src/features/people/prompt-text.ts
+ msgid "The rabbit hole I fell down recently"
+ msgstr "A toca de coelho em que caí recentemente"
+@@ -7290,6 +7391,10 @@ msgstr "Onde vivem os membros. Um lugar só aparece quando pelo menos 3 membros
+ msgid "Where people met. Places people typed themselves are counted as Other."
+ msgstr "Onde as pessoas se encontraram. Os sítios que as pessoas escreveram elas próprias contam como Outro."
+ 
++#: src/features/admin/proxy-sign-in-card.tsx
++msgid "Where Sign out leads. Empty hides Sign out."
++msgstr "Para onde leva «Terminar sessão». Vazio oculta «Terminar sessão»."
++
+ #: src/features/meetings/meeting-request-fields.tsx
+ msgid "Where to meet"
+ msgstr "Onde nos encontrarmos"
+@@ -7626,6 +7731,18 @@ msgstr "O teu pedido para voltar a mostrar {session} pode não ter sido guardado
+ msgid "Your request to show the session again might not have been saved."
+ msgstr "O teu pedido para voltar a mostrar a sessão pode não ter sido guardado."
+ 
++#: src/features/admin/proxy-sign-in-card.tsx
++msgid "Your request to this page carried no {header} header. Check that the proxy sends it."
++msgstr "O seu pedido a esta página não incluía o cabeçalho {header}. Verifique se o proxy o envia."
++
++#: src/features/admin/proxy-sign-in-card.tsx
++msgid "Your request to this page carried the header and was trusted."
++msgstr "O seu pedido a esta página incluía o cabeçalho e foi considerado de confiança."
++
++#: src/features/admin/proxy-sign-in-card.tsx
++msgid "Your request to this page carried the header, but it did not pass the secret or address check, so it is ignored."
++msgstr "O seu pedido a esta página incluía o cabeçalho, mas não passou na verificação do segredo ou do endereço, por isso é ignorado."
++
+ #: src/commands/vote.ts
+ msgid "Your request to vote on {proposal} might not have been saved."
+ msgstr "O teu pedido para votar em {proposal} pode não ter sido guardado."
+diff --git a/apps/web/src/app/admin-pages.tsx b/apps/web/src/app/admin-pages.tsx
+index 81f9a46ab..346d2a97e 100644
+--- a/apps/web/src/app/admin-pages.tsx
++++ b/apps/web/src/app/admin-pages.tsx
+@@ -14,6 +14,7 @@ import { adminEventCalls } from "../commands/admin-events";
+ import { adminGuestCalls } from "../commands/admin-guests";
+ import { adminLabelCalls } from "../commands/admin-labels";
+ import { adminLocationCalls } from "../commands/admin-locations";
++import { adminProxySignInCalls } from "../commands/admin-proxy-sign-in";
+ import { adminSettingsCalls } from "../commands/admin-settings";
+ import { EventConfigTab } from "../features/admin/event-config";
+ import { EventGuestsManager } from "../features/admin/event-guests";
+@@ -28,6 +29,7 @@ import { UserImportScreen } from "../features/admin/guest-import";
+ import { AdminGuestsScreen } from "../features/admin/guests-screen";
+ import { LocationAvailabilityManager } from "../features/admin/location-availability";
+ import { LocationsScreen } from "../features/admin/locations-screen";
++import { ProxySignInCard } from "../features/admin/proxy-sign-in-card";
+ import { SettingsScreen } from "../features/admin/settings-screen";
+ import { defaultStatsEvent } from "../features/admin/stats-event";
+ import { formatDayLabel } from "../features/schedule/day-label";
+@@ -41,6 +43,7 @@ import { createAdminLabelsQuery } from "../queries/admin-labels";
+ import { createAdminLocationsQuery } from "../queries/admin-locations";
+ import { createAdminMeetingPointsQuery } from "../queries/admin-meeting-points";
+ import { createAdminProposalsQuery } from "../queries/admin-proposals";
++import { createProxySignInQuery } from "../queries/admin-proxy-sign-in";
+ import {
+   createAdminSessionsQuery,
+   loadSessionRsvpGuests,
+@@ -196,7 +199,9 @@ const NO_SETTINGS = { title: "", description: "", mapImageUrl: "" };
+ export function AdminSettingsPage({ api }: { api: Api }) {
+   const [state, load] = useQuery(() => createAdminSettingsQuery({ api }));
+   const reloadGate = useReloadAdminGate();
++  const [proxy, loadProxy] = useQuery(() => createProxySignInQuery({ api }));
+   const calls = useMemo(() => adminSettingsCalls(api), [api]);
++  const proxyCalls = useMemo(() => adminProxySignInCalls(api), [api]);
+   return (
+     <SettingsScreen
+       status={state.status}
+@@ -206,7 +211,20 @@ export function AdminSettingsPage({ api }: { api: Api }) {
+         load();
+         reloadGate();
+       }}
+-    />
++    >
++      {proxy.status === "ready" && (
++        <ProxySignInCard
++          settings={proxy.settings}
++          calls={proxyCalls}
++          onChanged={loadProxy}
++        />
++      )}
++      {proxy.status === "error" && (
++        <p role="alert" className="text-sm text-danger-fg">
++          <Trans>Could not load the proxy sign-in settings.</Trans>
++        </p>
++      )}
++    </SettingsScreen>
+   );
+ }
+ 
+diff --git a/apps/web/src/commands/admin-proxy-sign-in.ts b/apps/web/src/commands/admin-proxy-sign-in.ts
+new file mode 100644
+index 000000000..995417093
+--- /dev/null
++++ b/apps/web/src/commands/admin-proxy-sign-in.ts
+@@ -0,0 +1,27 @@
++import type { ApiClient } from "@schellingboard/api-client";
++
++export type ProxySignInInput = {
++  enabled: boolean;
++  headerName: string;
++  addresses: string[];
++  logoutUrl: string;
++  siteAdmins: boolean;
++};
++
++export function adminProxySignInCalls(api: ApiClient) {
++  const headers = (key: string) => ({ "Idempotency-Key": key });
++  return {
++    save: (body: ProxySignInInput, key: string) =>
++      api.PUT("/api/v1/admin/proxy-sign-in", { body, headers: headers(key) }),
++    makeSecret: (key: string) =>
++      api.POST("/api/v1/admin/proxy-sign-in/secret", {
++        headers: headers(key),
++      }),
++    removeSecret: (key: string) =>
++      api.DELETE("/api/v1/admin/proxy-sign-in/secret", {
++        headers: headers(key),
++      }),
++  };
++}
++
++export type AdminProxySignInCalls = ReturnType<typeof adminProxySignInCalls>;
+diff --git a/apps/web/src/features/admin/proxy-sign-in-card.test.tsx b/apps/web/src/features/admin/proxy-sign-in-card.test.tsx
+new file mode 100644
+index 000000000..46f64594c
+--- /dev/null
++++ b/apps/web/src/features/admin/proxy-sign-in-card.test.tsx
+@@ -0,0 +1,179 @@
++import { cleanup, render, screen, waitFor } from "@testing-library/react";
++import userEvent from "@testing-library/user-event";
++import { afterEach, describe, expect, it, vi } from "vitest";
++
++import { adminProxySignInCalls } from "../../commands/admin-proxy-sign-in";
++import { fakeApi, type FakeCall, problem } from "../../commands/fake-api";
++import type { ProxySignInSettings } from "../../queries/admin-proxy-sign-in";
++import { NoticeProvider } from "../../ui/notices";
++import { ProxySignInCard } from "./proxy-sign-in-card";
++
++afterEach(cleanup);
++
++const off: ProxySignInSettings = {
++  enabled: false,
++  headerName: "X-Forwarded-Email",
++  addresses: [],
++  logoutUrl: "",
++  siteAdmins: false,
++  secretSet: false,
++  ownRequest: null,
++};
++
++const setup = (
++  current: ProxySignInSettings = off,
++  handler: (call: FakeCall) => Response = () =>
++    Response.json({ secret: "s3cret-value" })
++) => {
++  const { api, calls } = fakeApi(handler);
++  const onChanged = vi.fn();
++  render(
++    <NoticeProvider>
++      <ProxySignInCard
++        settings={current}
++        calls={adminProxySignInCalls(api)}
++        onChanged={onChanged}
++      />
++    </NoticeProvider>
++  );
++  return { calls, onChanged };
++};
++
++describe("the proxy sign-in card", { tags: ["025-US1"] }, () => {
++  it("saves the options, one address per line", async () => {
++    const { calls, onChanged } = setup(off, () =>
++      Response.json({ ...off, enabled: true })
++    );
++
++    await userEvent.click(screen.getByLabelText("Sign in through a proxy"));
++    const header = screen.getByLabelText("Header with the email");
++    await userEvent.clear(header);
++    await userEvent.type(header, "Remote-Email");
++    await userEvent.type(
++      screen.getByLabelText("Proxy addresses"),
++      "10.0.0.1{Enter}172.16.0.0/12"
++    );
++    await userEvent.type(
++      screen.getByLabelText("Sign out address"),
++      "https://sso.example/logout"
++    );
++    await userEvent.click(
++      screen.getByRole("button", { name: "Save proxy sign-in" })
++    );
++
++    expect(await screen.findByText("Proxy sign-in saved.")).toBeTruthy();
++    expect(onChanged).toHaveBeenCalled();
++    expect(calls[0]).toMatchObject({
++      method: "PUT",
++      path: "/api/v1/admin/proxy-sign-in",
++      body: {
++        enabled: true,
++        headerName: "Remote-Email",
++        addresses: ["10.0.0.1", "172.16.0.0/12"],
++        logoutUrl: "https://sso.example/logout",
++        siteAdmins: false,
++      },
++    });
++  });
++
++  it("shows a refused address next to its field", async () => {
++    setup(off, () =>
++      problem(
++        400,
++        "settings.proxyAddressInvalid",
++        "Not an IP address or range: nope"
++      )
++    );
++
++    await userEvent.type(screen.getByLabelText("Proxy addresses"), "nope");
++    await userEvent.click(
++      screen.getByRole("button", { name: "Save proxy sign-in" })
++    );
++
++    const field = screen.getByLabelText("Proxy addresses");
++    await waitFor(() =>
++      expect(field.getAttribute("aria-invalid")).toBe("true")
++    );
++    const errorId = field.getAttribute("aria-describedby") ?? "";
++    expect(
++      document.getElementById(errorId.split(" ").pop() ?? "")?.textContent
++    ).toContain("Not an IP address or range: nope");
++  });
++
++  it("warns while the sign-in is on with no secret and no address", () => {
++    setup({ ...off, enabled: true });
++    expect(screen.getByRole("alert").textContent).toContain(
++      "reaches the app without the proxy"
++    );
++  });
++
++  it("does not warn with a secret, an address, or while off", () => {
++    setup({ ...off, enabled: true, secretSet: true });
++    expect(screen.queryByRole("alert")).toBeNull();
++    cleanup();
++    setup({ ...off, enabled: true, addresses: ["10.0.0.1"] });
++    expect(screen.queryByRole("alert")).toBeNull();
++    cleanup();
++    setup(off);
++    expect(screen.queryByRole("alert")).toBeNull();
++  });
++
++  it("shows a new secret once", async () => {
++    const { calls, onChanged } = setup();
++
++    await userEvent.click(screen.getByRole("button", { name: "Make secret" }));
++
++    expect(await screen.findByText("s3cret-value")).toBeTruthy();
++    expect(calls[0]).toMatchObject({
++      method: "POST",
++      path: "/api/v1/admin/proxy-sign-in/secret",
++    });
++    expect(onChanged).toHaveBeenCalled();
++  });
++
++  it("removes the secret", async () => {
++    const { calls } = setup(
++      { ...off, secretSet: true },
++      () => new Response(null, { status: 204 })
++    );
++
++    await userEvent.click(
++      screen.getByRole("button", { name: "Remove secret" })
++    );
++
++    expect(await screen.findByText("Secret removed.")).toBeTruthy();
++    expect(calls[0]).toMatchObject({
++      method: "DELETE",
++      path: "/api/v1/admin/proxy-sign-in/secret",
++    });
++  });
++
++  it("says what this request carried", () => {
++    setup({
++      ...off,
++      enabled: true,
++      secretSet: true,
++      ownRequest: { headerSeen: true, trusted: false },
++    });
++    expect(
++      screen.getByText(/did not pass the secret or address check/)
++    ).toBeTruthy();
++    cleanup();
++    setup({
++      ...off,
++      enabled: true,
++      secretSet: true,
++      ownRequest: { headerSeen: false, trusted: false },
++    });
++    expect(
++      screen.getByText(/carried no X-Forwarded-Email header/)
++    ).toBeTruthy();
++    cleanup();
++    setup({
++      ...off,
++      enabled: true,
++      ownRequest: { headerSeen: true, trusted: true },
++    });
++    expect(screen.getByText(/carried the header and was trusted/)).toBeTruthy();
++  });
++});
+diff --git a/apps/web/src/features/admin/proxy-sign-in-card.tsx b/apps/web/src/features/admin/proxy-sign-in-card.tsx
+new file mode 100644
+index 000000000..374031ba9
+--- /dev/null
++++ b/apps/web/src/features/admin/proxy-sign-in-card.tsx
+@@ -0,0 +1,307 @@
++import { t } from "@lingui/core/macro";
++import { Trans } from "@lingui/react/macro";
++import { type FormEvent, useState } from "react";
++
++import type { AdminProxySignInCalls } from "../../commands/admin-proxy-sign-in";
++import { useFormMutation } from "../../commands/use-form-mutation";
++import type { ProxySignInSettings } from "../../queries/admin-proxy-sign-in";
++import { Button } from "../../ui/button";
++import { CheckboxField, TextAreaField, TextField } from "../../ui/form";
++import { FormErrorSummary } from "../../ui/form-error-summary";
++import { ExclamationTriangleIcon } from "../../ui/icons";
++import { jumpTo, shown } from "./use-section-save";
++
++/* eslint-disable lingui/no-unlocalized-strings -- error codes and field names */
++const REFUSED_FIELD: Record<string, string> = {
++  "settings.proxyHeaderInvalid": "headerName",
++  "settings.proxyAddressInvalid": "addresses",
++  "settings.proxyLogoutUrlInvalid": "logoutUrl",
++};
++/* eslint-enable lingui/no-unlocalized-strings */
++
++function OwnRequest({ settings }: { settings: ProxySignInSettings }) {
++  const own = settings.ownRequest;
++  if (!own) return null;
++  const header = settings.headerName;
++  return (
++    <p role="status" className="text-sm text-fg-muted">
++      {!own.headerSeen ? (
++        <Trans>
++          Your request to this page carried no {header} header. Check that the
++          proxy sends it.
++        </Trans>
++      ) : own.trusted ? (
++        <Trans>
++          Your request to this page carried the header and was trusted.
++        </Trans>
++      ) : (
++        <Trans>
++          Your request to this page carried the header, but it did not pass the
++          secret or address check, so it is ignored.
++        </Trans>
++      )}
++    </p>
++  );
++}
++
++function SecretSection({
++  settings,
++  calls,
++  onChanged,
++}: {
++  settings: ProxySignInSettings;
++  calls: AdminProxySignInCalls;
++  onChanged: () => void;
++}) {
++  const [secret, setSecret] = useState<string>();
++  const [removed, setRemoved] = useState(false);
++  const [copy, setCopy] = useState<boolean>();
++  const make = useFormMutation<{ secret: string }>({
++    call: (key) => calls.makeSecret(key),
++    explainRefusals: true,
++  });
++  const remove = useFormMutation({
++    call: (key) => calls.removeSecret(key),
++    explainRefusals: true,
++  });
++
++  const makeSecret = async () => {
++    setRemoved(false);
++    setCopy(undefined);
++    const result = await make.submit();
++    if (result?.ok && result.data) {
++      setSecret(result.data.secret);
++      onChanged();
++    }
++  };
++  const removeSecret = async () => {
++    setSecret(undefined);
++    const result = await remove.submit();
++    if (result?.ok) {
++      setRemoved(true);
++      onChanged();
++    }
++  };
++  const copySecret = async () => {
++    try {
++      await navigator.clipboard.writeText(secret ?? "");
++      setCopy(true);
++    } catch {
++      setCopy(false);
++    }
++  };
++
++  return (
++    <div className="space-y-2">
++      <h3 className="font-medium">
++        <Trans>Secret</Trans>
++      </h3>
++      <p className="text-sm text-fg-subtle">
++        <Trans>
++          The proxy sends the secret in the X-SchellingBoard-Proxy-Secret
++          header. Requests without it are not signed in.
++        </Trans>
++      </p>
++      <p className="text-sm">
++        {settings.secretSet ? (
++          <Trans>A secret is set.</Trans>
++        ) : (
++          <Trans>No secret is set.</Trans>
++        )}
++      </p>
++      {secret && (
++        <div className="space-y-1">
++          <p className="text-sm text-fg-subtle">
++            <Trans>
++              Copy the secret now. It is shown only once; the app keeps only a
++              fingerprint.
++            </Trans>
++          </p>
++          <div className="flex flex-wrap items-center gap-2">
++            <code className="break-all rounded bg-surface-muted px-2 py-1">
++              {secret}
++            </code>
++            <Button variant="quiet" onClick={() => void copySecret()}>
++              <Trans>Copy secret</Trans>
++            </Button>
++            <span role="status" className="text-sm text-fg-muted">
++              {copy === true && <Trans>Secret copied</Trans>}
++              {copy === false && <Trans>Could not copy the secret</Trans>}
++            </span>
++          </div>
++        </div>
++      )}
++      <div className="flex flex-wrap items-center gap-3">
++        <Button
++          variant="quiet"
++          className="border border-line"
++          disabled={make.pending}
++          onClick={() => void makeSecret()}
++        >
++          {settings.secretSet ? t`Replace secret` : t`Make secret`}
++        </Button>
++        {settings.secretSet && (
++          <Button
++            variant="quiet"
++            className="border border-line"
++            disabled={remove.pending}
++            onClick={() => void removeSecret()}
++          >
++            <Trans>Remove secret</Trans>
++          </Button>
++        )}
++        {removed && (
++          <p role="status" className="text-sm text-success-fg">
++            <Trans>Secret removed.</Trans>
++          </p>
++        )}
++      </div>
++      {(make.error ?? remove.error) && (
++        <p role="alert" className="text-sm text-danger-fg">
++          {make.error ?? remove.error}
++        </p>
++      )}
++    </div>
++  );
++}
++
++export function ProxySignInCard({
++  settings,
++  calls,
++  onChanged,
++}: {
++  settings: ProxySignInSettings;
++  calls: AdminProxySignInCalls;
++  onChanged: () => void;
++}) {
++  const [enabled, setEnabled] = useState(settings.enabled);
++  const [headerName, setHeaderName] = useState(settings.headerName);
++  const [addresses, setAddresses] = useState(settings.addresses.join("\n"));
++  const [logoutUrl, setLogoutUrl] = useState(settings.logoutUrl);
++  const [siteAdmins, setSiteAdmins] = useState(settings.siteAdmins);
++  const [saved, setSaved] = useState(false);
++  const [refused, setRefused] = useState<Record<string, string>>({});
++  const mutation = useFormMutation({
++    call: (key) =>
++      calls.save(
++        {
++          enabled,
++          headerName,
++          addresses: addresses
++            .split(/\r?\n/)
++            .map((a) => a.trim())
++            .filter((a) => a !== ""),
++          logoutUrl,
++          siteAdmins,
++        },
++        key
++      ),
++    fieldNames: ["headerName", "addresses", "logoutUrl"],
++    explainRefusals: true,
++  });
++  const fields = { ...mutation.fields, ...refused };
++  const unprotected =
++    settings.enabled && !settings.secretSet && settings.addresses.length === 0;
++
++  const submit = async (e: FormEvent) => {
++    e.preventDefault();
++    setSaved(false);
++    setRefused({});
++    const result = await mutation.submit();
++    if (!result) return;
++    if (result.ok) {
++      setSaved(true);
++      onChanged();
++    } else if (result.kind === "refused" && REFUSED_FIELD[result.code])
++      setRefused({ [REFUSED_FIELD[result.code]]: result.message });
++  };
++
++  return (
++    <section
++      aria-label={t`Sign-in through a proxy`}
++      className="max-w-2xl space-y-4"
++    >
++      <h2 className="text-xl font-bold text-fg">
++        <Trans>Sign-in through a proxy</Trans>
++      </h2>
++      <p className="text-sm text-fg-subtle">
++        <Trans>
++          If a sign-in proxy (oauth2-proxy, Authelia, and similar) sits in front
++          of this site, people it has signed in act as the person with the email
++          it sends. They pick no name.
++        </Trans>
++      </p>
++      {unprotected && (
++        <p
++          role="alert"
++          className="flex items-start gap-2 rounded-md border-2 border-danger bg-danger-tint p-3 text-sm text-danger-fg"
++        >
++          <ExclamationTriangleIcon className="mt-0.5 h-4 w-4 shrink-0" />
++          <span>
++            <Trans>
++              Anyone who reaches the app without the proxy can send the header
++              and become any person. Set a secret or proxy addresses, unless no
++              other path to the app exists.
++            </Trans>
++          </span>
++        </p>
++      )}
++      <OwnRequest settings={settings} />
++      <form noValidate onSubmit={(e) => void submit(e)} className="space-y-4">
++        <CheckboxField
++          label={t`Sign in through a proxy`}
++          name="enabled"
++          checked={enabled}
++          onChange={setEnabled}
++        />
++        <TextField
++          label={t`Header with the email`}
++          name="headerName"
++          value={headerName}
++          onChange={setHeaderName}
++          error={fields.headerName}
++        />
++        <TextAreaField
++          label={t`Proxy addresses`}
++          name="addresses"
++          rows={3}
++          value={addresses}
++          onChange={setAddresses}
++          hint={t`One IP address or range (10.0.0.0/8) per line. Empty means no address check.`}
++          error={fields.addresses}
++        />
++        <TextField
++          label={t`Sign out address`}
++          name="logoutUrl"
++          value={logoutUrl}
++          onChange={setLogoutUrl}
++          hint={t`Where Sign out leads. Empty hides Sign out.`}
++          error={fields.logoutUrl}
++        />
++        <CheckboxField
++          label={t`Site admins sign in through the proxy too`}
++          name="siteAdmins"
++          checked={siteAdmins}
++          onChange={setSiteAdmins}
++          hint={t`Off: a site admin behind the proxy is a normal person and signs in with a password to administer.`}
++        />
++        <FormErrorSummary
++          fields={fields}
++          error={Object.keys(refused).length > 0 ? null : shown(mutation)}
++          onJump={jumpTo}
++        />
++        <div className="flex items-center gap-3">
++          <Button type="submit" disabled={mutation.pending}>
++            {mutation.pending ? t`Saving...` : t`Save proxy sign-in`}
++          </Button>
++          {saved && (
++            <p role="status" className="text-sm text-success-fg">
++              <Trans>Proxy sign-in saved.</Trans>
++            </p>
++          )}
++        </div>
++      </form>
++      <SecretSection settings={settings} calls={calls} onChanged={onChanged} />
++    </section>
++  );
++}
+diff --git a/apps/web/src/features/admin/settings-screen.tsx b/apps/web/src/features/admin/settings-screen.tsx
+index 8c4ac97e3..f92eb632e 100644
+--- a/apps/web/src/features/admin/settings-screen.tsx
++++ b/apps/web/src/features/admin/settings-screen.tsx
+@@ -1,7 +1,7 @@
+ import { t } from "@lingui/core/macro";
+ import { Trans } from "@lingui/react/macro";
+ import { MAX_MAP_BYTES } from "@schellingboard/domain/map-image-constraints";
+-import { type FormEvent, useState } from "react";
++import { type FormEvent, type ReactNode, useState } from "react";
+ 
+ import type { AdminSettingsCalls } from "../../commands/admin-settings";
+ import { useFormMutation } from "../../commands/use-form-mutation";
+@@ -142,12 +142,14 @@ export function SettingsScreen({
+   settings,
+   calls,
+   onSaved,
++  children,
+ }: {
+   status: "loading" | "ready" | "error";
+   settings: AdminSettings;
+   calls: AdminSettingsCalls;
+   /** The settings are out of date: load them again, and the title in the admin header. */
+   onSaved: () => void;
++  children?: ReactNode;
+ }) {
+   if (status === "error")
+     return (
+@@ -170,6 +172,7 @@ export function SettingsScreen({
+       <section aria-label={t`Site settings`} className="space-y-4">
+         <SettingsForm settings={settings} calls={calls} onSaved={onSaved} />
+       </section>
++      {children}
+     </div>
+   );
+ }
+diff --git a/apps/web/src/queries/admin-proxy-sign-in.ts b/apps/web/src/queries/admin-proxy-sign-in.ts
+new file mode 100644
+index 000000000..6fba4d89f
+--- /dev/null
++++ b/apps/web/src/queries/admin-proxy-sign-in.ts
+@@ -0,0 +1,41 @@
++import type { ApiClient } from "@schellingboard/api-client";
++import type { proxySignInSchema } from "@schellingboard/contracts/settings";
++
++import { problemCode } from "../commands/problem";
++import { createObservable } from "./store";
++
++export type ProxySignInSettings = (typeof proxySignInSchema)["_output"];
++
++export type ProxySignInState =
++  | { status: "loading" }
++  | { status: "error"; code: string }
++  | { status: "ready"; settings: ProxySignInSettings };
++
++export type ProxySignInQuery = ReturnType<typeof createProxySignInQuery>;
++
++/** The proxy sign-in options and what the admin's own request carried; `load` again after a change. */
++export function createProxySignInQuery({ api }: { api: ApiClient }) {
++  const state = createObservable<ProxySignInState>({ status: "loading" });
++  let latest = 0;
++  return {
++    get: state.get,
++    subscribe: state.subscribe,
++    async load() {
++      const mine = ++latest;
++      try {
++        const { data, error, response } = await api.GET(
++          "/api/v1/admin/proxy-sign-in"
++        );
++        if (mine !== latest) return;
++        state.set(
++          data
++            ? { status: "ready", settings: data }
++            : { status: "error", code: problemCode(error, response.status) }
++        );
++      } catch {
++        if (mine === latest)
++          state.set({ status: "error", code: "unreachable" });
++      }
++    },
++  };
++}
+diff --git a/docmd.config.json b/docmd.config.json
+index 287788a51..d7af3a883 100644
+--- a/docmd.config.json
++++ b/docmd.config.json
+@@ -91,6 +91,11 @@
+           "path": "/self-hosting/backup/",
+           "icon": "database-backup"
+         },
++        {
++          "title": "Sign-in through a proxy",
++          "path": "/self-hosting/proxy-sign-in/",
++          "icon": "shield-check"
++        },
+         {
+           "title": "HTTP API",
+           "path": "/self-hosting/api/",
+diff --git a/docs/dev/adr/0024-sign-in-through-a-proxy.md b/docs/dev/adr/0024-sign-in-through-a-proxy.md
+index 4c33cc1fb..d6ac54aa0 100644
+--- a/docs/dev/adr/0024-sign-in-through-a-proxy.md
++++ b/docs/dev/adr/0024-sign-in-through-a-proxy.md
+@@ -31,11 +31,11 @@ proxy, it can send the header itself and become any person.
+ 3. **Trust checks are optional.** The admin can set a shared secret, a list of proxy addresses (IP
+    or CIDR, compared with the socket address, never with `X-Forwarded-For`), both or neither. The
+    app generates the secret and stores only its sha256 hash; the proxy sends it in
+-   `X-SchellingBoard-Proxy-Secret`. While neither is set, the card shows a clear, permanent warning:
+-   a client that reaches the app without the proxy can become anyone, so set a secret or an address
+-   list. An admin who knows that the network allows no other path can leave both empty. The card
+-   also shows what the admin's own current request carried (header seen, trusted or not), so a wrong
+-   setup is visible at once.
++   `X-SchellingBoard-Proxy-Secret`. While the sign-in is on and neither is set, the card shows a
++   clear, permanent warning: a client that reaches the app without the proxy can become anyone, so
++   set a secret or an address list. An admin who knows that the network allows no other path can
++   leave both empty. The card also shows what the admin's own current request carried (header seen,
++   trusted or not), so a wrong setup is visible at once.
+ 4. **The header wins, on each request.** A trusted request with a known email acts as that person: a
+    `verified` actor with `via: "proxy"`, made from the header alone. No login session row and no
+    cookie are made. Thus there is nothing to copy, and a sign-out at the proxy or an email change
+diff --git a/docs/public/index.md b/docs/public/index.md
+index 8941a71fe..cb5279efe 100644
+--- a/docs/public/index.md
++++ b/docs/public/index.md
+@@ -38,6 +38,8 @@ The attendee guide is the page worth sharing with your attendees.
+ - [Configuration](self-hosting/configuration.md) — every environment variable, plus how to set up
+   email.
+ - [Backup and restore](self-hosting/backup.md) — what to back up, without stopping the site.
++- [Sign-in through a proxy](self-hosting/proxy-sign-in.md) — oauth2-proxy and Authelia, so attendees
++  need no name or code.
+ - [HTTP API](self-hosting/api.md) — scripting event setup and connecting other tools.
+ 
+ SchellingBoard is open source (MIT). The code lives on
+diff --git a/docs/public/organizers/admin-guide.md b/docs/public/organizers/admin-guide.md
+index 11272a268..9e098b8fe 100644
+--- a/docs/public/organizers/admin-guide.md
++++ b/docs/public/organizers/admin-guide.md
+@@ -36,6 +36,31 @@ One global row shown when there's more than one event (see
+   browser tab and the installed app.
+ - **Map image** — JPEG/PNG/WebP, max 5 MB.
+ 
++### Sign-in through a proxy
++
++If a sign-in proxy such as oauth2-proxy or Authelia sits in front of the site, this card lets it
++identify attendees, so nobody picks a name or enters a code. Set the proxy up first, following
++[Sign-in through a proxy](../self-hosting/proxy-sign-in.md). The card is off by default.
++
++- **Header with the email** — the request header that carries the person's email. The email must
++  match the **system email** of a guest; a contact email typed into a profile never counts. A
++  request without the header signs in the normal way, and a request with an unknown email carries on
++  without a name.
++- **Secret** — **Make secret** shows a value once; configure the proxy to send it in the
++  `X-SchellingBoard-Proxy-Secret` header. Requests without it are not signed in. **Replace secret**
++  makes a new one, **Remove secret** stops requiring it.
++- **Proxy addresses** — IP addresses or ranges of the proxy. If you set both a secret and addresses,
++  a request needs both.
++- **Sign out address** — where **Sign out** leads (the proxy's logout page). Empty hides **Sign
++  out**.
++- **Site admins sign in through the proxy too** — off by default: a site admin behind the proxy is a
++  normal person and signs in with a password to administer.
++
++While the sign-in is on and neither a secret nor an address is set, the card shows a warning: anyone
++who reaches the app without the proxy can send the header and become any person. Under the card, a
++line tells you what your own request to the page carried (header missing, header trusted, or header
++ignored), so a wrong setup is visible at once.
++
+ ## Events
+ 
+ - **Name** (required) — the URL slug is derived from the name once, at creation, and never changes
+diff --git a/docs/public/self-hosting/proxy-sign-in.md b/docs/public/self-hosting/proxy-sign-in.md
+new file mode 100644
+index 000000000..a199a6025
+--- /dev/null
++++ b/docs/public/self-hosting/proxy-sign-in.md
+@@ -0,0 +1,124 @@
++---
++title: "Sign-in through a proxy"
++description: "Let oauth2-proxy, Authelia or another SSO proxy sign attendees in by their email."
++type: guide
++---
++
++# Sign-in through a proxy
++
++If an SSO proxy already signs people in before they reach SchellingBoard, the app can trust the
++email the proxy sends. A person then acts as themselves without picking a name or entering a code.
++
++A site admin turns it on under **Admin → Settings → Sign-in through a proxy** (see the
++[admin guide](../organizers/admin-guide.md#sign-in-through-a-proxy)). It is off by default, and a
++request without the header signs in the normal way.
++
++## How it works
++
++- The proxy sends the person's email in a request header, `X-Forwarded-Email` by default.
++- The app matches it, ignoring case, with the **system email** of a guest. A contact email typed
++  into a profile never counts. Create guests or import them first; an unknown email carries on
++  without a name.
++- The header counts only on a request from the app's own pages, never on a cross-site request.
++- Nothing is stored in the browser, so signing out at the proxy takes effect on the next request.
++
++## The header is only as safe as the network
++
++If a client can reach the app without going through the proxy, it can send the header itself and
++become any guest. Three rules keep that out:
++
++1. **The proxy must remove the client's own copy of the header on every path**, also on paths it
++   does not protect: health checks, static files, API paths. Overwrite the header, never append.
++2. **The proxy must send only emails its identity provider has verified.** If users can register
++   with an unconfirmed email, anyone can take over the guest with that email.
++3. **The app port must not be public.** Bind it to the proxy's network only.
++
++On top of that, set a **secret**, **proxy addresses**, or both. The card warns until you do.
++
++:::warning "Docker publishes ports past the firewall"
++
++`ports: "3000:3000"` in Docker opens the port even where `ufw` blocks it. Publish the app only to
++`127.0.0.1` (`"127.0.0.1:3000:3000"`) or leave out `ports:` and let the proxy reach it over a shared
++Docker network.
++
++:::
++
++:::warning "The gateway-address trap"
++
++Proxy addresses are compared with the connection's source address. With Docker's userland proxy and
++some NAT setups, every client appears with the same gateway address (for example `172.17.0.1`).
++Listing that address then trusts everyone. If you see it, use the secret instead.
++
++:::
++
++### The secret
++
++**Make secret** shows a value once. Have the proxy send it in the `X-SchellingBoard-Proxy-Secret`
++header on every request to the app; requests without it are not signed in. With both a secret and
++addresses set, a request needs both.
++
++## oauth2-proxy
++
++Run oauth2-proxy with the app as its upstream. It sends `X-Forwarded-Email` itself:
++
++```ini
++upstreams = ["http://schellingboard:3000"]
++email_domains = ["example.org"]
++pass_user_headers = true
++# The default: refuse emails the identity provider has not verified
++insecure_oidc_allow_unverified_email = false
++```
++
++Settings in SchellingBoard:
++
++- **Header with the email**: `X-Forwarded-Email`
++- **Proxy addresses**: the address oauth2-proxy connects from. The secret needs a fixed header:
++  oauth2-proxy sets one only through `injectRequestHeaders` in its alpha config file, where the
++  value must be base64-encoded. Otherwise put a reverse proxy between the two.
++- **Sign out address**: `https://auth.example.org/oauth2/sign_out`
++
++oauth2-proxy replaces `X-Forwarded-Email` on every request it forwards. Leave no route to the app
++that bypasses it. It also removes the client's own copy of the header by default; keep the paths it
++skips (`skip_auth_routes`) away from the app, or check that a request with a forged header to such a
++path is not trusted.
++
++## Authelia
++
++Behind a reverse proxy that uses Authelia for forward auth (Traefik, nginx `auth_request`, Caddy),
++Authelia returns `Remote-Email` and the reverse proxy copies it to the app:
++
++```yaml
++# Traefik forward-auth middleware
++authResponseHeaders:
++  - Remote-Email
++```
++
++Settings in SchellingBoard:
++
++- **Header with the email**: `Remote-Email`
++- **Sign out address**: `https://auth.example.org/logout`
++
++Authelia's `file` and LDAP users have the email set by an admin, which counts as verified. In LDAP,
++do not let users change their own email. In nginx, set the header from the auth response, in every
++`location` that reaches the app, so a client's own copy is overwritten:
++
++```nginx
++auth_request_set $email $upstream_http_remote_email;
++proxy_set_header Remote-Email $email;
++proxy_set_header X-SchellingBoard-Proxy-Secret "…";  # if you use the secret
++```
++
++In Traefik, every router that reaches the app must use the forward-auth middleware. For Caddy, use
++`forward_auth` on every route to the app with `copy_headers Remote-Email`.
++
++## Check the setup
++
++Open **Admin → Settings** through the proxy. Under the card, a line says whether your own request
++carried the header and whether it was trusted. Then, from another machine that is not behind the
++proxy, send a forged header straight to the app's port:
++
++```bash
++curl -i -H 'X-Forwarded-Email: <a guest email>' http://your-host:3000/api/v1/me/identity
++```
++
++The connection must fail, or the answer must show no sign-in as that guest.
+diff --git a/tests/e2e/proxy-sign-in.spec.ts b/tests/e2e/proxy-sign-in.spec.ts
+new file mode 100644
+index 000000000..094afd7c6
+--- /dev/null
++++ b/tests/e2e/proxy-sign-in.spec.ts
+@@ -0,0 +1,64 @@
++import { adminLogin } from "./helpers/admin";
++import { expect, test } from "./helpers/fixtures";
++
++// Runs serially: these tests mutate the singleton site-settings row.
++test.describe.configure({ mode: "serial" });
++
++test.use({ extraHTTPHeaders: { "X-Forwarded-Email": "nobody@proxy.test" } });
++
++test.describe("Admin proxy sign-in", () => {
++  test.afterEach(async ({ page }) => {
++    await adminLogin(page);
++    await page
++      .getByRole("navigation", { name: "Admin" })
++      .getByRole("link", { name: "Settings" })
++      .click();
++    const card = page.getByRole("region", { name: "Sign-in through a proxy" });
++    const enabled = card.getByLabel("Sign in through a proxy");
++    if (await enabled.isChecked()) {
++      await enabled.uncheck();
++      await card.getByRole("button", { name: "Save proxy sign-in" }).click();
++      await expect(card.getByText("Proxy sign-in saved.")).toBeVisible();
++    }
++    if (await card.getByRole("button", { name: "Remove secret" }).isVisible()) {
++      await card.getByRole("button", { name: "Remove secret" }).click();
++      await expect(card.getByText("Secret removed.")).toBeVisible();
++    }
++  });
++
++  test("turns on and shows what the admin's own request carried @025-US1", async ({
++    page,
++  }) => {
++    await adminLogin(page);
++    await page
++      .getByRole("navigation", { name: "Admin" })
++      .getByRole("link", { name: "Settings" })
++      .click();
++    const card = page.getByRole("region", { name: "Sign-in through a proxy" });
++    await expect(card).toBeVisible();
++    await expect(card.getByRole("alert")).toHaveCount(0);
++
++    await card.getByLabel("Sign in through a proxy").check();
++    await card.getByRole("button", { name: "Save proxy sign-in" }).click();
++    await expect(card.getByText("Proxy sign-in saved.")).toBeVisible();
++    await expect(card.getByRole("alert")).toContainText(
++      "reaches the app without the proxy"
++    );
++    await expect(
++      card.getByText(/carried the header and was trusted/)
++    ).toBeVisible();
++
++    await card.getByRole("button", { name: "Make secret" }).click();
++    await expect(card.getByText(/shown only once/)).toBeVisible();
++    await expect(card.getByRole("alert")).toHaveCount(0);
++    await expect(
++      card.getByText(/did not pass the secret or address check/)
++    ).toBeVisible();
++
++    await card.getByRole("button", { name: "Remove secret" }).click();
++    await expect(card.getByText("Secret removed.")).toBeVisible();
++    await card.getByLabel("Sign in through a proxy").uncheck();
++    await card.getByRole("button", { name: "Save proxy sign-in" }).click();
++    await expect(card.getByText("Proxy sign-in saved.")).toBeVisible();
++  });
++});

@@ -1,0 +1,56 @@
+diff --git a/src/features/messages/MessageManagement.test.tsx b/src/features/messages/MessageManagement.test.tsx
+index b22a317002..cda6cbfe6f 100644
+--- a/src/features/messages/MessageManagement.test.tsx
++++ b/src/features/messages/MessageManagement.test.tsx
+@@ -403,6 +403,7 @@ it.each(["member", "guest"] as const)(
+       ),
+     );
+     expect(item).toBeVisible();
++    expect(item).toHaveAttribute("data-tone", "danger");
+     fireEvent.click(item);
+     const confirmation = await screen.findByRole("alertdialog", {
+       name: "Delete message?",
+diff --git a/src/features/messages/MessageManagement.tsx b/src/features/messages/MessageManagement.tsx
+index ed5f698019..e2f3be038b 100644
+--- a/src/features/messages/MessageManagement.tsx
++++ b/src/features/messages/MessageManagement.tsx
+@@ -400,6 +400,7 @@ export function MessageManagementItems({
+       )}
+       {canDelete && (
+         <MenuItem
++          tone="danger"
+           disabled={
+             busy ||
+             management.operations.some(
+diff --git a/tests/browser/message-management.spec.mjs b/tests/browser/message-management.spec.mjs
+index 835fb19cb5..0a13d77fb0 100644
+--- a/tests/browser/message-management.spec.mjs
++++ b/tests/browser/message-management.spec.mjs
+@@ -156,9 +156,24 @@ test("manage a channel message, peer unread state, and its thread", async ({
+     await row.scrollIntoViewIfNeeded();
+     await hoverMessage(row);
+     await trigger.click();
+-    await page
+-      .getByRole("menuitem", { name: "Delete message", exact: true })
+-      .click();
++    const deleteItem = page.getByRole("menuitem", {
++      name: "Delete message",
++      exact: true,
++    });
++    const dangerColor = await deleteItem.evaluate((item) => {
++      const reference = document.createElement("span");
++      reference.style.color = "var(--text-danger)";
++      item.append(reference);
++      const color = getComputedStyle(reference).color;
++      reference.remove();
++      return color;
++    });
++    await expect(deleteItem).toHaveCSS("color", dangerColor);
++    await expect(deleteItem.locator(".buzz-menu-icon svg")).toHaveCSS(
++      "color",
++      dangerColor,
++    );
++    await deleteItem.click();
+     const confirmation = page.getByRole("alertdialog", {
+       name: "Delete message?",
+     });

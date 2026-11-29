@@ -1,0 +1,124 @@
+diff --git a/backend/analyst/http.ts b/backend/analyst/http.ts
+index cb41ecf9..08c93316 100644
+--- a/backend/analyst/http.ts
++++ b/backend/analyst/http.ts
+@@ -470,8 +470,8 @@ export function createProductServer(options: {
+             throw new HttpError(404, "object not found");
+         if (source.archived)
+             throw new HttpError(410, "object archived");
+-        if (source.kind !== "cap_scenario" && source.kind !== "trade_scenario" && source.kind !== "report")
+-            throw new HttpError(422, [validationDetail("kind_not_forkable", ["body"], `fork is not supported for ${source.kind} objects — fork covers cap scenarios, trade constructions and reports`, source.kind)]);
++        if (source.kind !== "cap_scenario" && source.kind !== "trade_scenario" && source.kind !== "report" && source.kind !== "ranked_board")
++            throw new HttpError(422, [validationDetail("kind_not_forkable", ["body"], `fork is not supported for ${source.kind} objects — fork covers cap scenarios, trade constructions, reports and ranked boards`, source.kind)]);
+         const created = objects.fork(source, objectOwner(req));
+         json(res, { object_id: created.object_id, owner_token: created.owner_token, forked_from: source.object_id }, 201);
+     });
+diff --git a/backend/analyst/object-payloads.ts b/backend/analyst/object-payloads.ts
+index b2f54500..bb4c975a 100644
+--- a/backend/analyst/object-payloads.ts
++++ b/backend/analyst/object-payloads.ts
+@@ -1,6 +1,6 @@
+ import { Type } from "typebox";
+ 
+-export const OBJECT_KINDS = ["cap_scenario", "trade_scenario", "thread_grant", "board", "artifact_ref", "report"] as const;
++export const OBJECT_KINDS = ["cap_scenario", "trade_scenario", "thread_grant", "board", "artifact_ref", "report", "ranked_board"] as const;
+ export type ObjectKind = (typeof OBJECT_KINDS)[number];
+ 
+ export const signingExceptionStateSchema = Type.Object({
+@@ -123,6 +123,22 @@ export const boardPayloadSchema = Type.Object({
+     template_id: Type.Optional(Type.String({ maxLength: 64 }))
+ }, { additionalProperties: false });
+ 
++export const rankedBoardEntrySchema = Type.Object({
++    name: Type.String({ minLength: 1, maxLength: 120 }),
++    tier: Type.Integer({ minimum: 1, maximum: 12 }),
++    note: Type.Optional(Type.String({ maxLength: 280 })),
++    player_id: Type.Optional(Type.Integer({ minimum: 1 }))
++}, { additionalProperties: false });
++
++export const rankedBoardPayloadSchema = Type.Object({
++    population: Type.Union([Type.Literal("draft"), Type.Literal("free_agency")]),
++    season: Type.String({ minLength: 1, maxLength: 12 }),
++    entries: Type.Array(rankedBoardEntrySchema, { minItems: 1, maxItems: 150 }),
++    tiers: Type.Optional(Type.Array(Type.Object({
++        label: Type.String({ minLength: 1, maxLength: 60 })
++    }, { additionalProperties: false }), { maxItems: 12 }))
++}, { additionalProperties: false });
++
+ export const reportSectionSchema = Type.Union([
+     Type.Object({
+         kind: Type.Literal("pin"),
+diff --git a/backend/analyst/object-store.test.mjs b/backend/analyst/object-store.test.mjs
+index b2c68520..6e20b209 100644
+--- a/backend/analyst/object-store.test.mjs
++++ b/backend/analyst/object-store.test.mjs
+@@ -4,7 +4,7 @@ import { mkdtempSync, rmSync } from "node:fs";
+ import { tmpdir } from "node:os";
+ import { join } from "node:path";
+ import { DatabaseSync } from "node:sqlite";
+-import { ObjectStore } from "./dist/object-store.js";
++import { ObjectStore, validateObjectPayload } from "./dist/object-store.js";
+ 
+ function fixture() {
+   const root = mkdtempSync(join(tmpdir(), "dime-objectstore-"));
+@@ -357,3 +357,33 @@ test("adversarial: fork of an unpinned object copies live state with honest line
+     assert.equal(gb.parent_id, a.object_id);
+   } finally { rmSync(root, { recursive: true, force: true }); }
+ });
++
++test("ranked boards round-trip entries tiers and population; malformed payloads reject", () => {
++  const { root, path } = fixture();
++  try {
++    const store = new ObjectStore(path);
++    const payload = {
++      population: "draft",
++      season: "2026",
++      entries: [
++        { name: "Ace Prospect", tier: 1, note: "franchise ceiling" },
++        { name: "Second Prospect", tier: 1 },
++        { name: "Steal Candidate", tier: 3, note: "shooting variance" }
++      ],
++      tiers: [{ label: "franchise" }, { label: "starter" }, { label: "rotation" }]
++    };
++    const created = store.create({ kind: "ranked_board", owner: "owner", title: "2026 big board", payload });
++    const loaded = store.get(created.object_id);
++    assert.deepEqual(loaded.payload, payload);
++    assert.equal(loaded.payload.entries[0].name, "Ace Prospect");
++    assert.equal(typeof validateObjectPayload, "function");
++    const badPopulation = validateObjectPayload("ranked_board", { population: "mock", season: "2026", entries: [{ name: "x", tier: 1 }] });
++    assert.ok(badPopulation, "unknown populations reject");
++    const badTier = validateObjectPayload("ranked_board", { population: "draft", season: "2026", entries: [{ name: "x", tier: 0 }] });
++    assert.ok(badTier, "tier zero rejects");
++    const good = validateObjectPayload("ranked_board", payload);
++    assert.equal(good, null, "the valid payload passes validation");
++  } finally {
++    rmSync(root, { recursive: true, force: true });
++  }
++});
+diff --git a/backend/analyst/object-store.ts b/backend/analyst/object-store.ts
+index 06e974dd..ccba1a07 100644
+--- a/backend/analyst/object-store.ts
++++ b/backend/analyst/object-store.ts
+@@ -5,17 +5,18 @@ import { dirname, join } from "node:path";
+ import { Type, type Static } from "typebox";
+ import { Value } from "typebox/value";
+ import { openProductDatabase } from "./product-store.js";
+-import { OBJECT_KINDS, artifactRefPayloadSchema, boardPayloadSchema, capScenarioPayloadSchema, reportPayloadSchema, threadGrantPayloadSchema, tradeScenarioPayloadSchema, type ObjectKind } from "./object-payloads.js";
+-export { OBJECT_KINDS, artifactRefPayloadSchema, boardPayloadSchema, boardPinSchema, capScenarioMoveSchema, capScenarioPayloadSchema, reportPayloadSchema, signingExceptionStateSchema, threadGrantPayloadSchema, tradeScenarioPayloadSchema, type ObjectKind } from "./object-payloads.js";
++import { OBJECT_KINDS, artifactRefPayloadSchema, boardPayloadSchema, capScenarioPayloadSchema, rankedBoardPayloadSchema, reportPayloadSchema, threadGrantPayloadSchema, tradeScenarioPayloadSchema, type ObjectKind } from "./object-payloads.js";
++export { OBJECT_KINDS, artifactRefPayloadSchema, boardPayloadSchema, boardPinSchema, capScenarioMoveSchema, capScenarioPayloadSchema, rankedBoardPayloadSchema, reportPayloadSchema, signingExceptionStateSchema, threadGrantPayloadSchema, tradeScenarioPayloadSchema, type ObjectKind } from "./object-payloads.js";
+ 
+ 
+-const payloadValidators: Record<ObjectKind, typeof capScenarioPayloadSchema | typeof tradeScenarioPayloadSchema | typeof threadGrantPayloadSchema | typeof artifactRefPayloadSchema | typeof boardPayloadSchema | typeof reportPayloadSchema> = {
++const payloadValidators: Record<ObjectKind, typeof capScenarioPayloadSchema | typeof tradeScenarioPayloadSchema | typeof threadGrantPayloadSchema | typeof artifactRefPayloadSchema | typeof boardPayloadSchema | typeof reportPayloadSchema | typeof rankedBoardPayloadSchema> = {
+     cap_scenario: capScenarioPayloadSchema,
+     trade_scenario: tradeScenarioPayloadSchema,
+     thread_grant: threadGrantPayloadSchema,
+     board: boardPayloadSchema,
+     artifact_ref: artifactRefPayloadSchema,
+-    report: reportPayloadSchema
++    report: reportPayloadSchema,
++    ranked_board: rankedBoardPayloadSchema
+ };
+ 
+ export function validateObjectPayload(kind: string, payload: unknown): string | null {

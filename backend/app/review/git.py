@@ -1,0 +1,189 @@
+"""Read staged changes from git without ever touching secret files.
+
+Every git call goes through ``run_git``: an argument list (never a
+shell), no optional locks, and options that stop repository settings
+from running commands or changing the output format. The inherited
+environment is kept on purpose: ``GIT_INDEX_FILE`` is how
+``git commit <path>`` points git at its temporary index.
+
+Content is requested in two steps. First the staged paths are listed by
+name only. Then the diff is requested with a pathspec excluding every
+secret-like path, so a secret file's content never reaches RIP.
+"""
+
+import logging
+import os
+import subprocess
+from dataclasses import dataclass
+from pathlib import Path, PurePosixPath
+
+from app.core.security.secret_files import is_secret_like_name
+
+logger = logging.getLogger(__name__)
+
+_SAFE_OPTIONS = (
+    "-c",
+    "core.fsmonitor=false",
+    "-c",
+    "core.quotepath=off",
+)
+
+_DIFF_OPTIONS = (
+    "--no-ext-diff",
+    "--no-textconv",
+    "--no-color",
+    "--src-prefix=a/",
+    "--dst-prefix=b/",
+)
+
+
+class GitError(Exception):
+    """Raised when git is missing or a git command fails.
+
+    The message is written for the person running the command.
+    """
+
+
+@dataclass(frozen=True)
+class StagedPath:
+    """One path in the index that differs from ``HEAD``."""
+
+    path: str
+    """The path as staged (the new path for a rename or copy)."""
+
+    status: str
+    """Git's status: ``A``, ``M``, ``D``, ``R100``, ``C75``, ..."""
+
+    old_path: str | None
+    """Where a renamed or copied path came from, otherwise ``None``."""
+
+
+def run_git(
+    repo: Path,
+    args: list[str],
+) -> str:
+    """Run one git command in ``repo`` and return its standard output.
+
+    Raises ``GitError`` when git is not installed or exits non-zero.
+    """
+
+    command = ["git", *_SAFE_OPTIONS, *args]
+    environment = {**os.environ, "GIT_OPTIONAL_LOCKS": "0"}
+
+    try:
+        completed = subprocess.run(
+            command,
+            cwd=repo,
+            env=environment,
+            capture_output=True,
+            check=False,
+        )
+    except FileNotFoundError:
+        if not repo.is_dir():
+            raise GitError(f"{repo} is not a directory") from None
+
+        raise GitError("git was not found on PATH") from None
+    except OSError as error:
+        # PermissionError, a too-long command line, ...: name it, never crash.
+        raise GitError(
+            f"git could not be started ({type(error).__name__}: {error.strerror or 'unknown'})"
+        ) from None
+
+    if completed.returncode != 0:
+        detail = _decode(completed.stderr).strip()
+        logger.debug("git %s failed: %s", args, detail)
+
+        raise GitError(detail or f"git {args[0]} failed")
+
+    return _decode(completed.stdout)
+
+
+def repo_root(
+    start: Path,
+) -> Path:
+    """Return the top-level directory of the repository containing ``start``."""
+
+    return Path(run_git(start, ["rev-parse", "--show-toplevel"]).strip())
+
+
+def list_staged(
+    repo: Path,
+) -> list[StagedPath]:
+    """List staged paths by name and status, without any content."""
+
+    output = run_git(repo, ["diff", "--cached", "--name-status", "-z", "-M", "-C"])
+    fields = output.split("\0")
+    entries: list[StagedPath] = []
+    index = 0
+
+    while index < len(fields) and fields[index]:
+        status = fields[index]
+        width = 3 if status[0] in "RC" else 2
+        if index + width > len(fields) or not all(fields[index + 1 : index + width]):
+            raise GitError("git listed the staged changes in an unexpected format")
+        if width == 3:
+            entries.append(StagedPath(fields[index + 2], status, fields[index + 1]))
+        else:
+            entries.append(StagedPath(fields[index + 1], status, None))
+        index += width
+
+    return entries
+
+
+def staged_diff(
+    repo: Path,
+    exclude: list[str],
+) -> str:
+    """Return the staged diff, leaving out the ``exclude`` paths.
+
+    Callers pass every secret-like path, so their content is never
+    requested from git.
+    """
+
+    args = ["diff", "--cached", "-U3", "-M", "-C", *_DIFF_OPTIONS]
+
+    if exclude:
+        args.extend(["--", *(f":(exclude,literal){path}" for path in exclude)])
+
+    return run_git(repo, args)
+
+
+def read_staged_file(
+    repo: Path,
+    path: str,
+) -> str:
+    """Return a file's staged content (``git show :<path>``).
+
+    Refuses secret-like paths: their content is never requested.
+    """
+
+    posix = PurePosixPath(path)
+
+    if ":" in path or posix.is_absolute() or ".." in posix.parts:
+        # ``:`` would let ``0:.env`` or ``HEAD:.env`` through as git
+        # revision syntax, and ``..`` hides the real file name.
+        raise GitError(f"{path} is not a plain repository-relative path")
+
+    if is_secret_like_name(posix.name):
+        raise GitError(f"{path} looks like a secret file and is never read")
+
+    return run_git(repo, ["show", f":{path}"])
+
+
+def hooks_dir(
+    repo: Path,
+) -> Path:
+    """Return the directory where git looks for hooks.
+
+    Honours worktrees and ``core.hooksPath``.
+    """
+
+    located = Path(run_git(repo, ["rev-parse", "--git-path", "hooks"]).strip())
+
+    return located if located.is_absolute() else repo / located
+
+
+def _decode(
+    data: bytes,
+) -> str:
+    return data.decode("utf-8", errors="replace")

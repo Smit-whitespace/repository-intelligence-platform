@@ -1,0 +1,42 @@
+diff --git a/CHANGELOG.md b/CHANGELOG.md
+index 746a6d0..bdc9d9b 100644
+--- a/CHANGELOG.md
++++ b/CHANGELOG.md
+@@ -13,6 +13,7 @@ All notable changes to this project are documented here. The format follows
+ - **The vendored engine tracks the current 1.10.0-line source at `6ea331c`.** Since the `v0.1.0` tag (`d37fd43`, the engine release commit) the copy has picked up the post-release pin/ANSI alignment fixes, huge-input sampling hardening and dense-log performance work. The plugin version is unchanged because this line has not been released; `/tameru stats` continues to report engine `1.10.0` plus the vendored commit.
+ 
+ ### Fixed
++- **`build_query` rejects a non-list transcript with `TypeError`.** A mapping or other non-list passed as `messages` used to reach `messages[idx]` and crash with `KeyError`; it now raises `TypeError` naming the expected type, like the seam's other argument checks.
+ - **Split-shell authorization credentials stay masked.** Handoff export now follows concatenated shell quoting after the header key even when a later quoted fragment contains whitespace, instead of stopping at the first quote-like boundary and leaking the credential tail.
+ - **Activity tracking ignores malformed transcript rows.** A non-dict row in a live snapshot no longer crashes activity refresh, restore or commit preparation; dict-shaped tool rows are still matched and shown as before.
+ - **Current Hermes archive and prune seams are tracked.** Cold prune rows stay recoverable, archive links survive demotion (including spaced home paths and trailing archive pointers), plan-mode prune activity rows are retargeted, and Hermes-owned cold-prune gates stay host-owned.
+diff --git a/hermes_tameru_plugin/query.py b/hermes_tameru_plugin/query.py
+index f404d5a..5ae7bda 100644
+--- a/hermes_tameru_plugin/query.py
++++ b/hermes_tameru_plugin/query.py
+@@ -95,6 +95,8 @@ def build_query(
+     ``cache`` is a dict the caller keeps for one pass of one message list and hands to every call
+     of it; without it every call computes everything.
+     """
++    if not isinstance(messages, list):
++        raise TypeError(f"messages must be a list, got {type(messages).__name__}")
+     if not isinstance(max_chars, int) or isinstance(max_chars, bool) or max_chars < 0:
+         raise TypeError(f"max_chars must be a positive int, got {max_chars!r}")
+     if cache is not None and not isinstance(cache, dict):
+diff --git a/tests/test_query_builder.py b/tests/test_query_builder.py
+index 300eb08..f1173a9 100644
+--- a/tests/test_query_builder.py
++++ b/tests/test_query_builder.py
+@@ -142,6 +142,12 @@ def test_an_empty_transcript_has_no_query():
+     assert build_query([], 0) == []
+ 
+ 
++@pytest.mark.parametrize("bad", [{"a": 1}, "rows", 42, None])
++def test_a_non_list_transcript_is_a_type_error(bad):
++    with pytest.raises(TypeError, match="messages must be a list"):
++        build_query(bad, 0)
++
++
+ # ---- the per-pass memo -----------------------------------------------------------------------
+ def many_rounds(make_tool_turn, rounds=30):
+     rows = [user(TASK + " " + "background " * 5000), user(FOLLOW_UP)]

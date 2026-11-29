@@ -20,11 +20,14 @@ Documents what has shipped and the forward plan.
 - Sprint 14 — Response Quality: answers measured and made to explain the code flow; runaway answers capped; `.local_openclaw`/`LOC_` renamed to `.rip`/`RIP_` ([freeze report](../sprints/sprint-14.md); results in [Measuring Answer Quality](../architecture/backend/chat.md#measuring-answer-quality)). Deeper explanations without a cost elsewhere are deferred: two rounds of prompt wording did not produce them.
 - Sprint 15 — Index freshness: answers and semantic search update changed files first, up to a time limit ([freeze report](../sprints/sprint-15.md), [ADR-0022](../adr/adr-0022-index-freshness.md)). On a deliberately stale index, held-out coverage 53.9% / 56.7% without it, 65.6% / 65.0% with it; a check with nothing changed takes 0.12 s warm.
 
+## In Progress
+
+- Sprint 16 (in progress) — AI code checks before commit: `rip review --staged` and an optional git pre-commit hook check staged changes for AI-specific weakenings (secrets carried into tests and example files, tests skipped or stripped of assertions, silenced and swallowed errors), by patterns only, with no model, and a staged secret file is never read and always blocks. RIP installs as an isolated `rip` command ([Review](../architecture/backend/review.md), [ADR-0023](../adr/adr-0023-ai-code-checks.md)). Measured 2026-11-29: 50 planted cases, recall 1.000, 0 false alarms on 12 clean cases; this repository's history, 122 commits, 0.049 false alarms per commit, median 0.0015 s and slowest 0.089 s; 119 AI-written pull-request diffs from 24 external repositories, 0.000 false alarms per diff, median 0.0012 s and slowest 0.027 s. Not measured on real tokens: RIP-S1 and RIP-S2. Not frozen until release.
+
 ## Planned Milestones
 
 The direction and its reasons: [RIP Direction](../superpowers/specs/2026-11-28-rip-direction-design.md) (approved 2026-11-29). The first user is one developer or a small team on their own machines. The promise: every claim can be checked in one click, and code stays local by default. Each sprint gets its own design, and a full entry here, when it is planned.
 
-- **Sprint 16 — Secret and test-integrity checks before commit.** `rip review --staged` and an optional git hook. Deterministic checks find secret-like files and strings and tests that assert secret-looking values, using patterns only: secret files are never read. No model, fast enough for every commit. Includes the command-line install and renaming the package away from `local-openclaw`.
 - **Sprint 17 — Line-level citations.** Every claim in an answer cites code the model was shown. A program checks each citation, and claims without a valid one are marked unverified. Measured on a laptop tier (~8B model) and a desktop tier (~30B model).
 - **Sprint 18 — Model-based neutral review.** The model's judgement on staged changes, labelled as opinion, each finding cited. It sees only the diff and its surrounding code.
 - **Sprint 19 — Code graph.** A Graphify-like graph: which code calls which, imports and exports, what a change affects. It feeds answers and review.

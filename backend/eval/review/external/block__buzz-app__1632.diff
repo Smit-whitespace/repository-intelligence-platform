@@ -1,0 +1,634 @@
+diff --git a/docs/shell-design.md b/docs/shell-design.md
+index 13b7fa302d..c49cb25bbc 100644
+--- a/docs/shell-design.md
++++ b/docs/shell-design.md
+@@ -227,8 +227,8 @@ position, maximized and fullscreen state on normal app exit and restore them on
+ launch on macOS, Windows and Linux. State is local to the app's OS configuration
+ directory (`.window-state.json`); missing or unreadable state falls back to the
+ configured 1200×800 window. Visibility and decorations are not restored, so a
+-macOS window hidden by Close reopens visibly after Quit/relaunch and platform
+-chrome stays configuration-owned. Close/reopen without quitting on macOS still
++window hidden by Close reopens visibly after Quit/relaunch and platform
++chrome stays configuration-owned. Close/reopen without quitting still
+ uses the existing window. Before requesting placement or restoring maximized/fullscreen
+ mode, Buzz reads the plugin's saved geometry and checks that both ends of the 48px
+ client header are inside connected monitor work areas,
+@@ -419,22 +419,25 @@ Settings → Shortcuts lists Focus message box and the platform's pane focus act
+ and reset. F6 retains notification focus.
+ Browser builds may reserve Cmd/Ctrl+L for the address bar; choose another binding
+ in Settings when using Buzz in a browser. Native key delivery is a separate host check.
+-On desktop, Cmd+W on macOS or Ctrl+W on Windows/Linux closes the selected
+-closable tab in the focused pane. If focus is in the permanent main conversation,
+-it closes the selected tab in the visible side pane instead. A selected closable
+-main-pane tab takes priority over that fallback. Hidden tabs remain untouched;
+-with nothing to close the shortcut does nothing and never closes the window.
+-The macOS native Close menu uses the same action, including when an embedded
+-browser owns focus (embedded browsing is currently macOS-only). On macOS,
+-Cmd+Shift+W and the native **Close All Tabs** menu item close all tabs in the current channel,
++On desktop, Cmd+W on macOS or Ctrl+W on Windows/Linux closes the main window
++without closing tabs or stopping agents. The macOS native **Close Window** menu
++uses the same native close request, including when an embedded browser owns focus
++(embedded browsing is currently macOS-only). On macOS, Cmd+Shift+W and the native
++**Close All Tabs** menu item still close all tabs in the current channel,
+ including hidden side-pane tabs, just like the tab's right-click action.
+-A terminal tab closes its presentation, not its shell; Ctrl+W while typing in a
+-terminal remains shell word deletion on Windows/Linux. While a modal is open,
+-close shortcuts do nothing rather than closing content behind it.
+-Windows/Linux consume held-key repeats without closing further tabs or the window.
+-Window buttons and Alt+F4 always retain their window-only behavior. The bottom
+-terminal drawer keeps its existing Cmd/Ctrl+J/Hide behavior. Browser-build
+-shortcuts are unchanged.
++Ctrl+W while typing in a terminal remains shell word deletion on Windows/Linux.
++Windows/Linux consume held-key repeats without issuing another close request.
++Window buttons and Alt+F4 use the same main-window behavior as the shortcut.
++On macOS and Windows, closing hides the main window and retains its webview.
++Reopen from the Dock on macOS or the tray's **Show Buzz** action on Windows.
++On Linux, closing requests minimize so the window remains reachable even without
++a system tray. Window switching or the taskbar restores it. Compositors that do
++not support minimize, such as Hyprland, may leave it visible; agents keep running.
++Launching the packaged app again also reopens its existing window.
++**Quit Buzz** in the Windows tray, Cmd+Q on macOS, or Ctrl+Q on Windows/Linux
++explicitly exits the app and stops agents. Close and Quit work from modal inputs;
++Ctrl+Q also works from the terminal. The bottom terminal drawer keeps its
++existing Cmd/Ctrl+J/Hide behavior. Browser-build shortcuts are unchanged.
+ Feature-local details such as harness logs remain tied to their owning profile;
+ closing that profile or losing authorization also removes its log tab.
+ Right-click any channel tab and choose **Close all tabs** to close this channel's
+diff --git a/src-tauri/Cargo.toml b/src-tauri/Cargo.toml
+index 8a3a52bf46..964f771ea7 100644
+--- a/src-tauri/Cargo.toml
++++ b/src-tauri/Cargo.toml
+@@ -97,6 +97,7 @@ objc2-user-notifications = { version = "=0.3.2", default-features = false, featu
+ objc2-web-kit = { version = "=0.3.2", default-features = false, features = ["std", "objc2-app-kit", "block2", "WKWebView", "WKUIDelegate", "WKFrameInfo", "WKSecurityOrigin"] }
+ 
+ [target.'cfg(target_os = "windows")'.dependencies]
++tauri = { version = "=2.12.4", features = ["tray-icon"] }
+ webview2-com = "=0.39.1"
+ windows-core = "=0.62.2"
+ tauri-winrt-notification = "=0.8.1"
+diff --git a/src-tauri/build.rs b/src-tauri/build.rs
+index 40142f82f3..8c630f969a 100644
+--- a/src-tauri/build.rs
++++ b/src-tauri/build.rs
+@@ -39,6 +39,7 @@ fn main() {
+     }
+     tauri_build::try_build(
+         attributes.app_manifest(tauri_build::AppManifest::new().commands(&[
++            "quit_app",
+             "huddle_window_reset_incoming",
+             "huddle_window_open",
+             "huddle_window_update",
+diff --git a/src-tauri/capabilities/default.json b/src-tauri/capabilities/default.json
+index 3cbc86bd6a..11fc1d534c 100644
+--- a/src-tauri/capabilities/default.json
++++ b/src-tauri/capabilities/default.json
+@@ -3,6 +3,7 @@
+   "identifier": "main-window",
+   "description": "Allow the main application commands, title bar controls and external HTTP(S) links.",
+   "permissions": [
++    "allow-quit-app",
+     "allow-huddle-window-reset-incoming",
+     "allow-huddle-window-open",
+     "allow-huddle-window-update",
+diff --git a/src-tauri/src/browser_permissions_tests.rs b/src-tauri/src/browser_permissions_tests.rs
+index 9de531e11f..0a8be87d65 100644
+--- a/src-tauri/src/browser_permissions_tests.rs
++++ b/src-tauri/src/browser_permissions_tests.rs
+@@ -72,6 +72,7 @@ fn native_command_permissions_isolate_webviews() {
+         .unwrap();
+ 
+     let application_commands = [
++        "quit_app",
+         "identity_restore",
+         "identity_import",
+         "identity_legacy_available",
+diff --git a/src-tauri/src/close_menu.rs b/src-tauri/src/close_menu.rs
+index 219b66abb5..bba3977635 100644
+--- a/src-tauri/src/close_menu.rs
++++ b/src-tauri/src/close_menu.rs
+@@ -1,6 +1,5 @@
+-//! Cmd+W is a menu action that only ever closes a tab, never the window: with
+-//! no tab to close it does nothing. Cmd+Shift+W clears the current channel's tabs.
+-//! The red button still closes the window.
++//! Cmd+W requests a window close, retaining the webview and agents through the
++//! main window's close handler. Cmd+Shift+W clears the current channel's tabs.
+ //! Ctrl+Tab bypasses macOS menu highlighting latency. Menu commands and the
+ //! native key handler both work while a raw guest webview owns keyboard focus.
+ use std::{cell::RefCell, ptr::NonNull};
+@@ -22,7 +21,7 @@ const SWITCH: &str = include_str!("switch-tab-request.js");
+ 
+ pub(crate) fn menu<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<Menu<R>> {
+     let menu = Menu::default(app)?;
+-    let close = MenuItem::with_id(app, CLOSE, "Close Tab", true, Some("CmdOrCtrl+W"))?;
++    let close = MenuItem::with_id(app, CLOSE, "Close Window", true, Some("CmdOrCtrl+W"))?;
+     let close_all = MenuItem::with_id(
+         app,
+         CLOSE_ALL,
+@@ -74,8 +73,20 @@ pub(crate) fn menu<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<Menu<R>> {
+ }
+ 
+ pub(crate) fn handle<R: Runtime>(app: &AppHandle<R>, event: tauri::menu::MenuEvent) {
++    if event.id().as_ref() == CLOSE {
++        if let Some(window) = app.get_webview_window("main") {
++            if window.is_visible().unwrap_or(false)
++                && !window.is_minimized().unwrap_or(true)
++                && window.is_focused().unwrap_or(false)
++            {
++                if let Err(error) = window.close() {
++                    eprintln!("Could not close Buzz window: {error}");
++                }
++            }
++        }
++        return;
++    }
+     let script = match event.id().as_ref() {
+-        CLOSE => format!("{{ const tabEvent = \"buzz:close-active-tab\";\n{REQUEST}}}"),
+         CLOSE_ALL => format!("{{ const tabEvent = \"buzz:close-all-tabs\";\n{REQUEST}}}"),
+         // A block keeps the binding out of the page's global scope.
+         NEXT => format!("{{ const tabEvent = \"buzz:next-tab\";\n{SWITCH}}}"),
+diff --git a/src-tauri/src/lib.rs b/src-tauri/src/lib.rs
+index 305cdb6b0d..f8c34d53fd 100644
+--- a/src-tauri/src/lib.rs
++++ b/src-tauri/src/lib.rs
+@@ -4,6 +4,8 @@ mod browser;
+ #[cfg(target_os = "macos")]
+ mod close_menu;
+ mod oauth_callback;
++#[cfg(windows)]
++mod tray;
+ use oauth_callback::{
+     oauth_callback_begin, oauth_callback_cancel, oauth_callback_wait, OAuthCallbackHost,
+ };
+@@ -481,8 +483,17 @@ async fn update_restart<R: tauri::Runtime>(app: tauri::AppHandle<R>) -> Result<(
+     app.request_restart();
+     Ok(())
+ }
++#[tauri::command]
++fn quit_app<R: tauri::Runtime>(window: tauri::WebviewWindow<R>) -> Result<(), String> {
++    if window.label() != "main" {
++        return Err("Only the main window can quit Buzz".into());
++    }
++    window.app_handle().exit(0);
++    Ok(())
++}
+ fn commands<R: tauri::Runtime>() -> impl Fn(tauri::ipc::Invoke<R>) -> bool + Send + Sync + 'static {
+     tauri::generate_handler![
++        quit_app,
+         huddle_window_reset_incoming,
+         huddle_window_open,
+         huddle_window_update,
+@@ -694,6 +705,8 @@ pub fn run() {
+         .plugin(tauri_plugin_dialog::init())
+         .plugin(tauri_plugin_opener::init())
+         .setup(move |app| {
++            #[cfg(windows)]
++            tray::install(app.handle())?;
+             #[cfg(target_os = "linux")]
+             {
+                 use gtk::prelude::GtkSettingsExt;
+@@ -876,16 +889,8 @@ pub fn run() {
+         .on_window_event(|window, event| {
+             if window.label() == "main" && matches!(event, tauri::WindowEvent::Destroyed | tauri::WindowEvent::CloseRequested { .. }) { window.state::<pairing::Pairing>().cancel_all(); }
+             if window.label() == "main" && matches!(event, tauri::WindowEvent::Destroyed) { window.state::<relay::Spools>().cancel_all(&window.state::<relay::Uploads>()); }
+-            #[cfg(target_os = "macos")]
+-            if window.label() == "main" {
+-                if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+-                    // Keep the webview and running agents alive until explicit Quit.
+-                    api.prevent_close();
+-                    if let Err(error) = window.hide() {
+-                        eprintln!("Could not close Buzz window: {error}");
+-                    }
+-                    return;
+-                }
++            if window_controls::close_requested(window, event) {
++                return;
+             }
+             browser::window_event(window, event);
+         })
+diff --git a/src-tauri/src/tray.rs b/src-tauri/src/tray.rs
+new file mode 100644
+index 0000000000..c4ac49e149
+--- /dev/null
++++ b/src-tauri/src/tray.rs
+@@ -0,0 +1,36 @@
++//! Keep the hidden main window reachable while its agents continue running.
++use tauri::{
++    menu::{Menu, MenuItem},
++    tray::{MouseButton, TrayIconBuilder, TrayIconEvent},
++    AppHandle, Runtime,
++};
++
++pub(crate) fn install<R: Runtime>(app: &AppHandle<R>) -> Result<(), Box<dyn std::error::Error>> {
++    let show = MenuItem::with_id(app, "show-buzz", "Show Buzz", true, None::<&str>)?;
++    let quit = MenuItem::with_id(app, "quit-buzz", "Quit Buzz", true, None::<&str>)?;
++    let menu = Menu::with_items(app, &[&show, &quit])?;
++    let icon = app.default_window_icon().ok_or("Buzz tray icon missing")?;
++    TrayIconBuilder::with_id("buzz")
++        .icon(icon.clone())
++        .tooltip("Buzz")
++        .menu(&menu)
++        .show_menu_on_left_click(true)
++        .on_menu_event(|app, event| match event.id().as_ref() {
++            "show-buzz" => crate::deep_links::focus_main(app),
++            "quit-buzz" => app.exit(0),
++            _ => {}
++        })
++        .on_tray_icon_event(|tray, event| {
++            if matches!(
++                event,
++                TrayIconEvent::DoubleClick {
++                    button: MouseButton::Left,
++                    ..
++                }
++            ) {
++                crate::deep_links::focus_main(tray.app_handle());
++            }
++        })
++        .build(app)?;
++    Ok(())
++}
+diff --git a/src-tauri/src/window_controls.rs b/src-tauri/src/window_controls.rs
+index 41ff3cde14..baa1b669a5 100644
+--- a/src-tauri/src/window_controls.rs
++++ b/src-tauri/src/window_controls.rs
+@@ -46,10 +46,68 @@ pub fn init<R: tauri::Runtime>() -> tauri::plugin::TauriPlugin<R> {
+         .build()
+ }
+ 
++/// Preserve the main webview and its running agents until explicit Quit.
++pub(crate) fn close_requested<R: tauri::Runtime>(
++    window: &tauri::Window<R>,
++    event: &tauri::WindowEvent,
++) -> bool {
++    let tauri::WindowEvent::CloseRequested { api, .. } = event else {
++        return false;
++    };
++    if window.label() != "main" {
++        return false;
++    }
++    api.prevent_close();
++    // Linux may have no system tray. Keep a taskbar/window-switcher entry,
++    // and leave the window visible when its compositor cannot minimize.
++    #[cfg(target_os = "linux")]
++    let result = window.minimize();
++    #[cfg(not(target_os = "linux"))]
++    let result = window.hide();
++    if let Err(error) = result {
++        eprintln!("Could not close Buzz window: {error}");
++    }
++    true
++}
++
+ #[cfg(test)]
+ mod tests {
+     use super::*;
+ 
++    #[test]
++    fn closing_main_keeps_the_event_loop_alive_until_destroyed() {
++        use std::sync::{
++            atomic::{AtomicBool, Ordering},
++            Arc,
++        };
++        use tauri::{Manager, RunEvent, WebviewUrl, WebviewWindowBuilder};
++        let observed = Arc::new(AtomicBool::new(false));
++        let app = tauri::test::mock_builder()
++            .build(tauri::test::mock_context(tauri::test::noop_assets()))
++            .unwrap();
++        let window = WebviewWindowBuilder::new(&app, "main", WebviewUrl::default())
++            .build()
++            .unwrap();
++        let check = observed.clone();
++        app.run_return(move |app, event| match event {
++            RunEvent::Ready => window.close().unwrap(),
++            RunEvent::WindowEvent { label, event, .. } => {
++                // MockRuntime delivers window events through this callback,
++                // without the native runtime's window-listener dispatch.
++                close_requested(&app.get_window(&label).unwrap(), &event);
++            }
++            RunEvent::MainEventsCleared if !check.swap(true, Ordering::SeqCst) => {
++                // This boundary runs only after the close request was processed.
++                app.get_webview_window("main").unwrap().destroy().unwrap();
++            }
++            _ => {}
++        });
++        assert!(
++            observed.load(Ordering::SeqCst),
++            "Close exited before the queued work ran"
++        );
++    }
++
+     #[test]
+     fn limits_policy_to_the_matching_desktop_session() {
+         for (linux, desktop, path, minimize, maximize) in [
+diff --git a/src-tauri/src/window_state.rs b/src-tauri/src/window_state.rs
+index bc13e242a5..d58776ad5d 100644
+--- a/src-tauri/src/window_state.rs
++++ b/src-tauri/src/window_state.rs
+@@ -5,7 +5,7 @@ use tauri_plugin_window_state::{AppHandleExt, Builder, StateFlags, WindowExt};
+ 
+ pub(crate) fn builder() -> Builder {
+     Builder::default()
+-        // Closing on macOS hides the window. Never persist that hidden state or
++        // Closing hides the window. Never persist that hidden state or
+         // platform-owned decorations; a fresh launch must remain reachable.
+         .with_state_flags(
+             StateFlags::SIZE
+diff --git a/src/app/ShortcutSettings.test.tsx b/src/app/ShortcutSettings.test.tsx
+index 881b710681..7e93a417a6 100644
+--- a/src/app/ShortcutSettings.test.tsx
++++ b/src/app/ShortcutSettings.test.tsx
+@@ -824,7 +824,7 @@ it("refuses close and quit chords only in the desktop build", async () => {
+     for (const key of ["q", "w"]) {
+       fireEvent.keyDown(capture(title), { key, metaKey: true });
+       expect(screen.getByRole("alert")).toHaveTextContent(
+-        `⌘${key.toUpperCase()} is reserved for switching or closing tabs and quitting Buzz. Try another.`,
++        `⌘${key.toUpperCase()} is reserved for switching tabs, closing the window and quitting Buzz. Try another.`,
+       );
+     }
+     expect(h.bindings.snapshot().overrides).toEqual({});
+@@ -997,10 +997,13 @@ it("shows desktop Close as reserved and read-only while other actions remain edi
+         plugins={catalog([])}
+       />,
+     );
+-    const closeRow = within(row("Close tab"));
++    const closeRow = within(row("Close window"));
+     expect(closeRow.getByText("Reserved by Buzz")).toBeVisible();
+     expect(closeRow.getByText("Control W")).toBeInTheDocument();
+     expect(closeRow.queryByRole("button")).not.toBeInTheDocument();
++    expect(
++      within(row("Quit Buzz")).queryByRole("button"),
++    ).not.toBeInTheDocument();
+     expect(change("Open Settings")).toBeEnabled();
+     fireEvent.click(change("Open Settings"));
+     fireEvent.keyDown(capture("Open Settings"), { key: "w", ctrlKey: true });
+diff --git a/src/app/ShortcutSettings.tsx b/src/app/ShortcutSettings.tsx
+index f777c3ebfe..1b6fe4570c 100644
+--- a/src/app/ShortcutSettings.tsx
++++ b/src/app/ShortcutSettings.tsx
+@@ -70,7 +70,7 @@ const CLIPBOARD_CHORDS: readonly KeyBinding[] = [
+   { key: "x", mod: true },
+   { key: "a", mod: true },
+ ];
+-/** Switch tab, close tab and quit: the desktop shell owns these, so they stay fixed. */
++/** Switch tabs, close the window and quit: the desktop shell owns these. */
+ const DESKTOP_CHORDS: readonly KeyBinding[] = [
+   { key: "q", mod: true },
+   { key: "w", mod: true },
+@@ -235,7 +235,7 @@ export function ShortcutSettings({
+       );
+     if (desktop && includes(DESKTOP_CHORDS, binding))
+       return refuse(
+-        `${chord} is reserved for switching or closing tabs and quitting Buzz. Try another.`,
++        `${chord} is reserved for switching tabs, closing the window and quitting Buzz. Try another.`,
+       );
+     const conflict = rows.find(
+       (row) =>
+diff --git a/src/app/shortcuts.test.tsx b/src/app/shortcuts.test.tsx
+index 3e1ba22019..b6d02d2c10 100644
+--- a/src/app/shortcuts.test.tsx
++++ b/src/app/shortcuts.test.tsx
+@@ -1,7 +1,7 @@
+ // @vitest-environment jsdom
+ import "@testing-library/jest-dom/vitest";
+ import { Context } from "@deepseek-ai/cordis";
+-import { isTauri } from "@tauri-apps/api/core";
++import { invoke, isTauri } from "@tauri-apps/api/core";
+ import { act, cleanup, render, screen } from "@testing-library/react";
+ import { useState } from "react";
+ import { afterEach, expect, it, vi } from "vitest";
+@@ -13,7 +13,10 @@ import { createAppearance } from "../shared/theme/service";
+ import { registerAppShortcuts } from "./shortcuts";
+ 
+ const close = vi.hoisted(() => vi.fn(async () => {}));
+-vi.mock("@tauri-apps/api/core", () => ({ isTauri: vi.fn(() => true) }));
++vi.mock("@tauri-apps/api/core", () => ({
++  isTauri: vi.fn(() => true),
++  invoke: vi.fn(async () => {}),
++}));
+ vi.mock("@tauri-apps/api/window", () => ({
+   getCurrentWindow: () => ({ close }),
+ }));
+@@ -25,6 +28,7 @@ afterEach(() => {
+   delete document.documentElement.dataset.keyboardNavigation;
+   vi.restoreAllMocks();
+   close.mockClear();
++  vi.mocked(invoke).mockClear();
+   vi.mocked(isTauri).mockReturnValue(true);
+ });
+ 
+@@ -91,13 +95,10 @@ function press(
+   return event;
+ }
+ 
+-it.each(["Win32"])(
+-  "%s closes tabs from the composer, never the window; ignores held repeats",
++it.each(["Win32", "Linux x86_64"])(
++  "%s closes the window from the composer without consuming tabs; ignores held repeats",
+   async (platform) => {
+     const h = harness(platform);
+-    vi.spyOn(HTMLElement.prototype, "getClientRects").mockReturnValue([
+-      {},
+-    ] as unknown as DOMRectList);
+     try {
+       render(
+         <>
+@@ -108,29 +109,23 @@ it.each(["Win32"])(
+       const composer = screen.getByRole("textbox", { name: "Main composer" });
+       composer.focus();
+       expect(press(composer).defaultPrevented).toBe(true);
+-      expect(
+-        screen.queryByRole("tab", { name: "First" }),
+-      ).not.toBeInTheDocument();
+-      expect(screen.getByRole("tab", { name: "Second" })).toBeInTheDocument();
+-      expect(close).not.toHaveBeenCalled();
+-      expect(press(document.body, { repeat: true }).defaultPrevented).toBe(
+-        true,
+-      );
+-      expect(screen.getByRole("tab", { name: "Second" })).toBeInTheDocument();
++      expect(close).toHaveBeenCalledOnce();
++      expect(screen.getAllByRole("tab")).toHaveLength(2);
++      expect(press(composer, { repeat: true }).defaultPrevented).toBe(true);
++      expect(close).toHaveBeenCalledOnce();
++      cleanup();
+       press();
+-      expect(screen.queryByRole("tab")).not.toBeInTheDocument();
+-      expect(close).not.toHaveBeenCalled();
+-      press(document.body, { repeat: true });
+-      expect(close).not.toHaveBeenCalled();
++      expect(close).toHaveBeenCalledTimes(2);
++      h.remove();
+       press();
+-      expect(close).not.toHaveBeenCalled();
++      expect(close).toHaveBeenCalledTimes(2);
+     } finally {
+       await h.dispose();
+     }
+   },
+ );
+ 
+-it.each(["Win32"])(
++it.each(["Win32", "Linux x86_64"])(
+   "%s preserves terminal Ctrl+W before PTY translation and blocks competing plugins",
+   async (platform) => {
+     const h = harness(platform);
+@@ -167,8 +162,8 @@ it.each(["Win32"])(
+       expect(pluginRun).not.toHaveBeenCalled();
+       input.blur();
+       press();
+-      expect(tabClose).toHaveBeenCalledOnce();
+-      expect(close).not.toHaveBeenCalled();
++      expect(tabClose).not.toHaveBeenCalled();
++      expect(close).toHaveBeenCalledOnce();
+     } finally {
+       window.removeEventListener("buzz:close-active-tab", tabClose);
+       await h.dispose();
+@@ -176,7 +171,7 @@ it.each(["Win32"])(
+   },
+ );
+ 
+-it("does nothing behind a modal, with or without a tab consumer", async () => {
++it("closes the window from a modal without closing tabs behind it", async () => {
+   const h = harness();
+   const tabClose = vi.fn((event: Event) => event.preventDefault());
+   render(
+@@ -188,18 +183,18 @@ it("does nothing behind a modal, with or without a tab consumer", async () => {
+   input.focus();
+   try {
+     press(input);
+-    expect(close).not.toHaveBeenCalled();
++    expect(close).toHaveBeenCalledOnce();
+     window.addEventListener("buzz:close-active-tab", tabClose);
+     press(input);
+     expect(tabClose).not.toHaveBeenCalled();
+-    expect(close).not.toHaveBeenCalled();
++    expect(close).toHaveBeenCalledTimes(2);
+   } finally {
+     window.removeEventListener("buzz:close-active-tab", tabClose);
+     await h.dispose();
+   }
+ });
+ 
+-it("leaves hidden tabs intact and keeps the window open", async () => {
++it("closes the window while leaving hidden tabs intact", async () => {
+   const h = harness();
+   try {
+     render(
+@@ -208,13 +203,53 @@ it("leaves hidden tabs intact and keeps the window open", async () => {
+       </div>,
+     );
+     press();
+-    expect(close).not.toHaveBeenCalled();
++    expect(close).toHaveBeenCalledOnce();
+     expect(screen.getAllByRole("tab", { hidden: true })).toHaveLength(2);
+   } finally {
+     await h.dispose();
+   }
+ });
+ 
++it.each(["Win32", "Linux x86_64"])(
++  "%s explicitly quits even from a terminal inside a modal",
++  async (platform) => {
++    const h = harness(platform);
++    render(
++      <dialog open>
++        <div className="xterm">
++          <textarea aria-label="Terminal" />
++        </div>
++      </dialog>,
++    );
++    const terminal = screen.getByRole("textbox", { name: "Terminal" });
++    terminal.focus();
++    try {
++      expect(press(terminal, { key: "q" }).defaultPrevented).toBe(true);
++      expect(invoke).toHaveBeenCalledExactlyOnceWith("quit_app");
++      press(terminal, { key: "q", repeat: true });
++      expect(invoke).toHaveBeenCalledOnce();
++      expect(close).not.toHaveBeenCalled();
++    } finally {
++      await h.dispose();
++    }
++  },
++);
++
++it("reports a failed window close through the existing dispatcher", async () => {
++  const h = harness();
++  const error = new Error("close refused");
++  const log = vi.spyOn(console, "error").mockImplementation(() => {});
++  close.mockRejectedValueOnce(error);
++  try {
++    press();
++    await vi.waitFor(() =>
++      expect(log).toHaveBeenCalledWith("Shortcut failed: close-window", error),
++    );
++  } finally {
++    await h.dispose();
++  }
++});
++
+ it.each([
+   [false, "Win32"],
+   [true, "MacIntel"],
+@@ -228,7 +263,9 @@ it.each([
+         h.shortcuts
+           .hostSnapshot()
+           .some(({ id }) =>
+-            ["close-tab", "next-tab", "previous-tab"].includes(id),
++            ["close-window", "quit-app", "next-tab", "previous-tab"].includes(
++              id,
++            ),
+           ),
+       ).toBe(false);
+       expect(press().defaultPrevented).toBe(false);
+diff --git a/src/app/shortcuts.ts b/src/app/shortcuts.ts
+index 3755dc51f1..a21f01ad50 100644
+--- a/src/app/shortcuts.ts
++++ b/src/app/shortcuts.ts
+@@ -1,4 +1,5 @@
+-import { isTauri } from "@tauri-apps/api/core";
++import { invoke, isTauri } from "@tauri-apps/api/core";
++import { getCurrentWindow } from "@tauri-apps/api/window";
+ import { isApplePlatform } from "../features/shortcuts/format";
+ import type { ShortcutsService } from "../features/shortcuts/service";
+ import type { Appearance } from "../shared/theme/service";
+@@ -25,6 +26,7 @@ export const HOST_SHORTCUT_ORDER = {
+   close: 85,
+   focus: 86,
+   reload: 90,
++  quit: 100,
+ } as const;
+ 
+ export function registerAppShortcuts(
+@@ -129,20 +131,25 @@ export function registerAppShortcuts(
+   if (isTauri() && !isApplePlatform(navigator.platform)) {
+     remove.push(
+       shortcuts.registerHost({
+-        id: "close-tab",
+-        title: "Close tab",
++        id: "quit-app",
++        title: "Quit Buzz",
++        binding: { key: "q", mod: true },
++        order: HOST_SHORTCUT_ORDER.quit,
++        allowInEditable: true,
++        allowInModal: true,
++        run: () => invoke<void>("quit_app"),
++      }),
++      shortcuts.registerHost({
++        id: "close-window",
++        title: "Close window",
+         binding: { key: "w", mod: true },
+         order: HOST_SHORTCUT_ORDER.close,
+         allowInEditable: true,
+         // xterm hands keys to this dispatcher before writing PTY bytes. Keep
+         // Ctrl+W as shell word deletion in both the terminal tab and drawer.
+         when: () => !document.activeElement?.closest(".xterm"),
+-        // Only ever closes a tab: with nothing to close, the window stays.
+-        run: () => {
+-          window.dispatchEvent(
+-            new Event("buzz:close-active-tab", { cancelable: true }),
+-          );
+-        },
++        allowInModal: true,
++        run: () => getCurrentWindow().close(),
+       }),
+       ...(
+         [

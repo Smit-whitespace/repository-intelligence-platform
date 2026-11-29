@@ -38,8 +38,14 @@ class ReviewReport:
     blocking_requested: bool = False
     generated: tuple[str, ...] = ()
     """Generated or minified code files, skipped by the code checks, by path."""
-    long_lines_skipped: int = 0
-    """Added lines over 1,000 characters that the code checks skipped."""
+    long_lines: tuple[tuple[str, int], ...] = ()
+    """Added lines over 1,000 characters that the code checks skipped, as
+    (path, staged line number). Listed by location only: the content could
+    hold anything, a secret included, so it is never printed."""
+
+    @property
+    def long_lines_skipped(self) -> int:
+        return len(self.long_lines)
 
     @property
     def exit_code(self) -> int:
@@ -132,13 +138,9 @@ def render_text(report: ReviewReport) -> str:
     if report.generated:
         paths = ", ".join(_text(path) for path in report.generated)
         out.append(f"Not checked (generated or minified): {paths}")
-    if report.long_lines_skipped:
-        count = report.long_lines_skipped
-        noun = "line" if count == 1 else "lines"
-        out.append(
-            f"Skipped {count} added {noun} over 1,000 characters "
-            "(likely generated); the rest of those files was checked."
-        )
+    if report.long_lines:
+        places = ", ".join(f"{_text(path)}:{line}" for path, line in report.long_lines)
+        out.append(f"Not checked (line over 1,000 characters): {places}")
 
     if any(i.finding.always_blocks for i in report.findings):
         out.append("A staged secret file blocks the commit in every mode.")
@@ -177,6 +179,9 @@ def render_json(report: ReviewReport) -> str:
         "changed_lines": report.changed_lines,
         "not_checked": dict(report.not_checked),
         "generated": [_safe(path) for path in report.generated],
+        "long_lines": [
+            {"path": _safe(path), "line": line} for path, line in report.long_lines
+        ],
         "long_lines_skipped": report.long_lines_skipped,
         "notes": report.notes,
         "seconds": round(report.seconds, 3),

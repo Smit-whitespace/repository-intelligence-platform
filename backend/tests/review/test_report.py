@@ -97,7 +97,7 @@ def test_generated_files_listed_by_path_and_long_lines_counted() -> None:
         _report(),
         not_checked={},
         generated=("web/app.min.js", "dist/bundle.js"),
-        long_lines_skipped=2,
+        long_lines=(("web/hand.js", 3), ("app/mod.py", 7)),
     )
 
     text = render_text(report)
@@ -105,9 +105,13 @@ def test_generated_files_listed_by_path_and_long_lines_counted() -> None:
 
     assert "Not checked (generated or minified): web/app.min.js, dist/bundle.js" in text
     assert "no rules for these languages" not in text
-    assert "Skipped 2 added lines over 1,000 characters" in text
+    assert "Not checked (line over 1,000 characters): web/hand.js:3, app/mod.py:7" in text
     assert data["generated"] == ["web/app.min.js", "dist/bundle.js"]
     assert data["long_lines_skipped"] == 2
+    assert data["long_lines"] == [
+        {"path": "web/hand.js", "line": 3},
+        {"path": "app/mod.py", "line": 7},
+    ]
 
 
 def test_minified_file_named_in_real_review(repo: Path, stage: Callable) -> None:
@@ -150,3 +154,45 @@ def test_control_characters_in_paths_are_escaped() -> None:
 def test_printable_leaves_ordinary_text_alone() -> None:
     assert printable("tests/tëst_ü.py — ok\\x") == "tests/tëst_ü.py — ok\\x"
     assert printable("\t\x7f\x85​") == "\\x09\\x7f\\x85\\u{200b}"
+
+
+def test_padded_long_lines_listed_by_location_without_content(
+    repo: Path, stage: Callable
+) -> None:
+    pad = "z" * 1100
+    skip_line = f"it.skip('later', () => {{}}); // {pad}"
+    handler = f"try {{ go(); }} catch (e) {{}} // {pad}"
+    stage(
+        {
+            "web/a.test.js": "const x = 1;\n" + skip_line + "\n",
+            "web/b.js": "let y = 2;\n" + handler + "\n",
+            "app/c.py": f"try:\n    go()\nexcept Exception: pass  # {pad}\n",
+        }
+    )
+
+    report = review_staged(repo, block=True, accept_reviewed=False)
+    text = render_text(report)
+    raw = render_json(report)
+
+    assert report.findings == ()
+    for where in ("web/a.test.js:2", "web/b.js:2", "app/c.py:3"):
+        assert where in text
+    assert "Not checked (line over 1,000 characters):" in text
+    assert {(i["path"], i["line"]) for i in json.loads(raw)["long_lines"]} == {
+        ("web/a.test.js", 2),
+        ("web/b.js", 2),
+        ("app/c.py", 3),
+    }
+    for output in (text, raw):
+        assert pad not in output
+        assert "it.skip" not in output
+        assert "except Exception" not in output
+
+
+def test_long_line_paths_are_escaped() -> None:
+    report = replace(_report(), long_lines=(("x\n\x1b[2Kforged.py", 4),))
+
+    text = render_text(report)
+
+    assert "x\\x0a\\x1b[2Kforged.py:4" in text
+    assert "\x1b" not in text

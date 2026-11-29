@@ -135,8 +135,11 @@ def review_parsed(
         ),
         not_checked=not_checked,
         generated=generated,
-        long_lines_skipped=sum(
-            long_added_lines(file) for file in files if _code_checks_examine(file)
+        long_lines=tuple(
+            (file.path, number)
+            for file in files
+            if _code_checks_examine(file)
+            for number in long_added_lines(file)
         ),
         notes=valid_notes,
         seconds=seconds,

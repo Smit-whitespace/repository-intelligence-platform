@@ -75,10 +75,12 @@ def is_long_line(text: str) -> bool:
     return len(text) > MAX_LINE
 
 
-def long_added_lines(file: FileDiff) -> int:
-    return sum(
-        1
+def long_added_lines(file: FileDiff) -> list[int]:
+    """Staged line numbers of the added lines over 1,000 characters."""
+
+    return [
+        line.number
         for hunk in file.hunks
         for line in hunk.lines
         if line.side == "added" and is_long_line(line.text)
-    )
+    ]

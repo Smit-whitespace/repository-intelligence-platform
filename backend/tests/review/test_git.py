@@ -168,3 +168,29 @@ def test_missing_git_executable(
 
     with pytest.raises(GitError, match="git was not found on PATH"):
         run_git(tmp_path, ["status"])
+
+
+def test_os_error_starting_git_is_a_git_error(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def denied(*args: Any, **kwargs: Any) -> Any:
+        raise PermissionError(13, "Permission denied")
+
+    monkeypatch.setattr(review_git.subprocess, "run", denied)
+
+    with pytest.raises(GitError, match="PermissionError"):
+        run_git(tmp_path, ["status"])
+
+
+@pytest.mark.parametrize(
+    "output",
+    ["M\0", "R100\0old.py\0", "C75\0old.py\0\0", "A\0\0"],
+    ids=["missing-path", "rename-missing-new", "copy-empty-new", "empty-path"],
+)
+def test_malformed_name_status_is_a_git_error(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, output: str
+) -> None:
+    monkeypatch.setattr(review_git, "run_git", lambda repo, args: output)
+
+    with pytest.raises(GitError, match="unexpected format"):
+        list_staged(tmp_path)

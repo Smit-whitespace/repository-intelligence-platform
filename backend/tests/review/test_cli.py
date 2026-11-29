@@ -3,14 +3,21 @@ import subprocess
 import sys
 from pathlib import Path
 
+import pytest
+
 from app.cli import main
 
 
 BACKEND = Path(__file__).resolve().parents[2]
 
 
-def run_cli(cwd: Path, *args: str) -> subprocess.CompletedProcess[bytes]:
-    env = {**os.environ, "PYTHONPATH": str(BACKEND)}
+def run_cli(
+    cwd: Path, *args: str, env: dict[str, str] | None = None
+) -> subprocess.CompletedProcess[bytes]:
+    base = {**os.environ, "PYTHONPATH": str(BACKEND), **(env or {})}
+    if env is None or "RIP_ACCEPT_REVIEWED" not in env:
+        base.pop("RIP_ACCEPT_REVIEWED", None)
+    env = base
     env.pop("PYTHONIOENCODING", None)
     env.pop("PYTHONUTF8", None)
     return subprocess.run(
@@ -73,11 +80,10 @@ def test_cli_output_is_utf8_without_io_encoding(repo: Path, stage) -> None:  # t
 
 
 def test_help_documents_acceptance_notes(capsys) -> None:  # type: ignore[no-untyped-def]
-    try:
+    with pytest.raises(SystemExit) as stop:
         main(["review", "--help"])
-    except SystemExit as stop:
-        assert stop.code == 0
 
+    assert stop.value.code == 0
     help_text = capsys.readouterr().out
     assert "rip: accepted RIP-XN" in help_text
     assert "three words" in help_text
@@ -93,7 +99,56 @@ def test_main_returns_exit_code(repo: Path, stage, monkeypatch) -> None:  # type
 def test_main_requires_an_action(repo: Path, monkeypatch, capsys) -> None:  # type: ignore[no-untyped-def]
     monkeypatch.chdir(repo)
 
-    try:
+    with pytest.raises(SystemExit) as stop:
         main(["review"])
-    except SystemExit as stop:
-        assert stop.code == 2
+
+    assert stop.value.code == 2
+
+
+
+
+def test_main_uncaught_exception_returns_2(
+    repo: Path, stage, monkeypatch, capsys  # type: ignore[no-untyped-def]
+) -> None:
+    from app.review import engine
+
+    stage({"a.py": "x = 1\n"})
+    monkeypatch.chdir(repo)
+    leaked = "content-" + "that-must-not-print"
+
+    def explode(*args: object, **kwargs: object) -> None:
+        raise IndexError(leaked)
+
+    monkeypatch.setattr(engine, "review_staged", explode)
+
+    assert main(["review", "--staged", "--block"]) == 2
+    err = capsys.readouterr().err
+    assert "IndexError" in err
+    assert "did not run" in err
+    assert leaked not in err
+    assert err.count("\n") == 1
+
+
+def test_main_import_failure_returns_2(repo: Path, monkeypatch, capsys) -> None:  # type: ignore[no-untyped-def]
+    monkeypatch.chdir(repo)
+    monkeypatch.setitem(sys.modules, "app.review.engine", None)
+
+    assert main(["review", "--staged"]) == 2
+    assert "ModuleNotFoundError" in capsys.readouterr().err
+
+
+def test_git_error_message_is_escaped(repo: Path, monkeypatch, capsys) -> None:  # type: ignore[no-untyped-def]
+    from app.review import engine
+    from app.review.git import GitError
+
+    monkeypatch.chdir(repo)
+
+    def fail(*args: object, **kwargs: object) -> None:
+        raise GitError("bad\x1b[2Kpath")
+
+    monkeypatch.setattr(engine, "review_staged", fail)
+
+    assert main(["review", "--staged"]) == 2
+    err = capsys.readouterr().err
+    assert "\x1b" not in err
+    assert "bad\\x1b[2Kpath" in err

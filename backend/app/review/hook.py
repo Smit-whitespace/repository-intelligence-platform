@@ -5,8 +5,16 @@ platform (Git for Windows bundles its own ``sh``). It calls RIP's
 interpreter by the absolute path written in at install time, so it works
 from git's shell and from GUI clients that have no ``PATH`` set up.
 
-It fails open: if the interpreter is gone, the hook says loudly that
-RIP's check did not run and lets the commit through.
+The interpreter runs in isolated mode (``-I``). Git runs hooks from the
+work-tree root, and without ``-I`` Python would put that directory first
+on ``sys.path``: a repository with its own top-level ``app`` package would
+then shadow RIP, either failing to import or running the repository's
+code in place of RIP. ``-I`` also ignores ``PYTHONPATH``.
+
+It fails open: if the interpreter is gone, or RIP exits with anything
+other than 0 (nothing blocks) or 1 (something blocks), the hook says
+loudly that RIP's check did not run and lets the commit through. A broken
+tool must not stop every commit.
 """
 
 import stat
@@ -26,23 +34,37 @@ def _quote(path: Path) -> str:
     return f'"{text}"'
 
 
+def hook_command(*, block: bool, python: Path) -> str:
+    """The shell command that runs RIP's review, as written into the hook."""
+
+    command = f"{_quote(python)} -I -m app.cli review --staged"
+    return command + " --block" if block else command
+
+
 def hook_script(*, block: bool, python: Path) -> str:
     """Return the text of the pre-commit hook."""
 
-    command = f"{_quote(python)} -m app.cli review --staged"
-    if block:
-        command += " --block"
-    flag = " --block" if block else ""
-
+    reinstall = (
+        'echo "Reinstall the hook with: rip review --install-hook'
+        f'{" --block" if block else ""}" >&2\n'
+    )
     return (
         "#!/bin/sh\n"
         f"{HOOK_MARKER}\n"
         f"if [ -f {_quote(python)} ]; then\n"
-        f"    exec {command}\n"
+        f"    {hook_command(block=block, python=python)}\n"
+        "    status=$?\n"
+        '    if [ "$status" -eq 0 ] || [ "$status" -eq 1 ]; then\n'
+        '        exit "$status"\n'
+        "    fi\n"
+        '    echo "RIP\'s check did not run: RIP failed with exit status $status '
+        '(an error, not a finding)." >&2\n'
+        f"    {reinstall}"
+        '    echo "The commit is allowed to continue." >&2\n'
+        "    exit 0\n"
         "fi\n"
         'echo "RIP\'s check did not run: its Python interpreter was not found." >&2\n'
-        'echo "Reinstall the hook with: rip review --install-hook'
-        f'{flag}" >&2\n'
+        f"{reinstall}"
         'echo "The commit is allowed to continue." >&2\n'
         "exit 0\n"
     )
@@ -64,8 +86,7 @@ def install_hook(repo: Path, *, block: bool, python: Path) -> Path:
             f"{target} already exists and was not installed by RIP, so it was "
             "left unchanged.\n"
             "To use RIP from it, add this line to that hook:\n"
-            f"    {_quote(python)} -m app.cli review --staged"
-            f"{' --block' if block else ''}"
+            f"    {hook_command(block=block, python=python)}"
         )
 
     target.parent.mkdir(parents=True, exist_ok=True)

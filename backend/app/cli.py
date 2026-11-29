@@ -2,6 +2,11 @@
 
 Imports only the review code (and the standard library), so running it
 never loads the index, models or web server.
+
+The review code is imported inside ``main``: an import failure in a broken
+install is then caught like any other error and reported as exit code 2,
+which the pre-commit hook treats as "RIP did not run" and lets the commit
+through. Exit code 1 always means a real finding blocks.
 """
 
 import argparse
@@ -9,15 +14,12 @@ import io
 import sys
 from pathlib import Path
 
-from app.review.engine import review_staged
-from app.review.git import GitError, hooks_dir, repo_root
-from app.review.help_text import EPILOG
-from app.review.hook import HOOK_MARKER, install_hook, uninstall_hook
-from app.review.report import render_json, render_text
+__all__ = ["main"]
 
-__all__ = ["HOOK_MARKER", "main"]
 
 def _parser() -> argparse.ArgumentParser:
+    from app.review.help_text import EPILOG
+
     parser = argparse.ArgumentParser(
         prog="rip", description="Repository Intelligence Platform"
     )
@@ -62,6 +64,11 @@ def _write(text: str) -> None:
 
 
 def _run(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
+    from app.review.engine import review_staged
+    from app.review.git import hooks_dir, repo_root
+    from app.review.hook import install_hook, uninstall_hook
+    from app.review.report import render_json, render_text
+
     if args.install_hook:
         repo = repo_root(Path.cwd())
         target = install_hook(repo, block=args.block, python=Path(sys.executable))
@@ -99,14 +106,35 @@ def main(argv: list[str] | None = None) -> int:
         if isinstance(stream, io.TextIOWrapper):
             stream.reconfigure(encoding="utf-8")
 
-    parser = _parser()
-    args = parser.parse_args(argv)
-
     try:
+        parser = _parser()
+        args = parser.parse_args(argv)
         return _run(args, parser)
-    except GitError as error:
-        sys.stderr.write(f"rip: {error}\n")
+    except Exception as error:  # a broken install or a bug must not look like a finding
+        _error(error)
         return 2
+
+
+def _error(error: Exception) -> None:
+    """One line on stderr. Only a ``GitError``'s own message is shown: it is
+    written for the reader and holds paths, never file content. Any other
+    exception is named by type only, since its text could quote content."""
+
+    message = _git_error_message(error) or (
+        f"the review did not run ({type(error).__name__}). "
+        "Reinstall RIP, or report the problem if it persists."
+    )
+    sys.stderr.write(f"rip: {message}\n")
+    sys.stderr.flush()
+
+
+def _git_error_message(error: Exception) -> str | None:
+    try:
+        from app.review.git import GitError
+        from app.review.report import printable
+    except Exception:  # the review package itself cannot be imported
+        return None
+    return printable(str(error)) if isinstance(error, GitError) else None
 
 
 if __name__ == "__main__":

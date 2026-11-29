@@ -83,6 +83,11 @@ def run_git(
             raise GitError(f"{repo} is not a directory") from None
 
         raise GitError("git was not found on PATH") from None
+    except OSError as error:
+        # PermissionError, a too-long command line, ...: name it, never crash.
+        raise GitError(
+            f"git could not be started ({type(error).__name__}: {error.strerror or 'unknown'})"
+        ) from None
 
     if completed.returncode != 0:
         detail = _decode(completed.stderr).strip()
@@ -113,12 +118,14 @@ def list_staged(
 
     while index < len(fields) and fields[index]:
         status = fields[index]
-        if status[0] in "RC":
+        width = 3 if status[0] in "RC" else 2
+        if index + width > len(fields) or not all(fields[index + 1 : index + width]):
+            raise GitError("git listed the staged changes in an unexpected format")
+        if width == 3:
             entries.append(StagedPath(fields[index + 2], status, fields[index + 1]))
-            index += 3
         else:
             entries.append(StagedPath(fields[index + 1], status, None))
-            index += 2
+        index += width
 
     return entries
 

@@ -309,3 +309,44 @@ def test_unmatched_note_in_python_test_still_reported(repo: Path, stage: Callabl
     stage({"tests/test_a.py": f"# {NOTE} RIP-T1 {DASH} this is only documentation text\n"})
 
     assert _ids(_review(repo)) == ["RIP-NOTE"]
+
+
+def test_minified_file_skips_code_checks_and_is_counted(repo: Path, stage: Callable) -> None:
+    stage({"web/app.min.js": "function f(){try{x()}catch{}}\n"})
+
+    report = _review(repo)
+
+    assert report.findings == ()
+    assert report.not_checked == {"(generated)": 1}
+    assert report.checked_files == 0
+
+
+def test_dist_file_skips_code_checks(repo: Path, stage: Callable) -> None:
+    stage({"dist/app.js": "function f(){try{x()}catch{}}\n"})
+
+    report = _review(repo)
+
+    assert report.findings == ()
+    assert report.not_checked == {"(generated)": 1}
+
+
+def test_very_long_line_marks_file_generated(repo: Path, stage: Callable) -> None:
+    long_line = "var a = '" + "x" * 1200 + "';\n"
+    stage({"web/hand.js": long_line + "try { y(); } catch {}\n"})
+
+    report = _review(repo)
+
+    assert report.findings == ()
+    assert report.not_checked == {"(generated)": 1}
+
+
+def test_normal_file_empty_catch_still_fires(repo: Path, stage: Callable) -> None:
+    stage({"web/app.js": "try { y(); } catch (e) {}\n"})
+
+    assert _ids(_review(repo)) == ["RIP-E2"]
+
+
+def test_example_file_in_build_still_gets_s2(repo: Path, stage: Callable) -> None:
+    stage({"build/.env.example": "API_KEY=" + "s3cr3t-Pa55-" + "real\n"})
+
+    assert _ids(_review(repo)) == ["RIP-S2"]

@@ -11,29 +11,11 @@ from pathlib import Path
 
 from app.review.engine import review_staged
 from app.review.git import GitError, hooks_dir, repo_root
+from app.review.help_text import EPILOG
 from app.review.hook import HOOK_MARKER, install_hook, uninstall_hook
 from app.review.report import render_json, render_text
 
 __all__ = ["HOOK_MARKER", "main"]
-
-_EPILOG = """\
-Accepting a finding on purpose:
-  Put a note on the same line or the line above, in the code file's own
-  comment style, with a reason of at least three words:
-
-      rip: accepted RIP-XN — reason
-
-  For example, in Python:   # rip: accepted RIP-E1 — upstream types are wrong, see issue 1234
-  in JavaScript:            // rip: accepted RIP-T1 — flaky on CI, tracked in issue 77
-  RIP-XN is the check ID shown in the output. Accepted findings are listed
-  separately; with --block they still block unless --accept-reviewed is given.
-
-These checks catch common forms only. A staged secret file (.env, keys) is
-never read, and always blocks the commit.
-
-Exit codes: 0 nothing blocks, 1 something blocks, 2 an error.
-"""
-
 
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
@@ -45,7 +27,7 @@ def _parser() -> argparse.ArgumentParser:
         "review",
         help="check staged git changes for AI-specific problems",
         description="Check staged git changes for AI-specific problems.",
-        epilog=_EPILOG,
+        epilog=EPILOG,
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
     review.add_argument(

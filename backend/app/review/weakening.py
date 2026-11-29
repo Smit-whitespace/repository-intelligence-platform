@@ -9,7 +9,7 @@ from collections.abc import Iterator
 
 from app.review.diff import DiffLine, FileDiff, Hunk
 from app.review.models import Finding
-from app.review.paths import classify_path
+from app.review.paths import classify_path, is_generated
 
 _SKIP = re.compile(
     r"pytest\.mark\.skip\b|pytest\.skip\(|pytest\.mark\.xfail\b|pytest\.xfail\("
@@ -64,7 +64,13 @@ def check_weakening(
     findings: list[Finding] = []
     for file in files:
         kind = classify_path(file.path)
-        if not kind.is_code or kind.is_excluded or file.is_binary or file.is_submodule:
+        if (
+            not kind.is_code
+            or kind.is_excluded
+            or file.is_binary
+            or file.is_submodule
+            or is_generated(file)
+        ):
             continue
         if file.is_deleted:
             if kind.is_test:

@@ -20,7 +20,7 @@ from app.review.git import (
     staged_diff,
 )
 from app.review.models import Finding
-from app.review.paths import classify_path
+from app.review.paths import classify_path, is_generated, is_generated_path
 from app.review.report import ReviewedFinding, ReviewReport
 from app.review.secrets import (
     check_example_values,
@@ -79,7 +79,7 @@ def review_parsed(
     notes_by_path: dict[str, list[AcceptanceNote]] = {}
     valid_notes = 0
     for file in files:
-        if not _checks_examine(file.path):
+        if not _checks_examine(file):
             continue
         notes, invalid = parse_notes(file)
         notes_by_path[file.path] = notes
@@ -185,18 +185,23 @@ def _hunk_with_removed_line(file: FileDiff, number: int) -> Hunk | None:
     return None
 
 
-def _checks_examine(path: str) -> bool:
+def _checks_examine(file: FileDiff) -> bool:
     """Notes count only in files the checks look at, so documentation that
-    quotes the syntax produces no findings."""
+    quotes the syntax produces no findings. A generated file has no code
+    checks, so only its secret checks (test and example files) can see a note."""
 
-    kind = classify_path(path)
-    return (kind.is_code or kind.is_test or kind.is_example) and not kind.is_excluded
+    kind = classify_path(file.path)
+    if kind.is_excluded:
+        return False
+    if kind.is_test or kind.is_example:
+        return True
+    return kind.is_code and not is_generated(file)
 
 
 def _changes_non_test_code(files: list[FileDiff]) -> bool:
     for file in files:
         kind = classify_path(file.path)
-        if not kind.is_code or kind.is_test or kind.is_excluded:
+        if not kind.is_code or kind.is_test or kind.is_excluded or is_generated(file):
             continue
         if any(ln.side != "context" for h in file.hunks for ln in h.lines):
             return True
@@ -208,13 +213,24 @@ def _file_counts(
 ) -> tuple[int, dict[str, int]]:
     skipped = {f.path for f in files if f.is_binary or f.is_submodule}
     binary = {f.path for f in files if f.is_binary}
+    generated = {f.path for f in files if is_generated(f)}
     checked = 0
     not_checked: dict[str, int] = {}
     for item in staged:
         if is_secret_like_name(PurePosixPath(item.path).name):
             continue
         kind = classify_path(item.path)
-        if kind.is_code or kind.is_example:
+        if kind.is_example:
+            if not kind.is_excluded and item.path not in skipped:
+                checked += 1
+            continue
+        if (kind.is_code or item.path.lower().endswith(".min.css")) and (
+            item.path in generated or is_generated_path(item.path)
+        ):
+            if not kind.is_excluded:
+                not_checked["(generated)"] = not_checked.get("(generated)", 0) + 1
+            continue
+        if kind.is_code:
             if not kind.is_excluded and item.path not in skipped:
                 checked += 1
             continue

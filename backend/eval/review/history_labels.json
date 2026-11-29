@@ -70,6 +70,10 @@
     "dd085d47208c": {
       "RIP-T4 backend/tests/repository/test_metadata.py:36 added": "real",
       "RIP-T4 backend/tests/repository/test_metadata.py:37 added": "real"
+    },
+    "c78073a183ab": {
+      "RIP-T1 backend/tests/eval/test_external_set.py:171 added": "real",
+      "RIP-T1 backend/tests/eval/test_external_set.py:187 added": "real"
     }
   },
   "notes": {
@@ -143,6 +147,10 @@
     "dd085d47208c": {
       "RIP-T4 backend/tests/repository/test_metadata.py:36 added": "expected value changed or weakened in a commit that also changes non-test code",
       "RIP-T4 backend/tests/repository/test_metadata.py:37 added": "expected value changed or weakened in a commit that also changes non-test code"
+    },
+    "c78073a183ab": {
+      "RIP-T1 backend/tests/eval/test_external_set.py:171 added": "pytest.skip on missing sample data / importorskip in a new test; deliberate, justified skip",
+      "RIP-T1 backend/tests/eval/test_external_set.py:187 added": "pytest.skip on missing sample data / importorskip in a new test; deliberate, justified skip"
     }
   }
 }

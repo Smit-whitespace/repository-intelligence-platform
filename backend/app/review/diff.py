@@ -189,14 +189,15 @@ def _apply_header_line(entry: _Entry, line: str) -> None:
         entry.rename_from = _unquote(line[len("rename from ") :])
     elif line.startswith("rename to "):
         entry.rename_to = _unquote(line[len("rename to ") :])
-    elif line.startswith("deleted file mode"):
-        entry.is_deleted = True
     elif line.startswith(("Binary files ", "GIT binary patch")):
         entry.is_binary = True
-    elif line.endswith(" 160000") and line.startswith(
-        ("index ", "new file mode", "old mode", "new mode", "deleted file mode")
-    ):
-        entry.is_submodule = True
+    else:
+        if line.startswith("deleted file mode"):
+            entry.is_deleted = True
+        if line.endswith(" 160000") and line.startswith(
+            ("index ", "new file mode", "old mode", "new mode", "deleted file mode")
+        ):
+            entry.is_submodule = True
 
 
 def parse_diff(text: str) -> list[FileDiff]:

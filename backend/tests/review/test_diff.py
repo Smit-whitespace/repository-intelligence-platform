@@ -178,3 +178,35 @@ def test_regular_file_mentioning_subproject_commit_is_not_a_submodule() -> None:
     [file] = parse_diff(text)
     assert not file.is_submodule
     assert file.hunks[0].lines[1] == DiffLine("added", 2, "Subproject commit abc123")
+
+
+def test_added_submodule_is_recognised() -> None:
+    text = (
+        "diff --git a/vendor/lib b/vendor/lib\n"
+        "new file mode 160000\n"
+        "index 0000000..abc1234\n"
+        "--- /dev/null\n"
+        "+++ b/vendor/lib\n"
+        "@@ -0,0 +1 @@\n"
+        "+Subproject commit abc1234\n"
+    )
+    [file] = parse_diff(text)
+    assert file.is_submodule and not file.is_deleted
+    assert file.path == "vendor/lib"
+    assert file.hunks == ()
+
+
+def test_deleted_submodule_is_recognised() -> None:
+    text = (
+        "diff --git a/vendor/lib b/vendor/lib\n"
+        "deleted file mode 160000\n"
+        "index abc1234..0000000\n"
+        "--- a/vendor/lib\n"
+        "+++ /dev/null\n"
+        "@@ -1 +0,0 @@\n"
+        "-Subproject commit abc1234\n"
+    )
+    [file] = parse_diff(text)
+    assert file.is_submodule and file.is_deleted
+    assert file.path == "vendor/lib"
+    assert file.hunks == ()

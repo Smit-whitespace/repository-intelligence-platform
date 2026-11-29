@@ -91,3 +91,17 @@ def test_classify_path() -> None:
     ):
         assert classify_path(path).is_excluded
     assert not classify_path("backend/app/reviewer/x.py").is_excluded
+
+
+@pytest.mark.parametrize(
+    "value",
+    ["/api/task-management-service-status", "risk-assessment-for-the-user-flow"],
+)
+def test_shape_needs_a_word_boundary(value: str) -> None:
+    assert not has_credential_shape(value)
+
+
+def test_shape_after_punctuation_still_fires() -> None:
+    key = "sk-" + "a" * 30
+    assert has_credential_shape(f'"{key}"')
+    assert has_credential_shape(f"K={key}")

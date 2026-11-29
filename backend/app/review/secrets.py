@@ -10,6 +10,7 @@ from app.review.models import Finding
 from app.review.paths import classify_path
 from app.review.values import (
     assignment_in,
+    credential_tokens,
     has_credential_shape,
     is_placeholder,
     is_secret_like_key,
@@ -72,7 +73,7 @@ def _example_message(text: str) -> str | None:
     ):
         name, value = assignment
         return f"example file gives {name} a real-looking value {mask_value(value)}"
-    for literal in literals_in(text):
+    for literal in credential_tokens(text):
         if has_credential_shape(literal):
             return f"example file holds a credential-shaped value {mask_value(literal)}"
     return None

@@ -97,3 +97,29 @@ def test_messages_mask_values() -> None:
     for finding in findings:
         assert SK not in finding.message
         assert "s3cr3t-Pa55" not in finding.message
+
+
+def _s2(line: str) -> list[object]:
+    return list(check_example_values(diff_of(".env.example", added=[line])))
+
+
+def test_s2_prose_comments_quiet() -> None:
+    assert _s2("# password: required") == []
+    assert _s2("# SECRET_KEY: generate with openssl rand -hex 32") == []
+
+
+def test_s2_comment_variants_fire() -> None:
+    for line in (
+        f"## KEY={SK}",
+        f"// KEY={SK}",
+        f"; KEY={SK}",
+        f"# real key {SK}",
+        "# DB_PASSWORD=real-9f3k2x",
+    ):
+        assert len(_s2(line)) == 1, line
+
+
+def test_s2_inline_comment_does_not_hide_value() -> None:
+    assert len(_s2("DB_PASSWORD=s3cr3t-Pa55 # your-key-here")) == 1
+    assert len(_s2("API_KEY=real-9f3k2x # fake")) == 1
+    assert _s2("API_KEY=your-key-here # real-9f3k2x") == []

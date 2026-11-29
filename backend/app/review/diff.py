@@ -65,12 +65,6 @@ class _Entry:
     hunks: list[Hunk] = field(default_factory=list)
 
     def build(self) -> FileDiff:
-        if any(
-            ln.text.startswith("Subproject commit ")
-            for hunk in self.hunks
-            for ln in hunk.lines
-        ):
-            self.is_submodule = True
         path = (
             self.rename_to
             or self.new_path

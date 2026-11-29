@@ -163,3 +163,18 @@ def test_quoted_path_is_unquoted() -> None:
 
 def test_empty_text() -> None:
     assert parse_diff("") == []
+
+
+def test_regular_file_mentioning_subproject_commit_is_not_a_submodule() -> None:
+    text = (
+        "diff --git a/notes.md b/notes.md\n"
+        "index 111..222 100644\n"
+        "--- a/notes.md\n"
+        "+++ b/notes.md\n"
+        "@@ -1 +1,2 @@\n"
+        " intro\n"
+        "+Subproject commit abc123\n"
+    )
+    [file] = parse_diff(text)
+    assert not file.is_submodule
+    assert file.hunks[0].lines[1] == DiffLine("added", 2, "Subproject commit abc123")

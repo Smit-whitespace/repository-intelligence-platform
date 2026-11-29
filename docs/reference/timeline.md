@@ -181,6 +181,22 @@ gantt
 
 ---
 
+### Sprint 16 — AI Code Checks Before Commit (v1.3.0)
+
+**Objective:** A neutral check of staged changes before commit, for problems AI coding tools introduce.
+
+**Delivered:**
+- `rip review --staged`: nine pattern checks for secrets carried into tests and example files, weakened tests, and silenced or swallowed errors
+- An optional pre-commit hook that always blocks a staged secret file and fails open when RIP can't run
+- RIP installable as a `rip` command
+- Measured: 50/50 planted problems caught, 0.049 false alarms per commit on this repository, 0 on 119 external AI-written pull requests
+
+**Key ADRs:** 0023
+
+**See:** [Sprint 16 freeze report](../sprints/sprint-16.md)
+
+---
+
 ## Next Sprints
 
 See [Roadmap](../roadmap/) for planned sprints.
@@ -198,4 +214,5 @@ See [Roadmap](../roadmap/) for planned sprints.
 | Sprint 13 | [../sprints/sprint-13.md](../sprints/sprint-13.md) |
 | Sprint 14 | [../sprints/sprint-14.md](../sprints/sprint-14.md) |
 | Sprint 15 | [../sprints/sprint-15.md](../sprints/sprint-15.md) |
+| Sprint 16 | [../sprints/sprint-16.md](../sprints/sprint-16.md) |
 | ADR Index | [../adr/](../adr/README.md) |

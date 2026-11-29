@@ -200,6 +200,23 @@ This document traces how the architecture evolved across major milestones. Each 
 
 ---
 
+## Sprint 16 — AI Code Checks Before Commit
+
+**Objective:** Catch problems AI coding tools introduce, in staged changes, before a commit.
+
+**Introduced:**
+- `app/review`: a safe git reader, a diff parser, nine pattern checks, acceptance notes, and a masked, escaped report
+- `app/cli.py`: the `rip` command, installed as an isolated tool
+- A pre-commit hook that runs RIP isolated from the project and fails open when RIP can't run
+- `app/core/security/secret_files.py`: the secret-file rule shared by workspace tools and review
+
+**Key Decisions:**
+- AI-specific checks only, by patterns on the staged diff, never reading secret files; findings are accepted with a visible note ([ADR-0023](../adr/adr-0023-ai-code-checks.md))
+
+**See:** [Sprint 16 freeze report](../sprints/sprint-16.md), [Review](backend/review.md)
+
+---
+
 ## Related Documents
 
 | Document | Link |
@@ -211,3 +228,4 @@ This document traces how the architecture evolved across major milestones. Each 
 | Sprint 13 | [sprints/sprint-13.md](../sprints/sprint-13.md) |
 | Sprint 14 | [sprints/sprint-14.md](../sprints/sprint-14.md) |
 | Sprint 15 | [sprints/sprint-15.md](../sprints/sprint-15.md) |
+| Sprint 16 | [sprints/sprint-16.md](../sprints/sprint-16.md) |

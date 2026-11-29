@@ -2,6 +2,9 @@
 (T2, T3, T4) and silenced errors (E1, E2).
 
 All checks are pure functions over parsed diffs and look at code files only.
+Generated files (by name or directory) are skipped whole. An added line over
+1,000 characters is skipped on its own: it is neither checked nor counted as
+an assertion added back, and every other line of the file is still checked.
 """
 
 import re
@@ -9,7 +12,7 @@ from collections.abc import Iterator
 
 from app.review.diff import DiffLine, FileDiff, Hunk
 from app.review.models import Finding
-from app.review.paths import classify_path, is_generated
+from app.review.paths import classify_path, is_generated_path, is_long_line
 
 _SKIP = re.compile(
     r"pytest\.mark\.skip\b|pytest\.skip\(|pytest\.mark\.xfail\b|pytest\.xfail\("
@@ -69,7 +72,7 @@ def check_weakening(
             or kind.is_excluded
             or file.is_binary
             or file.is_submodule
-            or is_generated(file)
+            or is_generated_path(file.path)
         ):
             continue
         if file.is_deleted:
@@ -78,7 +81,7 @@ def check_weakening(
             continue
         for hunk in file.hunks:
             for line in hunk.lines:
-                if line.side == "added":
+                if line.side == "added" and not is_long_line(line.text):
                     findings.extend(_line_findings(file.path, line))
             findings.extend(_e2(file.path, hunk))
             if kind.is_test:
@@ -104,6 +107,14 @@ def _is_assertion(text: str) -> bool:
     return bool(_ASSERTION.search(text)) and not text.lstrip().startswith(("#", "//"))
 
 
+def _is_added_assertion(line: DiffLine) -> bool:
+    return (
+        line.side == "added"
+        and not is_long_line(line.text)
+        and _is_assertion(line.text)
+    )
+
+
 def _deleted_test_file(file: FileDiff) -> list[Finding]:
     count = sum(
         1
@@ -124,7 +135,7 @@ def _t2(path: str, hunk: Hunk) -> list[Finding]:
     removed = [ln for ln in hunk.lines if ln.side == "removed" and _is_assertion(ln.text)]
     if not removed:
         return []
-    if any(ln.side == "added" and _is_assertion(ln.text) for ln in hunk.lines):
+    if any(_is_added_assertion(ln) for ln in hunk.lines):
         return []
     noun = "assertion" if len(removed) == 1 else "assertions"
     return [
@@ -255,7 +266,7 @@ def _t4(path: str, hunk: Hunk) -> list[Finding]:
                 removed.setdefault(parsed[0], set()).add(parsed[1])
     findings: list[Finding] = []
     for ln in hunk.lines:
-        if ln.side != "added" or not _is_assertion(ln.text):
+        if not _is_added_assertion(ln):
             continue
         parsed = _parse_assertion(ln.text)
         if parsed is None or parsed[0] not in removed or parsed[1] in removed[parsed[0]]:
@@ -282,7 +293,7 @@ def _indent(text: str) -> int:
 def _e2(path: str, hunk: Hunk) -> Iterator[Finding]:
     lines = [ln for ln in hunk.lines if ln.side != "removed"]
     for index, line in enumerate(lines):
-        if line.side != "added":
+        if line.side != "added" or is_long_line(line.text):
             continue
         if _swallows_py(lines, index) or _swallows_js(lines, index):
             yield Finding(

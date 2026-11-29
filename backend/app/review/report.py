@@ -36,6 +36,10 @@ class ReviewReport:
     notes: int
     seconds: float
     blocking_requested: bool = False
+    generated: tuple[str, ...] = ()
+    """Generated or minified code files, skipped by the code checks, by path."""
+    long_lines_skipped: int = 0
+    """Added lines over 1,000 characters that the code checks skipped."""
 
     @property
     def exit_code(self) -> int:
@@ -125,6 +129,16 @@ def render_text(report: ReviewReport) -> str:
         out.append(
             f"Not checked: {skipped} files ({kinds}) — no rules for these languages."
         )
+    if report.generated:
+        paths = ", ".join(_text(path) for path in report.generated)
+        out.append(f"Not checked (generated or minified): {paths}")
+    if report.long_lines_skipped:
+        count = report.long_lines_skipped
+        noun = "line" if count == 1 else "lines"
+        out.append(
+            f"Skipped {count} added {noun} over 1,000 characters "
+            "(likely generated); the rest of those files was checked."
+        )
 
     if any(i.finding.always_blocks for i in report.findings):
         out.append("A staged secret file blocks the commit in every mode.")
@@ -162,6 +176,8 @@ def render_json(report: ReviewReport) -> str:
         "checked_files": report.checked_files,
         "changed_lines": report.changed_lines,
         "not_checked": dict(report.not_checked),
+        "generated": [_safe(path) for path in report.generated],
+        "long_lines_skipped": report.long_lines_skipped,
         "notes": report.notes,
         "seconds": round(report.seconds, 3),
         "blocking_requested": report.blocking_requested,

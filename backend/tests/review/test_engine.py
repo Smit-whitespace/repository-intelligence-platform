@@ -311,13 +311,14 @@ def test_unmatched_note_in_python_test_still_reported(repo: Path, stage: Callabl
     assert _ids(_review(repo)) == ["RIP-NOTE"]
 
 
-def test_minified_file_skips_code_checks_and_is_counted(repo: Path, stage: Callable) -> None:
+def test_minified_file_skips_code_checks_and_is_listed(repo: Path, stage: Callable) -> None:
     stage({"web/app.min.js": "function f(){try{x()}catch{}}\n"})
 
     report = _review(repo)
 
     assert report.findings == ()
-    assert report.not_checked == {"(generated)": 1}
+    assert report.generated == ("web/app.min.js",)
+    assert report.not_checked == {}
     assert report.checked_files == 0
 
 
@@ -327,17 +328,78 @@ def test_dist_file_skips_code_checks(repo: Path, stage: Callable) -> None:
     report = _review(repo)
 
     assert report.findings == ()
-    assert report.not_checked == {"(generated)": 1}
+    assert report.generated == ("dist/app.js",)
 
 
-def test_very_long_line_marks_file_generated(repo: Path, stage: Callable) -> None:
-    long_line = "var a = '" + "x" * 1200 + "';\n"
+def test_long_line_is_skipped_but_rest_of_file_checked(repo: Path, stage: Callable) -> None:
+    long_line = "var a = '" + "x" * 1200 + "'; try { z(); } catch {}\n"
     stage({"web/hand.js": long_line + "try { y(); } catch {}\n"})
 
     report = _review(repo)
 
+    assert [(r.finding.check_id, r.finding.line) for r in report.findings] == [
+        ("RIP-E2", 2)
+    ]
+    assert report.generated == ()
+    assert report.long_lines_skipped == 1
+    assert report.checked_files == 1
+
+
+def test_long_line_does_not_hide_python_except_pass(repo: Path, stage: Callable) -> None:
+    long_line = "DATA = '" + "y" * 1200 + "'\n"
+    stage({"app/mod.py": long_line + "try:\n    go()\nexcept:\n    pass\n"})
+
+    report = _review(repo)
+
+    assert _ids(report) == ["RIP-E2"]
+    assert report.long_lines_skipped == 1
+
+
+def test_long_line_does_not_hide_removed_assertions(repo: Path, stage: Callable) -> None:
+    stage(
+        {
+            "tests/test_calc.py": "def test_add():\n"
+            "    assert add(1, 2) == 3\n"
+            "    assert add(2, 2) == 4\n"
+        }
+    )
+    git(repo, "commit", "-q", "-m", "base")
+    # 1,200+ characters that even contain the word "assert": skipped, so it
+    # neither hides the file nor counts as an assertion added back.
+    long_line = "    BLOB = '" + "assert " * 200 + "'\n"
+    stage({"tests/test_calc.py": "def test_add():\n" + long_line})
+
+    report = _review(repo, block=True)
+
+    assert _ids(report) == ["RIP-T2"]
+    assert report.exit_code == 1
+    assert report.generated == ()
+    assert report.long_lines_skipped == 1
+
+
+def test_test_file_under_build_is_still_checked(repo: Path, stage: Callable) -> None:
+    stage(
+        {
+            "build/tests/test_x.py": "import pytest\n\n\n"
+            "@pytest.mark.skip\n"
+            "def test_x():\n"
+            "    assert run()\n"
+        }
+    )
+
+    report = _review(repo)
+
+    assert _ids(report) == ["RIP-T1"]
+    assert report.generated == ()
+
+
+def test_min_js_test_file_is_still_generated(repo: Path, stage: Callable) -> None:
+    stage({"tests/vendor.min.js": "it.skip('x',()=>{})\n"})
+
+    report = _review(repo)
+
     assert report.findings == ()
-    assert report.not_checked == {"(generated)": 1}
+    assert report.generated == ("tests/vendor.min.js",)
 
 
 def test_normal_file_empty_catch_still_fires(repo: Path, stage: Callable) -> None:

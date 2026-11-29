@@ -1,5 +1,6 @@
 import json
 from collections.abc import Callable
+from dataclasses import replace
 from pathlib import Path
 
 from app.review.engine import review_staged
@@ -91,6 +92,33 @@ def test_no_unmasked_secret_in_any_output(repo: Path, stage: Callable) -> None:
     assert SECRET not in render_json(report)
 
 
+def test_generated_files_listed_by_path_and_long_lines_counted() -> None:
+    report = replace(
+        _report(),
+        not_checked={},
+        generated=("web/app.min.js", "dist/bundle.js"),
+        long_lines_skipped=2,
+    )
+
+    text = render_text(report)
+    data = json.loads(render_json(report))
+
+    assert "Not checked (generated or minified): web/app.min.js, dist/bundle.js" in text
+    assert "no rules for these languages" not in text
+    assert "Skipped 2 added lines over 1,000 characters" in text
+    assert data["generated"] == ["web/app.min.js", "dist/bundle.js"]
+    assert data["long_lines_skipped"] == 2
+
+
+def test_minified_file_named_in_real_review(repo: Path, stage: Callable) -> None:
+    stage({"web/app.min.js": "function f(){try{x()}catch{}}\n", "main.go": "package x\n"})
+
+    text = render_text(review_staged(repo, block=False, accept_reviewed=False))
+
+    assert "Not checked (generated or minified): web/app.min.js" in text
+    assert "Not checked: 1 files (.go)" in text
+
+
 def test_control_characters_in_paths_are_escaped() -> None:
     path = "a\nRIP-T1  forged.py:1  fake row\x1b[2K‮yp.txt"
     finding = Finding("RIP-T1", path, 3, "added", "message\x1b[1A x")
@@ -101,6 +129,7 @@ def test_control_characters_in_paths_are_escaped() -> None:
         not_checked={".x\x07": 1},
         notes=0,
         seconds=0.0,
+        generated=("dist/\x1b]0;t\x07.js",),
     )
 
     text = render_text(report)
@@ -109,6 +138,7 @@ def test_control_characters_in_paths_are_escaped() -> None:
     assert " " not in text
     assert "a\\x0aRIP-T1  forged.py:1  fake row\\x1b[2K\\u{202e}yp.txt:3" in text
     assert "message\\x1b[1A\\u{2028}x" in text
+    assert "dist/\\x1b]0;t\\x07.js" in text
     rows = [line for line in text.splitlines() if line.startswith("RIP-")]
     assert len(rows) == 1
 

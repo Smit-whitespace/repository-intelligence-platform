@@ -20,7 +20,12 @@ from app.review.git import (
     staged_diff,
 )
 from app.review.models import Finding
-from app.review.paths import classify_path, is_generated, is_generated_path
+from app.review.paths import (
+    classify_path,
+    is_generated_path,
+    is_long_line,
+    long_added_lines,
+)
 from app.review.report import ReviewedFinding, ReviewReport
 from app.review.secrets import (
     check_example_values,
@@ -117,7 +122,7 @@ def review_parsed(
                     )
                 )
     reviewed = tuple(reviewed_list)
-    checked, not_checked = _file_counts(files, staged)
+    checked, not_checked, generated = _file_counts(files, staged)
     return ReviewReport(
         findings=reviewed,
         checked_files=checked,
@@ -129,6 +134,10 @@ def review_parsed(
             if line.side != "context"
         ),
         not_checked=not_checked,
+        generated=generated,
+        long_lines_skipped=sum(
+            long_added_lines(file) for file in files if _code_checks_examine(file)
+        ),
         notes=valid_notes,
         seconds=seconds,
         blocking_requested=block,
@@ -195,27 +204,47 @@ def _checks_examine(file: FileDiff) -> bool:
         return False
     if kind.is_test or kind.is_example:
         return True
-    return kind.is_code and not is_generated(file)
+    return _code_checks_examine(file)
+
+
+def _code_checks_examine(file: FileDiff) -> bool:
+    kind = classify_path(file.path)
+    return (
+        kind.is_code
+        and not kind.is_excluded
+        and not file.is_binary
+        and not file.is_submodule
+        and not is_generated_path(file.path)
+    )
 
 
 def _changes_non_test_code(files: list[FileDiff]) -> bool:
     for file in files:
         kind = classify_path(file.path)
-        if not kind.is_code or kind.is_test or kind.is_excluded or is_generated(file):
+        if kind.is_test or not _code_checks_examine(file):
             continue
-        if any(ln.side != "context" for h in file.hunks for ln in h.lines):
+        if any(
+            ln.side == "removed" or (ln.side == "added" and not is_long_line(ln.text))
+            for h in file.hunks
+            for ln in h.lines
+        ):
             return True
     return False
 
 
 def _file_counts(
     files: list[FileDiff], staged: list[StagedPath]
-) -> tuple[int, dict[str, int]]:
+) -> tuple[int, dict[str, int], tuple[str, ...]]:
+    """Checked files, not-checked files by extension, and generated paths.
+
+    Generated (minified or build-output) code files are listed by path, not
+    counted by extension, so a skipped file can always be seen by name."""
+
     skipped = {f.path for f in files if f.is_binary or f.is_submodule}
     binary = {f.path for f in files if f.is_binary}
-    generated = {f.path for f in files if is_generated(f)}
     checked = 0
     not_checked: dict[str, int] = {}
+    generated: list[str] = []
     for item in staged:
         if is_secret_like_name(PurePosixPath(item.path).name):
             continue
@@ -225,10 +254,10 @@ def _file_counts(
                 checked += 1
             continue
         if (kind.is_code or item.path.lower().endswith(".min.css")) and (
-            item.path in generated or is_generated_path(item.path)
+            is_generated_path(item.path)
         ):
             if not kind.is_excluded:
-                not_checked["(generated)"] = not_checked.get("(generated)", 0) + 1
+                generated.append(item.path)
             continue
         if kind.is_code:
             if not kind.is_excluded and item.path not in skipped:
@@ -238,7 +267,7 @@ def _file_counts(
         if not key:
             key = "(binary)" if item.path in binary else "(no extension)"
         not_checked[key] = not_checked.get(key, 0) + 1
-    return checked, dict(sorted(not_checked.items()))
+    return checked, dict(sorted(not_checked.items())), tuple(sorted(generated))
 
 
 def _example_values(root: Path) -> dict[str, str]:

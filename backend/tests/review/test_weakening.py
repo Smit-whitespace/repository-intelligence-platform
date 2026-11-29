@@ -180,3 +180,58 @@ def test_e2_quiet_when_handled() -> None:
 
 def test_excluded_paths_skipped() -> None:
     assert ids(diff_of("backend/tests/review/test_a.py", added=["x = 1  # noqa"])) == []
+
+
+@pytest.mark.parametrize(
+    "lines",
+    [
+        ["} catch (e) { /* ignore */ }"],
+        ["} catch (e) { // ignore", "}"],
+        ["} catch (e) {", "  /* ignore", "     this */", "}"],
+        ["} catch {", "  // nothing", "}"],
+    ],
+)
+def test_e2_comment_only_js_body_fires(lines: list[str]) -> None:
+    assert ids(diff_of("frontend/src/a.ts", added=lines)) == ["RIP-E2"]
+
+
+def test_e2_js_body_with_statement_is_quiet() -> None:
+    lines = ["} catch (e) {", "  // report it", "  report(e);", "}"]
+    assert ids(diff_of("frontend/src/a.ts", added=lines)) == []
+
+
+def test_e2_python_pass_with_comment_fires() -> None:
+    lines = ["try:", "    f()", "except Exception:", "    # ignore", "    pass"]
+    assert ids(diff_of("backend/app/x.py", added=lines)) == ["RIP-E2"]
+
+
+def t4(path: str, removed: str, added: str) -> list[str]:
+    return ids(diff_of(path, removed=[removed], added=[added]), changes_code=True)
+
+
+def test_t4_quiet_for_different_call_arguments() -> None:
+    assert t4(TEST_PY, "    assert f(a, b) == 1", "    assert f(a, c) == 1") == []
+
+
+def test_t4_quiet_when_only_message_added() -> None:
+    assert t4(TEST_PY, "    assert x == 1", '    assert x == 1, "msg"') == []
+
+
+def test_t4_quiet_when_only_comment_added() -> None:
+    assert t4(TEST_PY, "    assert x == 1", "    assert x == 1  # why") == []
+
+
+def test_t4_fires_on_unittest_expected_change() -> None:
+    assert t4(TEST_PY, "    self.assertEqual(x, 1)", "    self.assertEqual(x, 2)") == ["RIP-T4"]
+
+
+def test_t4_fires_when_literal_is_on_the_left() -> None:
+    assert t4(TEST_PY, "    assert 42 == total", "    assert total == 41") == ["RIP-T4"]
+
+
+def test_t4_quiet_when_literal_swapped_sides_only() -> None:
+    assert t4(TEST_PY, "    assert 42 == total", "    assert total == 42") == []
+
+
+def test_t4_fires_on_operator_change_with_message() -> None:
+    assert t4(TEST_PY, "    assert x == 1", '    assert x is not None, "set"') == ["RIP-T4"]

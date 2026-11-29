@@ -29,10 +29,15 @@ _CONSTANT_ASSERT = re.compile(
     r"|\bexpect\(\s*true\s*\)\s*\.\s*toBeTruthy\(\)"
 )
 
-_SUBJECT_PY = re.compile(
-    r"^\s*assert\s+(.*?)\s*(?:==|!=|<=|>=|<|>|\bis\s+not\b|\bis\b|\bnot\s+in\b|\bin\b|,|#|$)"
+_PY_OPERATOR = re.compile(
+    r"==|!=|<=|>=|<|>|\bis\s+not\b|\bis\b|\bnot\s+in\b|\bin\b"
 )
-_SUBJECT_JS = re.compile(r"\bexpect\((.*?)\)\s*\.")
+_PY_LITERAL = re.compile(
+    r"^(?:-?\d[\d_.]*|None|True|False|[bBrRfF]?\"[^\"]*\"|[bBrRfF]?'[^']*')$"
+)
+_UNITTEST_CALL = re.compile(r"\bself\.(assert\w*)\(")
+_EXPECT_CALL = re.compile(r"\bexpect\(")
+_FLIPPED = {"<": ">", ">": "<", "<=": ">=", ">=": "<="}
 
 _E1 = re.compile(
     r"#\s*noqa\b(?!\s*:)"
@@ -46,8 +51,9 @@ _E1 = re.compile(
 _PY_HANDLER = re.compile(
     r"^(\s*)except(?:\s+(?:Exception|BaseException)(?:\s+as\s+\w+)?)?\s*:\s*(.*)$"
 )
-_JS_EMPTY_CATCH = re.compile(r"\bcatch\s*(?:\([^)]*\))?\s*\{\s*\}")
-_JS_OPEN_CATCH = re.compile(r"\bcatch\s*(?:\([^)]*\))?\s*\{\s*$")
+_JS_CATCH_OPEN = re.compile(r"\bcatch\s*(?:\([^)]*\))?\s*\{")
+_JS_JSX_COMMENT = re.compile(r"\{\s*/\*.*?\*/\s*\}", re.DOTALL)
+_JS_COMMENT = re.compile(r"/\*.*?\*/|//[^\n]*", re.DOTALL)
 _NOOP_BODY = frozenset({"pass", "..."})
 _WHITESPACE = re.compile(r"\s+")
 
@@ -130,36 +136,135 @@ def _squash(text: str) -> str:
     return _WHITESPACE.sub("", text)
 
 
-def _subject(text: str) -> str | None:
-    match = _SUBJECT_JS.search(text) or _SUBJECT_PY.search(text)
-    return None if match is None else _squash(match.group(1))
+def _mask(text: str) -> str:
+    """Blank out quoted text and anything inside brackets, keeping the length."""
+
+    out: list[str] = []
+    quote = ""
+    depth = 0
+    for ch in text:
+        if quote:
+            out.append("_")
+            if ch == quote:
+                quote = ""
+        elif ch in "\"'`":
+            quote = ch
+            out.append("_")
+        elif ch in "([{":
+            depth += 1
+            out.append("_")
+        elif ch in ")]}":
+            depth = max(0, depth - 1)
+            out.append("_")
+        else:
+            out.append("_" if depth else ch)
+    return "".join(out)
+
+
+def _split_top_level_commas(text: str) -> list[str]:
+    masked = _mask(text)
+    parts: list[str] = []
+    start = 0
+    for pos, ch in enumerate(masked):
+        if ch == ",":
+            parts.append(text[start:pos])
+            start = pos + 1
+    parts.append(text[start:])
+    return parts
+
+
+def _parse_python_assert(text: str) -> tuple[str, str] | None:
+    body = text.lstrip()[len("assert") :]
+    masked = _mask(body)
+    hash_at = masked.find("#")
+    if hash_at != -1:
+        body, masked = body[:hash_at], masked[:hash_at]
+    comma_at = masked.find(",")
+    if comma_at != -1:
+        body, masked = body[:comma_at], masked[:comma_at]
+    match = _PY_OPERATOR.search(masked)
+    if match is None:
+        return _squash(body), ""
+    left = body[: match.start()].strip()
+    right = body[match.end() :].strip()
+    operator = _squash(match.group())
+    if _PY_LITERAL.match(left) and not _PY_LITERAL.match(right):
+        left, right = right, left
+        operator = _FLIPPED.get(operator, operator)
+    return _squash(left), operator + _squash(right)
+
+
+def _parse_unittest_assert(text: str, match: re.Match[str]) -> tuple[str, str] | None:
+    end = text.rfind(")")
+    if end <= match.end():
+        return None
+    args = _split_top_level_commas(text[match.end() : end])
+    subject = _squash(args[0])
+    expected = _squash(args[1]) if len(args) > 1 else ""
+    return subject, f"{match.group(1)}|{expected}"
+
+
+def _parse_expect(text: str, match: re.Match[str]) -> tuple[str, str] | None:
+    """`expect(X).matcher(Y)`. Multi-line expect( calls are not supported."""
+
+    depth = 1
+    quote = ""
+    for pos in range(match.end(), len(text)):
+        ch = text[pos]
+        if quote:
+            if ch == quote:
+                quote = ""
+        elif ch in "\"'`":
+            quote = ch
+        elif ch in "([{":
+            depth += 1
+        elif ch in ")]}":
+            depth -= 1
+            if depth == 0:
+                rest = text[pos + 1 :].strip().rstrip(";")
+                return _squash(text[match.end() : pos]), _squash(rest)
+    return None
+
+
+def _parse_assertion(text: str) -> tuple[str, str] | None:
+    """Split an assertion into (subject, operator plus expected value)."""
+
+    unittest = _UNITTEST_CALL.search(text)
+    if unittest:
+        return _parse_unittest_assert(text, unittest)
+    expect = _EXPECT_CALL.search(text)
+    if expect:
+        return _parse_expect(text, expect)
+    if text.lstrip().startswith("assert"):
+        return _parse_python_assert(text)
+    return None
 
 
 def _t4(path: str, hunk: Hunk) -> list[Finding]:
-    removed: dict[str, str] = {}
+    removed: dict[str, set[str]] = {}
     for ln in hunk.lines:
         if ln.side == "removed" and _is_assertion(ln.text):
-            subject = _subject(ln.text)
-            if subject:
-                removed[subject] = _squash(ln.text)
+            parsed = _parse_assertion(ln.text)
+            if parsed and parsed[0]:
+                removed.setdefault(parsed[0], set()).add(parsed[1])
     findings: list[Finding] = []
     for ln in hunk.lines:
         if ln.side != "added" or not _is_assertion(ln.text):
             continue
-        subject = _subject(ln.text)
-        old = removed.get(subject) if subject else None
-        if old is not None and old != _squash(ln.text):
-            findings.append(
-                Finding(
-                    "RIP-T4",
-                    path,
-                    ln.number,
-                    "added",
-                    "expected value changed alongside non-test code; "
-                    "confirm the new expectation is right",
-                    informational=True,
-                )
+        parsed = _parse_assertion(ln.text)
+        if parsed is None or parsed[0] not in removed or parsed[1] in removed[parsed[0]]:
+            continue
+        findings.append(
+            Finding(
+                "RIP-T4",
+                path,
+                ln.number,
+                "added",
+                "expected value changed alongside non-test code; "
+                "confirm the new expectation is right",
+                informational=True,
             )
+        )
     return findings
 
 
@@ -199,14 +304,12 @@ def _swallows_py(lines: list[DiffLine], index: int) -> bool:
 
 
 def _swallows_js(lines: list[DiffLine], index: int) -> bool:
-    text = lines[index].text
-    if _JS_EMPTY_CATCH.search(text):
-        return True
-    if not _JS_OPEN_CATCH.search(text):
+    """A catch whose body is empty or holds only comments."""
+
+    match = _JS_CATCH_OPEN.search(lines[index].text)
+    if match is None:
         return False
-    for line in lines[index + 1 :]:
-        stripped = line.text.strip()
-        if not stripped or stripped.startswith("//"):
-            continue
-        return stripped.startswith("}")
-    return False
+    rest = lines[index].text[match.end() :] + "\n"
+    rest += "\n".join(line.text for line in lines[index + 1 :])
+    rest = _JS_COMMENT.sub("", _JS_JSX_COMMENT.sub("", rest))
+    return rest.lstrip().startswith("}")

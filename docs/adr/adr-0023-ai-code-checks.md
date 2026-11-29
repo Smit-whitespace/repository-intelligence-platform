@@ -33,8 +33,8 @@ Measured (2026-11-29; reproduce offline with `python -m eval.review`, see [Revie
 | Set | Result |
 |-----|--------|
 | Planted cases | 50 cases, recall 1.000; 12 clean cases, 0 false alarms |
-| This repository's history | 110 non-merge commits; 35 findings (RIP-E2 5, RIP-NOTE 3, RIP-S3 3, RIP-T1 10, RIP-T2 1, RIP-T4 13); 29 real and 6 false, so 0.055 false alarms per commit; median 0.0043 s, slowest 0.28 s per commit |
-| External AI-written diffs | 119 pull-request diffs from 24 repositories (Apache-2.0, MIT, BSD-3-Clause); 22 findings (RIP-T1 3, RIP-T2 3, RIP-T4 16), all labelled real, so 0.000 false alarms per diff; median 0.0035 s, slowest 0.077 s |
+| This repository's history | 118 non-merge commits; 35 findings (RIP-E2 5, RIP-NOTE 3, RIP-S3 3, RIP-T1 10, RIP-T2 1, RIP-T4 13); 29 real and 6 false, so 0.051 false alarms per commit; median 0.0015 s, slowest 0.091 s per commit |
+| External AI-written diffs | 119 pull-request diffs from 24 repositories (Apache-2.0, MIT, BSD-3-Clause); 22 findings (RIP-T1 3, RIP-T2 3, RIP-T4 16), all labelled real, so 0.000 false alarms per diff; median 0.0013 s, slowest 0.023 s |
 
 The 3 RIP-NOTE findings in the history come from old commits of `cli.py`, whose help text has since moved under `backend/app/review/`.
 

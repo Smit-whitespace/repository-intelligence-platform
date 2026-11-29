@@ -83,6 +83,10 @@ def test_uninstall_removes_only_rip_hook(repo: Path) -> None:
 
 needs_sh = pytest.mark.skipif(shutil.which("sh") is None, reason="sh is not available")
 
+NOTE = "rip: " + "accepted"
+SELF_ACCEPTED_SKIP = (
+    f'// {NOTE} RIP-T1 — flaky on Windows runner\nit.skip("works", () => {{}});\n'
+)
 
 
 def _fake_secret() -> str:
@@ -247,3 +251,18 @@ def test_git_commit_through_hook(
         ["git", "log", "--format=%s"], cwd=repo, capture_output=True, text=True, check=True
     )
     assert head.stdout.splitlines() == ["change"]
+
+
+@needs_sh
+def test_git_commit_accept_reviewed_env_var(
+    repo: Path, stage: Callable[[dict[str, str]], None]
+) -> None:
+    install_hook(repo, block=True, python=Path(sys.executable))
+    stage({"web/a.test.js": SELF_ACCEPTED_SKIP})
+
+    blocked = _commit(repo)
+    assert blocked.returncode != 0
+    assert "RIP_ACCEPT_REVIEWED" not in blocked.stdout + blocked.stderr
+
+    accepted = _commit(repo, RIP_ACCEPT_REVIEWED="1")
+    assert accepted.returncode == 0, accepted.stderr

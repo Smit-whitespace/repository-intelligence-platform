@@ -16,8 +16,15 @@ Accepting a finding on purpose:
   RIP-XN is the check ID shown in the output. Accepted findings are listed
   separately; with --block they still block unless --accept-reviewed is given.
 
+  From the pre-commit hook or a GUI git client, where you cannot add the
+  flag, commit with RIP_ACCEPT_REVIEWED=1 set in the environment instead,
+  after reading the accepted findings yourself. It is the human override:
+  an AI agent can set it too, so set it for one commit only and never leave
+  it in your shell profile. A staged secret file still blocks.
+
 These checks catch common forms only. A staged secret file (.env, keys) is
 never read, and always blocks the commit.
 
-Exit codes: 0 nothing blocks, 1 something blocks, 2 an error.
+Exit codes: 0 nothing blocks, 1 something blocks, 2 an error (the hook then
+says RIP's check did not run and lets the commit through).
 """

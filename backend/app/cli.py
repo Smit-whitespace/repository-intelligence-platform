@@ -11,10 +11,14 @@ through. Exit code 1 always means a real finding blocks.
 
 import argparse
 import io
+import os
 import sys
 from pathlib import Path
 
-__all__ = ["main"]
+__all__ = ["ACCEPT_REVIEWED_ENV", "main"]
+
+ACCEPT_REVIEWED_ENV = "RIP_ACCEPT_REVIEWED"
+"""Set to ``1`` to act as ``--accept-reviewed`` (the human override for hooks)."""
 
 
 def _parser() -> argparse.ArgumentParser:
@@ -93,9 +97,10 @@ def _run(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
     if not args.staged:
         parser.error("choose --staged, --install-hook or --uninstall-hook")
 
-    report = review_staged(
-        Path.cwd(), block=args.block, accept_reviewed=args.accept_reviewed
+    accept_reviewed = (
+        args.accept_reviewed or os.environ.get(ACCEPT_REVIEWED_ENV) == "1"
     )
+    report = review_staged(Path.cwd(), block=args.block, accept_reviewed=accept_reviewed)
     _write(render_json(report) if args.json else render_text(report))
     return report.exit_code
 

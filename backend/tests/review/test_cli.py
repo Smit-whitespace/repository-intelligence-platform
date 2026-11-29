@@ -105,6 +105,10 @@ def test_main_requires_an_action(repo: Path, monkeypatch, capsys) -> None:  # ty
     assert stop.value.code == 2
 
 
+NOTE = "rip: " + "accepted"
+SELF_ACCEPTED_SKIP = (
+    f'// {NOTE} RIP-T1 — flaky on Windows runner\nit.skip("works", () => {{}});\n'
+)
 
 
 def test_main_uncaught_exception_returns_2(
@@ -152,3 +156,43 @@ def test_git_error_message_is_escaped(repo: Path, monkeypatch, capsys) -> None: 
     err = capsys.readouterr().err
     assert "\x1b" not in err
     assert "bad\\x1b[2Kpath" in err
+
+
+def test_accept_reviewed_env_var(repo: Path, stage) -> None:  # type: ignore[no-untyped-def]
+    stage({"web/a.test.js": SELF_ACCEPTED_SKIP})
+
+    blocked = run_cli(repo, "review", "--staged", "--block")
+    assert blocked.returncode == 1
+
+    accepted = run_cli(
+        repo, "review", "--staged", "--block", env={"RIP_ACCEPT_REVIEWED": "1"}
+    )
+    assert accepted.returncode == 0
+    assert b"Self-accepted in this commit" in accepted.stdout
+    assert b"RIP_ACCEPT_REVIEWED" not in accepted.stdout
+    assert b"RIP_ACCEPT_REVIEWED" not in blocked.stdout
+    assert NOTE.encode() not in accepted.stdout + blocked.stdout
+
+    for other in ("true", "0", "yes", ""):
+        result = run_cli(
+            repo, "review", "--staged", "--block", env={"RIP_ACCEPT_REVIEWED": other}
+        )
+        assert result.returncode == 1, other
+
+
+def test_accept_reviewed_env_var_never_accepts_secret_file(repo: Path, stage) -> None:  # type: ignore[no-untyped-def]
+    stage({".env": "TOKEN=" + "q" * 8 + "-not-real\n"})
+
+    result = run_cli(repo, "review", "--staged", env={"RIP_ACCEPT_REVIEWED": "1"})
+
+    assert result.returncode == 1
+
+
+def test_help_documents_env_override(capsys) -> None:  # type: ignore[no-untyped-def]
+    with pytest.raises(SystemExit) as stop:
+        main(["review", "--help"])
+
+    assert stop.value.code == 0
+    help_text = capsys.readouterr().out
+    assert "RIP_ACCEPT_REVIEWED=1" in help_text
+    assert "agent can set it too" in help_text

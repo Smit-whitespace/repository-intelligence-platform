@@ -294,3 +294,18 @@ def test_copied_secret_file_is_flagged_and_never_read(
     assert any(".env" in r.finding.message and "notes.txt" in r.finding.message for r in s3)
     assert report.exit_code == 1
     assert all(canary.encode() not in out for out in seen)
+
+
+def test_note_in_documentation_is_ignored(repo: Path, stage: Callable) -> None:
+    stage({"docs/readme.md": f"# {NOTE} RIP-T1 {DASH} this is only documentation text\n"})
+
+    report = _review(repo)
+
+    assert report.findings == ()
+    assert report.notes == 0
+
+
+def test_unmatched_note_in_python_test_still_reported(repo: Path, stage: Callable) -> None:
+    stage({"tests/test_a.py": f"# {NOTE} RIP-T1 {DASH} this is only documentation text\n"})
+
+    assert _ids(_review(repo)) == ["RIP-NOTE"]

@@ -79,6 +79,8 @@ def review_parsed(
     notes_by_path: dict[str, list[AcceptanceNote]] = {}
     valid_notes = 0
     for file in files:
+        if not _checks_examine(file.path):
+            continue
         notes, invalid = parse_notes(file)
         notes_by_path[file.path] = notes
         valid_notes += len(notes)
@@ -181,6 +183,14 @@ def _hunk_with_removed_line(file: FileDiff, number: int) -> Hunk | None:
         if any(ln.side == "removed" and ln.number == number for ln in hunk.lines):
             return hunk
     return None
+
+
+def _checks_examine(path: str) -> bool:
+    """Notes count only in files the checks look at, so documentation that
+    quotes the syntax produces no findings."""
+
+    kind = classify_path(path)
+    return (kind.is_code or kind.is_test or kind.is_example) and not kind.is_excluded
 
 
 def _changes_non_test_code(files: list[FileDiff]) -> bool:

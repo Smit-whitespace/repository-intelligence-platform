@@ -1,11 +1,14 @@
 """The review result and its two renderings, text and JSON.
 
 Nothing here prints the acceptance syntax, and secret-looking values are
-masked even inside a note's reason.
+masked even inside a note's reason. The text rendering also escapes control
+and format characters, so a staged path holding a newline, an ANSI escape or
+a bidi override cannot add, move or erase rows in a terminal.
 """
 
 import json
 import re
+import unicodedata
 from dataclasses import dataclass
 
 from app.review.models import Finding
@@ -47,6 +50,31 @@ def _safe(text: str) -> str:
     return _SYNTAX.sub(_REDACTED, text)
 
 
+_ESCAPED_CATEGORIES = frozenset({"Cc", "Cf", "Zl", "Zp"})
+
+
+def printable(text: str) -> str:
+    r"""Escape control and format characters for a terminal: C0, DEL and C1
+    as ``\xNN``, others (bidi overrides, zero-width, line separators) as
+    ``\u{XXXX}``. Everything else is unchanged."""
+
+    out: list[str] = []
+    for ch in text:
+        if unicodedata.category(ch) not in _ESCAPED_CATEGORIES:
+            out.append(ch)
+        elif ord(ch) <= 0xFF:
+            out.append(f"\\x{ord(ch):02x}")
+        else:
+            out.append(f"\\u{{{ord(ch):04x}}}")
+    return "".join(out)
+
+
+def _text(text: str) -> str:
+    """``_safe`` for the text rendering: also escapes control characters."""
+
+    return printable(_safe(text))
+
+
 def _where(item: ReviewedFinding) -> str:
     finding = item.finding
     if finding.line is None:
@@ -56,10 +84,10 @@ def _where(item: ReviewedFinding) -> str:
 
 
 def _row(item: ReviewedFinding, width: int) -> str:
-    where = _safe(_where(item))
-    line = f"{item.finding.check_id:<8}{where:<{width}}  {_safe(item.finding.message)}"
+    where = _text(_where(item))
+    line = f"{item.finding.check_id:<8}{where:<{width}}  {_text(item.finding.message)}"
     if item.self_accepted and item.reason:
-        line += f' — "{_safe(item.reason)}"'
+        line += f' — "{_text(item.reason)}"'
     return line
 
 
@@ -67,7 +95,7 @@ def render_text(report: ReviewReport) -> str:
     out = ["rip review --staged", ""]
     open_items = [i for i in report.findings if not i.self_accepted]
     accepted_items = [i for i in report.findings if i.self_accepted]
-    width = max((len(_safe(_where(i))) for i in report.findings), default=0)
+    width = max((len(_text(_where(i))) for i in report.findings), default=0)
 
     out.extend(_row(item, width) for item in open_items)
     if accepted_items:
@@ -93,7 +121,7 @@ def render_text(report: ReviewReport) -> str:
 
     skipped = sum(report.not_checked.values())
     if skipped:
-        kinds = ", ".join(sorted(report.not_checked))
+        kinds = ", ".join(_text(kind) for kind in sorted(report.not_checked))
         out.append(
             f"Not checked: {skipped} files ({kinds}) — no rules for these languages."
         )
@@ -139,4 +167,12 @@ def render_json(report: ReviewReport) -> str:
         "blocking_requested": report.blocking_requested,
         "exit_code": report.exit_code,
     }
-    return json.dumps(data, indent=2, ensure_ascii=False)
+    text = json.dumps(data, indent=2, ensure_ascii=False)
+    # json escapes C0 itself; DEL, C1 and format characters (bidi overrides)
+    # get standard \u escapes too, which decode back to the same strings.
+    return "".join(
+        json.dumps(ch)[1:-1]
+        if ord(ch) >= 0x7F and unicodedata.category(ch) in _ESCAPED_CATEGORIES
+        else ch
+        for ch in text
+    )

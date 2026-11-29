@@ -4,7 +4,13 @@ from pathlib import Path
 
 from app.review.engine import review_staged
 from app.review.models import Finding
-from app.review.report import ReviewedFinding, ReviewReport, render_json, render_text
+from app.review.report import (
+    ReviewedFinding,
+    ReviewReport,
+    printable,
+    render_json,
+    render_text,
+)
 
 SECRET = "s3cr3t-Pa55-" + "real"
 NOTE = "rip: " + "accepted"
@@ -83,3 +89,34 @@ def test_no_unmasked_secret_in_any_output(repo: Path, stage: Callable) -> None:
     assert report.findings
     assert SECRET not in render_text(report)
     assert SECRET not in render_json(report)
+
+
+def test_control_characters_in_paths_are_escaped() -> None:
+    path = "a\nRIP-T1  forged.py:1  fake row\x1b[2K‮yp.txt"
+    finding = Finding("RIP-T1", path, 3, "added", "message\x1b[1A x")
+    report = ReviewReport(
+        findings=(ReviewedFinding(finding, False, False, None, False),),
+        checked_files=1,
+        changed_lines=1,
+        not_checked={".x\x07": 1},
+        notes=0,
+        seconds=0.0,
+    )
+
+    text = render_text(report)
+
+    assert "\x1b" not in text and "‮" not in text and "\x07" not in text
+    assert " " not in text
+    assert "a\\x0aRIP-T1  forged.py:1  fake row\\x1b[2K\\u{202e}yp.txt:3" in text
+    assert "message\\x1b[1A\\u{2028}x" in text
+    rows = [line for line in text.splitlines() if line.startswith("RIP-")]
+    assert len(rows) == 1
+
+    raw = render_json(report)
+    assert "\x1b" not in raw and "‮" not in raw and " " not in raw
+    assert json.loads(raw)["findings"][0]["path"] == path
+
+
+def test_printable_leaves_ordinary_text_alone() -> None:
+    assert printable("tests/tëst_ü.py — ok\\x") == "tests/tëst_ü.py — ok\\x"
+    assert printable("\t\x7f\x85​") == "\\x09\\x7f\\x85\\u{200b}"

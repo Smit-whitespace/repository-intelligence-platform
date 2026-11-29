@@ -1,6 +1,11 @@
+import subprocess
 from collections.abc import Callable
 from pathlib import Path
+from typing import Any
 
+import pytest
+
+from app.review import git as review_git
 from app.review.diff import DiffLine, FileDiff, Hunk
 from app.review.engine import review_parsed, review_staged
 from app.review.git import StagedPath
@@ -91,8 +96,11 @@ def test_note_two_lines_above_does_not_accept(repo: Path, stage: Callable) -> No
         }
     )
 
-    [item] = _review(repo).findings
-    assert not item.accepted
+    report = _review(repo)
+
+    t1 = next(r for r in report.findings if r.finding.check_id == "RIP-T1")
+    assert not t1.accepted
+    assert "RIP-NOTE" in _ids(report)
 
 
 def test_invalid_note_accepts_nothing(repo: Path, stage: Callable) -> None:
@@ -197,3 +205,64 @@ def test_changed_lines_counts_added_and_removed() -> None:
     )
 
     assert report.changed_lines == 2
+
+
+def test_mismatched_note_id_accepts_nothing(repo: Path, stage: Callable) -> None:
+    stage({"web/a.test.js": f'// {NOTE} RIP-T4 {DASH} known flaky runner\nit.skip("w", f);\n'})
+
+    report = _review(repo, block=True)
+
+    t1 = next(r for r in report.findings if r.finding.check_id == "RIP-T1")
+    assert not t1.accepted and t1.blocks
+    assert report.exit_code == 1
+    stray = next(r for r in report.findings if r.finding.check_id == "RIP-NOTE")
+    assert "RIP-T4" in stray.finding.message and not stray.blocks
+
+
+def test_matching_note_id_accepts(repo: Path, stage: Callable) -> None:
+    stage({"web/a.test.js": f'// {NOTE} RIP-T1 {DASH} known flaky runner\nit.skip("w", f);\n'})
+
+    report = _review(repo)
+
+    assert _ids(report) == ["RIP-T1"]
+    assert report.findings[0].accepted
+
+
+def test_one_note_accepts_only_its_own_finding(repo: Path, stage: Callable) -> None:
+    body = f"// {NOTE} RIP-T1 {DASH} known flaky runner\n" 'it.skip("w", f); // @ts-ignore\n'
+    stage({"web/a.test.js": body})
+
+    report = _review(repo, block=True)
+
+    by_id = {r.finding.check_id: r for r in report.findings}
+    assert by_id["RIP-T1"].accepted
+    assert not by_id["RIP-E1"].accepted and by_id["RIP-E1"].blocks
+
+
+def test_renamed_secret_file_is_flagged_and_never_read(
+    repo: Path, stage: Callable, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    canary = "RIP_CANARY_" + "4d2e91"
+    stage({".env": f"A=1\nTOKEN={canary}\nB=2\nC=3\nD=4\nE=5\n"})
+    git(repo, "commit", "-q", "-m", "env")
+    git(repo, "mv", ".env", "notes.txt")
+    stage({"notes.txt": f"A=1\nTOKEN={canary}\nB=2\nC=3\nD=4\nE=6\n"})
+
+    seen: list[bytes] = []
+    real_run = subprocess.run
+
+    def recording(*args: Any, **kwargs: Any) -> Any:
+        result = real_run(*args, **kwargs)
+        seen.append(result.stdout)
+        return result
+
+    monkeypatch.setattr(review_git.subprocess, "run", recording)
+
+    report = _review(repo)
+
+    s3 = [r for r in report.findings if r.finding.check_id == "RIP-S3"]
+    assert len(s3) == 1
+    assert ".env" in s3[0].finding.message and "notes.txt" in s3[0].finding.message
+    assert report.exit_code == 1
+    assert seen
+    assert all(canary.encode() not in out for out in seen)

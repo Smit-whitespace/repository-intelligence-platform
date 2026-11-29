@@ -26,6 +26,7 @@ from app.review.secrets import (
     check_example_values,
     check_secret_files,
     check_test_secrets,
+    is_secret_staged,
 )
 from app.review.values import (
     assignment_in,
@@ -41,7 +42,12 @@ def review_staged(repo: Path, *, block: bool, accept_reviewed: bool) -> ReviewRe
     started = time.perf_counter()
     root = repo_root(repo)
     staged = list_staged(root)
-    exclude = [s.path for s in staged if is_secret_like_name(PurePosixPath(s.path).name)]
+    exclude: list[str] = []
+    for item in staged:
+        if is_secret_staged(item):
+            exclude.append(item.path)
+            if item.old_path is not None:
+                exclude.append(item.old_path)
     files = parse_diff(staged_diff(root, exclude))
     example_values = _example_values(root)
     return review_parsed(
@@ -79,16 +85,36 @@ def review_parsed(
         findings += invalid
 
     by_path = {file.path: file for file in files}
-    reviewed = tuple(
-        _review_finding(
+    used: set[tuple[str, int]] = set()
+    reviewed_list: list[ReviewedFinding] = []
+    for finding in findings:
+        item = _review_finding(
             finding,
             by_path.get(finding.path),
             notes_by_path.get(finding.path, []),
+            used,
             block=block,
             accept_reviewed=accept_reviewed,
         )
-        for finding in findings
-    )
+        reviewed_list.append(item)
+    for path, notes in notes_by_path.items():
+        for note in notes:
+            if (path, note.line) not in used:
+                stray = Finding(
+                    "RIP-NOTE",
+                    path,
+                    note.line,
+                    "added",
+                    f"note for {note.check_id} matches no finding here",
+                    informational=True,
+                    can_accept=False,
+                )
+                reviewed_list.append(
+                    _review_finding(
+                        stray, None, [], used, block=block, accept_reviewed=accept_reviewed
+                    )
+                )
+    reviewed = tuple(reviewed_list)
     checked, not_checked = _file_counts(files, staged)
     return ReviewReport(
         findings=reviewed,
@@ -111,11 +137,14 @@ def _review_finding(
     finding: Finding,
     file: FileDiff | None,
     notes: list[AcceptanceNote],
+    used: set[tuple[str, int]],
     *,
     block: bool,
     accept_reviewed: bool,
 ) -> ReviewedFinding:
     note = _matching_note(finding, file, notes) if finding.can_accept else None
+    if note is not None:
+        used.add((finding.path, note.line))
     accepted = note is not None
     self_accepted = accepted  # every note is on an added line in this sprint
     blocks = finding.always_blocks or (
@@ -133,6 +162,7 @@ def _matching_note(
 ) -> AcceptanceNote | None:
     if file is None or finding.line is None:
         return None
+    notes = [n for n in notes if n.check_id == finding.check_id]
     if finding.side == "removed":
         hunk = _hunk_with_removed_line(file, finding.line)
         if hunk is None:

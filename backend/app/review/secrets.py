@@ -28,23 +28,45 @@ def _added_lines(file: FileDiff) -> Iterator[DiffLine]:
                 yield line
 
 
-def check_secret_files(staged: list[StagedPath]) -> list[Finding]:
-    """S3. A deleted secret file has no content to leak, so it is not flagged."""
+def is_secret_staged(item: StagedPath) -> bool:
+    """True when the path, or the path a rename or copy came from, is secret-like."""
 
-    return [
-        Finding(
-            check_id="RIP-S3",
-            path=item.path,
-            line=None,
-            side="file",
-            message="secret file is staged; its content was not read",
-            can_accept=False,
-            always_blocks=True,
+    return is_secret_like_name(PurePosixPath(item.path).name) or (
+        item.old_path is not None
+        and is_secret_like_name(PurePosixPath(item.old_path).name)
+    )
+
+
+def check_secret_files(staged: list[StagedPath]) -> list[Finding]:
+    """S3. A deleted secret file has no content to leak, so it is not flagged.
+
+    A rename or copy away from a secret file counts: its old content would
+    otherwise appear in the diff.
+    """
+
+    findings: list[Finding] = []
+    for item in staged:
+        if item.status.startswith("D") or not is_secret_staged(item):
+            continue
+        if is_secret_like_name(PurePosixPath(item.path).name):
+            message = "secret file is staged; its content was not read"
+        else:
+            message = (
+                f"secret file {item.old_path} is renamed or copied to {item.path}; "
+                "its content was not read"
+            )
+        findings.append(
+            Finding(
+                check_id="RIP-S3",
+                path=item.path,
+                line=None,
+                side="file",
+                message=message,
+                can_accept=False,
+                always_blocks=True,
+            )
         )
-        for item in staged
-        if not item.status.startswith("D")
-        and is_secret_like_name(PurePosixPath(item.path).name)
-    ]
+    return findings
 
 
 def check_example_values(files: list[FileDiff]) -> list[Finding]:

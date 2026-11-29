@@ -179,6 +179,30 @@ Register RIP as an MCP server in Claude Code, Claude Desktop, or another MCP cli
 
 ---
 
+### Install and review before commit
+
+`rip review --staged` checks your staged git changes for what AI coding tools tend to get wrong: a secret copied into a test or an example file, a test skipped or stripped of its assertions, an error silenced or swallowed. It needs no model and no network, and takes milliseconds on a typical commit. It is a floor, not a guarantee: it catches common, literal forms, and "0 findings" does not mean "safe".
+
+Install RIP as an isolated tool, so the `rip` command works in any git repository:
+
+```bash
+uv tool install --from . repository-intelligence-platform   # or: pipx install .
+```
+
+Then, in any repository:
+
+```bash
+rip review --staged                  # check what you have staged
+rip review --install-hook            # run it on every commit; warns
+rip review --install-hook --block    # run it on every commit; blocks
+```
+
+What blocks: a staged secret file (`.env`, keys) always blocks the commit, in every mode, and RIP never reads its content. With `--block`, every other open finding also blocks, except informational ones. Without it, they are only reported. If you commit from a GUI git client, use `--block`: those clients hide the output of a hook that succeeds. Accepting a finding on purpose, the checks and their measured noise are in [Review](docs/architecture/backend/review.md) and [ADR-0023](docs/adr/adr-0023-ai-code-checks.md).
+
+The internal packages kept their names, so the MCP launch command is unchanged and `.mcp.json` users need no change.
+
+---
+
 ## 📚 Documentation
 
 The repository contains detailed architecture, development, reference, and project-direction documentation.

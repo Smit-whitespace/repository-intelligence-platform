@@ -19,6 +19,9 @@ Documents what has shipped and the forward plan.
 - Sprint 13 — CWD-Independent Project Persistence (persistence identity derives from the opened project root, never the process working directory; project-scoped retrieval; Windows file-handle cleanup; runtime-verified)
 - Sprint 14 — Response Quality: answers measured and made to explain the code flow; runaway answers capped; `.local_openclaw`/`LOC_` renamed to `.rip`/`RIP_` ([freeze report](../sprints/sprint-14.md); results in [Measuring Answer Quality](../architecture/backend/chat.md#measuring-answer-quality)). Deeper explanations without a cost elsewhere are deferred: two rounds of prompt wording did not produce them.
 - Sprint 15 — Index freshness: answers and semantic search update changed files first, up to a time limit ([freeze report](../sprints/sprint-15.md), [ADR-0022](../adr/adr-0022-index-freshness.md)). On a deliberately stale index, held-out coverage 53.9% / 56.7% without it, 65.6% / 65.0% with it; a check with nothing changed takes 0.12 s warm.
+
+## In Progress
+
 - Sprint 16 (in progress) — AI code checks before commit: `rip review --staged` and an optional git pre-commit hook check staged changes for AI-specific weakenings (secrets carried into tests and example files, tests skipped or stripped of assertions, silenced and swallowed errors), by patterns only, with no model, and a staged secret file is never read and always blocks. RIP installs as an isolated `rip` command ([Review](../architecture/backend/review.md), [ADR-0023](../adr/adr-0023-ai-code-checks.md)). Measured 2026-11-29: 50 planted cases, recall 1.000, 0 false alarms on 12 clean cases; this repository's history, 110 commits, 0.055 false alarms per commit, median 0.0043 s and slowest 0.28 s; 119 AI-written pull-request diffs from 24 external repositories, 0.000 false alarms per diff, median 0.0035 s and slowest 0.077 s. Not measured on real tokens: RIP-S1 and RIP-S2. Not frozen until release.
 
 ## Planned Milestones

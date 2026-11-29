@@ -266,3 +266,31 @@ def test_renamed_secret_file_is_flagged_and_never_read(
     assert report.exit_code == 1
     assert seen
     assert all(canary.encode() not in out for out in seen)
+
+
+def test_copied_secret_file_is_flagged_and_never_read(
+    repo: Path, stage: Callable, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    canary = "RIP_CANARY_" + "7a1c05"
+    original = f"A=1\nTOKEN={canary}\nB=2\nC=3\nD=4\nE=5\n"
+    stage({".env": original})
+    git(repo, "commit", "-q", "-m", "env")
+    stage({".env": original.replace("E=5", "E=6"), "notes.txt": original})
+
+    seen: list[bytes] = []
+    real_run = subprocess.run
+
+    def recording(*args: Any, **kwargs: Any) -> Any:
+        result = real_run(*args, **kwargs)
+        seen.append(result.stdout)
+        return result
+
+    monkeypatch.setattr(review_git.subprocess, "run", recording)
+
+    assert [s.status[0] for s in review_git.list_staged(repo)] == ["M", "C"]
+    report = _review(repo)
+
+    s3 = [r for r in report.findings if r.finding.check_id == "RIP-S3"]
+    assert any(".env" in r.finding.message and "notes.txt" in r.finding.message for r in s3)
+    assert report.exit_code == 1
+    assert all(canary.encode() not in out for out in seen)

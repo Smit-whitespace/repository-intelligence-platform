@@ -106,7 +106,7 @@ def list_staged(
 ) -> list[StagedPath]:
     """List staged paths by name and status, without any content."""
 
-    output = run_git(repo, ["diff", "--cached", "--name-status", "-z", "-M"])
+    output = run_git(repo, ["diff", "--cached", "--name-status", "-z", "-M", "-C"])
     fields = output.split("\0")
     entries: list[StagedPath] = []
     index = 0
@@ -133,7 +133,7 @@ def staged_diff(
     requested from git.
     """
 
-    args = ["diff", "--cached", "-U3", "-M", *_DIFF_OPTIONS]
+    args = ["diff", "--cached", "-U3", "-M", "-C", *_DIFF_OPTIONS]
 
     if exclude:
         args.extend(["--", *(f":(exclude,literal){path}" for path in exclude)])

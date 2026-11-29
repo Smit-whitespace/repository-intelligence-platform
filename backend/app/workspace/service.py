@@ -23,6 +23,7 @@ from pathlib import Path, PurePosixPath, PureWindowsPath
 
 import regex as regex_engine
 
+from app.core.security.secret_files import is_secret_like_name
 from app.core.storage.locations import (
     is_protected_path,
     is_registered_project,
@@ -58,47 +59,6 @@ from app.workspace.symbols import (
     PythonSymbolExtractor,
 )
 
-_SECRET_FILE_NAMES = frozenset(
-    {
-        ".env",
-        ".envrc",
-        ".netrc",
-        "_netrc",
-        ".npmrc",
-        ".pypirc",
-        ".git-credentials",
-        ".pgpass",
-        "credentials",
-        "credentials.json",
-    },
-)
-
-_SECRET_SUFFIXES = frozenset(
-    {
-        ".pem",
-        ".key",
-        ".p12",
-        ".pfx",
-        ".jks",
-        ".keystore",
-    },
-)
-
-_SSH_PRIVATE_KEY_PREFIXES = (
-    "id_rsa",
-    "id_dsa",
-    "id_ecdsa",
-    "id_ed25519",
-)
-
-_SAFE_TEMPLATE_SUFFIXES = (
-    ".example",
-    ".sample",
-    ".template",
-    ".dist",
-)
-
-
 def _is_secret_like(
     path: Path,
 ) -> bool:
@@ -107,24 +67,14 @@ def _is_secret_like(
     Workspace tools may feed file content to hosted models, so files
     that conventionally hold secrets are never read or searched.
     Templates such as ``.env.example`` stay readable, and so do SSH
-    public keys (``id_rsa.pub``).
+    public keys (``id_rsa.pub``). The rule itself is shared with the
+    staged-change review.
 
     Callers must pass the resolved path: a symlink's own name says
     nothing about what it points at.
     """
 
-    name = path.name.casefold()
-
-    if name.endswith(_SAFE_TEMPLATE_SUFFIXES):
-        return False
-
-    if name in _SECRET_FILE_NAMES or path.suffix.casefold() in _SECRET_SUFFIXES:
-        return True
-
-    if name.startswith(_SSH_PRIVATE_KEY_PREFIXES) and not name.endswith(".pub"):
-        return True
-
-    return name.startswith(".env.")
+    return is_secret_like_name(path.name)
 
 
 @dataclass(frozen=True)

@@ -1,0 +1,91 @@
+"""Install and remove RIP's optional git pre-commit hook.
+
+The hook is a POSIX ``sh`` script, which is what git runs on every
+platform (Git for Windows bundles its own ``sh``). It calls RIP's
+interpreter by the absolute path written in at install time, so it works
+from git's shell and from GUI clients that have no ``PATH`` set up.
+
+It fails open: if the interpreter is gone, the hook says loudly that
+RIP's check did not run and lets the commit through.
+"""
+
+import stat
+from pathlib import Path
+
+from app.review.git import GitError, hooks_dir
+
+HOOK_MARKER = "# installed by rip review"
+
+_HOOK_NAME = "pre-commit"
+
+
+def _quote(path: Path) -> str:
+    text = path.as_posix()
+    for special in ("\\", '"', "$", "`"):
+        text = text.replace(special, "\\" + special)
+    return f'"{text}"'
+
+
+def hook_script(*, block: bool, python: Path) -> str:
+    """Return the text of the pre-commit hook."""
+
+    command = f"{_quote(python)} -m app.cli review --staged"
+    if block:
+        command += " --block"
+    flag = " --block" if block else ""
+
+    return (
+        "#!/bin/sh\n"
+        f"{HOOK_MARKER}\n"
+        f"if [ -f {_quote(python)} ]; then\n"
+        f"    exec {command}\n"
+        "fi\n"
+        'echo "RIP\'s check did not run: its Python interpreter was not found." >&2\n'
+        'echo "Reinstall the hook with: rip review --install-hook'
+        f'{flag}" >&2\n'
+        'echo "The commit is allowed to continue." >&2\n'
+        "exit 0\n"
+    )
+
+
+def install_hook(repo: Path, *, block: bool, python: Path) -> Path:
+    """Write RIP's pre-commit hook where git looks for hooks.
+
+    Replaces a hook RIP installed earlier. Raises ``GitError`` rather than
+    overwrite a hook RIP did not install.
+    """
+
+    target = hooks_dir(repo) / _HOOK_NAME
+
+    if target.exists() and HOOK_MARKER not in target.read_text(
+        encoding="utf-8", errors="replace"
+    ):
+        raise GitError(
+            f"{target} already exists and was not installed by RIP, so it was "
+            "left unchanged.\n"
+            "To use RIP from it, add this line to that hook:\n"
+            f"    {_quote(python)} -m app.cli review --staged"
+            f"{' --block' if block else ''}"
+        )
+
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text(
+        hook_script(block=block, python=python), encoding="utf-8", newline="\n"
+    )
+    target.chmod(target.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
+
+    return target
+
+
+def uninstall_hook(repo: Path) -> bool:
+    """Remove RIP's pre-commit hook. Returns whether one was removed."""
+
+    target = hooks_dir(repo) / _HOOK_NAME
+
+    if not target.is_file():
+        return False
+    if HOOK_MARKER not in target.read_text(encoding="utf-8", errors="replace"):
+        return False
+
+    target.unlink()
+    return True

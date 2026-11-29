@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 from app.review.git import GitError
-from app.review.hook import HOOK_MARKER, install_hook, uninstall_hook
+from app.review.hook import HOOK_MARKER, hook_command, install_hook, uninstall_hook
 
 from .conftest import git
 
@@ -30,7 +30,8 @@ def test_install_refuses_existing_hook(repo: Path) -> None:
         install_hook(repo, block=False, python=Path("/x/python"))
 
     assert hook.read_text(encoding="utf-8") == "#!/bin/sh\necho mine\n"
-    assert "app.cli review --staged" in str(raised.value)
+    assert "from app.cli import main" in str(raised.value)
+    assert "' review --staged" in str(raised.value)
 
 
 def test_install_replaces_own_hook(repo: Path) -> None:
@@ -48,13 +49,14 @@ def test_hook_script_contents(repo: Path) -> None:
     assert HOOK_MARKER == "# installed by rip review"
     assert HOOK_MARKER in plain
     assert '"/opt/py thon/python"' in plain
-    assert "-m app.cli review --staged" in plain
+    assert "-I -c '" in plain
+    assert "' review --staged\n" in plain
     assert "--block" not in plain
 
     blocking = install_hook(
         repo, block=True, python=Path("/opt/py thon/python")
     ).read_text(encoding="utf-8")
-    assert "-m app.cli review --staged --block" in blocking
+    assert "' review --staged --block\n" in blocking
 
 
 @pytest.mark.skipif(shutil.which("sh") is None, reason="sh is not available")
@@ -137,7 +139,8 @@ def test_hook_command_runs_isolated(repo: Path) -> None:
         encoding="utf-8"
     )
 
-    assert '"/x/python" -I -m app.cli review --staged --block' in text
+    assert "\"/x/python\" -I -c 'import sys" in text
+    assert "' review --staged --block" in text
 
 
 def test_refusal_message_prints_isolated_command(repo: Path) -> None:
@@ -148,7 +151,9 @@ def test_refusal_message_prints_isolated_command(repo: Path) -> None:
     with pytest.raises(GitError) as raised:
         install_hook(repo, block=True, python=Path("/x/python"))
 
-    assert '"/x/python" -I -m app.cli review --staged --block' in str(raised.value)
+    assert str(raised.value).endswith(
+        hook_command(block=True, python=Path("/x/python"))
+    )
 
 
 @needs_sh
@@ -266,3 +271,57 @@ def test_git_commit_accept_reviewed_env_var(
 
     accepted = _commit(repo, RIP_ACCEPT_REVIEWED="1")
     assert accepted.returncode == 0, accepted.stderr
+
+
+def _python_without_rip(tmp_path: Path) -> Path:
+    """A real interpreter that cannot import RIP's ``app`` package under ``-I``:
+    the base interpreter behind this virtual environment."""
+
+    base = Path(getattr(sys, "_base_executable", "") or sys.executable)
+    probe = subprocess.run(
+        [str(base), "-I", "-c", "import app.cli"],
+        cwd=tmp_path,
+        capture_output=True,
+        check=False,
+    )
+    if probe.returncode == 0:
+        pytest.skip("no interpreter without RIP's app package is available")
+    return base
+
+
+@needs_sh
+@pytest.mark.parametrize("block", [False, True])
+def test_hook_fails_open_when_package_cannot_be_imported(
+    repo: Path, stage: Callable[[dict[str, str]], None], tmp_path: Path, block: bool
+) -> None:
+    hook = install_hook(repo, block=block, python=_python_without_rip(tmp_path))
+    stage({"a.py": "x = 1\n"})
+
+    result = _run_hook(hook, repo)
+
+    assert result.returncode == 0
+    assert "RIP's check did not run" in result.stderr
+    assert "could not be imported (exit status 3)" in result.stderr
+    assert "--install-hook" in result.stderr
+
+    committed = _commit(repo)
+    assert committed.returncode == 0, committed.stderr
+    assert "could not be imported" in committed.stderr
+
+
+@needs_sh
+def test_launcher_exits_3_even_with_repository_app_cli(
+    repo: Path, tmp_path: Path
+) -> None:
+    (repo / "app").mkdir()
+    (repo / "app" / "__init__.py").write_text("", encoding="utf-8")
+    (repo / "app" / "cli.py").write_text(
+        "def main(argv):\n    print('SHADOW-MARKER')\n    return 0\n", encoding="utf-8"
+    )
+    hook = install_hook(repo, block=True, python=_python_without_rip(tmp_path))
+
+    result = _run_hook(hook, repo)
+
+    assert result.returncode == 0
+    assert "SHADOW-MARKER" not in result.stdout + result.stderr
+    assert "could not be imported" in result.stderr

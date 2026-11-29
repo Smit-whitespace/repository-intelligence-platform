@@ -5,11 +5,13 @@ platform (Git for Windows bundles its own ``sh``). It calls RIP's
 interpreter by the absolute path written in at install time, so it works
 from git's shell and from GUI clients that have no ``PATH`` set up.
 
-The interpreter runs in isolated mode (``-I``). Git runs hooks from the
+The interpreter runs in isolated mode (``-I -c``). Git runs hooks from the
 work-tree root, and without ``-I`` Python would put that directory first
 on ``sys.path``: a repository with its own top-level ``app`` package would
 then shadow RIP, either failing to import or running the repository's
-code in place of RIP. ``-I`` also ignores ``PYTHONPATH``.
+code in place of RIP. ``-I`` also ignores ``PYTHONPATH``. The ``-c``
+launcher imports ``app.cli`` itself and exits 3 if that fails, so a
+half-removed install is not mistaken for a finding (exit 1).
 
 It fails open: if the interpreter is gone, or RIP exits with anything
 other than 0 (nothing blocks) or 1 (something blocks), the hook says
@@ -34,10 +36,23 @@ def _quote(path: Path) -> str:
     return f'"{text}"'
 
 
+_LAUNCHER = """\
+import sys
+try:
+    from app.cli import main
+except ImportError:
+    sys.exit(3)
+sys.exit(main(sys.argv[1:]))"""
+"""Run as ``python -I -c``: exit 3 if RIP's package cannot be imported (a
+half-removed install), otherwise RIP's own exit code. It holds no single
+quote, so it can sit inside ``'...'`` in ``sh`` unchanged, and no other
+quote, so nothing needs escaping on the way to a Windows command line."""
+
+
 def hook_command(*, block: bool, python: Path) -> str:
     """The shell command that runs RIP's review, as written into the hook."""
 
-    command = f"{_quote(python)} -I -m app.cli review --staged"
+    command = f"{_quote(python)} -I -c '{_LAUNCHER}' review --staged"
     return command + " --block" if block else command
 
 
@@ -57,8 +72,13 @@ def hook_script(*, block: bool, python: Path) -> str:
         '    if [ "$status" -eq 0 ] || [ "$status" -eq 1 ]; then\n'
         '        exit "$status"\n'
         "    fi\n"
-        '    echo "RIP\'s check did not run: RIP failed with exit status $status '
-        '(an error, not a finding)." >&2\n'
+        '    if [ "$status" -eq 3 ]; then\n'
+        '        reason="RIP\'s Python package could not be imported '
+        '(exit status 3); reinstall RIP first"\n'
+        "    else\n"
+        '        reason="RIP failed with exit status $status (an error, not a finding)"\n'
+        "    fi\n"
+        '    echo "RIP\'s check did not run: $reason." >&2\n'
         f"    {reinstall}"
         '    echo "The commit is allowed to continue." >&2\n'
         "    exit 0\n"

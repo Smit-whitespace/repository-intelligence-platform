@@ -1,6 +1,6 @@
 # Sprint 17 — UI Redesign: Design
 
-> **Status:** Draft for builder check (2026-12-03)
+> **Status:** Revised after a builder check; awaiting the owner's approval (2026-12-03)
 > **Date:** 2026-12-03
 > **Sprint:** 17 (sprint order approved by the owner on 2026-12-03: 17 UI redesign, 18 line-level citations, 19 model-based review, 20 code graph, 21 report mode)
 > **Direction:** [RIP Direction](2026-11-28-rip-direction-design.md)
@@ -17,7 +17,7 @@ The next four sprints all need a place in the UI:
 - **Sprint 21** report mode needs its own entry point.
 - **Later**, chat history and saved summaries need a history panel and a cross-project dashboard.
 
-Sprint 17 builds the shell those features plug into, gives RIP a look of its own with real themes, and moves every existing screen onto it. It does not add new backend features except where a screen needs data it already shows (see Dashboard).
+Sprint 17 builds the shell those features plug into, gives RIP a look of its own with real themes, and moves every existing screen onto it. It adds no backend features beyond three small read-only pieces the screens need: a cached repository scan for the Dashboard, the latest eval results, and the MCP connection commands (see Dashboard and Settings).
 
 ## Goals
 
@@ -87,7 +87,7 @@ The owner picked **A** on 2026-12-03.
 
 - **Icon rail** on the left: Chat, Editing, Dashboard, Projects, Settings. Replaces the 240 px sidebar.
 - **Top bar** with a project switcher. It shows the active project and opens the project loader (the Projects screen's open-project flow).
-- **Right code panel** showing a file in Monaco, read-only. It can be closed and maximized (maximized: it takes the main area; the rail and top bar stay). It later gains a Graph tab. Citations (Sprint 18) will open it at a line. It has an **"Open in editor"** button.
+- **Right code panel** showing a file in Monaco, read-only. It can be closed and maximized (maximized: it takes the main area; the rail and top bar stay). It later gains a Graph tab. Citations (Sprint 18) will open it at a line. It has an **"Open in editor"** button, which is a `vscode://file/<absolute path>:<line>` link (owner's answer, 2026-12-03). It needs no backend work and opens in VS Code or Cursor; a setting to choose another editor can come later. RIP never starts programs on the user's machine for this.
 - **Hidden until built:** the history panel (opened from the Chat icon, collapsed by default, overlaying the chat when the code panel is open), the Graph tab, Report mode. The shell leaves a slot for each but shows nothing for them.
 
 ### Dashboard
@@ -112,6 +112,11 @@ Themes are chosen in Settings and set fonts as well as colours.
 ### Settings
 
 Shows only sections that have data now: **models**, **MCP**, **theme**, and **accuracy numbers from eval runs**. Nothing is shown as "coming soon".
+
+Where the MCP and accuracy sections get their data (owner's answer, 2026-12-03: a small read-only backend change):
+
+- **Accuracy.** The eval commands (`python -m eval`, `python -m eval.answers`, `python -m eval.review`) save their JSON to `.eval-runs/` at the repository root by default; `--json` still overrides the location. `.eval-runs/` stays uncommitted. A read-only endpoint returns the latest run of each eval type with its date, and Settings shows those scores. With no runs yet, the section says how to run one instead of showing empty numbers.
+- **MCP.** Settings shows how to connect an agent to the active project: the exact `claude mcp add ...` command and the `.mcp.json` lines, each with a copy button, in the forms the [MCP Server guide](../../architecture/backend/mcp-server.md) gives. The backend supplies the paths it knows (its Python executable and backend folder) through a read-only endpoint, so the commands are right for the user's machine. It does not report whether a server is running.
 
 ### Order of work (approach A)
 

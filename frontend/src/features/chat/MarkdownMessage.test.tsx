@@ -49,7 +49,7 @@ describe("MarkdownMessage", () => {
       <MarkdownMessage content={"```python\ndef a():\n    return 1\ndef b():\n    return 2\n```"} />,
     );
 
-    const highlighted = [...container.querySelectorAll("pre span.text-\\[\\#4F8CFF\\]")].map(
+    const highlighted = [...container.querySelectorAll("pre span.text-accent")].map(
       (span) => span.textContent,
     );
 

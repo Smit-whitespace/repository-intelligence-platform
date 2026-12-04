@@ -4,7 +4,9 @@ import { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import { ApiErrorState } from "@/components/common/ApiErrorState";
 import { EmptyState } from "@/components/common/EmptyState";
+import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
+import { PageHeader } from "@/components/ui/PageHeader";
 import { queryKeys, useActiveModel } from "@/lib/api/queries";
 import { createSseClient } from "@/lib/sse/sseClient";
 import { cn } from "@/lib/utils/cn";
@@ -164,53 +166,47 @@ export function ChatPage() {
 
   return (
     <section className="animate-fade-in flex h-full flex-col">
-      <div className="mb-6 flex items-center justify-between">
-        <div>
-          <h1 className="text-lg font-semibold text-[#F8FAFC]">Chat</h1>
-          <p className="mt-1 text-sm text-[#7A8599]">
-            Repository-aware conversation.
-          </p>
-        </div>
-        <div className="flex items-center gap-3">
-          <span className="rounded-[var(--radius-sm)] bg-[#1A2335] px-3 py-1.5 text-xs text-[#AAB4C5]">
-            {activeModel.data?.active_model ?? "loading"}
-          </span>
-          {messages.length > 0 ? (
-            <Button
-              variant="ghost"
-              onClick={() => {
-                clearConversation();
-                setError(null);
-              }}
-              disabled={isStreaming}
-              className="h-8 px-2"
-            >
-              <Trash2 className="h-3.5 w-3.5" />
-            </Button>
-          ) : null}
-        </div>
-      </div>
+      <PageHeader
+        title="Chat"
+        description="Repository-aware conversation."
+        actions={
+          <>
+            <Badge>{activeModel.data?.active_model ?? "loading"}</Badge>
+            {messages.length > 0 ? (
+              <Button
+                variant="ghost"
+                size="icon"
+                aria-label="Clear conversation"
+                onClick={() => {
+                  clearConversation();
+                  setError(null);
+                }}
+                disabled={isStreaming}
+              >
+                <Trash2 className="h-3.5 w-3.5" />
+              </Button>
+            ) : null}
+          </>
+        }
+      />
 
       {activeModel.isError ? <ApiErrorState error={activeModel.error} /> : null}
 
-      <div
-        ref={listRef}
-        className="flex-1 overflow-y-auto"
-      >
+      <div ref={listRef} className="mt-6 flex-1 overflow-y-auto">
         {messages.length ? (
-          <div className="space-y-6">
+          <div className="max-w-[72ch] space-y-8">
             {messages.map((message) => (
               <MessageBlock key={message.id} message={message} />
             ))}
             {isStreaming && indexProgress !== null ? (
-              <p className="pl-9 text-xs text-[#7A8599]">
+              <p className="text-xs text-muted-foreground">
                 {`Updating index (${formatCount(indexProgress, "file")})…`}
               </p>
             ) : null}
             {isStreaming ? (
-              <div className="flex items-center gap-2 pl-9">
-                <span className="h-1.5 w-1.5 animate-pulse-blue rounded-full bg-[#4F8CFF]" />
-                <span className="text-xs text-[#7A8599]">Generating response</span>
+              <div className="flex items-center gap-2">
+                <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-accent" />
+                <span className="text-xs text-muted-foreground">Generating response</span>
               </div>
             ) : null}
           </div>
@@ -224,7 +220,7 @@ export function ChatPage() {
       </div>
 
       {error ? (
-        <div className="mb-4 rounded-[var(--radius-sm)] border border-[rgba(239,68,68,0.2)] bg-[rgba(239,68,68,0.06)] px-4 py-3 text-sm text-[#EF4444]">
+        <div className="mt-4 rounded-[var(--radius-sm)] border border-danger/30 bg-danger/10 px-4 py-3 text-sm text-danger">
           {error}
         </div>
       ) : null}
@@ -239,7 +235,7 @@ export function ChatPage() {
         <label className="sr-only" htmlFor="chatQuery">
           Chat query
         </label>
-        <div className="relative rounded-[var(--radius)] border border-[rgba(255,255,255,0.1)] bg-[#111827] transition focus-within:border-[#4F8CFF]/60 focus-within:ring-2 focus-within:ring-[#4F8CFF]/25">
+        <div className="relative rounded-[var(--radius)] border border-border-strong bg-surface transition focus-within:border-accent focus-within:ring-2 focus-within:ring-focus">
           <textarea
             ref={inputRef}
             id="chatQuery"
@@ -248,29 +244,32 @@ export function ChatPage() {
             onKeyDown={handleKeyDown}
             placeholder="Ask a question about your repository..."
             rows={3}
-            className="min-h-[52px] w-full resize-none bg-transparent px-4 py-3.5 pr-12 text-sm text-[#F8FAFC] placeholder-[#7A8599] outline-none"
+            className="min-h-[52px] w-full resize-none bg-transparent px-4 py-3.5 pr-14 font-sans text-sm text-foreground placeholder:text-muted-foreground outline-none"
           />
           <div className="absolute bottom-2 right-2 flex items-center gap-1">
             {isStreaming ? (
-              <button
-                type="button"
+              <Button
+                variant="secondary"
+                size="icon"
+                aria-label="Stop generating"
                 onClick={stopStreaming}
-                className="flex h-8 w-8 items-center justify-center rounded-[var(--radius-sm)] bg-gradient-to-r from-[#4F8CFF] to-[#8B5CF6] text-white transition hover:opacity-90"
               >
                 <Square className="h-3.5 w-3.5" />
-              </button>
+              </Button>
             ) : (
-              <button
+              <Button
                 type="submit"
+                variant="primary"
+                size="icon"
+                aria-label="Send message"
                 disabled={!query.trim()}
-                className="flex h-8 w-8 items-center justify-center rounded-[var(--radius-sm)] bg-gradient-to-r from-[#4F8CFF] to-[#8B5CF6] text-white transition hover:opacity-90 disabled:opacity-30"
               >
                 <Send className="h-3.5 w-3.5" />
-              </button>
+              </Button>
             )}
           </div>
         </div>
-        <p className="mt-2 text-xs text-[#7A8599]">
+        <p className="mt-2 text-xs text-muted-foreground">
           Press Enter to send, Shift+Enter for new line
         </p>
       </form>
@@ -294,47 +293,43 @@ function MessageBlock({ message }: { message: ChatMessage }) {
   const isUser = message.role === "user";
 
   return (
-    <article className="animate-slide-in group">
-      <div className="flex items-start gap-3">
-        <div
-          className={cn(
-            "flex h-7 w-7 shrink-0 items-center justify-center rounded-[var(--radius-sm)] text-[11px] font-semibold",
-            isUser
-              ? "bg-[#1A2335] text-[#AAB4C5]"
-              : "bg-gradient-to-br from-[#4F8CFF] to-[#8B5CF6] text-white",
-          )}
+    <article
+      data-message-role={isUser ? "question" : "answer"}
+      className={cn("group", isUser ? "font-sans" : "font-prose")}
+    >
+      <div className="mb-1 flex items-center gap-2">
+        <span className="font-sans text-xs text-muted-foreground">
+          {isUser ? "You" : "RIP"}
+        </span>
+        <Button
+          variant="ghost"
+          size="icon"
+          aria-label="Copy message"
+          onClick={() => {
+            void navigator.clipboard.writeText(message.content);
+            toast.success("Message copied");
+          }}
+          className="h-6 w-6 opacity-0 transition-opacity focus-visible:opacity-100 group-hover:opacity-100"
         >
-          {isUser ? "U" : "R"}
-        </div>
-        <div className="min-w-0 flex-1">
-          <div className="mb-1 flex items-center gap-2">
-            <span className="text-xs font-medium text-[#F8FAFC]">
-              {isUser ? "You" : "RIP"}
-            </span>
-            <button
-              type="button"
-              onClick={() => {
-                void navigator.clipboard.writeText(message.content);
-                toast.success("Message copied");
-              }}
-              className="opacity-0 transition-opacity group-hover:opacity-100"
-            >
-              <Copy className="h-3 w-3 text-[#7A8599] hover:text-[#F8FAFC]" />
-            </button>
-          </div>
-          {message.note ? (
-            <p className="mb-2 text-xs text-[#F59E0B]">{message.note}</p>
-          ) : null}
-          <div className="break-anywhere text-sm leading-relaxed text-[#AAB4C5]">
-            {isUser ? (
-              <p className="whitespace-pre-wrap">{message.content}</p>
-            ) : message.content ? (
-              <MarkdownMessage content={message.content} />
-            ) : (
-              <p className="text-[#7A8599]">Waiting for response...</p>
-            )}
-          </div>
-        </div>
+          <Copy className="h-3 w-3" />
+        </Button>
+      </div>
+      {message.note ? (
+        <p className="mb-2 font-sans text-xs text-warning">{message.note}</p>
+      ) : null}
+      <div
+        className={cn(
+          "break-anywhere leading-relaxed text-foreground",
+          isUser ? "text-sm" : "text-base",
+        )}
+      >
+        {isUser ? (
+          <p className="whitespace-pre-wrap">{message.content}</p>
+        ) : message.content ? (
+          <MarkdownMessage content={message.content} />
+        ) : (
+          <p className="text-muted-foreground">Waiting for response...</p>
+        )}
       </div>
     </article>
   );

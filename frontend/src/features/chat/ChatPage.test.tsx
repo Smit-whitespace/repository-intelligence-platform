@@ -178,3 +178,28 @@ describe("ChatPage index updates", () => {
     expect(invalidate).not.toHaveBeenCalled();
   });
 });
+
+describe("ChatPage layout", () => {
+  it("renders answers as documents, not bubbles", async () => {
+    const { container } = render(
+      <QueryClientProvider client={new QueryClient()}>
+        <ChatPage />
+      </QueryClientProvider>,
+    );
+    await ask();
+    await act(async () => {
+      mocks.options?.onMessage("An answer.");
+    });
+
+    const question = container.querySelector('[data-message-role="question"]');
+    const answer = container.querySelector('[data-message-role="answer"]');
+
+    expect(question).not.toBeNull();
+    expect(answer).not.toBeNull();
+    expect(answer).toHaveClass("font-prose");
+    for (const element of [question, answer]) {
+      expect(element?.className).not.toContain("bg-");
+      expect(element?.className).not.toContain("rounded");
+    }
+  });
+});

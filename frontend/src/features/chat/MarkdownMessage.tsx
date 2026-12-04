@@ -57,7 +57,7 @@ function renderLine(line: string, index: number) {
 
   if (heading) {
     return (
-      <h4 key={key} className="pt-1 font-semibold text-[#F8FAFC]">
+      <h4 key={key} className="pt-1 font-semibold text-foreground">
         {renderInline(heading[1])}
       </h4>
     );
@@ -68,7 +68,7 @@ function renderLine(line: string, index: number) {
   if (numbered) {
     return (
       <p key={key} className="flex gap-2 pl-1">
-        <span className="shrink-0 text-[#7A8599]">{numbered[1]}.</span>
+        <span className="shrink-0 text-muted-foreground">{numbered[1]}.</span>
         <span className="min-w-0">{renderInline(numbered[2])}</span>
       </p>
     );
@@ -79,7 +79,7 @@ function renderLine(line: string, index: number) {
   if (bullet) {
     return (
       <p key={key} className="flex gap-2 pl-1">
-        <span className="shrink-0 text-[#7A8599]">•</span>
+        <span className="shrink-0 text-muted-foreground">•</span>
         <span className="min-w-0">{renderInline(bullet[1])}</span>
       </p>
     );
@@ -90,9 +90,9 @@ function renderLine(line: string, index: number) {
 
 function CodeBlock({ code, language }: { code: string; language: string }) {
   return (
-    <div className="overflow-hidden rounded-[var(--radius-sm)] border border-[rgba(255,255,255,0.06)] bg-[#0A0F1E]">
-      <div className="flex items-center justify-between border-b border-[rgba(255,255,255,0.06)] bg-[#111827] px-4 py-2">
-        <span className="text-xs font-medium text-[#7A8599]">
+    <div className="overflow-hidden rounded-[var(--radius-sm)] border border-border bg-code-background">
+      <div className="flex items-center justify-between border-b border-border bg-surface px-4 py-2">
+        <span className="text-xs font-medium text-muted-foreground">
           {language || "code"}
         </span>
         <button
@@ -101,13 +101,13 @@ function CodeBlock({ code, language }: { code: string; language: string }) {
             void navigator.clipboard.writeText(code);
             toast.success("Code copied");
           }}
-          className="flex items-center gap-1.5 rounded-[4px] px-2 py-1 text-xs text-[#7A8599] transition hover:bg-[rgba(255,255,255,0.06)] hover:text-[#F8FAFC]"
+          className="flex items-center gap-1.5 rounded-[4px] px-2 py-1 text-xs text-muted-foreground transition hover:bg-muted hover:text-foreground"
         >
           <Copy className="h-3 w-3" />
           Copy
         </button>
       </div>
-      <pre className="overflow-x-auto p-4 text-xs leading-6">
+      <pre className="overflow-x-auto p-4 font-mono text-xs leading-6 text-foreground">
         <code>{highlightCode(code)}</code>
       </pre>
     </div>
@@ -161,7 +161,7 @@ function renderInline(line: string) {
     part.startsWith("`") && part.endsWith("`") && part.length > 1 ? (
       <code
         key={`${part}-${index}`}
-        className="rounded bg-[rgba(79,140,255,0.1)] px-1.5 py-0.5 text-xs font-mono text-[#22D3EE]"
+        className="rounded bg-code-background px-1.5 py-0.5 font-mono text-[0.9em] text-foreground"
       >
         {part.slice(1, -1)}
       </code>
@@ -181,7 +181,7 @@ function renderEmphasis(text: string) {
   return parts.map((part, index) => {
     if (/^(\*\*|__).+\1$/.test(part)) {
       return (
-        <strong key={index} className="font-semibold text-[#F8FAFC]">
+        <strong key={index} className="font-semibold text-foreground">
           {part.slice(2, -2)}
         </strong>
       );
@@ -202,7 +202,7 @@ function highlightCode(code: string) {
 
   return tokens.map((token, index) =>
     keywordPattern.test(token) ? (
-      <span key={`${token}-${index}`} className="text-[#4F8CFF]">
+      <span key={`${token}-${index}`} className="text-accent">
         {token}
       </span>
     ) : (

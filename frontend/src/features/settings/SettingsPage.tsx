@@ -10,12 +10,18 @@ import {
   useUpdateActiveModel,
 } from "@/lib/api/queries";
 import type { EffectiveModel, ModelSource } from "@/types/api";
-import { useThemeStore, type ThemeMode } from "@/stores/themeStore";
+import { useThemeStore } from "@/stores/themeStore";
+import type { ThemeChoice } from "@/theme/resolveTheme";
 import { RefreshCw, Save } from "lucide-react";
 import { useState } from "react";
 import { toast } from "sonner";
 
-const themeOptions: ThemeMode[] = ["light", "dark", "system"];
+// Today's three choices, on the Workbench themes, until the theme picker.
+const themeOptions: { value: ThemeChoice; label: string }[] = [
+  { value: "workbench-light", label: "Light" },
+  { value: "workbench-dark", label: "Dark" },
+  { value: "system", label: "System" },
+];
 
 const sourceLabels: Record<ModelSource, string> = {
   task: "Task override",
@@ -70,16 +76,16 @@ export function SettingsPage() {
             <div className="flex gap-2">
               {themeOptions.map((option) => (
                 <button
-                  key={option}
+                  key={option.value}
                   type="button"
-                  onClick={() => setTheme(option)}
+                  onClick={() => setTheme(option.value)}
                   className={
-                    theme === option
+                    theme === option.value
                       ? "flex-1 rounded-[var(--radius-sm)] border border-[#4F8CFF] bg-[rgba(79,140,255,0.08)] px-3 py-2 text-sm font-medium text-[#F8FAFC] transition"
                       : "flex-1 rounded-[var(--radius-sm)] border border-[rgba(255,255,255,0.1)] bg-transparent px-3 py-2 text-sm text-[#AAB4C5] transition hover:border-[rgba(255,255,255,0.2)] hover:text-[#F8FAFC]"
                   }
                 >
-                  {option.charAt(0).toUpperCase() + option.slice(1)}
+                  {option.label}
                 </button>
               ))}
             </div>

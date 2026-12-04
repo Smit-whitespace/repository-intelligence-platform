@@ -2,6 +2,7 @@ import type {
   ActiveModelResponse,
   EditProposal,
   EffectiveModelsResponse,
+  FileContent,
   FreshnessResult,
   HealthResponse,
   ModelConfigurationView,
@@ -95,6 +96,15 @@ export const api = {
     request<RepositoryIndex>(
       pathWithQuery("/repository/index", {
         root_directory: rootDirectory,
+      }),
+    ),
+  readFile: (rootDirectory: string, path: string, startLine: number, endLine: number) =>
+    request<FileContent>(
+      pathWithQuery("/workspace/file", {
+        root_directory: rootDirectory,
+        path,
+        start_line: String(startLine),
+        end_line: String(endLine),
       }),
     ),
 };

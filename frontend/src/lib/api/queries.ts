@@ -1,4 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import type { LineWindow } from "@/features/code/fileWindow";
+import type { CodeTarget } from "@/stores/uiStore";
 import type {
   FreshnessResult,
   OpenProjectRequest,
@@ -28,6 +30,8 @@ export const queryKeys = {
   allIndexStatuses: ["workspace", "index-status"] as const,
   indexStatus: (rootDirectory: string) =>
     ["workspace", "index-status", rootDirectory] as const,
+  fileWindow: (rootDirectory: string, path: string, lines: LineWindow) =>
+    ["workspace", "file", rootDirectory, path, lines.start, lines.end] as const,
 };
 
 export function useBackendHealth() {
@@ -229,5 +233,19 @@ export function useIndexStatus(rootDirectory: string | null) {
     // edit on disk), so it is never served from the cache as fresh.
     staleTime: 0,
     refetchInterval: (query) => indexStatusRefetchInterval(query.state.data),
+  });
+}
+
+/** One window of a file's lines for the code panel; idle while `target` is null. */
+export function useFileWindow(target: CodeTarget | null, lines: LineWindow) {
+  const rootDirectory = target?.rootDirectory ?? "";
+  const path = target?.path ?? "";
+  return useQuery({
+    queryKey: queryKeys.fileWindow(rootDirectory, path, lines),
+    queryFn: () => api.readFile(rootDirectory, path, lines.start, lines.end),
+    enabled: target !== null,
+    // A file that is not text, too large or gone stays so on a retry.
+    retry: (failureCount, error) =>
+      !(error instanceof ApiError && error.status < 500) && failureCount < 1,
   });
 }

@@ -78,6 +78,21 @@ export type ProjectInfo = {
   created_at: string;
 };
 
+/** A line range of one text file, from `GET /workspace/file`. */
+export type FileContent = {
+  /** Repository-relative POSIX path. */
+  path: string;
+  start_line: number;
+  /** Last returned line, inclusive; less than start_line when the range is empty. */
+  end_line: number;
+  total_lines: number;
+  /** The returned lines, each with its original line ending. */
+  content: string;
+  /** True when the 2,000-line cap cut the requested range short. */
+  truncated: boolean;
+  next_start_line: number | null;
+};
+
 export type RepositorySummary = {
   files: number;
   directories: number;

@@ -1,5 +1,9 @@
 """System readiness endpoints."""
 
+import os
+import sys
+from pathlib import Path
+
 from fastapi import APIRouter
 from fastapi import HTTPException
 from pydantic import BaseModel
@@ -11,8 +15,10 @@ from app.api.routes.models import (
     _installed_models,
     active_chat_model,
 )
+from app.core.config.provider import _PROJECT_ROOT
 from app.core.version import APPLICATION_VERSION
 from app.system.eval_runs import EVAL_RUNS_DIR, EvalRunView, latest_eval_runs
+from app.system.mcp_connection import McpConnection, mcp_connection
 
 APPLICATION_NAME = "Repository Intelligence Platform (RIP)"
 API_VERSION = "v1"
@@ -246,4 +252,29 @@ def list_eval_runs() -> EvalRunsResponse:
     return EvalRunsResponse(
         runs=latest_eval_runs(EVAL_RUNS_DIR),
         directory=str(EVAL_RUNS_DIR),
+    )
+
+
+@router.get(
+    "/mcp-connection",
+    response_model=McpConnection,
+    operation_id="getMcpConnection",
+    summary="Get MCP connection commands",
+    description="Return the commands that connect an MCP client to RIP for a repository.",
+    response_description="MCP connection commands.",
+)
+def get_mcp_connection(root_directory: str) -> McpConnection:
+    """Return the MCP connection commands for the given repository."""
+
+    if not Path(root_directory).is_absolute():
+        raise HTTPException(
+            status_code=400,
+            detail="root_directory must be an absolute path.",
+        )
+
+    return mcp_connection(
+        root_directory,
+        python=sys.executable,
+        backend_directory=str(_PROJECT_ROOT / "backend"),
+        windows=os.name == "nt",
     )

@@ -155,6 +155,7 @@ def test_application_factory_registers_routes_and_openapi() -> None:
         "/api/v1/system/capabilities",
         "/api/v1/system/version",
         "/api/v1/system/eval-runs",
+        "/api/v1/system/mcp-connection",
         "/api/v1/chat",
         "/api/v1/chat/stream",
         "/api/v1/editing/edit",

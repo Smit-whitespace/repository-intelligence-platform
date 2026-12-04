@@ -1,12 +1,14 @@
+import type { ReactNode } from "react";
 import { cn } from "@/lib/utils/cn";
 
 type EmptyStateProps = {
   title: string;
   description?: string;
+  action?: ReactNode;
   className?: string;
 };
 
-export function EmptyState({ title, description, className }: EmptyStateProps) {
+export function EmptyState({ title, description, action, className }: EmptyStateProps) {
   return (
     <div
       className={cn(
@@ -20,6 +22,7 @@ export function EmptyState({ title, description, className }: EmptyStateProps) {
           {description}
         </p>
       ) : null}
+      {action ? <div className="mt-1">{action}</div> : null}
     </div>
   );
 }

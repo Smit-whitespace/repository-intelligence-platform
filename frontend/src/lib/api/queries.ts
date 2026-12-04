@@ -225,6 +225,17 @@ export function useProjectAvailability(rootDirectory: string | null): ProjectAva
   return "unknown";
 }
 
+/** Forces a rescan of the folder and replaces the cached statistics with the result. */
+export function useRescanRepository(rootDirectory: string | null) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: () => api.repositoryIndex(rootDirectory ?? "", { refresh: true }),
+    onSuccess: (index) => {
+      queryClient.setQueryData(queryKeys.repositoryIndex(rootDirectory ?? ""), index);
+    },
+  });
+}
+
 export function useRepositoryIndex(rootDirectory: string | null) {
   return useQuery({
     queryKey: queryKeys.repositoryIndex(rootDirectory ?? ""),

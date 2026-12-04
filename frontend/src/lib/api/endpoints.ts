@@ -99,10 +99,11 @@ export const api = {
         root_directory: rootDirectory,
       }),
     ),
-  repositoryIndex: (rootDirectory: string) =>
+  repositoryIndex: (rootDirectory: string, options: { refresh?: boolean } = {}) =>
     request<RepositoryIndex>(
       pathWithQuery("/repository/index", {
         root_directory: rootDirectory,
+        ...(options.refresh ? { refresh: "true" } : {}),
       }),
     ),
   readFile: (rootDirectory: string, path: string, startLine: number, endLine: number) =>

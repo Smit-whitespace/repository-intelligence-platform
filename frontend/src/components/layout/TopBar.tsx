@@ -1,17 +1,13 @@
 import { Wifi, WifiOff } from "lucide-react";
-import { useNavigate } from "react-router";
-import { Button } from "@/components/ui/Button";
+import { ProjectSwitcher } from "@/components/layout/ProjectSwitcher";
 import { useBackendHealth, useSystemStatus } from "@/lib/api/queries";
 import { useAuthStore } from "@/stores/authStore";
-import { useProjectStore } from "@/stores/projectStore";
 
 export function TopBar() {
-  const navigate = useNavigate();
   const signedIn = useAuthStore((state) => state.token !== null && !state.rejected);
   // /health needs no token, so "not signed in" is never shown as "backend down".
   const health = useBackendHealth();
   const { data } = useSystemStatus({ enabled: signedIn });
-  const activeProject = useProjectStore((state) => state.activeProject);
   const connected = health.data?.status === "healthy";
 
   return (
@@ -23,14 +19,7 @@ export function TopBar() {
           title="Repository Intelligence Platform"
           className="h-6 w-6 shrink-0"
         />
-        <Button
-          variant="ghost"
-          size="sm"
-          className="min-w-0 max-w-64"
-          onClick={() => navigate("/projects")}
-        >
-          <span className="truncate">{activeProject?.name ?? "Open a project"}</span>
-        </Button>
+        <ProjectSwitcher />
       </div>
       <div className="flex min-w-0 items-center gap-4 text-xs text-muted-foreground">
         <div className="flex items-center gap-2">

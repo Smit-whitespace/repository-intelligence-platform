@@ -7,6 +7,7 @@ import type {
   ValidationConfig,
 } from "@/types/api";
 import { api } from "./endpoints";
+import { ApiError } from "./errors";
 
 export const queryKeys = {
   health: ["backend", "health"] as const,
@@ -186,7 +187,19 @@ export function useProjectInfo(rootDirectory: string | null) {
     queryKey: queryKeys.projectInfo(rootDirectory ?? ""),
     queryFn: () => api.projectInfo(rootDirectory ?? ""),
     enabled: Boolean(rootDirectory),
+    // A 404 means the folder is gone; retrying will not bring it back.
+    retry: (failureCount, error) =>
+      !(error instanceof ApiError && error.status === 404) && failureCount < 1,
   });
+}
+
+export type ProjectAvailability = "available" | "missing" | "unknown";
+
+export function useProjectAvailability(rootDirectory: string | null): ProjectAvailability {
+  const { data, error } = useProjectInfo(rootDirectory);
+  if (data) return "available";
+  if (error instanceof ApiError && error.status === 404) return "missing";
+  return "unknown";
 }
 
 export function useRepositoryIndex(rootDirectory: string | null) {

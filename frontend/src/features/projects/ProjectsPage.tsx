@@ -12,6 +12,7 @@ import { queryKeys, useOpenProject, useProjectInfo } from "@/lib/api/queries";
 import { queryClient } from "@/lib/api/queryClient";
 import { formatDate } from "@/lib/utils/format";
 import { useProjectStore } from "@/stores/projectStore";
+import { useRecentProjectsStore } from "@/stores/recentProjectsStore";
 
 const projectSchema = z.object({
   rootDirectory: z.string().min(1, "Project root is required."),
@@ -22,6 +23,7 @@ type ProjectForm = z.infer<typeof projectSchema>;
 export function ProjectsPage() {
   const activeProject = useProjectStore((state) => state.activeProject);
   const setActiveProject = useProjectStore((state) => state.setActiveProject);
+  const remember = useRecentProjectsStore((state) => state.remember);
   const clearActiveProject = useProjectStore((state) => state.clearActiveProject);
   const openProject = useOpenProject();
   const projectInfo = useProjectInfo(activeProject?.root_directory ?? null);
@@ -43,6 +45,7 @@ export function ProjectsPage() {
     const project = await api.projectInfo(opened.root_directory);
 
     setActiveProject(project);
+    remember(project);
     queryClient.setQueryData(queryKeys.projectInfo(project.root_directory), project);
     void queryClient.invalidateQueries({
       queryKey: queryKeys.repositoryIndex(project.root_directory),

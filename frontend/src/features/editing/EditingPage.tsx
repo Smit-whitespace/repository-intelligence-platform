@@ -1,7 +1,12 @@
 import { ApiErrorState } from "@/components/common/ApiErrorState";
 import { EmptyState } from "@/components/common/EmptyState";
 import { LoadingState } from "@/components/common/LoadingState";
+import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
+import { Input, Textarea } from "@/components/ui/Field";
+import { PageHeader } from "@/components/ui/PageHeader";
+import { Panel } from "@/components/ui/Panel";
+import { Table, TBody, Td, Th, THead, Tr } from "@/components/ui/Table";
 import {
   usePlanProposal,
   useProposalAction,
@@ -12,22 +17,24 @@ import {
 } from "@/lib/api/queries";
 import { cn } from "@/lib/utils/cn";
 import { useProjectStore } from "@/stores/projectStore";
+import { useUiStore } from "@/stores/uiStore";
 import type {
   EditProposal,
   ProposalStatus,
   ValidationReport,
 } from "@/types/api";
 import { Check, RefreshCw, RotateCcw, Sparkles, X } from "lucide-react";
-import { useState, type ReactNode } from "react";
+import { useState } from "react";
 import { toast } from "sonner";
 import { commandsToText, textToCommands } from "./commandLine";
+import { firstChangedLine } from "./firstChangedLine";
 
-const statusStyles: Record<ProposalStatus, string> = {
-  pending: "border-[#4F8CFF]/40 text-[#8FB4FF]",
-  applied: "border-[#22C55E]/40 text-[#4ADE80]",
-  rejected: "border-[rgba(255,255,255,0.15)] text-[#7A8599]",
-  rolled_back: "border-[#F59E0B]/40 text-[#FBBF24]",
-};
+const statusTones = {
+  pending: "accent",
+  applied: "success",
+  rejected: "neutral",
+  rolled_back: "warning",
+} as const satisfies Record<ProposalStatus, "accent" | "success" | "neutral" | "warning">;
 
 const statusLabels: Record<ProposalStatus, string> = {
   pending: "Pending review",
@@ -42,13 +49,10 @@ export function EditingPage() {
 
   return (
     <section className="animate-fade-in space-y-8">
-      <div>
-        <h1 className="text-lg font-semibold text-[#F8FAFC]">Editing</h1>
-        <p className="mt-1 text-sm text-[#7A8599]">
-          Describe a change, review the diff, then apply it. Every apply takes a
-          snapshot and can be rolled back.
-        </p>
-      </div>
+      <PageHeader
+        title="Editing"
+        description="Describe a change, review the diff, then apply it. Every apply takes a snapshot and can be rolled back."
+      />
       {root ? (
         <EditingWorkspace root={root} />
       ) : (
@@ -83,12 +87,12 @@ function EditingWorkspace({ root }: { root: string }) {
           {proposals.isLoading ? <LoadingState label="Loading proposals" /> : null}
           {proposals.isError ? <ApiErrorState error={proposals.error} /> : null}
           {proposals.data && !items.length ? (
-            <p className="mt-3 text-sm text-[#7A8599]">
+            <p className="mt-3 text-sm text-muted-foreground">
               No proposals yet. Describe a change, or let an agent propose one
               over MCP.
             </p>
           ) : null}
-          <p className="mt-3 text-xs text-[#7A8599]">
+          <p className="mt-3 text-xs text-muted-foreground">
             Proposals belong to a project. To review an agent&apos;s proposal,
             open the repository its MCP server works on.
           </p>
@@ -99,19 +103,19 @@ function EditingWorkspace({ root }: { root: string }) {
                   type="button"
                   onClick={() => setSelectedId(proposal.proposal_id)}
                   className={cn(
-                    "w-full rounded-[var(--radius-sm)] border px-3 py-2 text-left transition",
+                    "w-full rounded-[var(--radius-sm)] border px-3 py-2 text-left transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-focus",
                     proposal.proposal_id === selected?.proposal_id
-                      ? "border-[#4F8CFF] bg-[rgba(79,140,255,0.08)]"
-                      : "border-[rgba(255,255,255,0.08)] hover:border-[rgba(255,255,255,0.2)]",
+                      ? "border-accent bg-selection"
+                      : "border-border hover:border-border-strong",
                   )}
                 >
                   <div className="flex items-center justify-between gap-3">
-                    <span className="min-w-0 truncate text-sm text-[#F8FAFC]">
+                    <span className="min-w-0 truncate text-sm text-foreground">
                       {proposal.description || "(no description)"}
                     </span>
                     <StatusBadge status={proposal.status} />
                   </div>
-                  <p className="mt-1 text-xs text-[#7A8599]">
+                  <p className="mt-1 text-xs text-muted-foreground">
                     {proposal.files.length} file
                     {proposal.files.length === 1 ? "" : "s"} ·{" "}
                     {sourceLabel(proposal)}{" "}
@@ -172,18 +176,16 @@ function PlanPanel({
           );
         }}
       >
-        <textarea
+        <Textarea
           value={instruction}
           onChange={(event) => setInstruction(event.target.value)}
           placeholder="e.g. Add input validation to create_user in backend/app/users.py"
           rows={4}
-          className={inputClass}
         />
-        <input
+        <Input
           value={files}
           onChange={(event) => setFiles(event.target.value)}
           placeholder="Files to change (optional, comma-separated)"
-          className={inputClass}
         />
         <Button type="submit" disabled={!instruction.trim() || plan.isPending}>
           {plan.isPending ? (
@@ -194,11 +196,11 @@ function PlanPanel({
           Propose edits
         </Button>
         {plan.isError ? (
-          <p className="whitespace-pre-wrap text-sm text-[#EF4444]">
+          <p className="whitespace-pre-wrap text-sm text-danger">
             {plan.error.message}
           </p>
         ) : null}
-        <p className="text-xs text-[#7A8599]">
+        <p className="text-xs text-muted-foreground">
           Uses the edit model shown in Settings. Nothing is written until you
           apply the proposal.
         </p>
@@ -215,6 +217,7 @@ function ProposalDetail({
   proposal: EditProposal;
 }) {
   const action = useProposalAction(root);
+  const openFile = useUiStore((state) => state.openFile);
   const [validateAfter, setValidateAfter] = useState(true);
 
   const run = (kind: "apply" | "reject" | "rollback") =>
@@ -237,12 +240,12 @@ function ProposalDetail({
 
   return (
     <Panel title={proposal.description || "Proposal"}>
-      <div className="mt-2 flex flex-wrap items-center gap-2 text-xs text-[#7A8599]">
+      <div className="mt-2 flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
         <StatusBadge status={proposal.status} />
         <span className="font-mono">{proposal.proposal_id}</span>
       </div>
       {proposal.notes ? (
-        <p className="mt-3 whitespace-pre-wrap text-sm text-[#AAB4C5]">
+        <p className="mt-3 whitespace-pre-wrap text-sm text-foreground">
           {proposal.notes}
         </p>
       ) : null}
@@ -261,7 +264,7 @@ function ProposalDetail({
               <X className="h-4 w-4" aria-hidden="true" />
               Reject
             </Button>
-            <label className="flex items-center gap-2 text-sm text-[#AAB4C5]">
+            <label className="flex items-center gap-2 text-sm text-foreground">
               <input
                 type="checkbox"
                 checked={validateAfter}
@@ -283,7 +286,7 @@ function ProposalDetail({
         ) : null}
       </div>
       {action.isError ? (
-        <p className="mt-3 whitespace-pre-wrap text-sm text-[#EF4444]">
+        <p className="mt-3 whitespace-pre-wrap text-sm text-danger">
           {action.error.message}
         </p>
       ) : null}
@@ -295,12 +298,28 @@ function ProposalDetail({
       <div className="mt-4 space-y-4">
         {proposal.files.map((file) => (
           <div key={file.path}>
-            <p className="break-anywhere mb-1 font-mono text-xs text-[#AAB4C5]">
-              {file.path}{" "}
-              <span className="text-[#4ADE80]">+{file.added_lines}</span>{" "}
-              <span className="text-[#F87171]">-{file.removed_lines}</span>
+            <p className="break-anywhere mb-1 font-mono text-xs text-foreground">
+              {file.change === "modify" ? (
+                <button
+                  type="button"
+                  className="text-accent underline-offset-2 hover:underline focus:outline-none focus-visible:ring-2 focus-visible:ring-focus"
+                  onClick={() =>
+                    openFile({
+                      rootDirectory: root,
+                      path: file.path,
+                      line: firstChangedLine(file.diff),
+                    })
+                  }
+                >
+                  {file.path}
+                </button>
+              ) : (
+                <span>{file.path}</span>
+              )}{" "}
+              <span className="text-success">+{file.added_lines}</span>{" "}
+              <span className="text-danger">-{file.removed_lines}</span>
               {file.change === "create" ? (
-                <span className="ml-2 text-[#7A8599]">(new file)</span>
+                <span className="ml-2 text-muted-foreground">(new file)</span>
               ) : null}
             </p>
             <DiffView diff={file.diff} />
@@ -315,21 +334,21 @@ function DiffView({ diff }: { diff: string }) {
   const lines = diff.replace(/\n$/, "").split("\n");
 
   return (
-    <pre className="max-h-[480px] overflow-auto rounded-[var(--radius-sm)] border border-[rgba(255,255,255,0.06)] bg-[#0A0F1E] p-3 font-mono text-xs leading-relaxed">
+    <pre className="max-h-[480px] overflow-auto rounded-[var(--radius-sm)] border border-border bg-code-background p-3 font-mono text-xs leading-relaxed">
       {lines.map((line, index) => (
         <div
           key={index}
           className={cn(
             "whitespace-pre",
             line.startsWith("+++") || line.startsWith("---")
-              ? "text-[#7A8599]"
+              ? "text-muted-foreground"
               : line.startsWith("@@")
-                ? "text-[#8FB4FF]"
+                ? "text-accent"
                 : line.startsWith("+")
-                  ? "bg-[rgba(34,197,94,0.08)] text-[#4ADE80]"
+                  ? "bg-diff-add/20 text-success"
                   : line.startsWith("-")
-                    ? "bg-[rgba(239,68,68,0.08)] text-[#F87171]"
-                    : "text-[#AAB4C5]",
+                    ? "bg-diff-remove/20 text-danger"
+                    : "text-foreground",
           )}
         >
           {line || " "}
@@ -352,24 +371,24 @@ function ValidationPanel({ root }: { root: string }) {
 
   return (
     <Panel title="Validation commands">
-      <p className="mt-1 text-sm text-[#7A8599]">
+      <p className="mt-1 text-sm text-muted-foreground">
         One command per line, run in the repository root after applying
         (without a shell). Only commands saved here ever run; agents and
         repositories cannot set them.
       </p>
       {untrusted ? (
-        <p className="mt-3 rounded-[var(--radius-sm)] border border-[#F59E0B]/40 p-2 text-sm text-[#FBBF24]">
+        <p className="mt-3 rounded-[var(--radius-sm)] border border-warning/40 p-2 text-sm text-warning">
           These commands came with the repository (they were not saved in
           this RIP installation), so they will not run. Review them
           carefully, then save to approve them.
         </p>
       ) : null}
-      <textarea
+      <Textarea
         value={value}
         onChange={(event) => setText(event.target.value)}
         placeholder={"pytest -q\nruff check ."}
         rows={3}
-        className={cn(inputClass, "mt-3 font-mono")}
+        className="mt-3 font-mono"
       />
       <div className="mt-3 flex flex-wrap gap-2">
         <Button
@@ -410,10 +429,10 @@ function ValidationPanel({ root }: { root: string }) {
         </Button>
       </div>
       {save.isError ? (
-        <p className="mt-3 text-sm text-[#EF4444]">{save.error.message}</p>
+        <p className="mt-3 text-sm text-danger">{save.error.message}</p>
       ) : null}
       {runNow.isError ? (
-        <p className="mt-3 text-sm text-[#EF4444]">{runNow.error.message}</p>
+        <p className="mt-3 text-sm text-danger">{runNow.error.message}</p>
       ) : null}
       {runNow.data ? (
         <div className="mt-3">
@@ -432,7 +451,7 @@ function ValidationResults({ report }: { report: ValidationReport }) {
       <p
         className={cn(
           "text-sm",
-          report.results.length ? "text-[#FBBF24]" : "text-[#7A8599]",
+          report.results.length ? "text-warning" : "text-muted-foreground",
         )}
       >
         {report.results.at(0)?.output ??
@@ -446,34 +465,47 @@ function ValidationResults({ report }: { report: ValidationReport }) {
       <p
         className={cn(
           "text-sm font-medium",
-          report.passed ? "text-[#4ADE80]" : "text-[#F87171]",
+          report.passed ? "text-success" : "text-danger",
         )}
       >
         Validation {report.passed ? "passed" : "failed"}
       </p>
-      {report.results.map((result, index) => (
-        <details
-          key={`${index}-${result.name}`}
-          open={!result.passed}
-          className="rounded-[var(--radius-sm)] border border-[rgba(255,255,255,0.06)] p-2"
-        >
-          <summary className="break-anywhere cursor-pointer text-sm text-[#AAB4C5]">
-            <span className={result.passed ? "text-[#4ADE80]" : "text-[#F87171]"}>
-              {result.passed ? "✓" : "✗"}
-            </span>{" "}
-            {result.name}{" "}
-            <span className="text-xs text-[#7A8599]">
-              {result.timed_out
-                ? "timed out"
-                : `exit ${result.exit_code ?? "?"}`}{" "}
-              · {(result.duration_ms / 1000).toFixed(1)}s
-            </span>
-          </summary>
-          <pre className="break-anywhere mt-2 max-h-64 overflow-auto whitespace-pre-wrap font-mono text-xs text-[#AAB4C5]">
-            {result.output || "(no output)"}
-          </pre>
-        </details>
-      ))}
+      <Table>
+        <THead>
+          <Tr>
+            <Th>Command</Th>
+            <Th>Result</Th>
+            <Th className="text-right">Time</Th>
+          </Tr>
+        </THead>
+        <TBody>
+          {report.results.map((result, index) => (
+            <Tr key={`${index}-${result.name}`}>
+              <Td className="break-anywhere font-mono text-xs">
+                <details open={!result.passed}>
+                  <summary className="cursor-pointer">{result.name}</summary>
+                  <pre className="break-anywhere mt-2 max-h-64 overflow-auto whitespace-pre-wrap text-xs text-foreground">
+                    {result.output || "(no output)"}
+                  </pre>
+                </details>
+              </Td>
+              <Td className="align-top">
+                <Badge tone={result.passed ? "success" : "danger"}>
+                  {result.passed ? "Passed" : "Failed"}
+                </Badge>{" "}
+                <span className="text-xs text-muted-foreground">
+                  {result.timed_out
+                    ? "timed out"
+                    : `exit ${result.exit_code ?? "?"}`}
+                </span>
+              </Td>
+              <Td numeric className="align-top text-xs">
+                {(result.duration_ms / 1000).toFixed(1)}s
+              </Td>
+            </Tr>
+          ))}
+        </TBody>
+      </Table>
     </div>
   );
 }
@@ -490,26 +522,5 @@ function sourceLabel(proposal: EditProposal): string {
 }
 
 function StatusBadge({ status }: { status: ProposalStatus }) {
-  return (
-    <span
-      className={cn(
-        "shrink-0 rounded-full border px-2 py-0.5 text-xs",
-        statusStyles[status],
-      )}
-    >
-      {statusLabels[status]}
-    </span>
-  );
+  return <Badge tone={statusTones[status]}>{statusLabels[status]}</Badge>;
 }
-
-function Panel({ title, children }: { title: string; children: ReactNode }) {
-  return (
-    <section className="rounded-[var(--radius)] border border-[rgba(255,255,255,0.06)] bg-[#111827] p-5">
-      <h3 className="break-anywhere text-sm font-semibold text-[#F8FAFC]">{title}</h3>
-      {children}
-    </section>
-  );
-}
-
-const inputClass =
-  "w-full rounded-[var(--radius-sm)] border border-[rgba(255,255,255,0.1)] bg-[#0A0F1E] px-3 py-2 text-sm text-[#F8FAFC] outline-none transition placeholder:text-[#4B5568] focus:border-[#4F8CFF]/50";

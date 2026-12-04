@@ -25,6 +25,28 @@ export function projectKey(rootDirectory: string): string {
   return /^[A-Za-z]:/.test(key) ? key.toLowerCase() : key;
 }
 
+const REQUIRED_FIELDS = [
+  "name",
+  "root_directory",
+  "storage_directory",
+  "created_at",
+  "opened_at",
+] as const;
+
+function isRecentProject(value: unknown): value is RecentProject {
+  if (typeof value !== "object" || value === null) return false;
+  const record = value as Record<string, unknown>;
+  return REQUIRED_FIELDS.every((field) => typeof record[field] === "string");
+}
+
+// Storage is user-editable; a malformed value must never reach the top bar.
+function validProjects(persisted: unknown): RecentProject[] {
+  const projects = (persisted as { projects?: unknown } | null)?.projects;
+  return Array.isArray(projects)
+    ? projects.filter(isRecentProject).slice(0, MAX_RECENT_PROJECTS)
+    : [];
+}
+
 export const useRecentProjectsStore = create<RecentProjectsState>()(
   persist(
     (set) => ({
@@ -52,6 +74,9 @@ export const useRecentProjectsStore = create<RecentProjectsState>()(
           };
         }),
     }),
-    { name: "rip-recent-projects" },
+    {
+      name: "rip-recent-projects",
+      merge: (persisted, current) => ({ ...current, projects: validProjects(persisted) }),
+    },
   ),
 );

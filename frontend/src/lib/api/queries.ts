@@ -197,8 +197,9 @@ export type ProjectAvailability = "available" | "missing" | "unknown";
 
 export function useProjectAvailability(rootDirectory: string | null): ProjectAvailability {
   const { data, error } = useProjectInfo(rootDirectory);
-  if (data) return "available";
+  // Not-found first: a failed refetch keeps the stale data.
   if (error instanceof ApiError && error.status === 404) return "missing";
+  if (data) return "available";
   return "unknown";
 }
 

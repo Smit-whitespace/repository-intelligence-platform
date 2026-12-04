@@ -68,3 +68,31 @@ describe("useRecentProjectsStore", () => {
     expect(useRecentProjectsStore.getState().projects.map((p) => p.root_directory)).toEqual(["/x"]);
   });
 });
+
+describe("rehydration", () => {
+  const good = {
+    name: "p",
+    root_directory: "/p",
+    storage_directory: "/p/.rip",
+    created_at: "2026-01-01T00:00:00Z",
+    opened_at: "2026-02-01T00:00:00.000Z",
+  };
+
+  async function rehydrateWith(state: unknown) {
+    localStorage.setItem("rip-recent-projects", JSON.stringify({ state, version: 0 }));
+    await useRecentProjectsStore.persist.rehydrate();
+    return useRecentProjectsStore.getState().projects;
+  }
+
+  it("falls back to an empty list for a wrong shape", async () => {
+    expect(await rehydrateWith({ projects: "x" })).toEqual([]);
+    expect(await rehydrateWith(null)).toEqual([]);
+  });
+
+  it("keeps only well-formed entries", async () => {
+    const projects = await rehydrateWith({
+      projects: [null, {}, { ...good, root_directory: 3 }, good],
+    });
+    expect(projects).toEqual([good]);
+  });
+});

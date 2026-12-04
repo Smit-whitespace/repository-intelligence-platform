@@ -1,6 +1,7 @@
 """Read the eval runs the eval CLIs save, for the Settings Accuracy section."""
 
 import json
+import math
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -25,7 +26,13 @@ class EvalRunView(BaseModel):
 
 
 def _is_number(value: object) -> bool:
-    return isinstance(value, int | float) and not isinstance(value, bool)
+    if not isinstance(value, int | float) or isinstance(value, bool):
+        return False
+
+    try:
+        return math.isfinite(float(value))
+    except OverflowError:
+        return False
 
 
 def _read_run(path: Path) -> EvalRunView | None:

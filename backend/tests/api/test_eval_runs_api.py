@@ -60,6 +60,18 @@ def test_malformed_files_are_skipped(runs_dir) -> None:
     _write(runs_dir, "text.json", "retrieval", "2026-12-05T10:00:00+00:00", {"hit_at_1": "high"})
     _write(runs_dir, "bool.json", "answers", "2026-12-05T10:00:00+00:00", {"coverage": True})
 
+    for name, literal in (
+        ("nan.json", "NaN"),
+        ("inf.json", "Infinity"),
+        ("neginf.json", "-Infinity"),
+        ("huge.json", "1" + "0" * 400),
+    ):
+        (runs_dir / name).write_text(
+            '{"kind": "review", "finished_at": "2026-12-05T10:00:00+00:00", '
+            '"set": null, "model": null, "summary": {"x": ' + literal + "}}",
+            encoding="utf-8",
+        )
+
     response = TestClient(create_application()).get(URL)
 
     assert response.status_code == 200

@@ -57,7 +57,7 @@ export function ProjectsPage() {
   return (
     <section className="animate-fade-in space-y-8">
       <div>
-        <h1 className="text-lg font-semibold text-[#F8FAFC]">Repository</h1>
+        <h1 className="text-lg font-semibold text-[#F8FAFC]">Projects</h1>
         <p className="mt-1 text-sm text-[#7A8599]">
           Open a project directory to enable repository-aware features.
         </p>

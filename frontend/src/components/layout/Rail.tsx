@@ -1,0 +1,67 @@
+import {
+  FolderGit2,
+  LayoutDashboard,
+  MessageSquare,
+  PenTool,
+  Settings,
+  type LucideIcon,
+} from "lucide-react";
+import { NavLink } from "react-router";
+import { cn } from "@/lib/utils/cn";
+
+type RailItem = { to: string; label: string; icon: LucideIcon };
+
+const items: RailItem[] = [
+  { to: "/chat", label: "Chat", icon: MessageSquare },
+  { to: "/editing", label: "Editing", icon: PenTool },
+  { to: "/dashboard", label: "Dashboard", icon: LayoutDashboard },
+  { to: "/projects", label: "Projects", icon: FolderGit2 },
+];
+
+const settings: RailItem = { to: "/settings", label: "Settings", icon: Settings };
+
+function RailLink({ to, label, icon: Icon }: RailItem) {
+  return (
+    <NavLink
+      to={to}
+      aria-label={label}
+      title={label}
+      className={({ isActive }) =>
+        cn(
+          "relative flex h-10 w-10 items-center justify-center rounded-md transition-colors",
+          "text-muted-foreground hover:bg-muted hover:text-foreground",
+          "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus",
+          isActive && "bg-accent/10 text-foreground",
+        )
+      }
+    >
+      {({ isActive }) => (
+        <>
+          {isActive && (
+            <span
+              aria-hidden="true"
+              className="absolute -left-2 top-2 h-6 w-0.5 rounded-r bg-accent"
+            />
+          )}
+          <Icon className="h-5 w-5" aria-hidden="true" />
+        </>
+      )}
+    </NavLink>
+  );
+}
+
+export function Rail() {
+  return (
+    <nav
+      aria-label="Primary"
+      className="row-span-2 flex flex-col items-center border-r border-border bg-surface px-2 py-2"
+    >
+      <div className="flex flex-1 flex-col items-center gap-1">
+        {items.map((item) => (
+          <RailLink key={item.to} {...item} />
+        ))}
+      </div>
+      <RailLink {...settings} />
+    </nav>
+  );
+}

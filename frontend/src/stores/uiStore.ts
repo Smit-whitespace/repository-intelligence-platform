@@ -1,14 +1,6 @@
 import { create } from "zustand";
 
-type UiState = {
-  sidebarCollapsed: boolean;
-  toggleSidebar: () => void;
-};
+// Shell UI state. Empty until the code panel (Task 8) adds its state.
+type UiState = Record<string, never>;
 
-export const useUiStore = create<UiState>((set) => ({
-  sidebarCollapsed: false,
-  toggleSidebar: () =>
-    set((state) => ({
-      sidebarCollapsed: !state.sidebarCollapsed,
-    })),
-}));
+export const useUiStore = create<UiState>(() => ({}));

@@ -1,21 +1,17 @@
 import { Outlet } from "react-router";
 import { SignIn } from "@/components/common/SignIn";
 import { useAuthStore } from "@/stores/authStore";
-import { Header } from "./Header";
-import { Sidebar } from "./Sidebar";
-import { StatusBar } from "./StatusBar";
+import { Rail } from "./Rail";
+import { TopBar } from "./TopBar";
 
 export function AppShell() {
   const signedIn = useAuthStore((state) => state.token !== null && !state.rejected);
 
   return (
-    <div className="grid min-h-screen grid-cols-[240px_minmax(0,1fr)] bg-[#0A0F1E] text-[#F8FAFC]">
-      <Sidebar />
-      <div className="grid min-h-screen grid-rows-[56px_1fr_36px]">
-        <Header />
-        <main className="overflow-auto p-8">{signedIn ? <Outlet /> : <SignIn />}</main>
-        <StatusBar />
-      </div>
+    <div className="grid min-h-screen grid-cols-[56px_minmax(0,1fr)] grid-rows-[48px_1fr] bg-background text-foreground">
+      <Rail />
+      <TopBar />
+      <main className="overflow-auto p-8">{signedIn ? <Outlet /> : <SignIn />}</main>
     </div>
   );
 }

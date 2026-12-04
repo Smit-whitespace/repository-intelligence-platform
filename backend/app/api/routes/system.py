@@ -12,6 +12,7 @@ from app.api.routes.models import (
     active_chat_model,
 )
 from app.core.version import APPLICATION_VERSION
+from app.system.eval_runs import EVAL_RUNS_DIR, EvalRunView, latest_eval_runs
 
 APPLICATION_NAME = "Repository Intelligence Platform (RIP)"
 API_VERSION = "v1"
@@ -218,4 +219,31 @@ def get_system_version() -> SystemVersionResponse:
         application_version=APPLICATION_VERSION,
         api_version=API_VERSION,
         backend_version=APPLICATION_VERSION,
+    )
+
+
+class EvalRunsResponse(BaseModel):
+    """The latest saved eval run of each kind."""
+
+    runs: list[EvalRunView]
+
+    directory: str = Field(
+        description="Folder the eval commands save runs to.",
+    )
+
+
+@router.get(
+    "/eval-runs",
+    response_model=EvalRunsResponse,
+    operation_id="listEvalRuns",
+    summary="List the latest eval runs",
+    description="Return the newest saved run of each eval kind.",
+    response_description="Latest eval runs.",
+)
+def list_eval_runs() -> EvalRunsResponse:
+    """Return the latest saved eval runs."""
+
+    return EvalRunsResponse(
+        runs=latest_eval_runs(EVAL_RUNS_DIR),
+        directory=str(EVAL_RUNS_DIR),
     )

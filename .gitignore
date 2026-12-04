@@ -26,3 +26,6 @@ backend/.local_openclaw/
 
 # Local generated data
 backend/data/
+
+# Saved eval runs
+.eval-runs/

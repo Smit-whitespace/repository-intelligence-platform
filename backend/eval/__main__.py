@@ -18,6 +18,7 @@ from eval.benchmarks import BENCHMARKS
 from eval.holdout import HOLDOUT
 from eval.models import RetrievalEvalReport
 from eval.runner import RetrievalEvaluator
+from eval.runs import default_run_path, run_record
 
 
 def _first_hit_rank(
@@ -96,7 +97,10 @@ def main() -> None:
     parser.add_argument(
         "--json",
         type=Path,
-        help="Also write the full report, with every retrieved path, here.",
+        help=(
+            "Write the full report, with every retrieved path, here "
+            "(default: a new file under .eval-runs/)."
+        ),
     )
 
     args = parser.parse_args()
@@ -127,17 +131,20 @@ def main() -> None:
         f"MRR {summary['mrr']:.2f}, recall {summary['recall']:.0%}",
     )
 
-    if args.json:
-        args.json.write_text(
-            json.dumps(
-                {
-                    "summary": summary,
-                    "report": report.model_dump(),
-                },
-                indent=2,
-            ),
-            encoding="utf-8",
-        )
+    path = args.json or default_run_path("retrieval")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(
+        json.dumps(
+            {
+                **run_record("retrieval", summary, set_name=args.set),
+                "report": report.model_dump(),
+            },
+            indent=2,
+        ),
+        encoding="utf-8",
+    )
+
+    print(f"Saved: {path}")
 
 
 if __name__ == "__main__":

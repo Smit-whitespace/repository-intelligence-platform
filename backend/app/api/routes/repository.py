@@ -45,14 +45,19 @@ def repository_index(
             "/home/user/projects/my-project",
         ],
     ),
+    refresh: bool = Query(
+        False,
+        description="Rescan even when the repository tree is unchanged.",
+    ),
     repository_service: RepositoryService = Depends(
         get_repository_service,
     ),
 ) -> RepositoryIndexResponse:
     """Return repository index."""
 
-    index = repository_service.build_index(
+    index = repository_service.cached_index(
         root_directory,
+        refresh=refresh,
     )
 
     return RepositoryIndexResponse(
@@ -106,6 +111,7 @@ def repository_scan(
 
     return repository_index(
         root_directory,
+        False,
         repository_service,
     ).entries
 
@@ -130,13 +136,23 @@ def repository_summary(
             "/home/user/projects/my-project",
         ],
     ),
+    refresh: bool = Query(
+        False,
+        description="Rescan even when the repository tree is unchanged.",
+    ),
     repository_service: RepositoryService = Depends(
         get_repository_service,
     ),
 ) -> RepositorySummaryResponse:
     """Return repository summary."""
 
-    return repository_index(
+    summary = repository_service.cached_index(
         root_directory,
-        repository_service,
+        refresh=refresh,
     ).summary
+
+    return RepositorySummaryResponse(
+        files=summary.files,
+        directories=summary.directories,
+        total_size_bytes=summary.total_size_bytes,
+    )

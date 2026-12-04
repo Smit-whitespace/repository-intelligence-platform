@@ -1,5 +1,7 @@
 """Repository service."""
 
+import hashlib
+import threading
 from pathlib import Path
 
 from app.repository.manifest import RepositoryManifestBuilder
@@ -32,6 +34,73 @@ class RepositoryService:
         self._manifest_builder = RepositoryManifestBuilder()
         self._document_loader = RepositoryDocumentLoader()
         self._chunker = RepositoryChunker()
+        self._index_cache: dict[
+            Path,
+            tuple[str, RepositoryIndex],
+        ] = {}
+        self._index_cache_lock = threading.Lock()
+
+    def fingerprint(
+        self,
+        root_directory: Path,
+    ) -> str:
+        """Hash the tree's paths, sizes and mtimes without reading contents."""
+
+        parts: list[tuple[str, bool, int, int]] = []
+
+        for entry in self._scanner.scan(
+            root_directory,
+        ):
+            stat = entry.absolute_path.stat()
+
+            parts.append(
+                (
+                    entry.relative_path.as_posix(),
+                    entry.is_directory,
+                    stat.st_size,
+                    stat.st_mtime_ns,
+                )
+            )
+
+        parts.sort()
+
+        return hashlib.sha256(
+            repr(parts).encode("utf-8"),
+        ).hexdigest()
+
+    def cached_index(
+        self,
+        root_directory: Path,
+        *,
+        refresh: bool = False,
+    ) -> RepositoryIndex:
+        """Return the index, rebuilding it only when the tree changed."""
+
+        key = root_directory.resolve()
+        fingerprint = self.fingerprint(
+            root_directory,
+        )
+
+        if not refresh:
+            with self._index_cache_lock:
+                cached = self._index_cache.get(
+                    key,
+                )
+
+            if cached is not None and cached[0] == fingerprint:
+                return cached[1]
+
+        index = self.build_index(
+            root_directory,
+        )
+
+        with self._index_cache_lock:
+            self._index_cache[key] = (
+                fingerprint,
+                index,
+            )
+
+        return index
 
     def build_index(
         self,

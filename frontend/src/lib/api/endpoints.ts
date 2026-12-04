@@ -2,9 +2,11 @@ import type {
   ActiveModelResponse,
   EditProposal,
   EffectiveModelsResponse,
+  EvalRunsResponse,
   FileContent,
   FreshnessResult,
   HealthResponse,
+  McpConnection,
   ModelConfigurationView,
   ModelsResponse,
   OpenProjectRequest,
@@ -29,6 +31,11 @@ export const api = {
   health: () => request<HealthResponse>("/health"),
   systemStatus: () => request<SystemStatus>("/system/status"),
   systemVersion: () => request<SystemVersion>("/system/version"),
+  evalRuns: () => request<EvalRunsResponse>("/system/eval-runs"),
+  mcpConnection: (rootDirectory: string) =>
+    request<McpConnection>(
+      pathWithQuery("/system/mcp-connection", { root_directory: rootDirectory }),
+    ),
   models: () => request<ModelsResponse>("/models"),
   activeModel: () => request<ActiveModelResponse>("/settings/model"),
   effectiveModels: () => request<EffectiveModelsResponse>("/models/effective"),

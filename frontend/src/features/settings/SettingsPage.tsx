@@ -1,6 +1,10 @@
 import { ApiErrorState } from "@/components/common/ApiErrorState";
 import { LoadingState } from "@/components/common/LoadingState";
 import { Button } from "@/components/ui/Button";
+import { Select } from "@/components/ui/Field";
+import { PageHeader } from "@/components/ui/PageHeader";
+import { Panel } from "@/components/ui/Panel";
+import { Table, TBody, Td, Th, THead, Tr } from "@/components/ui/Table";
 import {
   useActiveModel,
   useEffectiveModels,
@@ -10,18 +14,12 @@ import {
   useUpdateActiveModel,
 } from "@/lib/api/queries";
 import type { EffectiveModel, ModelSource } from "@/types/api";
-import { useThemeStore } from "@/stores/themeStore";
-import type { ThemeChoice } from "@/theme/resolveTheme";
 import { RefreshCw, Save } from "lucide-react";
 import { useState } from "react";
 import { toast } from "sonner";
-
-// Today's three choices, on the Workbench themes, until the theme picker.
-const themeOptions: { value: ThemeChoice; label: string }[] = [
-  { value: "workbench-light", label: "Light" },
-  { value: "workbench-dark", label: "Dark" },
-  { value: "system", label: "System" },
-];
+import { AccuracySection } from "./AccuracySection";
+import { McpSection } from "./McpSection";
+import { ThemeSection } from "./ThemeSection";
 
 const sourceLabels: Record<ModelSource, string> = {
   task: "Task override",
@@ -31,14 +29,8 @@ const sourceLabels: Record<ModelSource, string> = {
 };
 
 export function SettingsPage() {
-  const theme = useThemeStore((state) => state.theme);
-  const setTheme = useThemeStore((state) => state.setTheme);
   const status = useSystemStatus();
   const activeModel = useActiveModel();
-  const effectiveModels = useEffectiveModels();
-  const models = useModels();
-  const updateActiveModel = useUpdateActiveModel();
-  const [selectedModel, setSelectedModel] = useState<string | null>(null);
 
   if (status.isLoading || activeModel.isLoading) {
     return <LoadingState label="Loading settings" />;
@@ -52,6 +44,30 @@ export function SettingsPage() {
     return <ApiErrorState error={activeModel.error} />;
   }
 
+  return (
+    <section className="animate-fade-in space-y-6">
+      <PageHeader title="Settings" description="Application configuration." />
+      <Panel title="Models">
+        <div className="space-y-8">
+          <PrimaryModel />
+          <EffectiveModels />
+        </div>
+      </Panel>
+      <ThemeSection />
+      <McpSection />
+      <AccuracySection />
+    </section>
+  );
+}
+
+function PrimaryModel() {
+  const status = useSystemStatus();
+  const activeModel = useActiveModel();
+  const effectiveModels = useEffectiveModels();
+  const models = useModels();
+  const updateActiveModel = useUpdateActiveModel();
+  const [selectedModel, setSelectedModel] = useState<string | null>(null);
+
   const canSave =
     Boolean(selectedModel) &&
     selectedModel !== activeModel.data?.active_model &&
@@ -63,96 +79,63 @@ export function SettingsPage() {
     "";
 
   return (
-    <section className="animate-fade-in space-y-8">
-      <div>
-        <h1 className="text-lg font-semibold text-[#F8FAFC]">Settings</h1>
-        <p className="mt-1 text-sm text-[#7A8599]">
-          Application configuration.
-        </p>
+    <form
+      onSubmit={(event) => {
+        event.preventDefault();
+        if (!modelValue) {
+          return;
+        }
+        updateActiveModel.mutate(
+          {
+            model: modelValue,
+          },
+          {
+            onSuccess: () => {
+              setSelectedModel(null);
+              toast.success("Active model updated");
+            },
+          },
+        );
+      }}
+    >
+      <h3 className="text-sm font-semibold text-foreground">Primary model</h3>
+      <p className="mt-1 text-sm text-muted-foreground">
+        Provider: {activeModel.data?.active_provider ?? status.data?.active_provider}
+      </p>
+      <ChatOverrideNote models={effectiveModels.data?.models ?? []} />
+      <div className="mt-4 flex flex-col gap-3 md:flex-row">
+        <Select
+          aria-label="Primary model"
+          value={modelValue}
+          onChange={(event) => setSelectedModel(event.target.value)}
+          className="min-w-0 flex-1"
+        >
+          {models.data?.models.length ? (
+            models.data.models.map((model) => (
+              <option key={model.name} value={model.name}>
+                {model.name}
+              </option>
+            ))
+          ) : (
+            <option value="">No installed models</option>
+          )}
+        </Select>
+        <Button type="submit" disabled={!canSave}>
+          {updateActiveModel.isPending ? (
+            <RefreshCw className="h-4 w-4 animate-spin" aria-hidden="true" />
+          ) : (
+            <Save className="h-4 w-4" aria-hidden="true" />
+          )}
+          Save
+        </Button>
       </div>
-      <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
-        <Panel title="Theme">
-          <div className="mt-4 space-y-3">
-            <div className="flex gap-2">
-              {themeOptions.map((option) => (
-                <button
-                  key={option.value}
-                  type="button"
-                  onClick={() => setTheme(option.value)}
-                  className={
-                    theme === option.value
-                      ? "flex-1 rounded-[var(--radius-sm)] border border-[#4F8CFF] bg-[rgba(79,140,255,0.08)] px-3 py-2 text-sm font-medium text-[#F8FAFC] transition"
-                      : "flex-1 rounded-[var(--radius-sm)] border border-[rgba(255,255,255,0.1)] bg-transparent px-3 py-2 text-sm text-[#AAB4C5] transition hover:border-[rgba(255,255,255,0.2)] hover:text-[#F8FAFC]"
-                  }
-                >
-                  {option.label}
-                </button>
-              ))}
-            </div>
-          </div>
-        </Panel>
-        <Panel title="Primary model">
-          <form
-            onSubmit={(event) => {
-              event.preventDefault();
-              if (!modelValue) {
-                return;
-              }
-              updateActiveModel.mutate(
-                {
-                  model: modelValue,
-                },
-                {
-                  onSuccess: () => {
-                    setSelectedModel(null);
-                    toast.success("Active model updated");
-                  },
-                },
-              );
-            }}
-          >
-            <p className="mt-1 text-sm text-[#7A8599]">
-              Provider: {activeModel.data?.active_provider ?? status.data?.active_provider}
-            </p>
-            <ChatOverrideNote models={effectiveModels.data?.models ?? []} />
-            <div className="mt-4 flex flex-col gap-3 md:flex-row">
-              <select
-                value={modelValue}
-                onChange={(event) => setSelectedModel(event.target.value)}
-                className="h-9 min-w-0 flex-1 rounded-[var(--radius-sm)] border border-[rgba(255,255,255,0.1)] bg-[#0A0F1E] px-3 text-sm text-[#F8FAFC] outline-none transition focus:border-[#4F8CFF]/50"
-              >
-                {models.data?.models.length ? (
-                  models.data.models.map((model) => (
-                    <option key={model.name} value={model.name}>
-                      {model.name}
-                    </option>
-                  ))
-                ) : (
-                  <option value="">No installed models</option>
-                )}
-              </select>
-              <Button type="submit" disabled={!canSave}>
-                {updateActiveModel.isPending ? (
-                  <RefreshCw className="h-4 w-4 animate-spin" aria-hidden="true" />
-                ) : (
-                  <Save className="h-4 w-4" aria-hidden="true" />
-                )}
-                Save
-              </Button>
-            </div>
-            {models.isError ? (
-              <p className="mt-3 text-sm text-[#EF4444]">{models.error.message}</p>
-            ) : null}
-            {updateActiveModel.isError ? (
-              <p className="mt-3 text-sm text-[#EF4444]">
-                {updateActiveModel.error.message}
-              </p>
-            ) : null}
-          </form>
-        </Panel>
-      </div>
-      <EffectiveModelsPanel />
-    </section>
+      {models.isError ? (
+        <p className="mt-3 text-sm text-danger">{models.error.message}</p>
+      ) : null}
+      {updateActiveModel.isError ? (
+        <p className="mt-3 text-sm text-danger">{updateActiveModel.error.message}</p>
+      ) : null}
+    </form>
   );
 }
 
@@ -165,84 +148,78 @@ function ChatOverrideNote({ models }: { models: EffectiveModel[] }) {
   }
 
   return (
-    <p className="mt-2 text-xs text-[#F59E0B]">
+    <p className="mt-2 text-xs text-warning">
       Chat uses {chat.provider}/{chat.model} from a {sourceLabels[chat.source].toLowerCase()}.
       Saving here changes the primary model, used wherever no override applies.
     </p>
   );
 }
 
-function EffectiveModelsPanel() {
+function EffectiveModels() {
   const effective = useEffectiveModels();
   const configuration = useModelConfiguration();
 
-  const missingKeys = Object.entries(
-    configuration.data?.api_keys_present ?? {},
-  )
+  const missingKeys = Object.entries(configuration.data?.api_keys_present ?? {})
     .filter(([, present]) => !present)
     .map(([provider]) => provider);
 
   return (
-    <Panel title="Effective models">
-      <p className="mt-1 text-sm text-[#7A8599]">
+    <div>
+      <h3 className="text-sm font-semibold text-foreground">Effective models</h3>
+      <p className="mt-1 text-sm text-muted-foreground">
         The model each operation uses and the setting it comes from. A task
         override beats a capability override, which beats the primary model.
       </p>
       {effective.isError ? (
-        <p className="mt-3 text-sm text-[#EF4444]">{effective.error.message}</p>
+        <p className="mt-3 text-sm text-danger">{effective.error.message}</p>
       ) : null}
       {effective.data ? (
         <div className="mt-4 overflow-x-auto">
-          <table className="w-full min-w-[480px] text-left text-sm">
-            <thead className="text-xs uppercase tracking-wide text-[#7A8599]">
-              <tr>
-                <th className="py-2 pr-4 font-medium">Operation</th>
-                <th className="py-2 pr-4 font-medium">Model</th>
-                <th className="py-2 pr-4 font-medium">Provider</th>
-                <th className="py-2 font-medium">Source</th>
-              </tr>
-            </thead>
-            <tbody>
+          <Table className="min-w-[480px]">
+            <THead>
+              <Tr>
+                <Th>Operation</Th>
+                <Th>Model</Th>
+                <Th>Provider</Th>
+                <Th>Source</Th>
+              </Tr>
+            </THead>
+            <TBody>
               {effective.data.models.map((model) => (
-                <tr
-                  key={model.operation}
-                  className="border-t border-[rgba(255,255,255,0.06)] text-[#AAB4C5]"
-                >
-                  <td className="py-2 pr-4 font-mono text-[#F8FAFC]">
-                    {model.operation}
-                  </td>
-                  <td className="py-2 pr-4 font-mono">
+                <Tr key={model.operation}>
+                  <Td className="font-mono">{model.operation}</Td>
+                  <Td className="font-mono">
                     {model.model}
                     {model.think === false ? (
-                      <span className="ml-2 font-sans text-xs text-[#7A8599]">
+                      <span className="ml-2 font-sans text-xs text-muted-foreground">
                         thinking off
                       </span>
                     ) : null}
                     {model.think === true ? (
-                      <span className="ml-2 font-sans text-xs text-[#7A8599]">
+                      <span className="ml-2 font-sans text-xs text-muted-foreground">
                         thinking on
                       </span>
                     ) : null}
-                  </td>
-                  <td className="py-2 pr-4">
+                  </Td>
+                  <Td>
                     {model.provider}{" "}
-                    <span className="text-[#7A8599]">({model.provider_type})</span>
-                  </td>
-                  <td className="py-2">{sourceLabels[model.source]}</td>
-                </tr>
+                    <span className="text-muted-foreground">({model.provider_type})</span>
+                  </Td>
+                  <Td>{sourceLabels[model.source]}</Td>
+                </Tr>
               ))}
-            </tbody>
-          </table>
+            </TBody>
+          </Table>
         </div>
       ) : null}
       {missingKeys.length ? (
-        <p className="mt-3 text-sm text-[#F59E0B]">
+        <p className="mt-3 text-sm text-warning">
           Missing API key for: {missingKeys.join(", ")}. Set the environment
           variable named in the configuration and restart RIP.
         </p>
       ) : null}
       {configuration.data ? (
-        <p className="mt-3 text-xs text-[#7A8599]">
+        <p className="mt-3 text-xs text-muted-foreground">
           {configuration.data.saved
             ? "Configuration file: "
             : "Using defaults from RIP_OLLAMA_* settings. Save a configuration to "}
@@ -253,20 +230,6 @@ function EffectiveModelsPanel() {
           Changing the embedding model requires reindexing.
         </p>
       ) : null}
-    </Panel>
-  );
-}
-
-type PanelProps = {
-  title: string;
-  children: React.ReactNode;
-};
-
-function Panel({ title, children }: PanelProps) {
-  return (
-    <section className="rounded-[var(--radius)] border border-[rgba(255,255,255,0.06)] bg-[#111827] p-5">
-      <h3 className="text-sm font-semibold text-[#F8FAFC]">{title}</h3>
-      {children}
-    </section>
+    </div>
   );
 }

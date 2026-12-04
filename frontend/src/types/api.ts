@@ -21,6 +21,28 @@ export type SystemVersion = {
   backend_version: string;
 };
 
+export type EvalRun = {
+  kind: "retrieval" | "answers" | "review";
+  finished_at: string;
+  set: string | null;
+  model: string | null;
+  summary: Record<string, number>;
+  file: string;
+};
+
+export type EvalRunsResponse = {
+  runs: EvalRun[];
+  directory: string;
+};
+
+export type McpConnection = {
+  python: string;
+  backend_directory: string;
+  root_directory: string;
+  claude_command: string;
+  mcp_json: string;
+};
+
 export type ModelInfo = {
   provider: string;
   name: string;

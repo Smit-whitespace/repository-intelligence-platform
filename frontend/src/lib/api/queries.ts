@@ -15,6 +15,9 @@ export const queryKeys = {
   health: ["backend", "health"] as const,
   systemStatus: ["system", "status"] as const,
   systemVersion: ["system", "version"] as const,
+  evalRuns: ["system", "eval-runs"] as const,
+  mcpConnection: (rootDirectory: string) =>
+    ["system", "mcp-connection", rootDirectory] as const,
   models: ["models"] as const,
   activeModel: ["settings", "model"] as const,
   effectiveModels: ["models", "effective"] as const,
@@ -53,6 +56,21 @@ export function useSystemVersion() {
   return useQuery({
     queryKey: queryKeys.systemVersion,
     queryFn: api.systemVersion,
+  });
+}
+
+export function useEvalRuns() {
+  return useQuery({
+    queryKey: queryKeys.evalRuns,
+    queryFn: api.evalRuns,
+  });
+}
+
+export function useMcpConnection(rootDirectory: string | null) {
+  return useQuery({
+    queryKey: queryKeys.mcpConnection(rootDirectory ?? ""),
+    queryFn: () => api.mcpConnection(rootDirectory as string),
+    enabled: rootDirectory !== null,
   });
 }
 

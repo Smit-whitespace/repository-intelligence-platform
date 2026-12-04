@@ -6,13 +6,28 @@ import { z } from "zod";
 import { ApiErrorState } from "@/components/common/ApiErrorState";
 import { EmptyState } from "@/components/common/EmptyState";
 import { LoadingState } from "@/components/common/LoadingState";
+import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
+import { Input, Label } from "@/components/ui/Field";
+import { KeyValueList } from "@/components/ui/KeyValueList";
+import { PageHeader } from "@/components/ui/PageHeader";
+import { Panel } from "@/components/ui/Panel";
+import { Table, TBody, Td, Th, THead, Tr } from "@/components/ui/Table";
 import { api } from "@/lib/api/endpoints";
-import { queryKeys, useOpenProject, useProjectInfo } from "@/lib/api/queries";
+import {
+  queryKeys,
+  useOpenProject,
+  useProjectAvailability,
+  useProjectInfo,
+} from "@/lib/api/queries";
 import { queryClient } from "@/lib/api/queryClient";
 import { formatDate } from "@/lib/utils/format";
 import { useProjectStore } from "@/stores/projectStore";
-import { useRecentProjectsStore } from "@/stores/recentProjectsStore";
+import {
+  projectKey,
+  useRecentProjectsStore,
+  type RecentProject,
+} from "@/stores/recentProjectsStore";
 
 const projectSchema = z.object({
   rootDirectory: z.string().min(1, "Project root is required."),
@@ -24,6 +39,7 @@ export function ProjectsPage() {
   const activeProject = useProjectStore((state) => state.activeProject);
   const setActiveProject = useProjectStore((state) => state.setActiveProject);
   const remember = useRecentProjectsStore((state) => state.remember);
+  const recentProjects = useRecentProjectsStore((state) => state.projects);
   const clearActiveProject = useProjectStore((state) => state.clearActiveProject);
   const openProject = useOpenProject();
   const projectInfo = useProjectInfo(activeProject?.root_directory ?? null);
@@ -58,90 +74,115 @@ export function ProjectsPage() {
   });
 
   return (
-    <section className="animate-fade-in space-y-8">
-      <div>
-        <h1 className="text-lg font-semibold text-[#F8FAFC]">Projects</h1>
-        <p className="mt-1 text-sm text-[#7A8599]">
-          Open a project directory to enable repository-aware features.
-        </p>
-      </div>
-      <form
-        onSubmit={(event) => {
-          void onSubmit(event);
-        }}
-        className="rounded-[var(--radius)] border border-[rgba(255,255,255,0.06)] bg-[#111827] p-5"
-      >
-        <label
-          className="block text-sm font-medium text-[#F8FAFC]"
-          htmlFor="rootDirectory"
+    <section className="animate-fade-in space-y-6">
+      <PageHeader
+        title="Projects"
+        description="Open a project directory to enable repository-aware features."
+      />
+      <Panel title="Open a folder">
+        <form
+          onSubmit={(event) => {
+            void onSubmit(event);
+          }}
         >
-          Project root directory
-        </label>
-        <div className="mt-3 flex flex-col gap-3 md:flex-row">
-          <input
-            id="rootDirectory"
-            placeholder="/home/user/projects/my-project"
-            className="h-10 min-w-0 flex-1 rounded-[var(--radius-sm)] border border-[rgba(255,255,255,0.1)] bg-[#0A0F1E] px-3 text-sm text-[#F8FAFC] placeholder-[#7A8599] outline-none transition focus:border-[#4F8CFF]/50"
-            {...register("rootDirectory")}
-          />
-          <Button type="submit" disabled={openProject.isPending}>
-            {openProject.isPending ? (
-              <RefreshCw className="h-4 w-4 animate-spin" aria-hidden="true" />
-            ) : (
-              <FolderOpen className="h-4 w-4" aria-hidden="true" />
-            )}
-            Open project
-          </Button>
-        </div>
-        {errors.rootDirectory ? (
-          <p className="mt-2 text-sm text-[#EF4444]">
-            {errors.rootDirectory.message}
-          </p>
-        ) : null}
-        {openProject.isError ? (
-          <div className="mt-4">
-            <ApiErrorState error={openProject.error} />
+          <Label htmlFor="rootDirectory">Project root directory</Label>
+          <div className="mt-2 flex flex-col gap-3 md:flex-row">
+            <Input
+              id="rootDirectory"
+              placeholder="/home/user/projects/my-project"
+              className="min-w-0 flex-1 font-mono"
+              {...register("rootDirectory")}
+            />
+            <Button type="submit" disabled={openProject.isPending}>
+              {openProject.isPending ? (
+                <RefreshCw className="h-4 w-4 animate-spin" aria-hidden="true" />
+              ) : (
+                <FolderOpen className="h-4 w-4" aria-hidden="true" />
+              )}
+              Open project
+            </Button>
           </div>
-        ) : null}
-      </form>
-      {activeProject ? (
-        <section className="rounded-[var(--radius)] border border-[rgba(255,255,255,0.06)] bg-[#111827] p-5">
-          <div className="flex items-start justify-between gap-4">
-            <div className="min-w-0">
-              <h3 className="text-sm font-semibold text-[#F8FAFC]">
-                Active project
-              </h3>
-              <p className="break-anywhere mt-1 text-sm text-[#AAB4C5]">
-                {activeProject.name}
-              </p>
+          {errors.rootDirectory ? (
+            <p className="mt-2 text-sm text-danger">{errors.rootDirectory.message}</p>
+          ) : null}
+          {openProject.isError ? (
+            <div className="mt-4">
+              <ApiErrorState error={openProject.error} />
             </div>
+          ) : null}
+        </form>
+      </Panel>
+      <Panel title="Recent projects">
+        {recentProjects.length > 0 ? (
+          <Table>
+            <THead>
+              <Tr>
+                <Th>Name</Th>
+                <Th>Path</Th>
+                <Th>Last opened</Th>
+                <Th>Availability</Th>
+                <Th>
+                  <span className="sr-only">Actions</span>
+                </Th>
+              </Tr>
+            </THead>
+            <TBody>
+              {recentProjects.map((project) => (
+                <RecentProjectRow
+                  key={projectKey(project.root_directory)}
+                  project={project}
+                />
+              ))}
+            </TBody>
+          </Table>
+        ) : (
+          <EmptyState
+            title="No recent projects"
+            description="Projects you open appear here for quick access."
+          />
+        )}
+      </Panel>
+      {activeProject ? (
+        <Panel
+          title="Active project"
+          actions={
             <Button
               variant="secondary"
-              className="h-8 px-3"
+              size="sm"
               onClick={() => {
                 clearActiveProject();
                 toast.info("Active project cleared");
               }}
             >
-              <X className="h-3.5 w-3.5" />
+              <X className="h-3.5 w-3.5" aria-hidden="true" />
               Clear
             </Button>
-          </div>
+          }
+        >
           {projectInfo.isLoading ? <LoadingState label="Loading project details" /> : null}
           {projectInfo.isError ? <ApiErrorState error={projectInfo.error} /> : null}
-          <dl className="mt-4 grid grid-cols-1 gap-4 text-sm lg:grid-cols-2">
-            <Detail label="Name" value={projectInfo.data?.name ?? activeProject.name} />
-            <Detail label="Root" value={activeProject.root_directory} />
-            <Detail
-              label="Storage"
-              value={projectInfo.data?.storage_directory ?? activeProject.storage_directory}
-            />
-            <Detail
-              label="Created"
-              value={formatDate(projectInfo.data?.created_at ?? activeProject.created_at)}
-            />
-          </dl>
-        </section>
+          <KeyValueList
+            items={[
+              { label: "Name", value: projectInfo.data?.name ?? activeProject.name },
+              {
+                label: "Root",
+                value: <span className="font-mono text-xs">{activeProject.root_directory}</span>,
+              },
+              {
+                label: "Storage",
+                value: (
+                  <span className="font-mono text-xs">
+                    {projectInfo.data?.storage_directory ?? activeProject.storage_directory}
+                  </span>
+                ),
+              },
+              {
+                label: "Created",
+                value: formatDate(projectInfo.data?.created_at ?? activeProject.created_at),
+              },
+            ]}
+          />
+        </Panel>
       ) : (
         <EmptyState
           title="No project open"
@@ -152,16 +193,57 @@ export function ProjectsPage() {
   );
 }
 
-type DetailProps = {
-  label: string;
-  value: string;
-};
+function RecentProjectRow({ project }: { project: RecentProject }) {
+  const availability = useProjectAvailability(project.root_directory);
+  const setActiveProject = useProjectStore((state) => state.setActiveProject);
+  const remember = useRecentProjectsStore((state) => state.remember);
+  const remove = useRecentProjectsStore((state) => state.remove);
+  const missing = availability === "missing";
 
-function Detail({ label, value }: DetailProps) {
+  function open() {
+    const { opened_at: _openedAt, ...info } = project;
+    void _openedAt;
+    setActiveProject(info);
+    remember(info);
+  }
+
   return (
-    <div className="min-w-0">
-      <dt className="text-xs font-medium text-[#7A8599]">{label}</dt>
-      <dd className="break-anywhere mt-1 font-mono text-xs text-[#AAB4C5]">{value}</dd>
-    </div>
+    <Tr>
+      <Td className="font-medium">{project.name}</Td>
+      <Td className="break-anywhere font-mono text-xs text-muted-foreground">
+        {project.root_directory}
+      </Td>
+      <Td className="whitespace-nowrap text-muted-foreground">
+        {formatDate(project.opened_at)}
+      </Td>
+      <Td>
+        {availability === "available" ? (
+          <Badge tone="success">Available</Badge>
+        ) : missing ? (
+          <Badge tone="warning">Missing</Badge>
+        ) : (
+          <Badge>Checking</Badge>
+        )}
+      </Td>
+      <Td className="whitespace-nowrap text-right">
+        <Button
+          variant="secondary"
+          size="sm"
+          disabled={missing}
+          aria-label={`Open ${project.name}`}
+          onClick={open}
+        >
+          Open
+        </Button>{" "}
+        <Button
+          variant="ghost"
+          size="sm"
+          aria-label={`Remove ${project.name}`}
+          onClick={() => remove(project.root_directory)}
+        >
+          Remove
+        </Button>
+      </Td>
+    </Tr>
   );
 }

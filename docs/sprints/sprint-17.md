@@ -83,7 +83,7 @@ After Sprint 17:
 | Frontend | ✅ typecheck, ESLint, build, 229 Vitest tests in 40 files | The build warns that the lazy Monaco chunk (3.7 MB) and the main chunk (556 kB) are over 500 kB |
 | Contrast | ✅ Every listed text pair at WCAG AA (4.5:1) in all four themes | `frontend/src/theme/tokens.test.ts`, `monacoTheme.test.ts` |
 | Colour guard | ✅ No colour literals in `.ts`/`.tsx` source | Was 207 hex values |
-| CI | Not run yet | Runs when the pull request to `main` opens |
+| CI | ✅ Backend and Frontend on PR #22 | — |
 
 Checked by hand in the browser: themes, the shell, recent projects, the code panel (target line, syntax and bracket colours, selection, maximize and restore), the Dashboard, Projects beside the code panel, and Settings.
 

@@ -3,7 +3,7 @@ import { COLOR_TOKENS } from "./src/theme/tokens";
 
 // Every colour token is a Tailwind colour (`bg-surface`, `text-accent`,
 // `border-border/60`) read from the active theme's variable in styles.css.
-const colors = Object.fromEntries(
+const tokenColors = Object.fromEntries(
   COLOR_TOKENS.map((name) => [name, `hsl(var(--color-${name}) / <alpha-value>)`]),
 );
 
@@ -11,8 +11,17 @@ export default {
   darkMode: ["class"],
   content: ["./index.html", "./src/**/*.{ts,tsx}"],
   theme: {
+    // The tokens replace Tailwind's palette, so `text-white` or
+    // `bg-gray-800` compiles to nothing; only the CSS keywords stay.
+    colors: {
+      transparent: "transparent",
+      current: "currentColor",
+      inherit: "inherit",
+      ...tokenColors,
+    },
     extend: {
-      colors,
+      // A border with no colour class (preflight's default) is the border token.
+      borderColor: { DEFAULT: tokenColors.border },
       borderRadius: {
         DEFAULT: "var(--radius)",
         sm: "var(--radius-sm)",

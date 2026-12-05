@@ -99,6 +99,20 @@ describe("ProjectsPage", () => {
     expect(within(rows[0]).getByText("beta")).toBeTruthy();
   });
 
+  it("keeps a recent project's name, path and time in one cell, so the path has the row's width", () => {
+    useRecentProjectsStore.setState({
+      projects: [{ ...alpha, opened_at: "2026-02-02T00:00:00.000Z" }],
+    });
+    renderPage();
+
+    const cells = within(screen.getAllByRole("row")[1]).getAllByRole("cell");
+
+    expect(cells).toHaveLength(3);
+    expect(within(cells[0]).getByText("alpha")).toBeTruthy();
+    expect(within(cells[0]).getByText("A:/alpha")).toHaveAttribute("title", "A:/alpha");
+    expect(within(cells[0]).getByText(/^Opened /)).toBeTruthy();
+  });
+
   it("opens a recent project as the active project", () => {
     useRecentProjectsStore.setState({
       projects: [

@@ -118,9 +118,7 @@ export function ProjectsPage() {
           <Table>
             <THead>
               <Tr>
-                <Th>Name</Th>
-                <Th>Path</Th>
-                <Th>Last opened</Th>
+                <Th>Project</Th>
                 <Th>Availability</Th>
                 <Th>
                   <span className="sr-only">Actions</span>
@@ -199,14 +197,22 @@ function RecentProjectRow({ project }: { project: RecentProject }) {
   const remove = useRecentProjectsStore((state) => state.remove);
   const missing = availability === "missing";
 
+  // Name, path and time share the first cell, so the path wraps across the
+  // row's free width; beside the code panel, separate columns left it a
+  // few characters a line. The buttons wrap below each other when narrow.
   return (
     <Tr>
-      <Td className="font-medium">{project.name}</Td>
-      <Td className="break-anywhere font-mono text-xs text-muted-foreground">
-        {project.root_directory}
-      </Td>
-      <Td className="whitespace-nowrap text-muted-foreground">
-        {formatDate(project.opened_at)}
+      <Td>
+        <div className="font-medium">{project.name}</div>
+        <div
+          className="break-anywhere font-mono text-xs text-muted-foreground"
+          title={project.root_directory}
+        >
+          {project.root_directory}
+        </div>
+        <div className="text-xs text-muted-foreground">
+          Opened {formatDate(project.opened_at)}
+        </div>
       </Td>
       <Td>
         {availability === "available" ? (
@@ -217,24 +223,26 @@ function RecentProjectRow({ project }: { project: RecentProject }) {
           <Badge>Checking</Badge>
         )}
       </Td>
-      <Td className="whitespace-nowrap text-right">
-        <Button
-          variant="secondary"
-          size="sm"
-          disabled={missing}
-          aria-label={`Open ${project.name}`}
-          onClick={() => openRecentProject(project)}
-        >
-          Open
-        </Button>{" "}
-        <Button
-          variant="ghost"
-          size="sm"
-          aria-label={`Remove ${project.name}`}
-          onClick={() => remove(project.root_directory)}
-        >
-          Remove
-        </Button>
+      <Td>
+        <div className="flex flex-wrap justify-end gap-1">
+          <Button
+            variant="secondary"
+            size="sm"
+            disabled={missing}
+            aria-label={`Open ${project.name}`}
+            onClick={() => openRecentProject(project)}
+          >
+            Open
+          </Button>
+          <Button
+            variant="ghost"
+            size="sm"
+            aria-label={`Remove ${project.name}`}
+            onClick={() => remove(project.root_directory)}
+          >
+            Remove
+          </Button>
+        </div>
       </Td>
     </Tr>
   );

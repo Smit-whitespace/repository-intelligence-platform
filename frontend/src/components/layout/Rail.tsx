@@ -63,7 +63,11 @@ export function Rail() {
       aria-label="Primary"
       className="row-span-2 flex flex-col items-center border-r border-border bg-surface px-2 py-2"
     >
-      <div className="flex flex-1 flex-col items-center gap-1">
+      {/* The screens sit mid-height, a shorter reach from the work in the
+          middle of the window; Settings stays at the bottom. The top
+          padding matches Settings' height, so the group centres on the
+          window, not on the space above Settings. */}
+      <div className="flex flex-1 flex-col items-center justify-center gap-1 pt-10">
         {items.map((item) => (
           <RailLink key={item.to} {...item} />
         ))}

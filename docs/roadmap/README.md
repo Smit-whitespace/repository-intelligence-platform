@@ -26,10 +26,14 @@ Documents what has shipped and the forward plan.
 
 The direction and its reasons: [RIP Direction](../superpowers/specs/2026-11-28-rip-direction-design.md) (approved 2026-11-29). The first user is one developer or a small team on their own machines. The promise: every claim can be checked in one click, and code stays local by default. Each sprint gets its own design, and a full entry here, when it is planned.
 
-- **Sprint 17 — Line-level citations.** Every claim in an answer cites code the model was shown. A program checks each citation, and claims without a valid one are marked unverified. Measured on a laptop tier (~8B model) and a desktop tier (~30B model).
-- **Sprint 18 — Model-based neutral review.** The model's judgement on staged changes, labelled as opinion, each finding cited. It sees only the diff and its surrounding code.
-- **Sprint 19 — Code graph.** A Graphify-like graph: which code calls which, imports and exports, what a change affects. It feeds answers and review.
-- **Later — Voice.** Ask by voice and hear answers read aloud, locally ([ADR-0001](../adr/adr-0001-offline-first.md)).
+- **Sprint 17 — UI redesign.** A new shell (icon rail, top bar, project switcher), design tokens with four themes plus System, a shared component kit, a read-only code panel with "Open in editor", and a guard test against hard-coded colours. The Dashboard absorbs the repository statistics, Settings gains MCP commands and Accuracy, and eval runs are saved to `.eval-runs/`.
+- **Sprint 18 — Line-level citations.** Every claim in an answer cites code the model was shown. A program checks each citation, and claims without a valid one are marked unverified. Measured on a laptop tier (~8B model) and a desktop tier (~30B model).
+- **Sprint 19 — Model-based neutral review.** The model's judgement on staged changes, labelled as opinion, each finding cited. It sees only the diff and its surrounding code.
+- **Sprint 20 — Code graph.** A Graphify-like graph: which code calls which, imports and exports, what a change affects. It feeds answers and review.
+- **Sprint 21 — Report mode.**
+- **Pause.** Development pauses after Sprint 21.
+- **Later — Saving to disk.**
+- **Later, after saving to disk — Voice.** Ask by voice and hear answers read aloud, locally ([ADR-0001](../adr/adr-0001-offline-first.md)).
 
 ## Format
 

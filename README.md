@@ -227,7 +227,7 @@ The repository contains detailed architecture, development, reference, and proje
 | Repository-aware chat | Reviewable editing |
 |---|---|
 | ![Chat answer citing functions and files](docs/images/chat.png) | ![A pending edit proposal with its diff](docs/images/editing.png) |
-| **Configurable models** | **Repository overview** |
+| **Configurable models** | **Dashboard** |
 | ![Effective model per operation, with thinking off for chat](docs/images/settings.png) | ![Languages, largest and recently modified files](docs/images/repository.png) |
 
 ---

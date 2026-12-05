@@ -48,19 +48,7 @@ function validProjects(persisted: unknown): RecentProject[] {
     : [];
 }
 
-/**
- * The stored list, or, when it is empty, the active project: a user who
- * upgrades from before the list existed has an active project and no list,
- * and would otherwise find the switcher and the Projects screen empty.
- */
-function storedOrActive(persisted: unknown): RecentProject[] {
-  const stored = validProjects(persisted);
-  const active = useProjectStore.getState().activeProject;
-  if (stored.length > 0 || active === null) {
-    return stored;
-  }
-  return [{ ...active, opened_at: new Date().toISOString() }].filter(isRecentProject);
-}
+const STORAGE_NAME = "rip-recent-projects";
 
 export const useRecentProjectsStore = create<RecentProjectsState>()(
   persist(
@@ -90,11 +78,35 @@ export const useRecentProjectsStore = create<RecentProjectsState>()(
         }),
     }),
     {
-      name: "rip-recent-projects",
-      merge: (persisted, current) => ({ ...current, projects: storedOrActive(persisted) }),
+      name: STORAGE_NAME,
+      merge: (persisted, current) => ({ ...current, projects: validProjects(persisted) }),
     },
   ),
 );
+
+/**
+ * A user who upgrades from before the list existed has an active project
+ * and no stored list, and would otherwise find the switcher and the
+ * Projects screen empty: list the active project, once. Remembering it
+ * writes the list, so the entry keeps its time on the next load, and a
+ * list the user has emptied stays empty.
+ */
+function seedFromActiveProject() {
+  const active = useProjectStore.getState().activeProject;
+  if (
+    active === null ||
+    !isRecentProject({ ...active, opened_at: "" }) ||
+    localStorage.getItem(STORAGE_NAME) !== null
+  ) {
+    return;
+  }
+  useRecentProjectsStore.getState().remember(active);
+}
+
+// Local storage hydrates while the store is created, before a listener
+// could be added; later rehydrations call the listener.
+useRecentProjectsStore.persist.onFinishHydration(seedFromActiveProject);
+if (useRecentProjectsStore.persist.hasHydrated()) seedFromActiveProject();
 
 /** Makes a recent project the active one and moves it to the top of the list. */
 export function openRecentProject(project: RecentProject, now = new Date()) {

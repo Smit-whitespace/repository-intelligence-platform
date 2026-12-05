@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { useProjectStore } from "./projectStore";
 import {
   MAX_RECENT_PROJECTS,
@@ -107,16 +107,29 @@ describe("rehydration", () => {
     expect(await rehydrateWith(null)).toEqual([]);
   });
 
-  it("lists the active project when none are stored, as after an upgrade", async () => {
+  it("lists the active project once when no list was ever stored, as after an upgrade", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      useProjectStore.setState({ activeProject: info("A:/active", "active") });
+      localStorage.removeItem("rip-recent-projects");
+
+      vi.setSystemTime(new Date("2026-03-01T00:00:00Z"));
+      await useRecentProjectsStore.persist.rehydrate();
+      vi.setSystemTime(new Date("2026-03-02T00:00:00Z"));
+      await useRecentProjectsStore.persist.rehydrate();
+
+      expect(useRecentProjectsStore.getState().projects).toEqual([
+        { ...info("A:/active", "active"), opened_at: "2026-03-01T00:00:00.000Z" },
+      ]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("keeps a list the user emptied empty, active project or not", async () => {
     useProjectStore.setState({ activeProject: info("A:/active", "active") });
 
-    expect(await rehydrateWith({ projects: [] })).toEqual([
-      { ...info("A:/active", "active"), opened_at: expect.any(String) },
-    ]);
-
-    localStorage.removeItem("rip-recent-projects");
-    await useRecentProjectsStore.persist.rehydrate();
-    expect(useRecentProjectsStore.getState().projects.map((p) => p.name)).toEqual(["active"]);
+    expect(await rehydrateWith({ projects: [] })).toEqual([]);
   });
 
   it("adds nothing to a stored list, or without an active project", async () => {

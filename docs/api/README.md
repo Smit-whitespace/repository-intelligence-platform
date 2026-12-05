@@ -65,7 +65,9 @@ Initiates the full project initialization pipeline (validate → persist → sca
 | GET | `/repository/scan` | `scanRepository` | Entries only |
 | GET | `/repository/summary` | `getRepositorySummary` | Summary only |
 
-**Query:** `root_directory: Path` (all three)
+**Query:** `root_directory: Path` (all three); `refresh: bool = false` on `/repository/index` and `/repository/summary`.
+
+The scan is cached per resolved root and reused while the tree is unchanged (same paths, sizes and modification times). `refresh=true` rescans anyway, e.g. the Dashboard's "Rescan" (`GET /repository/index?root_directory=...&refresh=true`). `/repository/scan` takes no `refresh` and follows the same cache.
 
 **See:** [Repository Architecture](../architecture/backend/repository.md)
 
@@ -186,6 +188,18 @@ A missing API key or unusable configuration returns **400** with a message namin
 | GET | `/system/status` | `getSystemStatus` | Backend and provider health |
 | GET | `/system/capabilities` | `getSystemCapabilities` | Feature discovery for frontend |
 | GET | `/system/version` | `getSystemVersion` | Application + API version info |
+| GET | `/system/eval-runs` | `listEvalRuns` | Latest saved eval run of each kind |
+| GET | `/system/mcp-connection` | `getMcpConnection` | Commands that connect an MCP client to a repository |
+
+### GET /system/eval-runs
+
+**Response:** `EvalRunsResponse` — `runs` (the newest run of each kind, in the order `retrieval`, `answers`, `review`; kinds with no run are left out) and `directory` (the folder the eval commands save to, `.eval-runs/` at the repository root). Each run: `kind`, `finished_at`, `set` and `model` (or `null`), `summary` (metric name to number), `file` (its file name). Unreadable or malformed files are skipped. Settings shows these under Accuracy.
+
+### GET /system/mcp-connection
+
+**Query:** `root_directory: str` — must be an absolute path (`400` otherwise).
+
+**Response:** `McpConnection` — `python` (the backend's Python executable), `backend_directory`, `root_directory`, `claude_command` (a ready `claude mcp add ...` command) and `mcp_json` (the `.mcp.json` text), with paths quoted for the backend's operating system. Settings shows both under MCP with copy buttons. It does not report whether a server is running.
 
 ---
 

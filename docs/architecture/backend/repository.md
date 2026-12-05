@@ -91,6 +91,8 @@ sequenceDiagram
 
 - **File:** `app/repository/service.py`
 - **Public API:**
+  - `cached_index(root_directory, *, refresh=False) -> RepositoryIndex` — `build_index`, reused while the tree is unchanged (see [Scan cache](#scan-cache))
+  - `fingerprint(root_directory) -> str` — hash of the tree's paths, sizes and modification times
   - `build_index(root_directory) -> RepositoryIndex` — scan + fast enrich + summary
   - `scan(root_directory) -> list[RepositoryEntry]` — convenience wrapper
   - `summary(root_directory) -> RepositorySummary` — convenience wrapper
@@ -124,11 +126,24 @@ sequenceDiagram
 
 ---
 
+### Scan cache
+
+`GET /repository/index`, `/repository/summary` and `/repository/scan` go through `cached_index`, so the Dashboard does not rescan a folder on every visit.
+
+- **Key:** the resolved root (`Path.resolve()`), so two spellings of one folder share an entry.
+- **Freshness:** every call first takes the tree's `fingerprint`: a SHA-256 over each scanned entry's relative path, directory flag, size and `st_mtime_ns`, sorted. It walks the tree and stats each entry but reads no file contents. The cached index is returned while the fingerprint matches; any added, removed, resized or touched file (or directory) rebuilds it with `build_index`.
+- **Forced rescan:** `refresh=True` (the `refresh=true` query on `/repository/index` and `/repository/summary`, sent by the Dashboard's "Rescan") rebuilds even when the fingerprint matches, and stores the result.
+- **Lifetime:** the cache is a dictionary on the `RepositoryService` instance, guarded by a lock. `get_repository_service()` is cached (`lru_cache(maxsize=1)`), so entries last until the backend restarts; nothing is written to disk and there is no size limit (one entry per root asked about).
+
+The frontend keeps TanStack Query's copy under `["repository", "index", root]`; "Rescan" replaces that copy with the refreshed result.
+
+---
+
 ## Invariants
 
 > [!IMPORTANT]
 
-1. Scanning is **stateless** — results are computed fresh each call.
+1. Scanning is **stateless** — the scanner computes results fresh each call. Only `cached_index` keeps a result, and only while the tree's fingerprint is unchanged.
 2. Chunk identifiers are **deterministic** — content-addressed via SHA-256.
 3. No semantic understanding leaves this subsystem raw. Downstream subsystems consume `RepositoryChunk` only.
 4. Metadata extraction has two paths: `enrich_fast` (for `build_index`) and `enrich` (for indexing). They serve different consumers.

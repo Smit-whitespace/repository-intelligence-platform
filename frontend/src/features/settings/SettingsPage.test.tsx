@@ -1,6 +1,7 @@
-import { fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, within } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { ApiError } from "@/lib/api/errors";
 import { useProjectStore } from "@/stores/projectStore";
 import { useThemeStore } from "@/stores/themeStore";
 import type { EvalRun } from "@/types/api";
@@ -8,31 +9,19 @@ import { SettingsPage } from "./SettingsPage";
 
 let runs: EvalRun[] = [];
 
-vi.mock("@/lib/api/endpoints", () => ({
+const { api } = vi.hoisted(() => ({
   api: {
-    systemStatus: vi.fn(async () => ({ active_provider: "ollama" })),
-    activeModel: vi.fn(async () => ({
-      active_model: "qwen3",
-      active_provider: "ollama",
-    })),
-    effectiveModels: vi.fn(async () => ({ models: [] })),
-    models: vi.fn(async () => ({ models: [{ name: "qwen3" }] })),
-    modelConfiguration: vi.fn(async () => ({
-      saved: false,
-      path: "p",
-      display_path: null,
-      api_keys_present: {},
-    })),
-    evalRuns: vi.fn(async () => ({ runs, directory: ".eval-runs" })),
-    mcpConnection: vi.fn(async () => ({
-      python: "py",
-      backend_directory: "b",
-      root_directory: "A:/repo",
-      claude_command: "claude mcp add rip -- py -m app.mcp",
-      mcp_json: "{}",
-    })),
+    systemStatus: vi.fn(),
+    activeModel: vi.fn(),
+    effectiveModels: vi.fn(),
+    models: vi.fn(),
+    modelConfiguration: vi.fn(),
+    evalRuns: vi.fn(),
+    mcpConnection: vi.fn(),
   },
 }));
+
+vi.mock("@/lib/api/endpoints", () => ({ api }));
 
 function renderPage() {
   const client = new QueryClient({
@@ -47,6 +36,24 @@ function renderPage() {
 
 beforeEach(() => {
   runs = [];
+  api.systemStatus.mockResolvedValue({ active_provider: "ollama" });
+  api.activeModel.mockResolvedValue({ active_model: "qwen3", active_provider: "ollama" });
+  api.effectiveModels.mockResolvedValue({ models: [] });
+  api.models.mockResolvedValue({ models: [{ name: "qwen3" }] });
+  api.modelConfiguration.mockResolvedValue({
+    saved: false,
+    path: "p",
+    display_path: null,
+    api_keys_present: {},
+  });
+  api.evalRuns.mockImplementation(async () => ({ runs, directory: ".eval-runs" }));
+  api.mcpConnection.mockResolvedValue({
+    python: "py",
+    backend_directory: "b",
+    root_directory: "A:/repo",
+    claude_command: "claude mcp add rip -- py -m app.mcp",
+    mcp_json: "{}",
+  });
   useProjectStore.setState({ activeProject: null } as never);
   useThemeStore.setState({ theme: "system" });
 });
@@ -101,5 +108,22 @@ describe("SettingsPage", () => {
       await screen.findByText("Open a project to get its connection commands"),
     ).toBeInTheDocument();
     expect(document.body.textContent).not.toMatch(/coming soon/i);
+  });
+
+  it("shows failed model and accuracy requests as request errors, like MCP", async () => {
+    api.models.mockRejectedValue(new ApiError("models broke", 500));
+    api.effectiveModels.mockRejectedValue(new ApiError("effective broke", 500));
+    api.evalRuns.mockRejectedValue(new ApiError("eval runs broke", 500));
+    renderPage();
+
+    const failures = await screen.findAllByRole("heading", { name: "Request failed" });
+    expect(failures).toHaveLength(3);
+    for (const message of ["models broke", "effective broke", "eval runs broke"]) {
+      const failure = failures.find((heading) =>
+        heading.parentElement?.textContent?.includes(message),
+      );
+      expect(failure, message).toBeDefined();
+      expect(within(failure?.parentElement as HTMLElement).getByText(message)).toBeInTheDocument();
+    }
   });
 });

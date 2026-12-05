@@ -1,3 +1,4 @@
+import { ApiErrorState } from "@/components/common/ApiErrorState";
 import { Panel } from "@/components/ui/Panel";
 import { Table, TBody, Td, Th, THead, Tr } from "@/components/ui/Table";
 import { useEvalRuns } from "@/lib/api/queries";
@@ -83,9 +84,7 @@ export function AccuracySection() {
 
   return (
     <Panel title="Accuracy">
-      {evalRuns.isError ? (
-        <p className="text-sm text-danger">{evalRuns.error.message}</p>
-      ) : null}
+      {evalRuns.isError ? <ApiErrorState error={evalRuns.error} /> : null}
       {evalRuns.data && runs.length === 0 ? (
         <p className="text-sm text-muted-foreground">
           No eval runs yet. Run <code className="font-mono">python -m eval --root &lt;path&gt;</code>{" "}

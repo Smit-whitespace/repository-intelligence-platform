@@ -130,10 +130,14 @@ function PrimaryModel() {
         </Button>
       </div>
       {models.isError ? (
-        <p className="mt-3 text-sm text-danger">{models.error.message}</p>
+        <div className="mt-3">
+          <ApiErrorState error={models.error} />
+        </div>
       ) : null}
       {updateActiveModel.isError ? (
-        <p className="mt-3 text-sm text-danger">{updateActiveModel.error.message}</p>
+        <div className="mt-3">
+          <ApiErrorState error={updateActiveModel.error} />
+        </div>
       ) : null}
     </form>
   );
@@ -171,7 +175,9 @@ function EffectiveModels() {
         override beats a capability override, which beats the primary model.
       </p>
       {effective.isError ? (
-        <p className="mt-3 text-sm text-danger">{effective.error.message}</p>
+        <div className="mt-3">
+          <ApiErrorState error={effective.error} />
+        </div>
       ) : null}
       {effective.data ? (
         <div className="mt-4 overflow-x-auto">

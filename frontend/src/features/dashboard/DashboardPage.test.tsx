@@ -275,6 +275,29 @@ describe("DashboardPage", () => {
     });
   });
 
+  it("still shows a running rescan after the filter moves away and back", async () => {
+    const scan = api.repositoryIndex.getMockImplementation();
+    api.repositoryIndex.mockImplementation((root: string, options?: { refresh?: boolean }) =>
+      options?.refresh ? new Promise(() => {}) : scan?.(root),
+    );
+    renderPage();
+    await screen.findAllByText("A:/alpha-big.py");
+    fireEvent.click(screen.getByRole("button", { name: "Rescan" }));
+    await waitFor(() =>
+      expect(api.repositoryIndex).toHaveBeenCalledWith("A:/alpha", { refresh: true }),
+    );
+
+    fireEvent.change(screen.getByLabelText("Project"), { target: { value: "A:/beta" } });
+    await screen.findAllByText("A:/beta-big.py");
+    expect(screen.getByRole("button", { name: "Rescan" })).toBeEnabled();
+
+    fireEvent.change(screen.getByLabelText("Project"), { target: { value: "A:/alpha" } });
+    await screen.findAllByText("A:/alpha-big.py");
+
+    expect(screen.getByRole("button", { name: "Rescan" })).toBeDisabled();
+    expect(screen.getByText("Scanning repository")).toBeInTheDocument();
+  });
+
   it("opens a largest file in the code panel", async () => {
     renderPage();
     const buttons = await screen.findAllByRole("button", { name: "A:/alpha-big.py" });

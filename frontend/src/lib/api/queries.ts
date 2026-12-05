@@ -1,4 +1,4 @@
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useMutationState, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { LineWindow } from "@/features/code/fileWindow";
 import { useUiStore, type CodeTarget } from "@/stores/uiStore";
 import type {
@@ -243,12 +243,28 @@ export function useProjectAvailability(rootDirectory: string | null): ProjectAva
 export function useRescanRepository() {
   const queryClient = useQueryClient();
   return useMutation({
+    mutationKey: RESCAN_MUTATION_KEY,
     mutationFn: (rootDirectory: string) =>
       api.repositoryIndex(rootDirectory, { refresh: true }),
     onSuccess: (index, rootDirectory) => {
       queryClient.setQueryData(queryKeys.repositoryIndex(rootDirectory), index);
     },
   });
+}
+
+const RESCAN_MUTATION_KEY = ["repository", "rescan"] as const;
+
+/**
+ * Whether a rescan of this folder is running. Read from the mutation cache,
+ * not from one `useRescanRepository`, so a screen that comes back to the
+ * folder while its rescan runs still shows it.
+ */
+export function useIsRescanning(rootDirectory: string): boolean {
+  const pending = useMutationState({
+    filters: { mutationKey: RESCAN_MUTATION_KEY, status: "pending" },
+    select: (mutation) => mutation.state.variables,
+  });
+  return pending.includes(rootDirectory);
 }
 
 export function useRepositoryIndex(rootDirectory: string | null) {

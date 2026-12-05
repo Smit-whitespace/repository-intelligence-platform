@@ -16,6 +16,7 @@ import {
   useModels,
   useProjectAvailability,
   useProjectInfo,
+  useIsRescanning,
   useRepositoryIndex,
   useRescanRepository,
   useSystemStatus,
@@ -242,6 +243,7 @@ function Statistics({ root }: { root: string }) {
   // Only rendered once the folder is known to exist, so nothing missing is scanned.
   const repository = useRepositoryIndex(root);
   const rescan = useRescanRepository();
+  const rescanning = useIsRescanning(root);
   const openFile = useUiStore((state) => state.openFile);
 
   const stats = useMemo(
@@ -257,14 +259,14 @@ function Statistics({ root }: { root: string }) {
           <Button
             variant="secondary"
             size="sm"
-            disabled={rescan.isPending}
+            disabled={rescanning}
             onClick={() => rescan.mutate(root)}
           >
             Rescan
           </Button>
         }
       >
-        {repository.isLoading || rescan.isPending ? (
+        {repository.isLoading || rescanning ? (
           <LoadingState label="Scanning repository" />
         ) : null}
         {repository.isError ? <ApiErrorState error={repository.error} /> : null}

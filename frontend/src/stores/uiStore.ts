@@ -20,6 +20,8 @@ type UiState = {
   reloadIfShown: (rootDirectory: string, paths: string[]) => void;
   closeCodePanel: () => void;
   toggleCodePanelMaximized: () => void;
+  /** Back from maximized to beside the screen; the file stays open. */
+  restoreCodePanel: () => void;
 };
 
 /**
@@ -49,4 +51,5 @@ export const useUiStore = create<UiState>((set, get) => ({
   closeCodePanel: () => set({ codePanel: null, codePanelMaximized: false }),
   toggleCodePanelMaximized: () =>
     set((state) => ({ codePanelMaximized: !state.codePanelMaximized })),
+  restoreCodePanel: () => set({ codePanelMaximized: false }),
 }));

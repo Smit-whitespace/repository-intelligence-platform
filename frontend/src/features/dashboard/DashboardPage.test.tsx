@@ -1,8 +1,9 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { QueryClientProvider } from "@tanstack/react-query";
 import { MemoryRouter } from "react-router";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiError } from "@/lib/api/errors";
+import { queryKeys } from "@/lib/api/queries";
 import { queryClient } from "@/lib/api/queryClient";
 import { useProjectStore } from "@/stores/projectStore";
 import { useRecentProjectsStore } from "@/stores/recentProjectsStore";
@@ -186,6 +187,49 @@ describe("DashboardPage", () => {
     await waitFor(() =>
       expect(api.repositoryIndex).toHaveBeenCalledWith("A:/alpha", { refresh: true }),
     );
+  });
+
+  it("keeps a rescan's result with the project it scanned when the filter moves on", async () => {
+    let finishRescan: (index: unknown) => void = () => {};
+    const scan = api.repositoryIndex.getMockImplementation();
+    api.repositoryIndex.mockImplementation((root: string, options?: { refresh?: boolean }) =>
+      options?.refresh
+        ? new Promise((resolve) => {
+            finishRescan = resolve;
+          })
+        : scan?.(root),
+    );
+    renderPage();
+    await screen.findAllByText("A:/alpha-big.py");
+
+    fireEvent.click(screen.getByRole("button", { name: "Rescan" }));
+    await waitFor(() =>
+      expect(api.repositoryIndex).toHaveBeenCalledWith("A:/alpha", { refresh: true }),
+    );
+    fireEvent.change(screen.getByLabelText("Project"), {
+      target: { value: "A:/beta" },
+    });
+    await screen.findAllByText("A:/beta-big.py");
+
+    await act(async () => {
+      finishRescan({
+        summary: { files: 1, directories: 0, total_size_bytes: 500 },
+        entries: [file("A:/alpha-rescanned.py", 500)],
+      });
+    });
+
+    // The rescan has settled once nothing shows it as running.
+    await waitFor(() =>
+      expect(screen.queryByText("Scanning repository")).not.toBeInTheDocument(),
+    );
+    expect(screen.queryAllByText("A:/alpha-rescanned.py")).toHaveLength(0);
+    expect(screen.getAllByText("A:/beta-big.py")).not.toHaveLength(0);
+    expect(queryClient.getQueryData(queryKeys.repositoryIndex("A:/beta"))).toMatchObject({
+      entries: [{ relative_path: "A:/beta-big.py" }, { relative_path: "small.py" }],
+    });
+    expect(queryClient.getQueryData(queryKeys.repositoryIndex("A:/alpha"))).toMatchObject({
+      entries: [{ relative_path: "A:/alpha-rescanned.py" }],
+    });
   });
 
   it("opens a largest file in the code panel", async () => {

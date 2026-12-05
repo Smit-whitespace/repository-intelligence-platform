@@ -156,7 +156,8 @@ function SelectedProject({ project }: { project: ProjectInfo }) {
     return <LoadingState label="Checking project" />;
   }
 
-  return <Statistics root={root} />;
+  // Keyed, so a rescan still running for the previous project is not shown here.
+  return <Statistics key={projectKey(root)} root={root} />;
 }
 
 function Statistics({ root }: { root: string }) {
@@ -167,7 +168,7 @@ function Statistics({ root }: { root: string }) {
   // Only rendered once the folder is known to exist, so nothing missing is scanned.
   const repository = useRepositoryIndex(root);
   const indexStatus = useIndexStatus(root);
-  const rescan = useRescanRepository(root);
+  const rescan = useRescanRepository();
   const openFile = useUiStore((state) => state.openFile);
 
   const stats = useMemo(
@@ -201,7 +202,7 @@ function Statistics({ root }: { root: string }) {
             variant="secondary"
             size="sm"
             disabled={rescan.isPending}
-            onClick={() => rescan.mutate()}
+            onClick={() => rescan.mutate(root)}
           >
             Rescan
           </Button>

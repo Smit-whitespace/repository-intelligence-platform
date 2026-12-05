@@ -225,13 +225,19 @@ export function useProjectAvailability(rootDirectory: string | null): ProjectAva
   return "unknown";
 }
 
-/** Forces a rescan of the folder and replaces the cached statistics with the result. */
-export function useRescanRepository(rootDirectory: string | null) {
+/**
+ * Forces a rescan of a folder (the mutation's variable) and replaces that
+ * folder's cached statistics with the result. The folder travels with the
+ * mutation, not in a closure: a rescan still running when the screen moves
+ * to another project must land in the project it scanned.
+ */
+export function useRescanRepository() {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: () => api.repositoryIndex(rootDirectory ?? "", { refresh: true }),
-    onSuccess: (index) => {
-      queryClient.setQueryData(queryKeys.repositoryIndex(rootDirectory ?? ""), index);
+    mutationFn: (rootDirectory: string) =>
+      api.repositoryIndex(rootDirectory, { refresh: true }),
+    onSuccess: (index, rootDirectory) => {
+      queryClient.setQueryData(queryKeys.repositoryIndex(rootDirectory), index);
     },
   });
 }

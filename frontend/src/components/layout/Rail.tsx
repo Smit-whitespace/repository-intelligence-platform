@@ -8,6 +8,7 @@ import {
 } from "lucide-react";
 import { NavLink } from "react-router";
 import { cn } from "@/lib/utils/cn";
+import { useUiStore } from "@/stores/uiStore";
 
 type RailItem = { to: string; label: string; icon: LucideIcon };
 
@@ -21,11 +22,17 @@ const items: RailItem[] = [
 const settings: RailItem = { to: "/settings", label: "Settings", icon: Settings };
 
 function RailLink({ to, label, icon: Icon }: RailItem) {
+  const restoreCodePanel = useUiStore((state) => state.restoreCodePanel);
+
   return (
     <NavLink
       to={to}
       aria-label={label}
       title={label}
+      // A maximized code panel covers the screen. Another screen restores it
+      // (AppShell); so does the current screen's own item, which does not
+      // navigate.
+      onClick={() => restoreCodePanel()}
       className={({ isActive }) =>
         cn(
           "relative flex h-10 w-10 items-center justify-center rounded-md transition-colors",

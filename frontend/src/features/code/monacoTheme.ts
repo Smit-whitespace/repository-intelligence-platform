@@ -17,18 +17,34 @@ export type MonacoThemeData = {
   colors: Record<string, string>;
 };
 
-/** Monaco theme colour keys and the app token each one takes. */
+/**
+ * Monaco theme colour keys and the app token each one takes. Every colour
+ * that draws text is here and meets WCAG AA on its background: code text
+ * on `code-background`, widget text (find, hover) on `surface-raised`.
+ */
 const EDITOR_COLORS: ReadonlyArray<readonly [string, ColorToken]> = [
   ["editor.background", "code-background"],
   ["editorGutter.background", "code-background"],
   ["editor.foreground", "foreground"],
   ["editorLineNumber.foreground", "muted-foreground"],
   ["editorLineNumber.activeForeground", "foreground"],
+  ["editorLineNumber.dimmedForeground", "muted-foreground"],
+  ["editorLink.activeForeground", "accent"],
+  // Bracket pair colourisation (on by default) cycles through these by
+  // nesting level; three hues, repeated so no level keeps Monaco's colour.
+  ["editorBracketHighlight.foreground1", "accent"],
+  ["editorBracketHighlight.foreground2", "warning"],
+  ["editorBracketHighlight.foreground3", "success"],
+  ["editorBracketHighlight.foreground4", "accent"],
+  ["editorBracketHighlight.foreground5", "warning"],
+  ["editorBracketHighlight.foreground6", "success"],
+  ["editorBracketHighlight.unexpectedBracket.foreground", "danger"],
   ["editorCursor.foreground", "accent"],
   ["editor.selectionBackground", "selection"],
   ["editor.inactiveSelectionBackground", "selection"],
   ["editorIndentGuide.background1", "border"],
   ["editorWidget.background", "surface-raised"],
+  ["editorWidget.foreground", "foreground"],
   ["editorWidget.border", "border"],
   ["focusBorder", "focus"],
 ];

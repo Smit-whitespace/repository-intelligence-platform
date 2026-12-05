@@ -5,13 +5,35 @@ import { contrastRatio, RESOLVED_THEMES, themeProperties } from "@/test/themeTok
 import type { ResolvedTheme } from "@/theme/resolveTheme";
 import { buildMonacoTheme } from "./monacoTheme";
 
-/** Monaco's base themes, read as text: Monaco itself never loads in tests. */
-const baseThemes = readFileSync(
-  createRequire(import.meta.url).resolve(
-    "monaco-editor/esm/vs/editor/standalone/common/themes.js",
+/** A Monaco source file, read as text: Monaco itself never loads in tests. */
+function monacoSource(file: string): string {
+  return readFileSync(
+    createRequire(import.meta.url).resolve(`monaco-editor/esm/vs/${file}`),
+    "utf-8",
+  );
+}
+
+const baseThemes = monacoSource("editor/standalone/common/themes.js");
+
+/**
+ * The bracket pair colours this Monaco defines (on by default): editor
+ * colours, not token rules, so the base theme scopes do not include them.
+ */
+const BRACKET_COLORS = [
+  ...monacoSource("editor/common/core/editorColorRegistry.js").matchAll(
+    /registerColor\('(editorBracketHighlight\.[\w.]*foreground\w*)'/gi,
   ),
-  "utf-8",
-);
+].map(([, id]) => id);
+
+/** Editor colours that paint text on the code background. */
+const CODE_TEXT_COLORS = [
+  "editor.foreground",
+  "editorLineNumber.foreground",
+  "editorLineNumber.activeForeground",
+  "editorLineNumber.dimmedForeground",
+  "editorLink.activeForeground",
+  ...BRACKET_COLORS,
+];
 
 /** The token scopes a Monaco base theme gives a foreground colour. */
 function baseForegroundScopes(name: "vs" | "vs_dark"): string[] {
@@ -45,27 +67,41 @@ describe("buildMonacoTheme", () => {
     }
   });
 
-  it("keeps every text colour at WCAG AA on the code background", () => {
+  it("knows the bracket pair colours of this Monaco", () => {
+    expect(BRACKET_COLORS).toContain("editorBracketHighlight.foreground1");
+    expect(BRACKET_COLORS).toContain("editorBracketHighlight.unexpectedBracket.foreground");
+  });
+
+  it("keeps every text colour at WCAG AA on its background", () => {
     const failures: string[] = [];
 
     for (const theme of RESOLVED_THEMES) {
       const { data, codeBackground } = themeFor(theme);
-      const textColors: Array<[string, string | undefined]> = [
-        ...data.rules.map((rule): [string, string | undefined] => [
+      // [what, text colour, background it is drawn on]
+      const textColors: Array<[string, string | undefined, string | undefined]> = [
+        ...data.rules.map((rule): [string, string | undefined, string] => [
           `rule "${rule.token}"`,
           rule.foreground,
+          codeBackground,
         ]),
-        ["editor.foreground", data.colors["editor.foreground"]],
-        ["editorLineNumber.foreground", data.colors["editorLineNumber.foreground"]],
-        ["editorLineNumber.activeForeground", data.colors["editorLineNumber.activeForeground"]],
+        ...CODE_TEXT_COLORS.map((key): [string, string | undefined, string] => [
+          key,
+          data.colors[key],
+          codeBackground,
+        ]),
+        [
+          "editorWidget.foreground",
+          data.colors["editorWidget.foreground"],
+          data.colors["editorWidget.background"],
+        ],
       ];
 
-      for (const [name, color] of textColors) {
-        if (color === undefined) {
+      for (const [name, color, background] of textColors) {
+        if (color === undefined || background === undefined) {
           failures.push(`${theme}: ${name} has no colour`);
           continue;
         }
-        const ratio = contrastRatio(color, codeBackground);
+        const ratio = contrastRatio(color, background);
         if (ratio < 4.5) {
           failures.push(`${theme}: ${name} is ${ratio.toFixed(2)}:1`);
         }

@@ -9,16 +9,18 @@
 
 The project uses semantic versioning: `MAJOR.MINOR.PATCH`.
 
-Current version: `1.3.0`.
+Current version: `1.4.0`.
 
 The version lives in three files that must agree; a test
 (`backend/tests/test_version.py`) fails if they drift:
 
 - `backend/app/core/version.py`: the API, the OpenAPI document and the MCP
-  server read `APPLICATION_VERSION` here.
+  server read `APPLICATION_VERSION` here, and the Dashboard shows it.
 - `pyproject.toml`: the Python package version.
 - `frontend/package.json` (and the root entries of `package-lock.json`): the
-  sidebar shows it, injected at build time by `vite.config.ts`.
+  frontend package version. `vite.config.ts` still injects it as
+  `__APP_VERSION__`, but no screen has shown it since Sprint 17 removed the
+  sidebar.
 
 ## Continuous Integration
 
@@ -41,8 +43,8 @@ repository's branch protection settings for `main`.
    ```powershell
    git switch main
    git pull
-   git tag -a v1.3.0 -m "v1.3.0"
-   git push origin v1.3.0
+   git tag -a v1.4.0 -m "v1.4.0"
+   git push origin v1.4.0
    ```
 
 Tags before `v1.0.0` (up to `v0.13.0`) mark the sprint freezes below.

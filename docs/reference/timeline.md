@@ -197,7 +197,7 @@ gantt
 
 ---
 
-### Sprint 17 — UI Redesign
+### Sprint 17 — UI Redesign (v1.4.0)
 
 **Objective:** A shell for the features ahead, real themes, and every screen moved onto it.
 

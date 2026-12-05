@@ -217,6 +217,23 @@ This document traces how the architecture evolved across major milestones. Each 
 
 ---
 
+## Sprint 17 — UI Redesign
+
+**Objective:** Build the shell the next sprints plug into, give RIP real themes, and move every screen onto it.
+
+**Introduced:**
+- An app shell: icon rail, top bar with a project switcher over recent projects, and a read-only Monaco code panel that opens a file at a line, with "Open in editor"
+- Colour and font tokens for four themes plus System, every text pair at WCAG AA, and a guard test that fails on colour literals in components
+- A shared component kit; Chat, Editing, Projects, Dashboard and Settings rebuilt on it; the Repository page folded into the Dashboard
+- Backend: a repository scan cached until the tree changes, `GET /system/eval-runs` (eval runs saved to `.eval-runs/`), and `GET /system/mcp-connection`
+
+**Key Decisions:**
+- Tokens replace Tailwind's palette, fonts come from system stacks, and Monaco loads only its editor worker, lazily ([design](../superpowers/specs/2026-12-03-ui-redesign-design.md))
+
+**See:** [Sprint 17 freeze report](../sprints/sprint-17.md), [Frontend overview](frontend/overview.md)
+
+---
+
 ## Related Documents
 
 | Document | Link |
@@ -229,3 +246,4 @@ This document traces how the architecture evolved across major milestones. Each 
 | Sprint 14 | [sprints/sprint-14.md](../sprints/sprint-14.md) |
 | Sprint 15 | [sprints/sprint-15.md](../sprints/sprint-15.md) |
 | Sprint 16 | [sprints/sprint-16.md](../sprints/sprint-16.md) |
+| Sprint 17 | [sprints/sprint-17.md](../sprints/sprint-17.md) |

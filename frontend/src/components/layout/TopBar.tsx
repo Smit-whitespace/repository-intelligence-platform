@@ -19,7 +19,8 @@ export function TopBar() {
           title="Repository Intelligence Platform"
           className="h-6 w-6 shrink-0"
         />
-        <ProjectSwitcher />
+        {/* Its project checks need the token; signed out there is nothing to switch. */}
+        {signedIn ? <ProjectSwitcher /> : null}
       </div>
       <div className="flex min-w-0 items-center gap-4 text-xs text-muted-foreground">
         <div className="flex items-center gap-2">

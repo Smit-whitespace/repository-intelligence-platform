@@ -69,7 +69,7 @@ After Sprint 17:
 | 6 — App shell | Icon rail and top bar; main and the code panel each scroll on their own | ✅ |
 | 7 — Recent projects | Project switcher over the ten most recent projects, availability checked | ✅ |
 | 8 — Code panel | Read-only Monaco at a line, more lines loaded while scrolling, maximize, "Open in editor" | ✅ |
-| 9–13 — Screens | Chat, Editing, Projects, Dashboard, Settings on the shell; file links open the code panel | ✅ |
+| 9–13 — Screens | Chat, Editing, Projects, Dashboard, Settings on the shell; a file in a proposal or on the Dashboard opens the code panel | ✅ |
 | 14 — Colour guard and docs | Guard test over every source file; docs and roadmap | ✅ |
 | Polish | Selected code, danger badge, Tailwind palette, recents seed, rescan state, narrow tables, rail | ✅ |
 
@@ -89,7 +89,8 @@ Checked by hand in the browser: themes, the shell, recent projects, the code pan
 
 ## Known Technical Debt
 
-- **Not checked by hand:** "Open in editor" launching VS Code, and a chat answer's file link or an Editing proposal opening the code panel with a model answering. No model was running during the checks; both are covered by tests.
+- **Not checked by hand:** "Open in editor" launching VS Code. Its link was checked (`vscode://file/<root>/<path>`), and an Editing proposal from qwen3:8b and a Dashboard file were checked opening the code panel, while recording the README demo.
+- **A local model's proposal can be refused.** On the first try qwen3:8b copied a `search` text inexactly and RIP refused the proposal, as designed. The next try, with the files to change named, passed. This is older than Sprint 17; it was seen while recording the demo.
 - **Monaco is large.** Its lazy chunk is 3.7 MB (950 kB gzipped); it loads only when the code panel first opens.
 - **Selected code loses its syntax colours.** It is drawn in the foreground colour, because not every syntax colour keeps AA contrast on the selection.
 - **Recent projects live in one browser's storage**, with no sync across tabs or browsers.

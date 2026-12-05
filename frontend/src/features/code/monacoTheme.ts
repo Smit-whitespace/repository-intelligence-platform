@@ -121,7 +121,10 @@ export type EditorRange = {
  * Selected text is drawn in the foreground colour, as `::selection` does in
  * the rest of the app: not every syntax colour keeps AA contrast on the
  * selection, the foreground does. (Monaco recolours selected text itself
- * only in its high-contrast themes.) A token class, so it follows the theme.
+ * only in its high-contrast themes.) styles.css colours the class from the
+ * foreground token. Not a Tailwind class: Monaco keeps only letters, digits,
+ * `-` and `_` of a decoration's class, so `!text-foreground` would lose its
+ * `!` and with it the win over Monaco's token colours.
  */
 export function selectedTextDecorations(selections: readonly EditorRange[]) {
   return selections
@@ -129,7 +132,7 @@ export function selectedTextDecorations(selections: readonly EditorRange[]) {
       (range) =>
         range.startLineNumber !== range.endLineNumber || range.startColumn !== range.endColumn,
     )
-    .map((range) => ({ range, options: { inlineClassName: "!text-foreground" } }));
+    .map((range) => ({ range, options: { inlineClassName: "selected-code" } }));
 }
 
 /**

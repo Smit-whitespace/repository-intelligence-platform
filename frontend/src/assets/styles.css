@@ -165,6 +165,16 @@ body {
 }
 
 /*
+ * Selected text in the code panel (MonacoView marks it, see monacoTheme.ts)
+ * takes the foreground colour too. Monaco colours tokens with
+ * `.monaco-editor .mtkN` and bracket pairs with
+ * `.monaco-editor .bracket-highlighting-N`; this selector is more specific.
+ */
+.monaco-editor .view-line span.selected-code {
+  color: hsl(var(--color-foreground));
+}
+
+/*
  * The default keyboard focus ring. It lives in the base layer so that a
  * component's own focus style (`outline-none` plus a focus border or ring)
  * can replace it; outside a layer it came after Tailwind's utilities and

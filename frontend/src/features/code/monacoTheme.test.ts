@@ -114,9 +114,12 @@ describe("buildMonacoTheme", () => {
   it("draws selected text in the foreground colour, which keeps AA on the selection", () => {
     const selection = { startLineNumber: 2, startColumn: 5, endLineNumber: 4, endColumn: 1 };
 
-    expect(selectedTextDecorations([selection])).toEqual([
-      { range: selection, options: { inlineClassName: "!text-foreground" } },
+    const decorations = selectedTextDecorations([selection]);
+    expect(decorations).toEqual([
+      { range: selection, options: { inlineClassName: "selected-code" } },
     ]);
+    // Monaco turns any other character in a decoration's class into a space.
+    expect(decorations[0].options.inlineClassName).toMatch(/^[a-z0-9_-]+$/i);
 
     const failures: string[] = [];
     for (const theme of RESOLVED_THEMES) {

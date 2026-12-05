@@ -13,12 +13,11 @@ export function LoadingState({ label = "Loading", className }: LoadingStateProps
         className,
       )}
     >
-      <div className="flex items-center gap-1.5">
-        <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-[#4F8CFF]" />
-        <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-[#8B5CF6] [animation-delay:150ms]" />
-        <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-[#4F8CFF] [animation-delay:300ms]" />
-      </div>
-      <span className="text-sm text-[#7A8599]">{label}</span>
+      <span
+        className="h-1.5 w-1.5 animate-pulse rounded-full bg-accent"
+        aria-hidden="true"
+      />
+      <span className="text-sm text-muted-foreground">{label}</span>
     </div>
   );
 }

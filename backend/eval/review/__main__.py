@@ -23,6 +23,7 @@ from eval.review.history import (
 )
 from eval.review.external import LIMITATION, load_external_labels, run_external
 from eval.review.planted import PlantedResult, run_planted
+from eval.runs import default_run_path, run_record
 
 
 def _print_planted(result: PlantedResult) -> None:
@@ -95,9 +96,11 @@ def main() -> None:
     }
 
     unlabelled_count = 0
+    history_rate: float | None = None
     if args.history_repo is not None:
         history = run_history(args.history_repo, args.limit)
-        rate, unlabelled_count = _print_history(history)
+        history_rate, unlabelled_count = _print_history(history)
+        rate = history_rate
         labels = load_labels()
         output["history"] = {
             "commits": history.commit_count,
@@ -143,9 +146,21 @@ def main() -> None:
         print("External set: not collected")
         output["external"] = "not collected"
 
-    if args.json_path is not None:
-        args.json_path.parent.mkdir(parents=True, exist_ok=True)
-        args.json_path.write_text(json.dumps(output, indent=2), encoding="utf-8")
+    summary: dict[str, float | int] = {
+        "planted_recall": planted.recall,
+        "planted_cases": planted.cases,
+        "clean_false_alarms": planted.clean_false_alarms,
+    }
+    if history_rate is not None:
+        summary["false_alarms_per_commit"] = history_rate
+
+    path = args.json_path or default_run_path("review")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(
+        json.dumps({**run_record("review", summary), **output}, indent=2),
+        encoding="utf-8",
+    )
+    print(f"Saved: {path}")
 
     if unlabelled_count:
         print(f"FAILED: {unlabelled_count} history findings have no label in history_labels.json")

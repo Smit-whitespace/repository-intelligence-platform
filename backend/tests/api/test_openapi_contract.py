@@ -100,6 +100,14 @@ def test_openapi_contract_metadata() -> None:
             "/api/v1/system/version",
         ): "getSystemVersion",
         (
+            "GET",
+            "/api/v1/system/eval-runs",
+        ): "listEvalRuns",
+        (
+            "GET",
+            "/api/v1/system/mcp-connection",
+        ): "getMcpConnection",
+        (
             "POST",
             "/api/v1/editing/edit",
         ): "planEdit",

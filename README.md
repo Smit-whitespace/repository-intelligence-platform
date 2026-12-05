@@ -26,11 +26,19 @@ Instead of treating a repository as a collection of isolated text chunks, RIP pr
 
 - **✏️ Reviewable Editing** — Describe a change (or let an agent propose one), review the diff, then apply it. Edits are exact search/replace operations applied by proposal id, with a snapshot, all-or-nothing writes, conflict detection, rollback, and your own validation commands (for example `pytest -q`) run afterwards.
 
-- **🤖 MCP Server for AI Agents** — `python -m app.mcp_server --root <repo>` gives Claude Code, Claude Desktop and other MCP clients read, search, symbol, semantic-search, reindex and (opt-in) editing tools for one repository.
+- **🛡️ Checks Before Commit** — `rip review --staged` checks staged changes for what AI coding tools tend to get wrong: secrets copied into tests or example files, weakened tests, silenced errors. Patterns only, no model, no network; an optional pre-commit hook runs it on every commit.
+
+- **🤖 MCP Server for AI Agents** — `python -m app.mcp_server --root <repo>` gives Claude Code, Claude Desktop and other MCP clients read, search, symbol, semantic-search, reindex and (opt-in) editing tools for one repository. Settings shows the exact command to connect one.
 
 - **🧩 Configurable Models** — A required primary model, optional per-capability and per-task overrides, and a separate embedding model; Ollama, any OpenAI-compatible API, or Anthropic. The Settings page shows which model each operation uses and why.
 
-- **♻️ Always-Current Search** — Respects `.gitignore`, and reindexing embeds only changed files, so agents can reindex after every edit.
+- **♻️ Always-Current Search** — Respects `.gitignore`. Chat and semantic search first update the files changed since indexing, so answers reflect the code as it is now.
+
+- **🖥️ Code Beside the Screen** — Click a file in a proposed edit (it opens at the change) or on the Dashboard, and a read-only code panel shows it beside the screen you're on; "Open in editor" jumps to it in VS Code. An icon rail and a project switcher over your recent projects keep every screen one click away.
+
+- **🎨 Themes** — Workbench dark and light, Paper, and Instrument, or follow the system. Text meets WCAG AA contrast in every theme, checked by a test for each colour pair the screens use.
+
+- **📊 Dashboard and Accuracy** — Index state, languages, and the largest and recently changed files of the open project or any recent one. Settings shows the latest measured search, answer and review accuracy, from runs saved in `.eval-runs/`.
 
 - **📁 Project Management** — Open a local project and let RIP manage repository scanning, indexing state, and project-local persistence.
 
@@ -208,7 +216,7 @@ The internal packages kept their names, so the MCP launch command is unchanged a
 The repository contains detailed architecture, development, reference, and project-direction documentation.
 
 - [**START-HERE**](docs/START-HERE.md) — Begin here if you're new to the project
-- [**Architecture Overview**](docs/architecture/README.md) — System structure and architectural decisions
+- [**Architecture Overview**](docs/architecture/system-overview.md) — System structure and architectural decisions
 - [**Vision & Roadmap**](docs/vision/README.md) — Project direction and future plans
 - [**Development Guide**](docs/development/environment.md) — Development environment setup
 - [**API Reference**](docs/api/README.md) — API documentation
@@ -220,15 +228,15 @@ The repository contains detailed architecture, development, reference, and proje
 
 ## 📸 Screenshots
 
-![RIP answering a repository question, then applying a reviewed edit with tests passing](docs/images/demo.gif)
+![RIP answering a repository question, then a proposed edit reviewed beside the file in the code panel and applied with tests passing](docs/images/demo.gif)
 
-*Ask about the code, review a proposed change, apply it with validation. ([MP4](docs/images/demo.mp4))*
+*Ask about the code, review a proposed change next to the file it changes, apply it with validation. The waits for the local model are sped up. ([MP4](docs/images/demo.mp4))*
 
 | Repository-aware chat | Reviewable editing |
 |---|---|
-| ![Chat answer citing functions and files](docs/images/chat.png) | ![A pending edit proposal with its diff](docs/images/editing.png) |
-| **Configurable models** | **Repository overview** |
-| ![Effective model per operation, with thinking off for chat](docs/images/settings.png) | ![Languages, largest and recently modified files](docs/images/repository.png) |
+| ![Chat answer naming the functions and files involved](docs/images/chat.png) | ![An applied edit with validation passed, its diff, and the changed file in the code panel](docs/images/editing.png) |
+| **Settings (Workbench light)** | **Dashboard** |
+| ![The effective model per operation and the theme choice, in the Workbench light theme](docs/images/settings.png) | ![Index state and repository statistics, with a file open in the code panel](docs/images/dashboard.png) |
 
 ---
 
@@ -236,14 +244,15 @@ The repository contains detailed architecture, development, reference, and proje
 
 RIP is under active development.
 
-Repository scanning, indexing, retrieval, chat, reviewable editing, model configuration, and the MCP server are functional and covered by tests:
+Repository scanning, indexing, retrieval, chat, reviewable editing, checks before commit, model configuration, the MCP server and the app's themes and code panel are functional and covered by tests:
 
 ```text
 repository → indexing → retrieval → chat → editing
                                   ↘ MCP server for agents
+staged changes → rip review → pre-commit hook
 ```
 
-The current focus is on strengthening repository intelligence, improving the developer experience, and evolving the system without sacrificing its local-first and modular architecture.
+Next on the [roadmap](docs/roadmap/README.md): line-level citations, where every claim in an answer cites code the model was shown and a click opens the code panel at that line.
 
 See the [vision document](docs/vision/README.md) for the broader project direction.
 

@@ -27,6 +27,7 @@ from eval.answer_quality import load_repository
 from eval.answer_quality import summarize_scores
 from eval.benchmarks import BENCHMARKS
 from eval.holdout import HOLDOUT
+from eval.runs import default_run_path, run_record
 
 
 def _percent(
@@ -58,7 +59,10 @@ def main() -> None:
     parser.add_argument(
         "--json",
         type=Path,
-        help="Also write every answer and its score here.",
+        help=(
+            "Write every answer and its score here "
+            "(default: a new file under .eval-runs/)."
+        ),
     )
 
     args = parser.parse_args()
@@ -107,18 +111,26 @@ def main() -> None:
         f"{summary['words']:.0f} words, {summary['seconds']:.1f}s each",
     )
 
-    if args.json:
-        args.json.write_text(
-            json.dumps(
-                {
-                    "model": f"{model.provider}/{model.model}",
-                    "summary": summary,
-                    "answers": [asdict(score) for score in scores],
-                },
-                indent=2,
-            ),
-            encoding="utf-8",
-        )
+    path = args.json or default_run_path("answers")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(
+        json.dumps(
+            {
+                **run_record(
+                    "answers",
+                    # A metric with no data is absent, not null.
+                    {key: value for key, value in summary.items() if value is not None},
+                    set_name=args.set,
+                    model=f"{model.provider}/{model.model}",
+                ),
+                "answers": [asdict(score) for score in scores],
+            },
+            indent=2,
+        ),
+        encoding="utf-8",
+    )
+
+    print(f"Saved: {path}")
 
 
 if __name__ == "__main__":

@@ -1,21 +1,25 @@
-import { useEffect } from "react";
+import { useLayoutEffect } from "react";
 import type { ReactNode } from "react";
-import { useThemeStore } from "@/stores/themeStore";
+import { DARK_THEMES, type ResolvedTheme } from "@/theme/resolveTheme";
+import { useResolvedTheme } from "@/theme/useResolvedTheme";
 
 type ThemeProviderProps = {
   children: ReactNode;
 };
 
+/** `data-theme` selects the token block in styles.css; `dark` drives Tailwind's `dark:`. */
+function applyTheme(theme: ResolvedTheme) {
+  const root = document.documentElement;
+  root.dataset.theme = theme;
+  root.classList.toggle("dark", DARK_THEMES.has(theme));
+}
+
 export function ThemeProvider({ children }: ThemeProviderProps) {
-  const theme = useThemeStore((state) => state.theme);
+  const theme = useResolvedTheme();
 
-  useEffect(() => {
-    const root = document.documentElement;
-    const systemDark =
-      window.matchMedia?.("(prefers-color-scheme: dark)").matches ?? false;
-    const shouldUseDark = theme === "dark" || (theme === "system" && systemDark);
-
-    root.classList.toggle("dark", shouldUseDark);
+  // A layout effect, so a stored theme is applied before the first paint.
+  useLayoutEffect(() => {
+    applyTheme(theme);
   }, [theme]);
 
   return children;

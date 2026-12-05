@@ -2,8 +2,11 @@ import type {
   ActiveModelResponse,
   EditProposal,
   EffectiveModelsResponse,
+  EvalRunsResponse,
+  FileContent,
   FreshnessResult,
   HealthResponse,
+  McpConnection,
   ModelConfigurationView,
   ModelsResponse,
   OpenProjectRequest,
@@ -28,6 +31,11 @@ export const api = {
   health: () => request<HealthResponse>("/health"),
   systemStatus: () => request<SystemStatus>("/system/status"),
   systemVersion: () => request<SystemVersion>("/system/version"),
+  evalRuns: () => request<EvalRunsResponse>("/system/eval-runs"),
+  mcpConnection: (rootDirectory: string) =>
+    request<McpConnection>(
+      pathWithQuery("/system/mcp-connection", { root_directory: rootDirectory }),
+    ),
   models: () => request<ModelsResponse>("/models"),
   activeModel: () => request<ActiveModelResponse>("/settings/model"),
   effectiveModels: () => request<EffectiveModelsResponse>("/models/effective"),
@@ -91,10 +99,20 @@ export const api = {
         root_directory: rootDirectory,
       }),
     ),
-  repositoryIndex: (rootDirectory: string) =>
+  repositoryIndex: (rootDirectory: string, options: { refresh?: boolean } = {}) =>
     request<RepositoryIndex>(
       pathWithQuery("/repository/index", {
         root_directory: rootDirectory,
+        ...(options.refresh ? { refresh: "true" } : {}),
+      }),
+    ),
+  readFile: (rootDirectory: string, path: string, startLine: number, endLine: number) =>
+    request<FileContent>(
+      pathWithQuery("/workspace/file", {
+        root_directory: rootDirectory,
+        path,
+        start_line: String(startLine),
+        end_line: String(endLine),
       }),
     ),
 };

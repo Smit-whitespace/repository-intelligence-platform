@@ -91,4 +91,45 @@ describe("api endpoints", () => {
       }),
     );
   });
+
+  it("requests eval runs and the MCP connection for a project", async () => {
+    const urls: string[] = [];
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      urls.push(String(input));
+      return new Response(JSON.stringify({}), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    await api.evalRuns();
+    await api.mcpConnection("A:/repo");
+
+    expect(urls).toEqual([
+      "/api/v1/system/eval-runs",
+      "/api/v1/system/mcp-connection?root_directory=A%3A%2Frepo",
+    ]);
+  });
+
+  it("requests a forced rescan only when refresh is set", async () => {
+    const fetchMock = vi.fn(
+      async () =>
+        new Response(
+          JSON.stringify({
+            summary: { files: 0, directories: 0, total_size_bytes: 0 },
+            entries: [],
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        ),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    await api.repositoryIndex("A:/repo", { refresh: true });
+    await api.repositoryIndex("A:/repo");
+
+    const urls = fetchMock.mock.calls.map((call) => String((call as unknown[])[0]));
+    expect(urls[0]).toBe("/api/v1/repository/index?root_directory=A%3A%2Frepo&refresh=true");
+    expect(urls[1]).toBe("/api/v1/repository/index?root_directory=A%3A%2Frepo");
+  });
 });

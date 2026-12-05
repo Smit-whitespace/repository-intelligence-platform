@@ -180,6 +180,8 @@ uv run python -m eval.review --external <dir>
 
 Running the checks is offline. The external set was collected once, with the network, by `eval/review/collect_external.py`; each diff records its source URL and licence.
 
+Each run is also saved to `.eval-runs/` at the repository root as `review-<UTC time>.json` (for example `review-20261205T101500Z.json`) unless `--json` names another file. The file holds the full report plus `kind`, `finished_at` and a `summary` of `planted_recall`, `planted_cases`, `clean_false_alarms` and, when `--history-repo` was given and measured at least one commit (the rate is per commit), `false_alarms_per_commit`. Settings → Accuracy shows the latest run of each kind (`GET /system/eval-runs`); `.eval-runs/` is not committed.
+
 Results (2026-11-29, after the final-review fixes, including the per-line long-line rule):
 
 | Set | Result |

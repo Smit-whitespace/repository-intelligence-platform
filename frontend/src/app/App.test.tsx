@@ -6,6 +6,7 @@ import {
   signInFromUrl,
   useAuthStore,
 } from "@/stores/authStore";
+import { router } from "./router/router";
 import { App } from "./App";
 
 const responses: Record<string, unknown> = {
@@ -114,9 +115,7 @@ describe("App", () => {
   it("bootstraps the application shell", async () => {
     render(<App />);
 
-    expect(
-      screen.getByText("Repository Intelligence Platform"),
-    ).toBeInTheDocument();
+    expect(screen.getByRole("img", { name: "RIP" })).toBeInTheDocument();
 
     // Signed out is not shown as the backend being down.
     await waitFor(() => {
@@ -219,11 +218,10 @@ describe("App", () => {
     // The effective-model table resolves operations to models.
     expect(await screen.findByText("nomic-embed-text")).toBeInTheDocument();
 
-    // The project page is labelled "Repository" in the sidebar.
-    fireEvent.click(screen.getByRole("link", { name: "Repository" }));
+    fireEvent.click(screen.getByRole("link", { name: "Projects" }));
 
     expect(
-      await screen.findByRole("heading", { name: "Repository" }),
+      await screen.findByRole("heading", { name: "Projects" }),
     ).toBeInTheDocument();
     expect(screen.getByLabelText("Project root directory")).toBeInTheDocument();
 
@@ -233,5 +231,21 @@ describe("App", () => {
       await screen.findByRole("heading", { name: "Editing" }),
     ).toBeInTheDocument();
     expect(screen.getByText("No project open")).toBeInTheDocument();
+
+    expect(screen.getByRole("link", { name: "Dashboard" })).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Chat" })).toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: "Search" })).not.toBeInTheDocument();
+  });
+
+  it("redirects /repository to the dashboard", async () => {
+    useAuthStore.setState({ token: VALID_TOKEN });
+    // The router is created once per module, so move it rather than the URL.
+    await router.navigate("/repository");
+
+    render(<App />);
+
+    expect(
+      await screen.findByRole("heading", { name: "Dashboard" }),
+    ).toBeInTheDocument();
   });
 });

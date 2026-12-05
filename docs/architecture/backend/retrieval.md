@@ -165,6 +165,8 @@ cd backend
 
 It prints, per question, the rank of the first right file, and overall: **hit@1** (right file first), **hit@3**, **hit@10**, **MRR** (mean of 1/rank) and recall. Measure before and after any change to chunking, embedding or ranking.
 
+Each run is also saved to `.eval-runs/` as `retrieval-<UTC time>.json` unless `--json` names another file. Settings → Accuracy shows the latest run of each kind.
+
 **Baseline** (2026-11-26; `nomic-embed-text`, top 10 chunks, 336 files, 1,284 chunks):
 
 | hit@1 | hit@3 | hit@10 | MRR | recall |

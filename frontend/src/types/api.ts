@@ -21,6 +21,28 @@ export type SystemVersion = {
   backend_version: string;
 };
 
+export type EvalRun = {
+  kind: "retrieval" | "answers" | "review";
+  finished_at: string;
+  set: string | null;
+  model: string | null;
+  summary: Record<string, number>;
+  file: string;
+};
+
+export type EvalRunsResponse = {
+  runs: EvalRun[];
+  directory: string;
+};
+
+export type McpConnection = {
+  python: string;
+  backend_directory: string;
+  root_directory: string;
+  claude_command: string;
+  mcp_json: string;
+};
+
 export type ModelInfo = {
   provider: string;
   name: string;
@@ -76,6 +98,21 @@ export type ProjectInfo = {
   root_directory: string;
   storage_directory: string;
   created_at: string;
+};
+
+/** A line range of one text file, from `GET /workspace/file`. */
+export type FileContent = {
+  /** Repository-relative POSIX path. */
+  path: string;
+  start_line: number;
+  /** Last returned line, inclusive; less than start_line when the range is empty. */
+  end_line: number;
+  total_lines: number;
+  /** The returned lines, each with its original line ending. */
+  content: string;
+  /** True when the 2,000-line cap cut the requested range short. */
+  truncated: boolean;
+  next_start_line: number | null;
 };
 
 export type RepositorySummary = {

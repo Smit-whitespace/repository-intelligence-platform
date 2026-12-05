@@ -13,62 +13,165 @@
   }
 }
 
-:root {
-  --background: 228 20% 5%;
-  --foreground: 210 20% 96%;
-  --surface: 224 18% 8%;
-  --surface-secondary: 224 16% 12%;
-  --muted: 224 14% 16%;
-  --muted-foreground: 220 10% 56%;
-  --border: 0 0% 100% / 0.06;
-  --divider: 0 0% 100% / 0.08;
-  --primary: 219 100% 65%;
-  --primary-foreground: 0 0% 100%;
-  --accent-blue: 219 100% 65%;
-  --accent-purple: 260 100% 68%;
-  --accent-cyan: 180 83% 54%;
-  --success: 156 72% 40%;
-  --warning: 38 92% 50%;
-  --danger: 0 72% 51%;
-  --radius: 16px;
-  --radius-sm: 8px;
+/*
+ * Themes. Each block sets every token in src/theme/tokens.ts: colours as
+ * bare HSL triplets (Tailwind adds the alpha), fonts as system stacks (no
+ * web fonts). ThemeProvider sets data-theme on <html>. Workbench dark also
+ * holds :root, so the first paint, before React runs, is the default theme;
+ * it must stay the first block so the others override it.
+ */
+:root,
+[data-theme="workbench-dark"] {
+  color-scheme: dark;
+  --color-background: 224 30% 7%;
+  --color-foreground: 210 33% 96%;
+  --color-surface: 222 28% 10%;
+  --color-surface-raised: 221 24% 14%;
+  --color-muted: 220 20% 17%;
+  --color-muted-foreground: 218 15% 64%;
+  --color-border: 221 20% 18%;
+  --color-border-strong: 220 16% 28%;
+  --color-accent: 218 95% 66%;
+  --color-accent-foreground: 224 45% 8%;
+  --color-focus: 218 95% 66%;
+  --color-selection: 217 55% 30%;
+  --color-success: 152 55% 50%;
+  --color-warning: 38 92% 58%;
+  --color-danger: 0 84% 67%;
+  --color-diff-add: 142 60% 45%;
+  --color-diff-remove: 0 72% 58%;
+  --color-code-background: 225 32% 5%;
+  --font-ui:
+    ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue",
+    Arial, sans-serif;
+  --font-prose:
+    ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue",
+    Arial, sans-serif;
+  --font-mono: ui-monospace, "Cascadia Code", "SF Mono", Menlo, Consolas, monospace;
 }
 
-.dark {
-  --background: 228 20% 5%;
-  --foreground: 210 20% 96%;
-  --surface: 224 18% 8%;
-  --surface-secondary: 224 16% 12%;
-  --muted: 224 14% 16%;
-  --muted-foreground: 220 10% 56%;
-  --border: 0 0% 100% / 0.06;
-  --divider: 0 0% 100% / 0.08;
-  --primary: 219 100% 65%;
-  --primary-foreground: 0 0% 100%;
-  --accent-blue: 219 100% 65%;
-  --accent-purple: 260 100% 68%;
-  --accent-cyan: 180 83% 54%;
-  --success: 156 72% 40%;
-  --warning: 38 92% 50%;
-  --danger: 0 72% 51%;
+/* Workbench light: the same neutral tool, on a pale grey page with white panels. */
+[data-theme="workbench-light"] {
+  color-scheme: light;
+  --color-background: 220 16% 96%;
+  --color-foreground: 222 26% 12%;
+  --color-surface: 0 0% 100%;
+  --color-surface-raised: 220 20% 98%;
+  --color-muted: 220 14% 91%;
+  --color-muted-foreground: 220 10% 40%;
+  --color-border: 220 13% 86%;
+  --color-border-strong: 220 10% 70%;
+  --color-accent: 218 80% 45%;
+  --color-accent-foreground: 0 0% 100%;
+  --color-focus: 218 80% 45%;
+  --color-selection: 214 90% 85%;
+  --color-success: 152 70% 27%;
+  --color-warning: 32 92% 31%;
+  --color-danger: 0 72% 43%;
+  --color-diff-add: 142 55% 38%;
+  --color-diff-remove: 0 66% 47%;
+  --color-code-background: 220 16% 93%;
+  --font-ui:
+    ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue",
+    Arial, sans-serif;
+  --font-prose:
+    ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue",
+    Arial, sans-serif;
+  --font-mono: ui-monospace, "Cascadia Code", "SF Mono", Menlo, Consolas, monospace;
+}
+
+/*
+ * Paper: warm off-white and ink. Answers are set in an old-style serif, the
+ * chrome in a humanist sans that sits well beside it; selection reads as a
+ * highlighter.
+ */
+[data-theme="paper"] {
+  color-scheme: light;
+  --color-background: 42 40% 94%;
+  --color-foreground: 30 16% 13%;
+  --color-surface: 42 50% 98%;
+  --color-surface-raised: 43 50% 99%;
+  --color-muted: 40 28% 88%;
+  --color-muted-foreground: 30 10% 37%;
+  --color-border: 38 22% 82%;
+  --color-border-strong: 34 14% 67%;
+  --color-accent: 213 52% 32%;
+  --color-accent-foreground: 42 45% 97%;
+  --color-focus: 213 60% 40%;
+  --color-selection: 46 90% 77%;
+  --color-success: 140 45% 25%;
+  --color-warning: 30 85% 29%;
+  --color-danger: 356 62% 38%;
+  --color-diff-add: 130 40% 36%;
+  --color-diff-remove: 356 55% 44%;
+  --color-code-background: 40 28% 90%;
+  --font-ui: Seravek, "Gill Sans Nova", Ubuntu, Calibri, "DejaVu Sans", sans-serif;
+  --font-prose: "Iowan Old Style", "Palatino Linotype", Palatino, Georgia, serif;
+  --font-mono: ui-monospace, "Cascadia Code", "SF Mono", Menlo, Consolas, monospace;
+}
+
+/*
+ * Instrument: a navy panel with one teal signal colour. The chrome uses a
+ * DIN-style face, as on gauges and signage; answers stay in a plain sans.
+ */
+[data-theme="instrument"] {
+  color-scheme: dark;
+  --color-background: 217 58% 10%;
+  --color-foreground: 195 30% 92%;
+  --color-surface: 217 52% 13%;
+  --color-surface-raised: 216 46% 17%;
+  --color-muted: 216 42% 19%;
+  --color-muted-foreground: 205 20% 66%;
+  --color-border: 215 40% 21%;
+  --color-border-strong: 213 32% 31%;
+  --color-accent: 174 72% 45%;
+  --color-accent-foreground: 218 55% 8%;
+  --color-focus: 174 80% 50%;
+  --color-selection: 176 50% 24%;
+  --color-success: 140 55% 55%;
+  --color-warning: 40 95% 60%;
+  --color-danger: 4 85% 67%;
+  --color-diff-add: 150 55% 45%;
+  --color-diff-remove: 4 72% 58%;
+  --color-code-background: 218 62% 7%;
+  --font-ui:
+    Bahnschrift, "DIN Alternate", "Franklin Gothic Medium", "Nimbus Sans Narrow",
+    sans-serif;
+  --font-prose:
+    ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue",
+    Arial, sans-serif;
+  --font-mono: ui-monospace, "Cascadia Code", "SF Mono", Menlo, Consolas, monospace;
+}
+
+:root {
+  --radius: 16px;
+  --radius-sm: 8px;
 }
 
 body {
   margin: 0;
   min-width: 320px;
   min-height: 100vh;
-  background: #0A0F1E;
-  color: #F8FAFC;
-  font-family:
-    "Geist", "Inter", ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont,
-    "Segoe UI", sans-serif;
+  background: hsl(var(--color-background));
+  color: hsl(var(--color-foreground));
+  font-family: var(--font-ui);
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
 }
 
 ::selection {
-  background: #3B82F6;
-  color: #fff;
+  background: hsl(var(--color-selection));
+  color: hsl(var(--color-foreground));
+}
+
+/*
+ * Selected text in the code panel (MonacoView marks it, see monacoTheme.ts)
+ * takes the foreground colour too. Monaco colours tokens with
+ * `.monaco-editor .mtkN` and bracket pairs with
+ * `.monaco-editor .bracket-highlighting-N`; this selector is more specific.
+ */
+.monaco-editor .view-line span.selected-code {
+  color: hsl(var(--color-foreground));
 }
 
 /*
@@ -79,7 +182,7 @@ body {
  */
 @layer base {
   :focus-visible {
-    outline: 2px solid #4F8CFF;
+    outline: 2px solid hsl(var(--color-focus));
     outline-offset: 2px;
   }
 }
@@ -93,12 +196,12 @@ body {
 }
 
 ::-webkit-scrollbar-thumb {
-  background: rgba(255, 255, 255, 0.08);
+  background: hsl(var(--color-border));
   border-radius: 3px;
 }
 
 ::-webkit-scrollbar-thumb:hover {
-  background: rgba(255, 255, 255, 0.12);
+  background: hsl(var(--color-border-strong));
 }
 
 @keyframes pulse-blue {

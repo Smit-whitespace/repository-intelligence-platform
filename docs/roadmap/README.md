@@ -21,15 +21,19 @@ Documents what has shipped and the forward plan.
 - Sprint 14 — Response Quality: answers measured and made to explain the code flow; runaway answers capped; `.local_openclaw`/`LOC_` renamed to `.rip`/`RIP_` ([freeze report](../sprints/sprint-14.md); results in [Measuring Answer Quality](../architecture/backend/chat.md#measuring-answer-quality)). Deeper explanations without a cost elsewhere are deferred: two rounds of prompt wording did not produce them.
 - Sprint 15 — Index freshness: answers and semantic search update changed files first, up to a time limit ([freeze report](../sprints/sprint-15.md), [ADR-0022](../adr/adr-0022-index-freshness.md)). On a deliberately stale index, held-out coverage 53.9% / 56.7% without it, 65.6% / 65.0% with it; a check with nothing changed takes 0.12 s warm.
 - Sprint 16 — AI code checks before commit: `rip review --staged` and an optional pre-commit hook ([freeze report](../sprints/sprint-16.md), [ADR-0023](../adr/adr-0023-ai-code-checks.md)). 50 of 50 planted problems caught; 0.049 false alarms per commit on this repository's 122 commits; 0 false alarms on 119 external AI-written pull requests; about 0.0015 s per commit.
+- Sprint 17 — UI redesign: a new shell (icon rail, top bar with a project switcher, and a read-only code panel with "Open in editor"), four themes plus System with every text pair at WCAG AA, a shared component kit, and a guard test against hard-coded colours ([freeze report](../sprints/sprint-17.md)). The Dashboard absorbs the repository statistics, Settings gains MCP commands and Accuracy, and eval runs are saved to `.eval-runs/`. Hard-coded colours in components went from 207 to 0.
 
 ## Planned Milestones
 
 The direction and its reasons: [RIP Direction](../superpowers/specs/2026-11-28-rip-direction-design.md) (approved 2026-11-29). The first user is one developer or a small team on their own machines. The promise: every claim can be checked in one click, and code stays local by default. Each sprint gets its own design, and a full entry here, when it is planned.
 
-- **Sprint 17 — Line-level citations.** Every claim in an answer cites code the model was shown. A program checks each citation, and claims without a valid one are marked unverified. Measured on a laptop tier (~8B model) and a desktop tier (~30B model).
-- **Sprint 18 — Model-based neutral review.** The model's judgement on staged changes, labelled as opinion, each finding cited. It sees only the diff and its surrounding code.
-- **Sprint 19 — Code graph.** A Graphify-like graph: which code calls which, imports and exports, what a change affects. It feeds answers and review.
-- **Later — Voice.** Ask by voice and hear answers read aloud, locally ([ADR-0001](../adr/adr-0001-offline-first.md)).
+- **Sprint 18 — Line-level citations.** Every claim in an answer cites code the model was shown. A program checks each citation, and claims without a valid one are marked unverified. Clicking a citation opens the code panel at the cited line. Measured on qwen3:8b and qwen3:14b; a ~30B model doesn't fit the 8 GB GPU it is measured on.
+- **Sprint 19 — Model-based neutral review.** The model's judgement on staged changes, labelled as opinion, each finding cited. It sees only the diff and its surrounding code.
+- **Sprint 20 — Code graph.** A Graphify-like graph: which code calls which, imports and exports, what a change affects. It feeds answers and review.
+- **Sprint 21 — Report mode.**
+- **Pause.** Development pauses after Sprint 21.
+- **Later — Saving to disk.**
+- **Later, after saving to disk — Voice.** Ask by voice and hear answers read aloud, locally ([ADR-0001](../adr/adr-0001-offline-first.md)).
 
 ## Format
 

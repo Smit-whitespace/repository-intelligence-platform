@@ -197,6 +197,20 @@ gantt
 
 ---
 
+### Sprint 17 — UI Redesign
+
+**Objective:** A shell for the features ahead, real themes, and every screen moved onto it.
+
+**Delivered:**
+- Icon rail, top bar with a project switcher, and a read-only code panel that opens a file at a line, with "Open in editor"
+- Workbench dark (default) and light, Paper and Instrument themes, plus System, with every text pair at WCAG AA
+- A shared component kit; the Dashboard absorbs the repository statistics; Settings gains MCP commands and Accuracy
+- A guard test against hard-coded colours: 207 in components before, 0 after
+
+**See:** [Sprint 17 freeze report](../sprints/sprint-17.md)
+
+---
+
 ## Next Sprints
 
 See [Roadmap](../roadmap/) for planned sprints.
@@ -215,4 +229,5 @@ See [Roadmap](../roadmap/) for planned sprints.
 | Sprint 14 | [../sprints/sprint-14.md](../sprints/sprint-14.md) |
 | Sprint 15 | [../sprints/sprint-15.md](../sprints/sprint-15.md) |
 | Sprint 16 | [../sprints/sprint-16.md](../sprints/sprint-16.md) |
+| Sprint 17 | [../sprints/sprint-17.md](../sprints/sprint-17.md) |
 | ADR Index | [../adr/](../adr/README.md) |

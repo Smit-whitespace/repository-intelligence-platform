@@ -1,35 +1,35 @@
 import type { Config } from "tailwindcss";
+import { COLOR_TOKENS } from "./src/theme/tokens";
+
+// Every colour token is a Tailwind colour (`bg-surface`, `text-accent`,
+// `border-border/60`) read from the active theme's variable in styles.css.
+const tokenColors = Object.fromEntries(
+  COLOR_TOKENS.map((name) => [name, `hsl(var(--color-${name}) / <alpha-value>)`]),
+);
 
 export default {
   darkMode: ["class"],
   content: ["./index.html", "./src/**/*.{ts,tsx}"],
   theme: {
+    // The tokens replace Tailwind's palette, so `text-white` or
+    // `bg-gray-800` compiles to nothing; only the CSS keywords stay.
+    colors: {
+      transparent: "transparent",
+      current: "currentColor",
+      inherit: "inherit",
+      ...tokenColors,
+    },
     extend: {
-      colors: {
-        background: "hsl(var(--background))",
-        foreground: "hsl(var(--foreground))",
-        surface: "hsl(var(--surface))",
-        "surface-secondary": "hsl(var(--surface-secondary))",
-        muted: "hsl(var(--muted))",
-        "muted-foreground": "hsl(var(--muted-foreground))",
-        border: "var(--border)",
-        divider: "var(--divider)",
-        primary: "hsl(var(--primary))",
-        "primary-foreground": "hsl(var(--primary-foreground))",
-        "accent-blue": "hsl(var(--accent-blue))",
-        "accent-purple": "hsl(var(--accent-purple))",
-        "accent-cyan": "hsl(var(--accent-cyan))",
-        success: "hsl(var(--success))",
-        warning: "hsl(var(--warning))",
-        danger: "hsl(var(--danger))",
-      },
+      // A border with no colour class (preflight's default) is the border token.
+      borderColor: { DEFAULT: tokenColors.border },
       borderRadius: {
         DEFAULT: "var(--radius)",
         sm: "var(--radius-sm)",
       },
       fontFamily: {
-        sans: ["Geist", "Inter", "ui-sans-serif", "system-ui", "sans-serif"],
-        mono: ["Geist Mono", "Fira Code", "JetBrains Mono", "monospace"],
+        sans: "var(--font-ui)",
+        prose: "var(--font-prose)",
+        mono: "var(--font-mono)",
       },
       animation: {
         "pulse-blue": "pulse-blue 2s ease-in-out infinite",

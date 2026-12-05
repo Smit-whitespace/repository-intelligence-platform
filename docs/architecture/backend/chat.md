@@ -175,6 +175,8 @@ cd backend
 ..\.venv\Scripts\python.exe -m eval.answers --root <path of an indexed copy of this repository> --json answers.json
 ```
 
+Each run is also saved to `.eval-runs/` as `answers-<UTC time>.json` unless `--json` names another file. Settings → Accuracy shows the latest run of each kind.
+
 Keyword coverage only stands in for a useful explanation, so read the answers in the JSON report too. The model answers differently every run: run each version at least twice, and count a change only if it beats the gap between two runs of the same version. Keep the JSON report outside the repository, or the next run will treat its invented names as real.
 
 Index the copy right before measuring, and do not edit it during the runs. An index older than the code makes the model refuse, correctly, questions about code it was never shown, which looks like an over-cautious prompt: every held-out refusal in round 1 below came from an index one day older than the code.

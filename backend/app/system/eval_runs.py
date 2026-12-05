@@ -2,6 +2,7 @@
 
 import json
 import math
+import re
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -12,6 +13,9 @@ from app.core.config.provider import _PROJECT_ROOT
 EVAL_RUNS_DIR = _PROJECT_ROOT / ".eval-runs"
 
 KINDS = ("retrieval", "answers", "review")
+
+# The name eval/runs.py gives a saved run; the time sorts as text.
+_RUN_FILE = re.compile(r"(?P<kind>retrieval|answers|review)-(?P<time>\d{8}T\d{6}Z)\.json")
 
 
 class EvalRunView(BaseModel):
@@ -70,19 +74,39 @@ def _read_run(path: Path) -> EvalRunView | None:
 
 
 def latest_eval_runs(directory: Path) -> list[EvalRunView]:
-    """The newest run of each kind (retrieval, answers, review), skipping unreadable files."""
+    """The newest run of each kind (retrieval, answers, review), skipping unreadable files.
+
+    The CLIs name their files ``<kind>-<UTC time>.json``, so those are read
+    newest name first, stopping at the first valid run of that kind; a file
+    whose content is another kind is skipped. Files saved under other names
+    (``--json``) are all read, and compared by ``finished_at``.
+    """
 
     if not directory.is_dir():
         return []
 
-    newest: dict[str, EvalRunView] = {}
+    named: dict[str, list[tuple[str, Path]]] = {kind: [] for kind in KINDS}
+    candidates: list[EvalRunView] = []
 
     for path in directory.glob("*.json"):
-        run = _read_run(path)
+        match = _RUN_FILE.fullmatch(path.name)
 
-        if run is None:
-            continue
+        if match:
+            named[match["kind"]].append((match["time"], path))
+        elif (run := _read_run(path)) is not None:
+            candidates.append(run)
 
+    for kind, files in named.items():
+        for _, path in sorted(files, reverse=True):
+            run = _read_run(path)
+
+            if run is not None and run.kind == kind:
+                candidates.append(run)
+                break
+
+    newest: dict[str, EvalRunView] = {}
+
+    for run in candidates:
         current = newest.get(run.kind)
 
         if current is None or _sort_key(run) > _sort_key(current):

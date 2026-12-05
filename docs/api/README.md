@@ -193,7 +193,7 @@ A missing API key or unusable configuration returns **400** with a message namin
 
 ### GET /system/eval-runs
 
-**Response:** `EvalRunsResponse` — `runs` (the newest run of each kind, in the order `retrieval`, `answers`, `review`; kinds with no run are left out) and `directory` (the folder the eval commands save to, `.eval-runs/` at the repository root). Each run: `kind`, `finished_at`, `set` and `model` (or `null`), `summary` (metric name to number), `file` (its file name). Unreadable or malformed files are skipped. Settings shows these under Accuracy.
+**Response:** `EvalRunsResponse` — `runs` (the newest run of each kind, in the order `retrieval`, `answers`, `review`; kinds with no run are left out) and `directory` (the folder the eval commands save to, `.eval-runs/` at the repository root). Each run: `kind`, `finished_at`, `set` and `model` (or `null`), `summary` (metric name to number), `file` (its file name). Unreadable or malformed files are skipped. Files named as the eval commands name them (`<kind>-<UTC time>.json`) are read newest name first, stopping at the first valid run, and one whose content is another kind is skipped; files saved under other names are compared by `finished_at`. Settings shows these under Accuracy.
 
 ### GET /system/mcp-connection
 

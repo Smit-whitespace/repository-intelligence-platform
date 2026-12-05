@@ -97,33 +97,48 @@ function EditingWorkspace({ root }: { root: string }) {
             open the repository its MCP server works on.
           </p>
           <ul className="mt-3 space-y-2">
-            {items.map((proposal) => (
-              <li key={proposal.proposal_id}>
-                <button
-                  type="button"
-                  onClick={() => setSelectedId(proposal.proposal_id)}
-                  className={cn(
-                    "w-full rounded-[var(--radius-sm)] border px-3 py-2 text-left transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-focus",
-                    proposal.proposal_id === selected?.proposal_id
-                      ? "border-accent bg-selection"
-                      : "border-border hover:border-border-strong",
-                  )}
-                >
-                  <div className="flex items-center justify-between gap-3">
-                    <span className="min-w-0 truncate text-sm text-foreground">
-                      {proposal.description || "(no description)"}
-                    </span>
-                    <StatusBadge status={proposal.status} />
-                  </div>
-                  <p className="mt-1 text-xs text-muted-foreground">
-                    {proposal.files.length} file
-                    {proposal.files.length === 1 ? "" : "s"} ·{" "}
-                    {sourceLabel(proposal)}{" "}
-                    · {new Date(proposal.created_at).toLocaleString()}
-                  </p>
-                </button>
-              </li>
-            ))}
+            {items.map((proposal) => {
+              const isSelected = proposal.proposal_id === selected?.proposal_id;
+              return (
+                <li key={proposal.proposal_id}>
+                  {/*
+                    Selection is the raised surface and an accent bar, not a
+                    tinted fill: the status badge and the grey details keep
+                    their contrast on it in every theme.
+                  */}
+                  <button
+                    type="button"
+                    aria-current={isSelected ? "true" : undefined}
+                    onClick={() => setSelectedId(proposal.proposal_id)}
+                    className={cn(
+                      "relative w-full rounded-[var(--radius-sm)] border px-3 py-2 text-left transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-focus",
+                      isSelected
+                        ? "border-accent bg-surface-raised"
+                        : "border-border hover:border-border-strong",
+                    )}
+                  >
+                    {isSelected ? (
+                      <span
+                        aria-hidden="true"
+                        className="absolute inset-y-2 left-0 w-0.5 rounded-r bg-accent"
+                      />
+                    ) : null}
+                    <div className="flex items-center justify-between gap-3">
+                      <span className="min-w-0 truncate text-sm text-foreground">
+                        {proposal.description || "(no description)"}
+                      </span>
+                      <StatusBadge status={proposal.status} />
+                    </div>
+                    <p className="mt-1 text-xs text-muted-foreground">
+                      {proposal.files.length} file
+                      {proposal.files.length === 1 ? "" : "s"} ·{" "}
+                      {sourceLabel(proposal)}{" "}
+                      · {new Date(proposal.created_at).toLocaleString()}
+                    </p>
+                  </button>
+                </li>
+              );
+            })}
           </ul>
         </Panel>
         {selected ? (
@@ -330,6 +345,11 @@ function ProposalDetail({
   );
 }
 
+/**
+ * Added and removed lines are told apart by their tint and their +/-; the
+ * text stays the foreground colour, which keeps AA contrast on the tints in
+ * every theme (green or red text on them does not in Workbench light).
+ */
 function DiffView({ diff }: { diff: string }) {
   const lines = diff.replace(/\n$/, "").split("\n");
 
@@ -345,9 +365,9 @@ function DiffView({ diff }: { diff: string }) {
               : line.startsWith("@@")
                 ? "text-accent"
                 : line.startsWith("+")
-                  ? "bg-diff-add/20 text-success"
+                  ? "bg-diff-add/20 text-foreground"
                   : line.startsWith("-")
-                    ? "bg-diff-remove/20 text-danger"
+                    ? "bg-diff-remove/20 text-foreground"
                     : "text-foreground",
           )}
         >

@@ -19,10 +19,14 @@ export type MonacoViewProps = {
 /** How close to either end of the loaded lines scrolling asks for more. */
 const EDGE_LINES = 50;
 
-/** The target line: a tint across the line and a bar beside its number (token classes). */
+/**
+ * The target line: the raised surface across the line and a bar beside its
+ * number (token classes). Every syntax colour keeps AA contrast on the
+ * raised surface; on an accent tint some do not in the light themes.
+ */
 const TARGET_LINE = {
   isWholeLine: true,
-  className: "bg-accent/15",
+  className: "bg-surface-raised",
   linesDecorationsClassName: "border-l-2 border-accent",
 };
 

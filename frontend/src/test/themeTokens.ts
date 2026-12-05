@@ -68,6 +68,23 @@ function channels(color: string): number[] {
   return [channel(0), channel(8), channel(4)];
 }
 
+/**
+ * `top` at `alpha` (0..1) over the opaque `bottom`, as a six-digit hex
+ * colour: what the browser paints for a Tailwind tint such as
+ * `bg-accent/10` on its parent's background.
+ */
+export function blend(top: string, alpha: number, bottom: string): string {
+  const under = channels(bottom);
+  return channels(top)
+    .map((value, index) => value * alpha + under[index] * (1 - alpha))
+    .map((value) =>
+      Math.round(value * 255)
+        .toString(16)
+        .padStart(2, "0"),
+    )
+    .join("");
+}
+
 /** WCAG relative luminance. */
 function relativeLuminance(color: string): number {
   const [red, green, blue] = channels(color).map((value) =>

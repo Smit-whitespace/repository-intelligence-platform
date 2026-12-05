@@ -76,6 +76,12 @@ describe("EditingPage", () => {
     });
   });
 
+  it("marks the selected proposal for assistive technology", async () => {
+    renderPage();
+    const row = await screen.findByRole("button", { name: /Tidy things/ });
+    expect(row).toHaveAttribute("aria-current", "true");
+  });
+
   it("shows a created file as plain text", async () => {
     renderPage();
     await screen.findByRole("button", { name: "src/old.py" });

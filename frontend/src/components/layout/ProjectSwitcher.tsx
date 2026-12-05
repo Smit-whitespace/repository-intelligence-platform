@@ -39,11 +39,14 @@ function ProjectOption({
         }
       }}
       className={cn(
-        "flex cursor-pointer flex-col gap-0.5 px-3 py-2 text-sm focus:outline-none focus-visible:bg-muted",
+        "relative flex cursor-pointer flex-col gap-0.5 px-3 py-2 text-sm focus:outline-none focus-visible:bg-muted",
         missing ? "cursor-not-allowed text-muted-foreground" : "hover:bg-muted",
-        active && "bg-selection",
       )}
     >
+      {/* An accent bar, as in the rail; a tinted fill would cost the grey path its contrast. */}
+      {active ? (
+        <span aria-hidden="true" className="absolute inset-y-1 left-0 w-0.5 rounded-r bg-accent" />
+      ) : null}
       <span className="flex items-center justify-between gap-2">
         <span className="truncate font-medium">{project.name}</span>
         {missing ? <span className="shrink-0 text-xs text-warning">Missing</span> : null}

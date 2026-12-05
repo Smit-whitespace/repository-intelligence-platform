@@ -51,6 +51,11 @@ function file(path: string, size: number) {
   };
 }
 
+/** The value beside a label in the facts list. */
+function fact(label: string): string | null | undefined {
+  return screen.getByText(label, { selector: "dt" }).nextElementSibling?.textContent;
+}
+
 function renderPage() {
   return render(
     <QueryClientProvider client={queryClient}>
@@ -73,7 +78,12 @@ beforeEach(() => {
   });
   api.systemVersion.mockResolvedValue({ application_version: "1.2.3" });
   api.activeModel.mockResolvedValue({ active_model: "m1" });
-  api.models.mockResolvedValue({ models: [] });
+  api.models.mockResolvedValue({
+    models: [
+      { provider: "ollama", name: "m1" },
+      { provider: "ollama", name: "embed" },
+    ],
+  });
   api.indexStatus.mockResolvedValue({
     state: "up_to_date",
     changed_files: 0,
@@ -303,5 +313,63 @@ describe("DashboardPage", () => {
     expect(screen.getByRole("link", { name: "Open projects" }).getAttribute("href")).toBe(
       "/projects",
     );
+  });
+
+  it("shows the workspace facts with no project open", async () => {
+    useProjectStore.setState({ activeProject: null } as never);
+    useRecentProjectsStore.setState({ projects: [] });
+    renderPage();
+
+    await screen.findByText("Open a project to see its statistics");
+    expect(fact("Backend")).toBe("ok");
+    expect(fact("Provider")).toBe("connected");
+    expect(fact("Version")).toBe("1.2.3");
+    await waitFor(() => expect(fact("Active model")).toBe("m1"));
+    await waitFor(() => expect(fact("Installed models")).toBe("m1, embed"));
+    expect(screen.queryByText("Root", { selector: "dt" })).not.toBeInTheDocument();
+  });
+
+  it("shows the selected project's root, and keeps the facts while its folder is missing", async () => {
+    renderPage();
+    await screen.findAllByText("A:/alpha-big.py");
+    expect(fact("Root")).toBe("A:/alpha");
+
+    fireEvent.change(screen.getByLabelText("Project"), {
+      target: { value: "A:/gone" },
+    });
+
+    expect(await screen.findByText("This folder no longer exists")).toBeTruthy();
+    expect(fact("Root")).toBe("A:/gone");
+    expect(fact("Backend")).toBe("ok");
+    expect(fact("Version")).toBe("1.2.3");
+  });
+
+  it("keeps the facts while the project is checked", async () => {
+    api.projectInfo.mockImplementation(() => new Promise(() => {}));
+    renderPage();
+
+    expect(await screen.findByText("Checking project")).toBeTruthy();
+    expect(fact("Backend")).toBe("ok");
+    expect(fact("Root")).toBe("A:/alpha");
+  });
+
+  it("tells projects with the same name apart in the filter", async () => {
+    const clone = { ...info("alpha"), root_directory: "B:/clones/alpha" };
+    useRecentProjectsStore.setState({
+      projects: [
+        { ...alpha, opened_at: "2026-02-03T00:00:00.000Z" },
+        { ...clone, opened_at: "2026-02-02T00:00:00.000Z" },
+        { ...beta, opened_at: "2026-02-01T00:00:00.000Z" },
+      ],
+    });
+    renderPage();
+    await screen.findAllByText("A:/alpha-big.py");
+
+    expect(screen.getByRole("option", { name: "alpha — A:/alpha" })).toHaveAttribute(
+      "title",
+      "A:/alpha",
+    );
+    expect(screen.getByRole("option", { name: "alpha — B:/clones/alpha" })).toBeTruthy();
+    expect(screen.getByRole("option", { name: "beta" })).toHaveAttribute("title", "A:/beta");
   });
 });

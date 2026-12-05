@@ -13,6 +13,7 @@ import {
   useActiveModel,
   useBackendHealth,
   useIndexStatus,
+  useModels,
   useProjectAvailability,
   useProjectInfo,
   useRepositoryIndex,
@@ -32,6 +33,8 @@ export function DashboardPage() {
   const health = useBackendHealth();
   const status = useSystemStatus();
   const version = useSystemVersion();
+  const activeModel = useActiveModel();
+  const models = useModels();
   const activeProject = useProjectStore((state) => state.activeProject);
   const recentProjects = useRecentProjectsStore((state) => state.projects);
   const [chosenKey, setChosenKey] = useState<string | null>(null);
@@ -58,6 +61,19 @@ export function DashboardPage() {
     options.find((project) => projectKey(project.root_directory) === (chosenKey ?? defaultKey)) ??
     options[0] ??
     null;
+  const selectedRoot = selected?.root_directory ?? null;
+  // Only a folder known to exist has its index state read.
+  const available = useProjectAvailability(selectedRoot) === "available";
+  const indexStatus = useIndexStatus(available ? selectedRoot : null);
+
+  // Same-named projects (clones, say) are told apart by their folder.
+  const sharedNames = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const project of options) {
+      counts.set(project.name, (counts.get(project.name) ?? 0) + 1);
+    }
+    return new Set([...counts].filter(([, count]) => count > 1).map(([name]) => name));
+  }, [options]);
 
   if (health.isLoading || status.isLoading || version.isLoading) {
     return <LoadingState label="Loading dashboard" />;
@@ -85,12 +101,51 @@ export function DashboardPage() {
                 }
               >
                 {options.map((project) => (
-                  <ProjectOption key={projectKey(project.root_directory)} project={project} />
+                  <ProjectOption
+                    key={projectKey(project.root_directory)}
+                    project={project}
+                    withFolder={sharedNames.has(project.name)}
+                  />
                 ))}
               </Select>
             </div>
           ) : null
         }
+      />
+      <KeyValueList
+        items={[
+          { label: "Backend", value: health.data?.status ?? "unknown" },
+          { label: "Provider", value: status.data?.provider_connectivity ?? "unknown" },
+          {
+            label: "Active model",
+            value: activeModel.data?.active_model ?? status.data?.active_model ?? "none",
+          },
+          {
+            label: "Installed models",
+            value: models.data
+              ? models.data.models.map((model) => model.name).join(", ") || "None reported"
+              : "unknown",
+          },
+          { label: "Version", value: version.data?.application_version ?? "unknown" },
+          ...(selectedRoot
+            ? [
+                {
+                  label: "Root",
+                  value: <span className="break-anywhere font-mono text-xs">{selectedRoot}</span>,
+                },
+              ]
+            : []),
+          ...(available
+            ? [
+                {
+                  label: "Index state",
+                  value: indexStatus.data
+                    ? indexingLabel(indexStatus.data)
+                    : (status.data?.indexing_state ?? "unknown"),
+                },
+              ]
+            : []),
+        ]}
       />
       {selected ? (
         <SelectedProject project={selected} />
@@ -115,11 +170,12 @@ function OpenProjectsLink() {
   );
 }
 
-function ProjectOption({ project }: { project: ProjectInfo }) {
+function ProjectOption({ project, withFolder }: { project: ProjectInfo; withFolder: boolean }) {
   const availability = useProjectAvailability(project.root_directory);
+  const name = withFolder ? `${project.name} — ${project.root_directory}` : project.name;
   return (
-    <option value={project.root_directory}>
-      {availability === "missing" ? `${project.name} (missing)` : project.name}
+    <option value={project.root_directory} title={project.root_directory}>
+      {availability === "missing" ? `${name} (missing)` : name}
     </option>
   );
 }
@@ -183,13 +239,8 @@ function SelectedProject({ project }: { project: ProjectInfo }) {
 }
 
 function Statistics({ root }: { root: string }) {
-  const health = useBackendHealth();
-  const status = useSystemStatus();
-  const version = useSystemVersion();
-  const activeModel = useActiveModel();
   // Only rendered once the folder is known to exist, so nothing missing is scanned.
   const repository = useRepositoryIndex(root);
-  const indexStatus = useIndexStatus(root);
   const rescan = useRescanRepository();
   const openFile = useUiStore((state) => state.openFile);
 
@@ -200,23 +251,6 @@ function Statistics({ root }: { root: string }) {
 
   return (
     <>
-      <KeyValueList
-        items={[
-          { label: "Backend", value: health.data?.status ?? "unknown" },
-          { label: "Provider", value: status.data?.provider_connectivity ?? "unknown" },
-          {
-            label: "Active model",
-            value: activeModel.data?.active_model ?? status.data?.active_model ?? "none",
-          },
-          { label: "Version", value: version.data?.application_version ?? "unknown" },
-          {
-            label: "Index state",
-            value: indexStatus.data
-              ? indexingLabel(indexStatus.data)
-              : (status.data?.indexing_state ?? "unknown"),
-          },
-        ]}
-      />
       <Panel
         title="Statistics"
         actions={

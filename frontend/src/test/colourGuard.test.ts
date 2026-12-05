@@ -20,6 +20,22 @@ describe("findHardcodedColours", () => {
     expect(findHardcodedColours(source)).toEqual([]);
   });
 
+  it.each(["color:#fff", 'x = "#ffffff80"', 'className="text-[#fff]"'])(
+    "flags edge case %s",
+    (source) => {
+      expect(findHardcodedColours(source).length).toBeGreaterThan(0);
+    },
+  );
+
+  it.each(["hsl( var(--x))", "rgba(var(--x) / 0.5)"])("does not flag %s", (source) => {
+    expect(findHardcodedColours(source)).toEqual([]);
+  });
+
+  it("reports line 3 for a hit inside a multi-line template string", () => {
+    const hits = findHardcodedColours(["const s = `", "line", "  color:#fff;", "`;"].join(String.fromCharCode(10)));
+    expect(hits.map((hit) => hit.line)).toEqual([3]);
+  });
+
   it("reports the line number and the match", () => {
     const hits = findHardcodedColours('const a = 1;\nconst c = "#abcdef";');
     expect(hits).toEqual([{ line: 2, match: '#abcdef' }]);

@@ -38,8 +38,9 @@ const CONTRAST_PAIRS = [
   ["danger", "danger/10 surface"],
   // The raised surface: the selected proposal in Editing (its text and
   // status badge), the project switcher's list (its text, the active
-  // option, "Missing"), and the code panel's target line (every syntax
-  // colour, see monacoTheme.ts).
+  // option, "Missing"), toasts (text, and each status colour for the
+  // icon), and the code panel's target line (every syntax colour, see
+  // monacoTheme.ts).
   ["foreground", "surface-raised"],
   ["muted-foreground", "surface-raised"],
   ["accent", "surface-raised"],

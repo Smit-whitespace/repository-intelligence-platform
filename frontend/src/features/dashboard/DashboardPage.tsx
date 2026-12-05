@@ -97,17 +97,21 @@ export function DashboardPage() {
       ) : (
         <EmptyState
           title="Open a project to see its statistics"
-          action={
-            <Link
-              to="/projects"
-              className="text-sm text-accent underline underline-offset-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"
-            >
-              Open projects
-            </Link>
-          }
+          action={<OpenProjectsLink />}
         />
       )}
     </section>
+  );
+}
+
+function OpenProjectsLink() {
+  return (
+    <Link
+      to="/projects"
+      className="text-sm text-accent underline underline-offset-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"
+    >
+      Open projects
+    </Link>
   );
 }
 
@@ -125,16 +129,34 @@ function SelectedProject({ project }: { project: ProjectInfo }) {
   const availability = useProjectAvailability(root);
   const info = useProjectInfo(root);
   const remove = useRecentProjectsStore((state) => state.remove);
+  const isActive = useProjectStore(
+    (state) =>
+      state.activeProject !== null &&
+      projectKey(state.activeProject.root_directory) === projectKey(root),
+  );
+  const clearActiveProject = useProjectStore((state) => state.clearActiveProject);
 
   if (availability === "missing") {
+    // The active project is always listed, so removing it from the recents
+    // alone would change nothing: it is closed as well.
     return (
       <EmptyState
         title="This folder no longer exists"
         description={root}
         action={
-          <Button variant="secondary" size="sm" onClick={() => remove(root)}>
-            Remove from recent
-          </Button>
+          <div className="flex items-center gap-3">
+            <Button
+              variant="secondary"
+              size="sm"
+              onClick={() => {
+                remove(root);
+                if (isActive) clearActiveProject();
+              }}
+            >
+              {isActive ? "Remove and close" : "Remove from recent"}
+            </Button>
+            <OpenProjectsLink />
+          </div>
         }
       />
     );

@@ -149,6 +149,39 @@ describe("DashboardPage", () => {
     expect(
       useRecentProjectsStore.getState().projects.some((p) => p.name === "gone"),
     ).toBe(false);
+    expect(useProjectStore.getState().activeProject?.root_directory).toBe("A:/alpha");
+  });
+
+  it("removes and closes the active project when its folder is gone", async () => {
+    useProjectStore.setState({ activeProject: gone } as never);
+    renderPage();
+
+    expect(await screen.findByText("This folder no longer exists")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Remove from recent" })).not.toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Open projects" }).getAttribute("href")).toBe(
+      "/projects",
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "Remove and close" }));
+
+    expect(useProjectStore.getState().activeProject).toBeNull();
+    expect(
+      useRecentProjectsStore.getState().projects.some((p) => p.name === "gone"),
+    ).toBe(false);
+    // The screen moves on to the next recent project.
+    expect(await screen.findAllByText("A:/alpha-big.py")).not.toHaveLength(0);
+  });
+
+  it("invites opening a project once the gone active project was the last one", async () => {
+    useProjectStore.setState({ activeProject: gone } as never);
+    useRecentProjectsStore.setState({
+      projects: [{ ...gone, opened_at: "2026-02-01T00:00:00.000Z" }],
+    });
+    renderPage();
+
+    fireEvent.click(await screen.findByRole("button", { name: "Remove and close" }));
+
+    expect(await screen.findByText("Open a project to see its statistics")).toBeTruthy();
   });
 
   it("shows an error with retry when the project check fails, and does not scan", async () => {

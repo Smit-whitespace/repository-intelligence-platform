@@ -1,5 +1,6 @@
 import { useEffect, useEffectEvent, useRef } from "react";
 import { editor, followAppTheme, monoFontFamily, Range } from "./monacoSetup";
+import { selectedTextDecorations } from "./monacoTheme";
 
 export type Edge = "start" | "end";
 
@@ -75,6 +76,11 @@ export default function MonacoView({
     viewRef.current = view;
     targetRef.current = view.createDecorationsCollection();
 
+    const selectedText = view.createDecorationsCollection();
+    const selected = view.onDidChangeCursorSelection(() => {
+      selectedText.set(selectedTextDecorations(view.getSelections() ?? []));
+    });
+
     const scrolled = view.onDidScrollChange((event) => {
       const model = view.getModel();
       const visible = view.getVisibleRanges();
@@ -90,6 +96,7 @@ export default function MonacoView({
     });
 
     return () => {
+      selected.dispose();
       scrolled.dispose();
       view.dispose();
       stopFollowingTheme();

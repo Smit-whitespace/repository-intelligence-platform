@@ -50,6 +50,9 @@ const CONTRAST_PAIRS = [
   ["accent", "accent/10 surface-raised"],
   ["success", "success/10 surface-raised"],
   ["warning", "warning/10 surface-raised"],
+  // Selected text, in the app (`::selection`) and in the code panel, which
+  // draws selected code in the foreground colour (monacoTheme.ts).
+  ["foreground", "selection"],
   // The project switcher: an option under the pointer or keyboard focus.
   ["foreground", "muted"],
   // Editing: diffs on the code background. Added and removed lines keep

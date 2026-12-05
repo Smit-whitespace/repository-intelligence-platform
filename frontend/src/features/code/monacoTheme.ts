@@ -40,6 +40,7 @@ const EDITOR_COLORS: ReadonlyArray<readonly [string, ColorToken]> = [
   ["editorBracketHighlight.foreground6", "success"],
   ["editorBracketHighlight.unexpectedBracket.foreground", "danger"],
   ["editorCursor.foreground", "accent"],
+  // Selected text is drawn in the foreground colour; see selectedTextDecorations.
   ["editor.selectionBackground", "selection"],
   ["editor.inactiveSelectionBackground", "selection"],
   ["editorIndentGuide.background1", "border"],
@@ -107,6 +108,29 @@ const SYNTAX_COLORS: ReadonlyArray<readonly [string, ColorToken, string?]> = [
   ["operator.swift", "muted-foreground"],
   ["predefined.sql", "accent"],
 ];
+
+/** A span of the editor's text, as Monaco's `IRange`. */
+export type EditorRange = {
+  startLineNumber: number;
+  startColumn: number;
+  endLineNumber: number;
+  endColumn: number;
+};
+
+/**
+ * Selected text is drawn in the foreground colour, as `::selection` does in
+ * the rest of the app: not every syntax colour keeps AA contrast on the
+ * selection, the foreground does. (Monaco recolours selected text itself
+ * only in its high-contrast themes.) A token class, so it follows the theme.
+ */
+export function selectedTextDecorations(selections: readonly EditorRange[]) {
+  return selections
+    .filter(
+      (range) =>
+        range.startLineNumber !== range.endLineNumber || range.startColumn !== range.endColumn,
+    )
+    .map((range) => ({ range, options: { inlineClassName: "!text-foreground" } }));
+}
 
 /**
  * The Monaco theme for an app theme. `tokenValue` gives a colour token's

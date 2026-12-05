@@ -3,7 +3,7 @@ import { createRequire } from "node:module";
 import { describe, expect, it } from "vitest";
 import { contrastRatio, RESOLVED_THEMES, themeProperties } from "@/test/themeTokens";
 import type { ResolvedTheme } from "@/theme/resolveTheme";
-import { buildMonacoTheme } from "./monacoTheme";
+import { buildMonacoTheme, selectedTextDecorations } from "./monacoTheme";
 
 /** A Monaco source file, read as text: Monaco itself never loads in tests. */
 function monacoSource(file: string): string {
@@ -109,6 +109,31 @@ describe("buildMonacoTheme", () => {
     }
 
     expect(failures).toEqual([]);
+  });
+
+  it("draws selected text in the foreground colour, which keeps AA on the selection", () => {
+    const selection = { startLineNumber: 2, startColumn: 5, endLineNumber: 4, endColumn: 1 };
+
+    expect(selectedTextDecorations([selection])).toEqual([
+      { range: selection, options: { inlineClassName: "!text-foreground" } },
+    ]);
+
+    const failures: string[] = [];
+    for (const theme of RESOLVED_THEMES) {
+      const foreground = themeProperties(theme).get("color-foreground") ?? "";
+      const { colors } = themeFor(theme).data;
+      for (const key of ["editor.selectionBackground", "editor.inactiveSelectionBackground"]) {
+        const ratio = contrastRatio(foreground, colors[key] ?? "");
+        if (ratio < 4.5) failures.push(`${theme}: foreground on ${key} is ${ratio.toFixed(2)}:1`);
+      }
+    }
+    expect(failures).toEqual([]);
+  });
+
+  it("marks nothing for a cursor that selects no text", () => {
+    const cursor = { startLineNumber: 3, startColumn: 7, endLineNumber: 3, endColumn: 7 };
+
+    expect(selectedTextDecorations([cursor])).toEqual([]);
   });
 
   it("uses the dark base for dark themes", () => {

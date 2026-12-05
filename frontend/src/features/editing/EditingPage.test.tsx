@@ -1,5 +1,5 @@
 import { QueryClientProvider } from "@tanstack/react-query";
-import { fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { queryClient } from "@/lib/api/queryClient";
 import { useProjectStore } from "@/stores/projectStore";
@@ -36,18 +36,34 @@ const proposal = {
   validation: null,
 };
 
-vi.mock("@/lib/api/endpoints", () => ({
+const { api } = vi.hoisted(() => ({
   api: {
-    proposals: vi.fn(async () => ({ proposals: [proposal] })),
-    validationConfig: vi.fn(async () => ({ commands: [], trusted: true })),
+    proposals: vi.fn(),
+    validationConfig: vi.fn(),
+    proposalAction: vi.fn(),
   },
 }));
 
+vi.mock("@/lib/api/endpoints", () => ({ api }));
+
 vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
+
+const statusAfter = { apply: "applied", reject: "rejected", rollback: "rolled_back" } as const;
 
 beforeEach(() => {
   queryClient.clear();
-  useUiStore.setState({ codePanel: null, codePanelMaximized: false });
+  vi.clearAllMocks();
+  api.proposals.mockResolvedValue({ proposals: [proposal] });
+  api.validationConfig.mockResolvedValue({ commands: [], trusted: true });
+  // The backend may answer with Windows separators.
+  api.proposalAction.mockImplementation(
+    async (_root: string, _id: string, action: keyof typeof statusAfter) => ({
+      ...proposal,
+      status: statusAfter[action],
+      files: proposal.files.map((file) => ({ ...file, path: file.path.replace("/", "\\") })),
+    }),
+  );
+  useUiStore.setState({ codePanel: null, codePanelMaximized: false, codePanelOpenCount: 0 });
   useProjectStore.setState({
     activeProject: {
       name: "repo",
@@ -89,5 +105,57 @@ describe("EditingPage", () => {
     expect(
       screen.queryByRole("button", { name: "src/new.py" }),
     ).not.toBeInTheDocument();
+  });
+
+  describe("after a change on disk", () => {
+    // Another spelling of the project's root, as a path the panel might hold.
+    const shown = { rootDirectory: "a:\\repo\\", path: "src/old.py", line: 3 };
+
+    function showInPanel(target: typeof shown) {
+      useUiStore.setState({ codePanel: target, codePanelOpenCount: 1 });
+    }
+
+    it("re-reads the file in the code panel when an apply changes it", async () => {
+      showInPanel(shown);
+      renderPage();
+
+      fireEvent.click(await screen.findByRole("button", { name: "Apply" }));
+
+      await waitFor(() => expect(useUiStore.getState().codePanelOpenCount).toBe(2));
+      expect(useUiStore.getState().codePanel).toEqual(shown);
+    });
+
+    it("re-reads it after a rollback too", async () => {
+      api.proposals.mockResolvedValue({ proposals: [{ ...proposal, status: "applied" }] });
+      showInPanel(shown);
+      renderPage();
+
+      fireEvent.click(await screen.findByRole("button", { name: "Roll back" }));
+
+      await waitFor(() => expect(useUiStore.getState().codePanelOpenCount).toBe(2));
+    });
+
+    it("leaves the panel alone for another file, another project, or a rejection", async () => {
+      renderPage();
+      const apply = await screen.findByRole("button", { name: "Apply" });
+      const settled = () => waitFor(() => expect(apply).toBeEnabled());
+
+      showInPanel({ ...shown, path: "src/other.py" });
+      fireEvent.click(apply);
+      await waitFor(() => expect(api.proposalAction).toHaveBeenCalledTimes(1));
+      await settled();
+
+      showInPanel({ ...shown, rootDirectory: "A:/elsewhere" });
+      fireEvent.click(apply);
+      await waitFor(() => expect(api.proposalAction).toHaveBeenCalledTimes(2));
+      await settled();
+
+      showInPanel(shown);
+      fireEvent.click(screen.getByRole("button", { name: "Reject" }));
+      await waitFor(() => expect(api.proposalAction).toHaveBeenCalledTimes(3));
+      await settled();
+
+      expect(useUiStore.getState().codePanelOpenCount).toBe(1);
+    });
   });
 });

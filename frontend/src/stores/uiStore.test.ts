@@ -25,6 +25,31 @@ describe("uiStore code panel", () => {
     expect(useUiStore.getState().codePanelMaximized).toBe(false);
   });
 
+  it("reads the shown file again when a change touches it, however its path is spelled", () => {
+    useUiStore.getState().openFile({ rootDirectory: "A:/Repo", path: "src/a.py", line: 3 });
+
+    useUiStore.getState().reloadIfShown("a:\\repo\\", ["docs/b.md", "./src\\a.py"]);
+    expect(useUiStore.getState().codePanelOpenCount).toBe(2);
+    expect(useUiStore.getState().codePanel).toEqual({
+      rootDirectory: "A:/Repo",
+      path: "src/a.py",
+      line: 3,
+    });
+
+    useUiStore.getState().reloadIfShown("A:/Repo", ["src/b.py"]);
+    useUiStore.getState().reloadIfShown("A:/Other", ["src/a.py"]);
+    expect(useUiStore.getState().codePanelOpenCount).toBe(2);
+  });
+
+  it("keeps case for files outside a drive path, and does nothing with the panel closed", () => {
+    useUiStore.getState().reloadIfShown("/home/u/repo", ["src/A.py"]);
+    expect(useUiStore.getState().codePanelOpenCount).toBe(0);
+
+    useUiStore.getState().openFile({ rootDirectory: "/home/u/repo", path: "src/A.py", line: null });
+    useUiStore.getState().reloadIfShown("/home/u/repo", ["src/a.py"]);
+    expect(useUiStore.getState().codePanelOpenCount).toBe(1);
+  });
+
   it("closing clears the file and maximized", () => {
     useUiStore.getState().openFile(target);
     useUiStore.getState().toggleCodePanelMaximized();

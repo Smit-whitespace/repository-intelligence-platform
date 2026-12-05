@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { LineWindow } from "@/features/code/fileWindow";
-import type { CodeTarget } from "@/stores/uiStore";
+import { useUiStore, type CodeTarget } from "@/stores/uiStore";
 import type {
   FreshnessResult,
   OpenProjectRequest,
@@ -136,6 +136,15 @@ export function useProposalAction(rootDirectory: string) {
       action: "apply" | "reject" | "rollback";
       validateAfter?: boolean;
     }) => api.proposalAction(rootDirectory, proposalId, action, validateAfter),
+    onSuccess: (proposal, { action }) => {
+      // Apply and rollback write files; a file open in the code panel shows them afresh.
+      if (action !== "reject") {
+        useUiStore.getState().reloadIfShown(
+          rootDirectory,
+          proposal.files.map((file) => file.path),
+        );
+      }
+    },
     onSettled: () => {
       void queryClient.invalidateQueries({
         queryKey: queryKeys.proposals(rootDirectory),

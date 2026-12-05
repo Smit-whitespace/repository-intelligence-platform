@@ -25,9 +25,8 @@ import "monaco-editor/esm/vs/basic-languages/java/java.contribution.js";
 import "monaco-editor/esm/vs/basic-languages/csharp/csharp.contribution.js";
 import "monaco-editor/esm/vs/basic-languages/sql/sql.contribution.js";
 import EditorWorker from "monaco-editor/esm/vs/editor/editor.worker.js?worker";
-import { DARK_THEMES, isThemeChoice, type ResolvedTheme } from "@/theme/resolveTheme";
-import { tripletToHex } from "@/theme/tokenColor";
-import type { COLOR_TOKENS } from "@/theme/tokens";
+import { isThemeChoice, type ResolvedTheme } from "@/theme/resolveTheme";
+import { buildMonacoTheme } from "./monacoTheme";
 
 self.MonacoEnvironment = {
   getWorker: () => new EditorWorker(),
@@ -35,59 +34,10 @@ self.MonacoEnvironment = {
 
 export { editor, Range };
 
-type ColorToken = (typeof COLOR_TOKENS)[number];
-
-/** Monaco theme colour keys and the app token each one takes. */
-const EDITOR_COLORS: ReadonlyArray<readonly [string, ColorToken]> = [
-  ["editor.background", "code-background"],
-  ["editorGutter.background", "code-background"],
-  ["editor.foreground", "foreground"],
-  ["editorLineNumber.foreground", "muted-foreground"],
-  ["editorLineNumber.activeForeground", "foreground"],
-  ["editorCursor.foreground", "accent"],
-  ["editor.selectionBackground", "selection"],
-  ["editor.inactiveSelectionBackground", "selection"],
-  ["editorIndentGuide.background1", "border"],
-  ["editorWidget.background", "surface-raised"],
-  ["editorWidget.border", "border"],
-  ["focusBorder", "focus"],
-];
-
-/** Syntax token scopes coloured from app tokens; the rest come from Monaco's base theme. */
-const SYNTAX_COLORS: ReadonlyArray<readonly [string, ColorToken, string?]> = [
-  ["comment", "muted-foreground", "italic"],
-  ["keyword", "accent"],
-];
-
 /** The theme ThemeProvider applied; Workbench dark (the `:root` tokens) before it runs. */
 function appTheme(): ResolvedTheme {
   const theme = document.documentElement.dataset.theme;
   return isThemeChoice(theme) && theme !== "system" ? theme : "workbench-dark";
-}
-
-/**
- * The Monaco theme for an app theme, built from the token values in effect
- * on `<html>` right now, so it must be called while that theme is applied.
- * A token that cannot be read is left to Monaco's base theme.
- */
-function themeData(theme: ResolvedTheme): editor.IStandaloneThemeData {
-  const style = getComputedStyle(document.documentElement);
-  const hex = (token: ColorToken) =>
-    tripletToHex(style.getPropertyValue(`--color-${token}`));
-
-  const colors: Record<string, string> = {};
-  for (const [key, token] of EDITOR_COLORS) {
-    const value = hex(token);
-    if (value) colors[key] = value;
-  }
-
-  const rules: editor.ITokenThemeRule[] = [];
-  for (const [scope, token, fontStyle] of SYNTAX_COLORS) {
-    const value = hex(token);
-    if (value) rules.push({ token: scope, foreground: value.slice(1), fontStyle });
-  }
-
-  return { base: DARK_THEMES.has(theme) ? "vs-dark" : "vs", inherit: true, rules, colors };
 }
 
 /**
@@ -98,7 +48,12 @@ function themeData(theme: ResolvedTheme): editor.IStandaloneThemeData {
 export function followAppTheme(): () => void {
   const apply = () => {
     const theme = appTheme();
-    editor.defineTheme(`rip-${theme}`, themeData(theme));
+    // The token values in effect on <html> now, i.e. those of `theme`.
+    const style = getComputedStyle(document.documentElement);
+    editor.defineTheme(
+      `rip-${theme}`,
+      buildMonacoTheme(theme, (token) => style.getPropertyValue(`--color-${token}`)),
+    );
     editor.setTheme(`rip-${theme}`);
   };
   apply();

@@ -1,8 +1,10 @@
 import { ExternalLink, Maximize2, Minimize2, X } from "lucide-react";
-import { lazy, Suspense, useState } from "react";
+import { Component, lazy, Suspense, useState, type ReactNode } from "react";
 import { ApiErrorState } from "@/components/common/ApiErrorState";
+import { EmptyState } from "@/components/common/EmptyState";
 import { LoadingState } from "@/components/common/LoadingState";
 import { Button, buttonVariants } from "@/components/ui/Button";
+import { ApiError } from "@/lib/api/errors";
 import { useFileWindow } from "@/lib/api/queries";
 import { cn } from "@/lib/utils/cn";
 import { useUiStore, type CodeTarget } from "@/stores/uiStore";
@@ -58,9 +60,20 @@ function withoutFinalLineBreak(content: string): string {
   return content.replace(/(\r\n|\r|\n)$/, "");
 }
 
+/** The target's line, with a line before the first (0 for a change at the top) as line 1. */
+function targetLine(target: CodeTarget): number | null {
+  return target.line === null ? null : Math.max(1, target.line);
+}
+
+type CodePanelProps = {
+  /** Placement in the shell's grid. */
+  className?: string;
+};
+
 /** The read-only file view on the right of the shell, opened through `openFile`. */
-export function CodePanel() {
+export function CodePanel({ className }: CodePanelProps) {
   const target = useUiStore((state) => state.codePanel);
+  const openCount = useUiStore((state) => state.codePanelOpenCount);
   const maximized = useUiStore((state) => state.codePanelMaximized);
   const closeCodePanel = useUiStore((state) => state.closeCodePanel);
   const toggleMaximized = useUiStore((state) => state.toggleCodePanelMaximized);
@@ -75,6 +88,7 @@ export function CodePanel() {
       className={cn(
         "flex min-h-0 min-w-0 flex-col bg-surface",
         !maximized && "border-l border-border",
+        className,
       )}
     >
       <header className="flex shrink-0 items-center gap-1 border-b border-border py-1 pl-3 pr-1">
@@ -87,7 +101,7 @@ export function CodePanel() {
           <span dir="ltr">{target.path}</span>
         </span>
         <a
-          href={vscodeLink(target.rootDirectory, target.path, target.line)}
+          href={vscodeLink(target.rootDirectory, target.path, targetLine(target))}
           className={buttonVariants({ variant: "ghost", size: "sm" })}
         >
           <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
@@ -117,25 +131,57 @@ export function CodePanel() {
           <X className="h-4 w-4" aria-hidden="true" />
         </Button>
       </header>
-      {/* A new target starts over: fresh window, fresh editor, target revealed. */}
-      <CodeView
-        key={`${target.rootDirectory}\n${target.path}\n${target.line ?? ""}`}
-        target={target}
-      />
+      {/* Every opening starts over, the same file included: read from disk, target revealed. */}
+      <CodeView key={openCount} target={target} />
     </aside>
   );
 }
 
+/** Keeps a failing editor (its chunk missing after a rebuild, or Monaco throwing) inside the panel. */
+class CodeViewBoundary extends Component<{ children: ReactNode }, { failed: boolean }> {
+  state = { failed: false };
+
+  static getDerivedStateFromError() {
+    return { failed: true };
+  }
+
+  render() {
+    if (this.state.failed) {
+      return (
+        <div className="p-4">
+          <EmptyState
+            className="border-danger/40"
+            title="The code view could not be shown"
+            description="Reload the page to try again."
+          />
+        </div>
+      );
+    }
+    return this.props.children;
+  }
+}
+
 function CodeView({ target }: { target: CodeTarget }) {
-  const [request, setRequest] = useState(() => initialWindow(target.line));
+  const line = targetLine(target);
+  const [request, setRequest] = useState(() => initialWindow(line));
   const [loaded, setLoaded] = useState<LoadedLines | null>(null);
   const file = useFileWindow(target, request);
+  // Only what this view read itself: a result cached by an earlier view of
+  // the same lines may predate a change to the file.
+  const data = file.isFetchedAfterMount ? file.data : undefined;
+  const error = file.isFetchedAfterMount ? file.error : null;
 
   // Join each window as it arrives, while rendering (React's pattern for
   // state that follows other values), so the editor never shows a gap.
-  const joined = file.data ? joinLines(loaded, file.data) : loaded;
+  const joined = data ? joinLines(loaded, data) : loaded;
   if (joined !== loaded) {
     setLoaded(joined);
+  }
+
+  // A line past the end (the file may have shrunk since the line was taken)
+  // makes the backend refuse the first window: show the file from the top.
+  if (loaded === null && request.start > 1 && error instanceof ApiError && error.status === 400) {
+    setRequest(initialWindow(null));
   }
 
   const loadAdjacent = (edge: Edge) => {
@@ -150,9 +196,9 @@ function CodeView({ target }: { target: CodeTarget }) {
   };
 
   if (loaded === null) {
-    return file.isError ? (
+    return error ? (
       <div className="p-4">
-        <ApiErrorState error={file.error} />
+        <ApiErrorState error={error} />
       </div>
     ) : (
       <LoadingState label="Loading file" className="flex-1" />
@@ -164,19 +210,21 @@ function CodeView({ target }: { target: CodeTarget }) {
   return (
     <>
       <div className="min-h-0 flex-1 bg-code-background">
-        <Suspense fallback={<LoadingState label="Loading editor" className="h-full" />}>
-          <MonacoView
-            value={withoutFinalLineBreak(loaded.content)}
-            firstLineNumber={loaded.start}
-            revealLine={target.line}
-            language={languageFor(target.path)}
-            onNearEdge={loadAdjacent}
-          />
-        </Suspense>
+        <CodeViewBoundary>
+          <Suspense fallback={<LoadingState label="Loading editor" className="h-full" />}>
+            <MonacoView
+              value={withoutFinalLineBreak(loaded.content)}
+              firstLineNumber={loaded.start}
+              revealLine={line}
+              language={languageFor(target.path)}
+              onNearEdge={loadAdjacent}
+            />
+          </Suspense>
+        </CodeViewBoundary>
       </div>
-      {file.isError && (
+      {error && (
         <div className="shrink-0 border-t border-border p-3">
-          <ApiErrorState error={file.error} />
+          <ApiErrorState error={error} />
         </div>
       )}
       {partial && (

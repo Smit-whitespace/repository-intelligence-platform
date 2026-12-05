@@ -12,6 +12,8 @@ export type CodeTarget = {
 type UiState = {
   codePanel: CodeTarget | null;
   codePanelMaximized: boolean;
+  /** Counts every `openFile`, so opening the open file again reads it again. */
+  codePanelOpenCount: number;
   openFile: (target: CodeTarget) => void;
   closeCodePanel: () => void;
   toggleCodePanelMaximized: () => void;
@@ -20,7 +22,9 @@ type UiState = {
 export const useUiStore = create<UiState>((set) => ({
   codePanel: null,
   codePanelMaximized: false,
-  openFile: (target) => set({ codePanel: target }),
+  codePanelOpenCount: 0,
+  openFile: (target) =>
+    set((state) => ({ codePanel: target, codePanelOpenCount: state.codePanelOpenCount + 1 })),
   closeCodePanel: () => set({ codePanel: null, codePanelMaximized: false }),
   toggleCodePanelMaximized: () =>
     set((state) => ({ codePanelMaximized: !state.codePanelMaximized })),

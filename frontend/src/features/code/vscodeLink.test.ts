@@ -14,6 +14,12 @@ describe("vscodeLink", () => {
     );
   });
 
+  it("keeps the two leading slashes of a UNC path", () => {
+    expect(vscodeLink("\\\\wsl.localhost\\Ubuntu\\home\\u\\repo", "src/a.ts", 4)).toBe(
+      "vscode://file//wsl.localhost/Ubuntu/home/u/repo/src/a.ts:4",
+    );
+  });
+
   it("encodes each segment of a Windows path with spaces", () => {
     expect(vscodeLink("C:\\Work Dir\\x", "docs/read me.md", 3)).toBe(
       "vscode://file/C:/Work%20Dir/x/docs/read%20me.md:3",

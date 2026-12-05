@@ -10,20 +10,29 @@ import type { MonacoViewProps } from "./MonacoView";
 
 // Monaco never loads in jsdom: the view shows its props, and its buttons
 // stand in for scrolling near either edge of the loaded lines.
+const view = vi.hoisted(() => ({ fails: false }));
+
 vi.mock("./MonacoView", () => ({
-  default: ({ value, firstLineNumber, language, onNearEdge }: MonacoViewProps) => (
-    <div>
-      <pre data-first-line={firstLineNumber} data-language={language}>
-        {value}
-      </pre>
-      <button type="button" onClick={() => onNearEdge("start")}>
-        near start
-      </button>
-      <button type="button" onClick={() => onNearEdge("end")}>
-        near end
-      </button>
-    </div>
-  ),
+  default: ({ value, firstLineNumber, revealLine, language, onNearEdge }: MonacoViewProps) => {
+    if (view.fails) throw new Error("editor.create failed");
+    return (
+      <div>
+        <pre
+          data-first-line={firstLineNumber}
+          data-reveal={revealLine ?? ""}
+          data-language={language}
+        >
+          {value}
+        </pre>
+        <button type="button" onClick={() => onNearEdge("start")}>
+          near start
+        </button>
+        <button type="button" onClick={() => onNearEdge("end")}>
+          near end
+        </button>
+      </div>
+    );
+  },
 }));
 
 vi.mock("@/lib/api/endpoints", () => ({
@@ -51,17 +60,26 @@ const target: CodeTarget = { rootDirectory: "A:/repo", path: "src/a.py", line: 3
 
 beforeEach(() => {
   readFile.mockReset();
-  useUiStore.setState({ codePanel: null, codePanelMaximized: false });
+  view.fails = false;
+  useUiStore.setState({ codePanel: null, codePanelMaximized: false, codePanelOpenCount: 0 });
 });
 
-function renderPanel() {
+function renderPanel(opened: CodeTarget = target) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   render(
     <QueryClientProvider client={client}>
       <CodePanel />
     </QueryClientProvider>,
   );
-  act(() => useUiStore.getState().openFile(target));
+  act(() => useUiStore.getState().openFile(opened));
+}
+
+/** A file whose every line reads `<version> <n>`. */
+function version(name: string, total: number): FileContent {
+  let content = "";
+  for (let line = 1; line <= total; line += 1) content += `${name} ${line}
+`;
+  return { ...lines(1, total, total), content };
 }
 
 describe("CodePanel", () => {
@@ -142,5 +160,72 @@ describe("CodePanel", () => {
     renderPanel();
 
     expect(await screen.findByText("File is not text")).toBeInTheDocument();
+  });
+
+  it("reads the file again when it is reopened after closing", async () => {
+    const small = { ...target, line: 2 };
+    readFile.mockResolvedValue(version("before", 3));
+    renderPanel(small);
+    await screen.findByText(/before 1/);
+
+    act(() => useUiStore.getState().closeCodePanel());
+    readFile.mockResolvedValue(version("after", 3));
+    act(() => useUiStore.getState().openFile(small));
+
+    expect(await screen.findByText(/after 1/)).toBeInTheDocument();
+    expect(screen.queryByText(/before 1/)).not.toBeInTheDocument();
+    expect(readFile).toHaveBeenCalledTimes(2);
+  });
+
+  it("reads the file again when the open file is opened again", async () => {
+    const small = { ...target, line: 2 };
+    readFile.mockResolvedValue(version("before", 3));
+    renderPanel(small);
+    await screen.findByText(/before 1/);
+
+    readFile.mockResolvedValue(version("after", 3));
+    act(() => useUiStore.getState().openFile({ ...small }));
+
+    expect(await screen.findByText(/after 1/)).toBeInTheDocument();
+    expect(screen.queryByText(/before 1/)).not.toBeInTheDocument();
+    expect(readFile).toHaveBeenCalledTimes(2);
+  });
+
+  it("shows the file from the top when the line is past its end", async () => {
+    readFile.mockImplementation(async (_root, _path, start) => {
+      if (start > 2500) {
+        throw new ApiError(`start_line ${start} is past the end: src/a.py has 2500 lines.`, 400);
+      }
+      return lines(1, 2000, 2500);
+    });
+    renderPanel({ ...target, line: 5000 });
+
+    expect(await screen.findByText("Lines 1–2000 of 2500")).toBeInTheDocument();
+    expect(readFile).toHaveBeenLastCalledWith("A:/repo", "src/a.py", 1, 2000);
+    expect(screen.queryByText(/past the end/)).not.toBeInTheDocument();
+  });
+
+  it("treats a line before the first as the first line", async () => {
+    readFile.mockResolvedValue(lines(1, 2000, 9000));
+    renderPanel({ ...target, line: 0 });
+
+    const code = await screen.findByText(/line 1/);
+    expect(readFile).toHaveBeenCalledWith("A:/repo", "src/a.py", 1, 2000);
+    expect(code).toHaveAttribute("data-reveal", "1");
+    expect(screen.getByRole("link", { name: /Open in editor/ })).toHaveAttribute(
+      "href",
+      "vscode://file/A:/repo/src/a.py:1",
+    );
+  });
+
+  it("keeps a failing editor inside the panel", async () => {
+    const consoleError = vi.spyOn(console, "error").mockImplementation(() => {});
+    view.fails = true;
+    readFile.mockResolvedValue(lines(2001, 4000, 9000));
+    renderPanel();
+
+    expect(await screen.findByText("The code view could not be shown")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Close code panel" })).toBeInTheDocument();
+    consoleError.mockRestore();
   });
 });

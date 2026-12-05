@@ -265,7 +265,11 @@ export function useIndexStatus(rootDirectory: string | null) {
   });
 }
 
-/** One window of a file's lines for the code panel; idle while `target` is null. */
+/**
+ * One window of a file's lines for the code panel; idle while `target` is
+ * null. Never cached: the file may have changed on disk (an applied edit,
+ * another editor) since it was last shown, so every view reads it afresh.
+ */
 export function useFileWindow(target: CodeTarget | null, lines: LineWindow) {
   const rootDirectory = target?.rootDirectory ?? "";
   const path = target?.path ?? "";
@@ -273,6 +277,11 @@ export function useFileWindow(target: CodeTarget | null, lines: LineWindow) {
     queryKey: queryKeys.fileWindow(rootDirectory, path, lines),
     queryFn: () => api.readFile(rootDirectory, path, lines.start, lines.end),
     enabled: target !== null,
+    staleTime: 0,
+    gcTime: 0,
+    // A refetch of lines already shown would not replace them.
+    refetchOnWindowFocus: false,
+    refetchOnReconnect: false,
     // A file that is not text, too large or gone stays so on a retry.
     retry: (failureCount, error) =>
       !(error instanceof ApiError && error.status < 500) && failureCount < 1,

@@ -24,16 +24,27 @@ export function AppShell() {
       <div
         className={cn(
           "grid min-h-0 min-w-0 grid-rows-[minmax(0,1fr)]",
-          showPanel && !maximized
+          showPanel
             ? "grid-cols-[minmax(0,1fr)_minmax(360px,45%)]"
             : "grid-cols-[minmax(0,1fr)]",
         )}
       >
-        {/* Hidden, not unmounted, while the panel is maximized: the screen keeps its state. */}
-        <main className={cn("min-h-0 overflow-auto p-8", showPanel && maximized && "hidden")}>
+        {/*
+          While the panel is maximized it spans both columns over the screen,
+          which stays laid out at its width but invisible (not display:none),
+          so it keeps its state and its scroll position.
+        */}
+        <main
+          className={cn(
+            "col-start-1 row-start-1 min-h-0 overflow-auto p-8",
+            showPanel && maximized && "invisible",
+          )}
+        >
           {signedIn ? <Outlet /> : <SignIn />}
         </main>
-        {showPanel && <CodePanel />}
+        {showPanel && (
+          <CodePanel className={maximized ? "col-span-2 col-start-1 row-start-1" : undefined} />
+        )}
       </div>
     </div>
   );

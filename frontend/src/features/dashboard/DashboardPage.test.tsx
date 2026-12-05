@@ -139,12 +139,42 @@ describe("DashboardPage", () => {
     });
 
     expect(await screen.findByText("This folder no longer exists")).toBeTruthy();
-    expect(api.repositoryIndex).not.toHaveBeenCalledWith("A:/gone", expect.anything());
+    const scanned = (mock: { mock: { calls: unknown[][] } }) =>
+      mock.mock.calls.some(([root]) => root === "A:/gone");
+    expect(scanned(api.repositoryIndex)).toBe(false);
+    expect(scanned(api.indexStatus)).toBe(false);
 
     fireEvent.click(screen.getByRole("button", { name: "Remove from recent" }));
     expect(
       useRecentProjectsStore.getState().projects.some((p) => p.name === "gone"),
     ).toBe(false);
+  });
+
+  it("shows an error with retry when the project check fails, and does not scan", async () => {
+    api.projectInfo.mockImplementation(async (root: string) => {
+      if (root === beta.root_directory) throw new ApiError("backend broke", 500);
+      return info(root.replace("A:/", ""));
+    });
+    renderPage();
+    await screen.findAllByText("A:/alpha-big.py");
+
+    fireEvent.change(screen.getByLabelText("Project"), {
+      target: { value: "A:/beta" },
+    });
+
+    expect(await screen.findByText("backend broke")).toBeTruthy();
+    expect(api.repositoryIndex.mock.calls.some(([r]) => r === "A:/beta")).toBe(false);
+
+    api.projectInfo.mockImplementation(async (root: string) => info(root.replace("A:/", "")));
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+
+    expect(await screen.findAllByText("A:/beta-big.py")).not.toHaveLength(0);
+  });
+
+  it("shows loading while the project check is pending", async () => {
+    api.projectInfo.mockImplementation(() => new Promise(() => {}));
+    renderPage();
+    expect(await screen.findByText("Checking project")).toBeTruthy();
   });
 
   it("rescans with refresh", async () => {
@@ -167,6 +197,23 @@ describe("DashboardPage", () => {
     expect(useUiStore.getState().codePanel).toEqual({
       rootDirectory: "A:/alpha",
       path: "A:/alpha-big.py",
+      line: null,
+    });
+  });
+
+  it("opens files under the selected project, not the active one", async () => {
+    renderPage();
+    await screen.findAllByText("A:/alpha-big.py");
+    fireEvent.change(screen.getByLabelText("Project"), {
+      target: { value: "A:/beta" },
+    });
+    const buttons = await screen.findAllByRole("button", { name: "A:/beta-big.py" });
+
+    fireEvent.click(buttons[0]);
+
+    expect(useUiStore.getState().codePanel).toEqual({
+      rootDirectory: "A:/beta",
+      path: "A:/beta-big.py",
       line: null,
     });
   });

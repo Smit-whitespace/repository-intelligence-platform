@@ -14,6 +14,7 @@ import {
   useBackendHealth,
   useIndexStatus,
   useProjectAvailability,
+  useProjectInfo,
   useRepositoryIndex,
   useRescanRepository,
   useSystemStatus,
@@ -122,6 +123,7 @@ function ProjectOption({ project }: { project: ProjectInfo }) {
 function SelectedProject({ project }: { project: ProjectInfo }) {
   const root = project.root_directory;
   const availability = useProjectAvailability(root);
+  const info = useProjectInfo(root);
   const remove = useRecentProjectsStore((state) => state.remove);
 
   if (availability === "missing") {
@@ -138,18 +140,33 @@ function SelectedProject({ project }: { project: ProjectInfo }) {
     );
   }
 
-  return <Statistics root={root} ready={availability === "available"} />;
+  if (availability === "unknown") {
+    if (info.isError) {
+      return (
+        <div className="space-y-3">
+          <ApiErrorState error={info.error} />
+          <div className="flex justify-center">
+            <Button variant="secondary" size="sm" onClick={() => void info.refetch()}>
+              Retry
+            </Button>
+          </div>
+        </div>
+      );
+    }
+    return <LoadingState label="Checking project" />;
+  }
+
+  return <Statistics root={root} />;
 }
 
-function Statistics({ root, ready }: { root: string; ready: boolean }) {
+function Statistics({ root }: { root: string }) {
   const health = useBackendHealth();
   const status = useSystemStatus();
   const version = useSystemVersion();
   const activeModel = useActiveModel();
-  // Nothing is scanned until the folder is known to exist.
-  const scanRoot = ready ? root : null;
-  const repository = useRepositoryIndex(scanRoot);
-  const indexStatus = useIndexStatus(scanRoot);
+  // Only rendered once the folder is known to exist, so nothing missing is scanned.
+  const repository = useRepositoryIndex(root);
+  const indexStatus = useIndexStatus(root);
   const rescan = useRescanRepository(root);
   const openFile = useUiStore((state) => state.openFile);
 
@@ -183,7 +200,7 @@ function Statistics({ root, ready }: { root: string; ready: boolean }) {
           <Button
             variant="secondary"
             size="sm"
-            disabled={!ready || rescan.isPending}
+            disabled={rescan.isPending}
             onClick={() => rescan.mutate()}
           >
             Rescan

@@ -6,6 +6,7 @@ import { useProjectAvailability } from "@/lib/api/queries";
 import { cn } from "@/lib/utils/cn";
 import { useProjectStore } from "@/stores/projectStore";
 import {
+  openRecentProject,
   projectKey,
   useRecentProjectsStore,
   type RecentProject,
@@ -64,9 +65,7 @@ export function ProjectSwitcher() {
   const [open, setOpen] = useState(false);
   const containerRef = useRef<HTMLDivElement>(null);
   const activeProject = useProjectStore((state) => state.activeProject);
-  const setActiveProject = useProjectStore((state) => state.setActiveProject);
   const projects = useRecentProjectsStore((state) => state.projects);
-  const remember = useRecentProjectsStore((state) => state.remember);
   const activeKey = activeProject ? projectKey(activeProject.root_directory) : null;
 
   useEffect(() => {
@@ -89,10 +88,7 @@ export function ProjectSwitcher() {
   }, [open]);
 
   function pick(project: RecentProject) {
-    const { opened_at: _openedAt, ...info } = project;
-    void _openedAt;
-    setActiveProject(info);
-    remember(info);
+    openRecentProject(project);
     setOpen(false);
   }
 

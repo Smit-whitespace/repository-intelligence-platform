@@ -24,6 +24,7 @@ import { queryClient } from "@/lib/api/queryClient";
 import { formatDate } from "@/lib/utils/format";
 import { useProjectStore } from "@/stores/projectStore";
 import {
+  openRecentProject,
   projectKey,
   useRecentProjectsStore,
   type RecentProject,
@@ -195,17 +196,8 @@ export function ProjectsPage() {
 
 function RecentProjectRow({ project }: { project: RecentProject }) {
   const availability = useProjectAvailability(project.root_directory);
-  const setActiveProject = useProjectStore((state) => state.setActiveProject);
-  const remember = useRecentProjectsStore((state) => state.remember);
   const remove = useRecentProjectsStore((state) => state.remove);
   const missing = availability === "missing";
-
-  function open() {
-    const { opened_at: _openedAt, ...info } = project;
-    void _openedAt;
-    setActiveProject(info);
-    remember(info);
-  }
 
   return (
     <Tr>
@@ -231,7 +223,7 @@ function RecentProjectRow({ project }: { project: RecentProject }) {
           size="sm"
           disabled={missing}
           aria-label={`Open ${project.name}`}
-          onClick={open}
+          onClick={() => openRecentProject(project)}
         >
           Open
         </Button>{" "}

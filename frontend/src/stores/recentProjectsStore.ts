@@ -1,6 +1,7 @@
 import { create } from "zustand";
 import { persist } from "zustand/middleware";
 import type { ProjectInfo } from "@/types/api";
+import { useProjectStore } from "./projectStore";
 
 export const MAX_RECENT_PROJECTS = 10;
 
@@ -47,6 +48,20 @@ function validProjects(persisted: unknown): RecentProject[] {
     : [];
 }
 
+/**
+ * The stored list, or, when it is empty, the active project: a user who
+ * upgrades from before the list existed has an active project and no list,
+ * and would otherwise find the switcher and the Projects screen empty.
+ */
+function storedOrActive(persisted: unknown): RecentProject[] {
+  const stored = validProjects(persisted);
+  const active = useProjectStore.getState().activeProject;
+  if (stored.length > 0 || active === null) {
+    return stored;
+  }
+  return [{ ...active, opened_at: new Date().toISOString() }].filter(isRecentProject);
+}
+
 export const useRecentProjectsStore = create<RecentProjectsState>()(
   persist(
     (set) => ({
@@ -76,7 +91,19 @@ export const useRecentProjectsStore = create<RecentProjectsState>()(
     }),
     {
       name: "rip-recent-projects",
-      merge: (persisted, current) => ({ ...current, projects: validProjects(persisted) }),
+      merge: (persisted, current) => ({ ...current, projects: storedOrActive(persisted) }),
     },
   ),
 );
+
+/** Makes a recent project the active one and moves it to the top of the list. */
+export function openRecentProject(project: RecentProject, now = new Date()) {
+  const info: ProjectInfo = {
+    name: project.name,
+    root_directory: project.root_directory,
+    storage_directory: project.storage_directory,
+    created_at: project.created_at,
+  };
+  useProjectStore.getState().setActiveProject(info);
+  useRecentProjectsStore.getState().remember(info, now);
+}

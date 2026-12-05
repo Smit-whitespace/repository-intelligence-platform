@@ -1,6 +1,8 @@
 import { beforeEach, describe, expect, it } from "vitest";
+import { useProjectStore } from "./projectStore";
 import {
   MAX_RECENT_PROJECTS,
+  openRecentProject,
   projectKey,
   useRecentProjectsStore,
 } from "./recentProjectsStore";
@@ -16,6 +18,7 @@ function info(root: string, name = "p") {
 
 beforeEach(() => {
   useRecentProjectsStore.setState({ projects: [] });
+  useProjectStore.setState({ activeProject: null });
 });
 
 describe("projectKey", () => {
@@ -67,6 +70,21 @@ describe("useRecentProjectsStore", () => {
 
     expect(useRecentProjectsStore.getState().projects.map((p) => p.root_directory)).toEqual(["/x"]);
   });
+
+  it("opens a recent project: it becomes active and moves to the top", () => {
+    const { remember } = useRecentProjectsStore.getState();
+    remember(info("/a", "a"), new Date("2026-02-01T00:00:00Z"));
+    remember(info("/b", "b"), new Date("2026-02-02T00:00:00Z"));
+    const older = useRecentProjectsStore.getState().projects[1];
+
+    openRecentProject(older, new Date("2026-02-03T00:00:00Z"));
+
+    expect(useProjectStore.getState().activeProject).toEqual(info("/a", "a"));
+    expect(useRecentProjectsStore.getState().projects[0]).toEqual({
+      ...info("/a", "a"),
+      opened_at: "2026-02-03T00:00:00.000Z",
+    });
+  });
 });
 
 describe("rehydration", () => {
@@ -87,6 +105,26 @@ describe("rehydration", () => {
   it("falls back to an empty list for a wrong shape", async () => {
     expect(await rehydrateWith({ projects: "x" })).toEqual([]);
     expect(await rehydrateWith(null)).toEqual([]);
+  });
+
+  it("lists the active project when none are stored, as after an upgrade", async () => {
+    useProjectStore.setState({ activeProject: info("A:/active", "active") });
+
+    expect(await rehydrateWith({ projects: [] })).toEqual([
+      { ...info("A:/active", "active"), opened_at: expect.any(String) },
+    ]);
+
+    localStorage.removeItem("rip-recent-projects");
+    await useRecentProjectsStore.persist.rehydrate();
+    expect(useRecentProjectsStore.getState().projects.map((p) => p.name)).toEqual(["active"]);
+  });
+
+  it("adds nothing to a stored list, or without an active project", async () => {
+    useProjectStore.setState({ activeProject: info("A:/active", "active") });
+    expect(await rehydrateWith({ projects: [good] })).toEqual([good]);
+
+    useProjectStore.setState({ activeProject: null });
+    expect(await rehydrateWith({ projects: [] })).toEqual([]);
   });
 
   it("keeps only well-formed entries", async () => {

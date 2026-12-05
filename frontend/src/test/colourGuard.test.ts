@@ -32,7 +32,7 @@ describe("findHardcodedColours", () => {
   });
 
   it("reports line 3 for a hit inside a multi-line template string", () => {
-    const hits = findHardcodedColours(["const s = `", "line", "  color:#fff;", "`;"].join(String.fromCharCode(10)));
+    const hits = findHardcodedColours(["const s = `", "line", "  color:#fff;", "`;"].join("\n"));
     expect(hits.map((hit) => hit.line)).toEqual([3]);
   });
 

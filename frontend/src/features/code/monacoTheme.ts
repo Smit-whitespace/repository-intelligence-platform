@@ -40,9 +40,9 @@ const EDITOR_COLORS: ReadonlyArray<readonly [string, ColorToken]> = [
   ["editorBracketHighlight.foreground6", "success"],
   ["editorBracketHighlight.unexpectedBracket.foreground", "danger"],
   ["editorCursor.foreground", "accent"],
-  // Selected text is drawn in the foreground colour; see selectedTextDecorations.
-  ["editor.selectionBackground", "selection"],
-  ["editor.inactiveSelectionBackground", "selection"],
+  // Selected text is drawn in the accent's text colour; see selectedTextDecorations.
+  ["editor.selectionBackground", "accent"],
+  ["editor.inactiveSelectionBackground", "accent"],
   ["editorIndentGuide.background1", "border"],
   ["editorWidget.background", "surface-raised"],
   ["editorWidget.foreground", "foreground"],
@@ -118,11 +118,11 @@ export type EditorRange = {
 };
 
 /**
- * Selected text is drawn in the foreground colour, as `::selection` does in
- * the rest of the app: not every syntax colour keeps AA contrast on the
- * selection, the foreground does. (Monaco recolours selected text itself
+ * Selected text is drawn in the accent's text colour, as `::selection` does
+ * in the rest of the app: not every syntax colour keeps AA contrast on the
+ * accent, accent-foreground does. (Monaco recolours selected text itself
  * only in its high-contrast themes.) styles.css colours the class from the
- * foreground token. Not a Tailwind class: Monaco keeps only letters, digits,
+ * accent-foreground token. Not a Tailwind class: Monaco keeps only letters, digits,
  * `-` and `_` of a decoration's class, so `!text-foreground` would lose its
  * `!` and with it the win over Monaco's token colours.
  */

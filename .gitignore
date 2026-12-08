@@ -29,3 +29,6 @@ backend/data/
 
 # Saved eval runs
 .eval-runs/
+
+# Playwright output (frontend rendered checks)
+frontend/test-results/

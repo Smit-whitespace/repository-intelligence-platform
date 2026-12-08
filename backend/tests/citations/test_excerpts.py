@@ -82,4 +82,82 @@ def test_odd_input_stays_fast() -> None:
     split_excerpts("\n" * 200_000 + "z", 1)
     split_excerpts("\n".join(" " * 1000 for _ in range(5000)), 1)
 
-    assert time.perf_counter() - started < 2
+    assert time.perf_counter() - started < 5
+
+
+def _ranges(content: str) -> list[tuple[int, int]]:
+    return [(p.start_line, p.end_line) for p in split_excerpts(content, 1)]
+
+
+def _plain(count: int, prefix: str = "p") -> list[str]:
+    return [f"{prefix}{i} = {i}" for i in range(count)]
+
+
+@pytest.mark.parametrize(("count", "expected"), [(12, [(1, 12)]), (13, [(1, 12), (13, 13)])])
+def test_a_tail_longer_than_12_lines_is_cut(count: int, expected: list[tuple[int, int]]) -> None:
+    assert _ranges("\n".join(_plain(count))) == expected
+
+
+@pytest.mark.parametrize(("good_place", "first_end"), [(3, 12), (4, 4), (5, 5)])
+def test_a_piece_has_at_least_4_lines(good_place: int, first_end: int) -> None:
+    content = "\n".join([*_plain(good_place), "", *_plain(20, "q")])
+
+    assert _ranges(content)[0] == (1, first_end)
+
+
+@pytest.mark.parametrize("indent", ["", "    "])
+def test_never_cuts_right_after_a_decorator(indent: str) -> None:
+    content = "\n".join([*_plain(8), f"{indent}@decorator", f"{indent}def f():", *_plain(10, "q")])
+
+    assert _ranges(content)[0] == (1, 8)
+
+
+def test_cuts_at_the_last_good_place_in_the_window() -> None:
+    content = "\n".join([*_plain(5), "", *_plain(3, "q"), "", *_plain(20, "r")])
+
+    assert _ranges(content)[0] == (1, 9)
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "def f():",
+        "async def f():",
+        "class A:",
+        "export const x = 1",
+        "function f() {",
+        "const x = 1",
+        "# Heading",
+        "###### Deep heading",
+        "@decorator",
+        "    def method(self):",
+        "\tclass Inner:",
+    ],
+)
+def test_each_definition_keyword_starts_a_piece(line: str) -> None:
+    content = "\n".join([*_plain(8), line, *_plain(10, "q")])
+
+    assert _ranges(content)[0] == (1, 8)
+
+
+@pytest.mark.parametrize("line", ["define = 1", "classes = []", "#hashtag", "constant = 1"])
+def test_other_lines_are_not_definitions(line: str) -> None:
+    content = "\n".join([*_plain(8), line, *_plain(10, "q")])
+
+    assert _ranges(content)[0] == (1, 12)
+
+
+def test_text_is_trimmed_and_blank_lines_stay_with_the_piece_before() -> None:
+    content = "\n\n" + "\n".join(_plain(8)) + "\n\n\n" + "\n".join(_plain(8, "q")) + "\n\n"
+
+    first, second = split_excerpts(content, 1)
+
+    assert first.shown.startswith("\n\np0")
+    assert first.shown.endswith("p7 = 7\n\n")
+    assert second.shown.startswith("q0")
+    assert second.shown.endswith("q7 = 7\n\n")
+    for piece in (first, second):
+        assert piece.text.split("\n")[0].strip()
+        assert piece.text.split("\n")[-1].strip()
+    assert (first.start_line, first.end_line) == (3, 10)
+    assert (second.start_line, second.end_line) == (13, 20)

@@ -1,5 +1,7 @@
 """Tests for finding claims and citation labels in an answer."""
 
+import time
+
 import pytest
 
 from app.citations.claims import labels_in, split_sentences, without_labels
@@ -53,3 +55,40 @@ def test_label_after_a_sentence_belongs_to_it() -> None:
 
 def test_without_labels() -> None:
     assert without_labels("`A` runs [E1, E2]. Ok `[E12]`.") == "`A` runs. Ok."
+
+
+def test_backticked_label_after_a_full_stop_belongs_to_that_sentence() -> None:
+    found = [s for s in split_sentences("`A` runs. `[E1]` `B` stops.") if s.is_claim]
+    assert [(s.text, s.labels) for s in found] == [
+        ("`A` runs. `[E1]`", ["E1"]),
+        ("`B` stops.", []),
+    ]
+
+
+def test_a_fence_in_the_middle_of_a_line_ends_the_sentence() -> None:
+    found = split_sentences("`A` runs: ```python\nx = `y`[E9]\n``` Then `B` stops.")
+    assert [s.text for s in found if s.is_claim] == ["`A` runs:", "Then `B` stops."]
+    assert all("E9" not in s.labels for s in found)
+
+
+def test_odd_input_is_processed_quickly() -> None:
+    inputs = [
+        "A. " * 33_334,
+        "`A` b. " * 14_286,
+        "`a` e.g. B " * 9_091,
+        "." + " " * 100_000,
+        ". " + " " * 100_000 + "x",
+        ". . " * 25_000,
+        "`" + "a" * 100_000,
+        "`a " * 33_334,
+        "[E1-E999] " * 10_000,
+        "[E" * 50_000,
+        "[E1" + " " * 100_000,
+        "[E1, " * 20_000,
+    ]
+    started = time.perf_counter()
+    for text in inputs:
+        split_sentences(text)
+        without_labels(text)
+        labels_in(text)
+    assert time.perf_counter() - started < 5

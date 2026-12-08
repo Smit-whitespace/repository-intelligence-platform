@@ -3,6 +3,9 @@
 Pure text functions: no repository access, no model calls. A claim is a sentence
 that names code (a code span with a letter in it), because that is what a reader
 can check against a file.
+
+Answers come from a model, so every step here must stay linear on odd input (long
+runs of spaces, thousands of full stops on one line).
 """
 
 import re
@@ -19,10 +22,14 @@ _HEADING = re.compile(r"\s*#{1,6} ")
 _BOLD_ONLY = re.compile(r"\s*(?:\*\*[^*]+\*\*|__[^_]+__):?\s*")
 _LIST_MARKER = re.compile(r"\s*(?:[-*+]|\d+[.)])\s+")
 _ABBREVIATION = re.compile(r"(?<![\w.])(?:e\.g|i\.e|etc|vs|cf|approx)\.$", re.IGNORECASE)
+# Long enough for the longest abbreviation ("approx.") and no more, so checking one
+# costs the same however long the line is.
+_ABBREVIATION_WINDOW = 7
+# A label the model wrapped in backticks is still a label.
+_WRAPPED_LABEL = re.compile(rf"`{_LABEL}`|{_LABEL}")
 # A sentence ends at . ! or ?, any closing marks, and any labels that follow, but
 # only when the next sentence visibly starts.
-_BOUNDARY = re.compile(rf"[.!?][*_)\"']*(?:\s*{_LABEL})*(?=\s+[A-Z`*_\"(])")
-_LABEL_WITH_SPACE = re.compile(rf"[ \t]*(?:`{_LABEL}`|{_LABEL})")
+_BOUNDARY = re.compile(rf"[.!?][*_)\"']*(?:\s*(?:`{_LABEL}`|{_LABEL}))*(?=\s+[A-Z`*_\"(])")
 
 
 @dataclass(frozen=True)
@@ -36,29 +43,36 @@ class Sentence:
 
 def labels_in(text: str) -> list[str]:
     """Distinct labels in order of appearance, with ranges expanded."""
-    found: list[str] = []
+    # A dict keeps first-seen order, and update() adds a whole range without a Python loop.
+    found: dict[int, None] = {}
     for group in LABELS.finditer(text):
         for part in group.group().strip("[]").split(","):
             numbers = [int(n) for n in _NUMBER.findall(part)]
-            expanded: list[int] = []
+            if len(numbers) == 1:
+                found[numbers[0]] = None
             for start, end in zip(numbers, numbers[1:], strict=False):
-                # A backwards range such as E5-E3 is a typo, not a request for E5, E4, E3.
-                expanded += range(start, end + 1) if start <= end else [start, end]
-            for number in expanded or numbers:
-                label = f"E{number}"
-                if label not in found:
-                    found.append(label)
-    return found
+                # A backwards range such as E5-E3 is a typo: only its two ends count.
+                found.update(dict.fromkeys(range(start, end + 1) if start <= end else (start, end)))
+    return [f"E{number}" for number in found]
 
 
 def without_labels(answer: str) -> str:
     """The answer with each label group, its wrapping backticks and the spaces before it removed."""
-    return _LABEL_WITH_SPACE.sub("", answer)
+    # Spaces are trimmed from the text before each label rather than matched by a
+    # pattern, because a pattern retried at every space of a long run is quadratic.
+    pieces: list[str] = []
+    last = 0
+    for label in _WRAPPED_LABEL.finditer(answer):
+        pieces.append(answer[last : label.start()].rstrip(" \t"))
+        last = label.end()
+    pieces.append(answer[last:])
+    return "".join(pieces)
 
 
 def split_sentences(answer: str) -> list[Sentence]:
     """Split an answer into sentences, marking which ones are claims."""
-    masked = _FENCE.sub(lambda m: re.sub(r"[^\n]", " ", m.group()), answer)
+    # Line breaks keep offsets intact and make a sentence end where a fence starts.
+    masked = _FENCE.sub(lambda m: "\n" * len(m.group()), answer)
     sentences: list[Sentence] = []
     offset = 0
     for line in masked.splitlines(keepends=True):
@@ -74,21 +88,27 @@ def _split_line(answer: str, masked: str, start: int, end: int) -> list[Sentence
     marker = _LIST_MARKER.match(line)
     begin = start + (marker.end() if marker else 0)
     # Code spans are overwritten so a dot inside one (a file name) never ends a sentence.
-    filler = _CODE_SPAN.sub(lambda m: "`" + "x" * len(m.group(1)) + "`", masked[begin:end])
+    filler = _CODE_SPAN.sub(lambda m: "`" + _fill(m.group(1)) + "`", masked[begin:end])
     sentences: list[Sentence] = []
     piece_start = 0
     for boundary in [*_BOUNDARY.finditer(filler), None]:
         if boundary is None:
             piece_end = len(filler)
-        elif _ABBREVIATION.search(filler[: boundary.start() + 1]):
-            continue
         else:
+            stop = boundary.start() + 1
+            if _ABBREVIATION.search(filler, max(0, stop - _ABBREVIATION_WINDOW), stop):
+                continue
             piece_end = boundary.end()
         text = answer[begin + piece_start : begin + piece_end].strip()
         if text:
             sentences.append(Sentence(text, _is_claim(text), labels_in(text)))
         piece_start = piece_end
     return sentences
+
+
+def _fill(code: str) -> str:
+    """Same-length filler for a code span's inside, keeping labels so they can end a sentence."""
+    return re.sub(rf"({_LABEL})|.", lambda m: m.group(1) or "x", code)
 
 
 def _is_claim(sentence: str) -> bool:

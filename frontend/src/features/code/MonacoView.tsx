@@ -73,6 +73,9 @@ export default function MonacoView({
       minimap: { enabled: false },
       scrollBeyondLastLine: false,
       renderLineHighlight: "none",
+      // Word highlights are Monaco's grey, over the selection's own colours;
+      // the other occurrences of selected text are marked by the selection highlight.
+      occurrencesHighlight: "off",
       fontFamily: monoFontFamily(),
       fontSize: 13,
     });

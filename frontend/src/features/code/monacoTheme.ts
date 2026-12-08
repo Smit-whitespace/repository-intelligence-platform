@@ -22,7 +22,8 @@ export type MonacoThemeData = {
  * that draws text is here and meets WCAG AA on its background: code text
  * on `code-background`, widget text (find, hover) on `surface-raised`.
  */
-const EDITOR_COLORS: ReadonlyArray<readonly [string, ColorToken]> = [
+const EDITOR_COLORS: ReadonlyArray<readonly [string, ColorToken, string?]> = [
+  // A third element is an alpha, two hex digits, appended to the colour.
   ["editor.background", "code-background"],
   ["editorGutter.background", "code-background"],
   ["editor.foreground", "foreground"],
@@ -43,6 +44,9 @@ const EDITOR_COLORS: ReadonlyArray<readonly [string, ColorToken]> = [
   // Selected text is drawn in the accent's text colour; see selectedTextDecorations.
   ["editor.selectionBackground", "accent"],
   ["editor.inactiveSelectionBackground", "accent"],
+  // Other occurrences of the selected text: the accent at 30%, which keeps at
+  // least 3:1 to the selection itself in every theme (the rendered checks).
+  ["editor.selectionHighlightBackground", "accent", "4D"],
   ["editorIndentGuide.background1", "border"],
   ["editorWidget.background", "surface-raised"],
   ["editorWidget.foreground", "foreground"],
@@ -147,9 +151,9 @@ export function buildMonacoTheme(
   const hex = (token: ColorToken) => tripletToHex(tokenValue(token));
 
   const colors: Record<string, string> = {};
-  for (const [key, token] of EDITOR_COLORS) {
+  for (const [key, token, alpha] of EDITOR_COLORS) {
     const value = hex(token);
-    if (value) colors[key] = value;
+    if (value) colors[key] = value + (alpha ?? "");
   }
 
   const rules: MonacoThemeData["rules"] = [];

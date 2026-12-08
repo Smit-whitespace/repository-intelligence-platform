@@ -137,6 +137,15 @@ describe("buildMonacoTheme", () => {
     expect(failures).toEqual([]);
   });
 
+  it("draws other occurrences of the selected text in a fainter accent", () => {
+    for (const theme of RESOLVED_THEMES) {
+      const accent = tripletToHex(themeProperties(theme).get("color-accent") ?? "");
+      expect(themeFor(theme).data.colors["editor.selectionHighlightBackground"], theme).toBe(
+        `${accent}4D`,
+      );
+    }
+  });
+
   it("marks nothing for a cursor that selects no text", () => {
     const cursor = { startLineNumber: 3, startColumn: 7, endLineNumber: 3, endColumn: 7 };
 

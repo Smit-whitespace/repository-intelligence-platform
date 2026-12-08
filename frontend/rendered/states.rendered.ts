@@ -40,8 +40,14 @@ type PageEditor = {
       positionColumn: number;
     }>,
   ): void;
+  setPosition(position: { lineNumber: number; column: number }): void;
   focus(): void;
   hasTextFocus(): boolean;
+  getAction(id: string): unknown;
+  getContribution(id: string): unknown;
+  updateOptions(options: { cursorBlinking: "solid" }): void;
+  getScrollTop(): number;
+  setScrollTop(top: number): void;
 };
 
 function luminance([red, green, blue]: Rgb): number {
@@ -103,6 +109,12 @@ async function colourCounts(page: Page, box: Box): Promise<Array<[Rgb, number]>>
 async function modalColour(page: Page, box: Box): Promise<Rgb> {
   const counts = await colourCounts(page, box);
   return counts.reduce((best, entry) => (entry[1] > best[1] ? entry : best))[0];
+}
+
+/** How many pixels of a region are within a few levels of a colour. */
+async function pixelsNear(page: Page, box: Box, colour: Rgb): Promise<number> {
+  const counts = await colourCounts(page, box);
+  return counts.filter(([rgb]) => isNear(rgb, colour)).reduce((sum, [, count]) => sum + count, 0);
 }
 
 const distance = (first: Rgb, second: Rgb) =>
@@ -309,6 +321,17 @@ async function selectDiffLine(page: Page, sign: "+" | "-") {
   }, sign);
 }
 
+// The first load of a cold Vite (CI) pre-bundles Monaco and React and reloads
+// the page; load it once, and again, before any check looks at it.
+test.beforeAll(async ({ browser }) => {
+  const page = await browser.newPage();
+  for (let load = 0; load < 2; load++) {
+    await page.goto("/rendered.html", { waitUntil: "networkidle" });
+    await page.waitForSelector(".monaco-editor .view-line");
+  }
+  await page.close();
+});
+
 for (const theme of THEMES) {
   test.describe(theme, () => {
     test.beforeEach(async ({ page }) => {
@@ -409,6 +432,149 @@ for (const theme of THEMES) {
         expect(ratio).toBeGreaterThanOrEqual(TEXT);
       });
     }
+
+    // The code panel loads Monaco's editor API, and Monaco's find, bracket
+    // matching and selection highlights come with it (checked in Chrome:
+    // Ctrl+F opens the find widget); word highlights are switched off in
+    // MonacoView, as Monaco draws them in its own grey. Each of them is
+    // drawn in the layer the selection is lifted above, so each is measured
+    // against the selection. "value1" is on lines 1 and 10 to 19:
+    // the caret is on line 10, so that is the current match, on a cited line.
+    test("find: the current match stands apart from the other matches and from plain code", async ({
+      page,
+    }, info) => {
+      const accent = await token(page, "accent");
+      await page.evaluate(() => {
+        const editor = (
+          window as unknown as { __rendered: { editor: { getEditors(): PageEditor[] } } }
+        ).__rendered.editor.getEditors()[0];
+        editor.setPosition({ lineNumber: 10, column: 1 });
+        editor.focus();
+      });
+      await page.keyboard.press("Control+f");
+      await page.waitForSelector(".monaco-editor .find-widget.visible");
+      await page.keyboard.press("Control+a");
+      await page.keyboard.type("value1");
+      await page.waitForSelector(".monaco-editor .currentFindMatch");
+      await page.waitForTimeout(500);
+
+      const match = (line: number) => textBox(page, line, 7, 14);
+      const current = await modalColour(page, await match(10));
+      const otherCited = await modalColour(page, await match(11));
+      const otherPlain = await modalColour(page, await match(16));
+      const plain = await modalColour(page, await match(6));
+
+      expect(isNear(current, accent), `the current match is the accent (${hex(current)} vs ${hex(accent)})`).toBe(true);
+      const results: Array<[string, Rgb]> = [
+        ["the other matches on the cited lines", otherCited],
+        ["the other matches on plain lines", otherPlain],
+        ["plain code", plain],
+      ];
+      for (const [name, colour] of results) {
+        const ratio = measured(info, `find: the current match against ${name}`, contrast(current, colour));
+        expect.soft(ratio, `find: the current match against ${name}`).toBeGreaterThanOrEqual(STAND_APART);
+      }
+      measured(info, "find: the other matches (plain lines) against plain code", contrast(otherPlain, plain));
+      expect.soft(isNear(otherPlain, plain), "the other matches are drawn, not plain").toBe(false);
+    });
+
+    test("selection highlights: the other occurrences of the selected text stand apart from the selection", async ({
+      page,
+    }, info) => {
+      const accent = await token(page, "accent");
+      await clearSelections(page);
+      // "const" is at the start of every line; line 3 is selected, line 6 is another occurrence.
+      const word = (line: number) => textBox(page, line, 1, 6);
+      const plain = await modalColour(page, await word(6));
+      await selectInEditor(page, [3, 1, 3, 6], true);
+      await page.waitForSelector(".monaco-editor .selectionHighlight");
+      const selected = await modalColour(page, await word(3));
+      const other = await modalColour(page, await word(6));
+
+      expect(isNear(selected, accent), `the selection is the accent (${hex(selected)} vs ${hex(accent)})`).toBe(true);
+      const ratio = measured(info, `selection highlight: the selection ${hex(selected)} against another occurrence ${hex(other)} (plain ${hex(plain)})`, contrast(selected, other));
+      expect.soft(ratio, "the selection against another occurrence").toBeGreaterThanOrEqual(STAND_APART);
+      measured(info, "selection highlight: another occurrence against plain code", contrast(other, plain));
+    });
+
+    test("word highlights are off: a caret or selection in a word marks no other occurrence in grey", async ({
+      page,
+    }) => {
+      await clearSelections(page);
+      await selectInEditor(page, [3, 1, 3, 6], true);
+      await page.waitForSelector(".monaco-editor .selectionHighlight");
+      await page.waitForTimeout(500);
+      const words = await page.evaluate(
+        () => document.querySelectorAll(".monaco-editor [class*='wordHighlight']").length,
+      );
+      expect(words).toBe(0);
+    });
+
+    // Monaco matches a bracket only for a caret beside it; a selection over a
+    // bracket draws no match, so the match never competes with the selection.
+    test("bracket matching: drawn for a caret, not under a selection", async ({ page }) => {
+      await clearSelections(page);
+      // Line 3 is `const value3 = compute("line 3", 3);`; the `(` is at column 23.
+      await page.evaluate(() => {
+        const editor = (
+          window as unknown as { __rendered: { editor: { getEditors(): PageEditor[] } } }
+        ).__rendered.editor.getEditors()[0];
+        editor.setPosition({ lineNumber: 3, column: 24 });
+        editor.focus();
+      });
+      await page.waitForSelector(".monaco-editor .bracket-match");
+
+      await selectInEditor(page, [3, 17, 3, 24], true);
+      await page.waitForTimeout(500);
+      const matches = await page.evaluate(
+        () => document.querySelectorAll(".monaco-editor .bracket-match").length,
+      );
+      expect(matches).toBe(0);
+    });
+
+    test("the caret is visible, also on the cited lines", async ({ page }, info) => {
+      const accent = await token(page, "accent");
+      for (const line of [PLAIN_LINE, CITED_LINE]) {
+        await clearSelections(page);
+        await page.evaluate((lineNumber) => {
+          const editor = (
+            window as unknown as { __rendered: { editor: { getEditors(): PageEditor[] } } }
+          ).__rendered.editor.getEditors()[0];
+          editor.updateOptions({ cursorBlinking: "solid" });
+          editor.setPosition({ lineNumber, column: 10 });
+          editor.focus();
+        }, line);
+        await page.waitForTimeout(300);
+        const caret = await page.evaluate(() => {
+          const rect = document.querySelector(".monaco-editor .cursors-layer .cursor")?.getBoundingClientRect();
+          return rect ? { x: rect.left, y: rect.top + 3, width: Math.max(1, rect.width), height: rect.height - 6 } : null;
+        });
+        expect(caret, `line ${line} has a caret`).not.toBeNull();
+        const drawn = await pixelsNear(page, caret!, accent);
+        info.annotations.push({ type: "measured", description: `line ${line}: caret pixels in the accent ${drawn}` });
+        console.log(`MEASURED ${theme} | caret on line ${line}: ${drawn} accent pixels`);
+        expect(drawn, `line ${line}: the caret is drawn in the accent`).toBeGreaterThan(0);
+      }
+    });
+
+    test("scrolling keeps the selection on its lines", async ({ page }, info) => {
+      const accent = await token(page, "accent");
+      await selectInEditor(page, [8, 5, 17, 20], true);
+      for (const top of [38, 95]) {
+        await page.evaluate(async (scrollTop) => {
+          const editor = (
+            window as unknown as { __rendered: { editor: { getEditors(): PageEditor[] } } }
+          ).__rendered.editor.getEditors()[0];
+          editor.setScrollTop(scrollTop);
+          await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+        }, top);
+        for (const line of [10, CITED_LINE, 16]) {
+          const drawn = await modalColour(page, await textBox(page, line, 1, null));
+          info.annotations.push({ type: "measured", description: `scrolled ${top}px, line ${line}: ${hex(drawn)}` });
+          expect(isNear(drawn, accent), `scrolled ${top}px, line ${line} is selected (${hex(drawn)} vs ${hex(accent)})`).toBe(true);
+        }
+      }
+    });
 
     test("the cited lines have a bar beside the first and last line, and none after them", async ({
       page,

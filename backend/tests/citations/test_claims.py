@@ -1,0 +1,55 @@
+"""Tests for finding claims and citation labels in an answer."""
+
+import pytest
+
+from app.citations.claims import labels_in, split_sentences, without_labels
+
+
+@pytest.mark.parametrize(
+    ("text", "labels"),
+    [
+        ("a [E3].", ["E3"]),
+        ("a [E3][E5]", ["E3", "E5"]),
+        ("a [E3, E5] b [E3]", ["E3", "E5"]),
+        ("a [E3-E5]", ["E3", "E4", "E5"]),
+        ("a [E3–E5]", ["E3", "E4", "E5"]),
+        ("a [E5-E3]", ["E5", "E3"]),
+        ("a `[E07]`", ["E7"]),
+        ("E7 (E7) [e7] [E] [E1234]", []),
+    ],
+)
+def test_labels_in(text: str, labels: list[str]) -> None:
+    assert labels_in(text) == labels
+
+
+@pytest.mark.parametrize(
+    ("answer", "claims"),
+    [
+        ("It searches first. `ChatService` calls it [E1].", ["`ChatService` calls it [E1]."]),
+        ("`A` runs. [E1] `B` stops [E2].", ["`A` runs. [E1]", "`B` stops [E2]."]),
+        ("See `app/service.py` e.g. `Foo`. Done.", ["See `app/service.py` e.g. `Foo`."]),
+        (
+            "1. **`Foo`**: starts. Then `Bar` ends.",
+            ["**`Foo`**: starts.", "Then `Bar` ends."],
+        ),
+        (
+            "`ChatService` does three things:\n- one\n- `two`",
+            ["`ChatService` does three things:", "`two`"],
+        ),
+        ("## `Heading`\n**`Bold line`:**\n```python\n`x`\n```\n", []),
+        ("It ran `[E7]` and returned `200`.", []),
+    ],
+)
+def test_claims(answer: str, claims: list[str]) -> None:
+    found = split_sentences(answer)
+    assert [s.text for s in found if s.is_claim] == claims
+    assert all(s.text in answer for s in found)
+
+
+def test_label_after_a_sentence_belongs_to_it() -> None:
+    found = [s for s in split_sentences("`A` runs. [E1] `B` stops [E2].") if s.is_claim]
+    assert [s.labels for s in found] == [["E1"], ["E2"]]
+
+
+def test_without_labels() -> None:
+    assert without_labels("`A` runs [E1, E2]. Ok `[E12]`.") == "`A` runs. Ok."

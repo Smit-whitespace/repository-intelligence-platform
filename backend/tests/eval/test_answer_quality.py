@@ -73,6 +73,7 @@ class TestScoreAnswer:
 
         assert score.invented == 0
         assert score.coverage == plain.coverage == 1.0
+        assert score.words == plain.words
         assert score.answer == labelled
 
     def test_cited_file_counts_only_in_the_second_coverage(self) -> None:

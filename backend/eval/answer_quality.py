@@ -311,7 +311,8 @@ class AnswerScore:
 
     @property
     def words(self) -> int:
-        return len(self.answer.split())
+        # Labels are not words the answer says.
+        return len(without_labels(self.answer).split())
 
     @property
     def coverage(self) -> float:

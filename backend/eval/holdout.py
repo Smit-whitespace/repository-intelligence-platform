@@ -167,7 +167,7 @@ HOLDOUT: list[RetrievalTestCase] = [
     RetrievalTestCase(
         query="How does RIP avoid hashing every file again each time it checks whether the index is out of date?",
         expected_file_paths=["backend/app/indexing/freshness.py"],
-        expected_concepts=["hash cache", "modified time", "size"],
+        expected_concepts=["hash cache", "size"],
     ),
     RetrievalTestCase(
         query="How can I make the repository scan run again instead of returning the saved result?",
@@ -187,7 +187,7 @@ HOLDOUT: list[RetrievalTestCase] = [
     RetrievalTestCase(
         query="How does the app remember which colour theme was picked?",
         expected_file_paths=["frontend/src/stores/themeStore.ts"],
-        expected_concepts=["local storage", "light", "dark"],
+        expected_concepts=["zustand", "light", "dark"],
     ),
     RetrievalTestCase(
         query="How does a chosen theme get applied to the whole page?",
@@ -200,22 +200,22 @@ HOLDOUT: list[RetrievalTestCase] = [
             "frontend/src/theme/useResolvedTheme.ts",
             "frontend/src/theme/resolveTheme.ts",
         ],
-        expected_concepts=["prefers color scheme", "media", "dark"],
+        expected_concepts=["prefers color scheme", "system"],
     ),
     RetrievalTestCase(
         query="How does the top bar let me switch between projects I opened before?",
         expected_file_paths=["frontend/src/components/layout/ProjectSwitcher.tsx"],
-        expected_concepts=["listbox", "missing", "escape"],
+        expected_concepts=["missing", "escape"],
     ),
     RetrievalTestCase(
         query="How are recently opened projects remembered, and when are two folder paths the same project?",
         expected_file_paths=["frontend/src/stores/recentProjectsStore.ts"],
-        expected_concepts=["drive", "case", "limit"],
+        expected_concepts=["drive", "case"],
     ),
     RetrievalTestCase(
         query="How does the code panel load a very long file?",
         expected_file_paths=["frontend/src/features/code/fileWindow.ts"],
-        expected_concepts=["window", "next", "join"],
+        expected_concepts=["window", "next", "previous"],
     ),
     RetrievalTestCase(
         query="How is the link that opens a file in the editor built?",

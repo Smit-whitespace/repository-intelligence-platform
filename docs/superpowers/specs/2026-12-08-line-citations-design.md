@@ -101,6 +101,10 @@ The current instruction was chosen by measurement and stays. One rule is added: 
 
 At most three wordings are tried, on the tuning questions only. If all three lower held-out coverage beyond noise, work stops and the owner decides.
 
+**What happened (2026-12-09):** eight wordings were tried, because the first six made answers shorter. The chosen one also repeats the request after the code, where a small model follows it best. On the held-out questions it scores 49% and 53% on the strict number, against 58% and 54% before: about a point more than noise, so it misses the exit criterion below. Concepts are level. The loss is files that are now cited instead of named in the text; counting cited files, it scores 62% and 65%. The wording is on the branch, and the owner decides with the pull request.
+
+Asking for citations also made `qwen3:8b` repeat one sentence until the token limit in about 1 of 150 answers. RIP now stops an answer when the same sentence comes up a fourth time.
+
 ## Claims
 
 RIP splits the finished answer, with line breaks normalised to `\n`, like this:
@@ -198,7 +202,7 @@ It passes the results to `DefaultContextAssembly`.  [service.py:62] [service.py:
 - **Copying an answer** replaces labels with `(path:start-end)`.
 - **An answer with no claims** shows no summary line.
 
-**When most claims are unverified:** the owner decides after the first measurement, before any of this UI is built. The proposal to react to: when fewer than half of an answer's claims are cited, also list the files and line ranges the model was shown.
+**When most claims are unverified** (decided by the owner on 2026-12-08): when fewer than half of an answer's claims are cited, the answer also lists the files and line ranges the model was shown. On the held-out questions that is 1 to 5 of 40 answers.
 
 ## Context window
 

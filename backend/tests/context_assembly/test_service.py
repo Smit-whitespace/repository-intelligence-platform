@@ -54,6 +54,12 @@ _CONTEXT_MSG_INDEX = 2
 _USER_MSG_INDEX = 3
 
 
+def code_only(context: str) -> str:
+    """The context as the code budget counts it: no labels, no closing reminder."""
+
+    return without_labels(context.partition("\n\nRemember:")[0])
+
+
 class TestDefaultContextAssembly:
     """Tests for DefaultContextAssembly."""
 
@@ -634,7 +640,7 @@ class TestDefaultContextAssembly:
 
         context = response.prompt.messages[_CONTEXT_MSG_INDEX].content
 
-        assert assembly._count_tokens(without_labels(context)) <= max_tokens
+        assert assembly._count_tokens(code_only(context)) <= max_tokens
 
     def test_context_budget_with_multiple_files_and_chunks(
         self,
@@ -677,7 +683,7 @@ class TestDefaultContextAssembly:
 
         context = response.prompt.messages[_CONTEXT_MSG_INDEX].content
 
-        assert assembly._count_tokens(without_labels(context)) <= max_tokens
+        assert assembly._count_tokens(code_only(context)) <= max_tokens
 
 class TestLabelledExcerpts:
     """The code is shown as labelled excerpts, and labels cost no budget."""
@@ -724,7 +730,7 @@ class TestLabelledExcerpts:
         roomy = DefaultContextAssembly(max_context_tokens=10000).assemble(
             ContextAssemblyRequest(query="test", results=results),
         )
-        unlabelled = without_labels(roomy.prompt.messages[_CONTEXT_MSG_INDEX].content)
+        unlabelled = code_only(roomy.prompt.messages[_CONTEXT_MSG_INDEX].content)
         exact = DefaultContextAssembly()._count_tokens(unlabelled)  # noqa: SLF001
 
         tight = DefaultContextAssembly(max_context_tokens=exact).assemble(
@@ -757,6 +763,19 @@ class TestLabelledExcerpts:
             "End every sentence that names a file or code with the label of the excerpt it "
             "comes from, for example: `main` starts the server [E3]."
         ) in response.prompt.messages[0].content
+
+    def test_context_ends_with_the_reminder(self) -> None:
+        """Small models follow what they read last, so the request is repeated after the code."""
+
+        response = DefaultContextAssembly().assemble(
+            ContextAssemblyRequest(query="test", results=[create_result(content="last_line()")]),
+        )
+
+        assert response.prompt.messages[_CONTEXT_MSG_INDEX].content.endswith(
+            "last_line()\n\nRemember: answer in two or three full paragraphs, name the files by "
+            "path, and end every sentence that names a file or code with its excerpt label, "
+            "such as [E3]."
+        )
 
     def test_no_context_has_no_excerpts(self) -> None:
         response = DefaultContextAssembly().assemble(

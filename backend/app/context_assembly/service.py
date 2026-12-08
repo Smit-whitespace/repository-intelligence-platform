@@ -21,8 +21,11 @@ from app.core.tokens import count_tokens
 # Chosen by measurement (Sprint 14): against the previous rules-only
 # instruction, it raised answer coverage from 34% to 46% on the tuning
 # questions and from 31% to 43% on the held-out ones, without inventing more
-# names. Change it only with `python -m eval.answers` before and after; see
-# "Measuring Answer Quality" in docs/architecture/backend/chat.md.
+# names. Sprint 18 added the citation lines and the reminder after the code;
+# they cost about 5 points of held-out coverage, all of it files that are now
+# cited instead of named in the text. Change either only with
+# `python -m eval.answers` before and after; see "Measuring Answer Quality" in
+# docs/architecture/backend/chat.md.
 _INSTRUCTION_WITH_CONTEXT = (
     "You are a repository-aware coding assistant. Answer the question from "
     "the repository context below.\n\n"
@@ -44,6 +47,14 @@ _INSTRUCTION_WITH_CONTEXT = (
     'repository to answer this question accurately."\n'
     "- Never fabricate files, functions, classes, or APIs.\n"
     "- Do not reference files or code that are not in the context."
+)
+
+# Repeated after the code, because small models follow what they read last.
+# Not counted in the code budget.
+_REMINDER = (
+    "\n\nRemember: answer in two or three full paragraphs, name the files by "
+    "path, and end every sentence that names a file or code with its excerpt "
+    "label, such as [E3]."
 )
 
 _INSTRUCTION_WITHOUT_CONTEXT = (
@@ -233,7 +244,7 @@ class DefaultContextAssembly(
                 ),
                 ChatMessage(
                     role=ChatRole.SYSTEM,
-                    content=repository_context,
+                    content=repository_context + _REMINDER,
                 ),
                 ChatMessage(
                     role=ChatRole.USER,

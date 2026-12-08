@@ -1,6 +1,7 @@
 # Sprint 18 — Line-Level Citations: Design
 
-> **Status:** Revised after a builder read-through; awaiting the owner's approval (2026-12-08)
+> **Status:** Approved by the owner (2026-12-08)
+> **Plan:** [Line-Level Citations Implementation Plan](../plans/2026-12-08-line-citations.md)
 > **Sprint:** 18 (the direction document, written before the renumbering, calls it Sprint 17)
 > **Direction:** [RIP Direction](2026-11-28-rip-direction-design.md)
 

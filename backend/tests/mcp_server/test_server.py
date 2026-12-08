@@ -7,14 +7,26 @@ also proves nothing but protocol messages reaches stdout.
 """
 
 import os
+import re
 import subprocess
 import sys
+from collections.abc import Callable
 from pathlib import Path
 from unittest.mock import MagicMock
 
 import pytest
 from mcp import Client, StdioServerParameters
 
+from app.chat.exceptions import ChatProviderError
+from app.chat.models import ChatRequest, ChatResponse
+from app.chat.service import ChatService
+from app.citations.models import (
+    AnswerCitations,
+    CitationStatus,
+    CitedExcerpt,
+    Claim,
+    ClaimStatus,
+)
 from app.core.storage.locations import (
     is_registered_project,
     project_chroma_directory,
@@ -29,6 +41,7 @@ from app.indexing.models import (
     IndexStatus,
 )
 from app.indexing.service import IndexingService
+from app.llm.exceptions import ModelConfigurationError
 from app.mcp_server.server import EditingMode, build_server
 from app.workspace.service import RepositoryWorkspace
 from app.workspace.symbols import PythonSymbolExtractor
@@ -43,6 +56,12 @@ EXPECTED_TOOLS = {
     "search_semantic",
     "index_status",
     "reindex",
+}
+
+
+# Present only when the server is given a chat service (``__main__`` does).
+CHAT_TOOLS = {
+    "answer_question",
 }
 
 
@@ -436,6 +455,270 @@ async def test_reindex_reports_a_busy_index_as_a_tool_error(
     assert "Another index update is running" in result.content[0].text
 
 
+# --- answer_question -----------------------------------------------------
+
+
+def _answering_client(
+    project: Path,
+    chat_service: MagicMock | None = None,
+    chat_service_factory: Callable[[], ChatService] | None = None,
+    index_freshness: IndexFreshness | None = None,
+) -> Client:
+    workspace = RepositoryWorkspace.open(
+        root_directory=project,
+        retrieval_service=MagicMock(),
+        symbol_extractor=PythonSymbolExtractor(),
+    )
+
+    return Client(
+        build_server(
+            workspace=workspace,
+            indexing_service=MagicMock(spec=IndexingService),
+            index_freshness=index_freshness,
+            chat_service=(
+                chat_service_factory
+                if chat_service_factory is not None
+                else (lambda: chat_service)
+            ),
+        ),
+    )
+
+
+def _cited_response() -> ChatResponse:
+    return ChatResponse(
+        content="Run is defined here [E1].",
+        citations=AnswerCitations(
+            claims=[
+                Claim(
+                    text="Run is defined here [E1].",
+                    status=ClaimStatus.CITED,
+                    labels=["E1"],
+                ),
+            ],
+            excerpts={
+                "E1": CitedExcerpt(
+                    path="a.py",
+                    start_line=1,
+                    end_line=3,
+                    status=CitationStatus.VALID,
+                ),
+            },
+        ),
+    )
+
+
+@pytest.mark.anyio
+async def test_answer_question_returns_paths_and_claims(
+    project: Path,
+) -> None:
+    chat = MagicMock(spec=ChatService)
+
+    chat.chat.return_value = _cited_response()
+
+    async with _answering_client(project, chat) as client:
+        tools = {
+            tool.name: tool
+            for tool in (await client.list_tools()).tools
+        }
+
+        result = await client.call_tool(
+            "answer_question",
+            {
+                "question": "Where is run defined?",
+            },
+        )
+
+    assert not result.is_error
+
+    assert result.structured_content["answer"] == "Run is defined here [a.py:1-3]."
+
+    claim = result.structured_content["citations"]["claims"][0]
+
+    assert claim["status"] == "cited"
+
+    assert result.structured_content["citations"]["excerpts"]["E1"]["path"] == "a.py"
+
+    chat.chat.assert_called_once_with(
+        ChatRequest(
+            query="Where is run defined?",
+            root_directory=str(project),
+        ),
+    )
+
+    annotations = tools["answer_question"].annotations
+
+    assert annotations is not None and annotations.read_only_hint
+
+    description = tools["answer_question"].description or ""
+
+    assert "cited" in description
+
+    # The status value "unverified" is quoted; the claim itself is only "cited".
+    assert not re.search(r"verified", description.lower())
+
+
+@pytest.mark.anyio
+async def test_answer_question_without_a_check_has_no_citations(
+    project: Path,
+) -> None:
+    chat = MagicMock(spec=ChatService)
+
+    chat.chat.return_value = ChatResponse(content="No idea.")
+
+    async with _answering_client(project, chat) as client:
+        result = await client.call_tool(
+            "answer_question",
+            {
+                "question": "Anything?",
+            },
+        )
+
+    assert result.structured_content["answer"] == "No idea."
+
+    assert result.structured_content["citations"] is None
+
+
+@pytest.mark.anyio
+async def test_answer_question_refreshes_first(
+    project: Path,
+) -> None:
+    index_freshness = MagicMock(spec=IndexFreshness)
+
+    calls: list[str] = []
+
+    index_freshness.refresh.side_effect = lambda root: (
+        calls.append("refresh")
+        or FreshnessResult(state=FreshnessState.UPDATED, updated_files=1)
+    )
+
+    chat = MagicMock(spec=ChatService)
+
+    chat.chat.side_effect = lambda request: (
+        calls.append("chat") or ChatResponse(content="Done.")
+    )
+
+    async with _answering_client(
+        project,
+        chat,
+        index_freshness=index_freshness,
+    ) as client:
+        result = await client.call_tool(
+            "answer_question",
+            {
+                "question": "Where?",
+            },
+        )
+
+    assert not result.is_error
+
+    assert calls == ["refresh", "chat"]
+
+    index_freshness.refresh.assert_called_once_with(project)
+
+    assert result.structured_content["index"]["state"] == "updated"
+
+
+@pytest.mark.anyio
+async def test_answer_question_uses_the_current_chat_service(
+    project: Path,
+) -> None:
+    services = [MagicMock(spec=ChatService), MagicMock(spec=ChatService)]
+
+    for index, service in enumerate(services):
+        service.chat.return_value = ChatResponse(content=f"answer {index}")
+
+    handed_out = iter(services)
+
+    async with _answering_client(
+        project,
+        chat_service_factory=lambda: next(handed_out),
+    ) as client:
+        first = await client.call_tool("answer_question", {"question": "one"})
+
+        second = await client.call_tool("answer_question", {"question": "two"})
+
+    assert first.structured_content["answer"] == "answer 0"
+
+    assert second.structured_content["answer"] == "answer 1"
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    ("error", "message"),
+    [
+        (ChatProviderError("Ollama is not reachable."), "Ollama is not reachable."),
+        (
+            ModelConfigurationError("Set RIP_CHAT_MODEL."),
+            "Set RIP_CHAT_MODEL.",
+        ),
+    ],
+)
+async def test_answer_question_errors_are_tool_errors(
+    project: Path,
+    error: Exception,
+    message: str,
+) -> None:
+    chat = MagicMock(spec=ChatService)
+
+    chat.chat.side_effect = error
+
+    async with _answering_client(project, chat) as client:
+        result = await client.call_tool(
+            "answer_question",
+            {
+                "question": "Where?",
+            },
+        )
+
+    assert result.is_error
+
+    assert message in result.content[0].text
+
+
+@pytest.mark.anyio
+async def test_answer_question_reports_a_model_that_cannot_be_built(
+    project: Path,
+) -> None:
+    def unavailable() -> ChatService:
+        raise ModelConfigurationError("No chat model is configured.")
+
+    async with _answering_client(
+        project,
+        chat_service_factory=unavailable,
+    ) as client:
+        result = await client.call_tool(
+            "answer_question",
+            {
+                "question": "Where?",
+            },
+        )
+
+    assert result.is_error
+
+    assert "No chat model is configured." in result.content[0].text
+
+
+@pytest.mark.anyio
+async def test_answer_question_rejects_a_blank_question(
+    project: Path,
+) -> None:
+    chat = MagicMock(spec=ChatService)
+
+    async with _answering_client(project, chat) as client:
+        result = await client.call_tool(
+            "answer_question",
+            {
+                "question": "   ",
+            },
+        )
+
+    assert result.is_error
+
+    assert "Ask a question." in result.content[0].text
+
+    chat.chat.assert_not_called()
+
+
 # --- Real stdio subprocess -----------------------------------------------
 
 
@@ -519,7 +802,7 @@ async def test_stdio_server_registers_root_and_serves_tools(
         )
 
     # Started without --editing, the server is in "propose" mode.
-    assert tools == EXPECTED_TOOLS | PROPOSE_TOOLS
+    assert tools == EXPECTED_TOOLS | CHAT_TOOLS | PROPOSE_TOOLS
 
     assert symbols.structured_content["symbols"][0]["path"] == "main.py"
 

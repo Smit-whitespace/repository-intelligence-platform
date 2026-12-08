@@ -11,6 +11,8 @@ export type MonacoViewProps = {
   firstLineNumber: number;
   /** The file line to centre and highlight on mount; null for none. */
   revealLine: number | null;
+  /** The last file line of the highlight, from `revealLine`; null for one line. */
+  revealEndLine: number | null;
   /** A Monaco language id; unknown ids show as plain text. */
   language: string;
   /** Scrolling came within EDGE_LINES of the first or last loaded line. */
@@ -46,6 +48,7 @@ export default function MonacoView({
   value,
   firstLineNumber,
   revealLine,
+  revealEndLine,
   language,
   onNearEdge,
 }: MonacoViewProps) {
@@ -148,23 +151,34 @@ export default function MonacoView({
         shownRef.current = { value, firstLineNumber };
       }
 
-      // The target as a line of the editor; null when it is not among the loaded lines.
+      // The target as lines of the editor: from revealLine to revealEndLine,
+      // cut to the loaded lines. Empty when none of it is among them.
+      const lineCount = model.getLineCount();
       const relative = revealLine === null ? null : revealLine - firstLineNumber + 1;
-      const target =
-        relative !== null && relative >= 1 && relative <= model.getLineCount() ? relative : null;
+      const relativeEnd = revealEndLine === null ? relative : revealEndLine - firstLineNumber + 1;
+      const first = relative === null ? null : Math.max(1, relative);
+      const last = relativeEnd === null ? null : Math.min(lineCount, relativeEnd);
+      const highlighted =
+        first !== null && last !== null && first <= last ? { first, last } : null;
       targetRef.current?.set(
-        target === null
+        highlighted === null
           ? []
-          : [{ range: new Range(target, 1, target, 1), options: TARGET_LINE }],
+          : [
+              {
+                range: new Range(highlighted.first, 1, highlighted.last, 1),
+                options: TARGET_LINE,
+              },
+            ],
       );
-      if (shown === null && target !== null) {
-        view.setPosition({ lineNumber: target, column: 1 });
-        view.revealLineInCenter(target, editor.ScrollType.Immediate);
+      // The view centres on revealLine, when that line is among the loaded lines.
+      if (shown === null && relative !== null && relative >= 1 && relative <= lineCount) {
+        view.setPosition({ lineNumber: relative, column: 1 });
+        view.revealLineInCenter(relative, editor.ScrollType.Immediate);
       }
     } finally {
       syncingRef.current = false;
     }
-  }, [value, firstLineNumber, revealLine]);
+  }, [value, firstLineNumber, revealLine, revealEndLine]);
 
   return <div ref={containerRef} className="h-full w-full" />;
 }

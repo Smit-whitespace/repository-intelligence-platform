@@ -7,6 +7,8 @@ export type CodeTarget = {
   /** Repository-relative POSIX path. */
   path: string;
   line: number | null;
+  /** The last line of a range that starts at `line`; absent or null for one line. */
+  endLine?: number | null;
 };
 
 /** Shell UI state. Not persisted: a reload starts with the code panel closed. */

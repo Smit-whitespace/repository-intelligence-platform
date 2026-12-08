@@ -65,6 +65,16 @@ function targetLine(target: CodeTarget): number | null {
   return target.line === null ? null : Math.max(1, target.line);
 }
 
+/**
+ * The range's last line, or null when there is no range: no end line, no
+ * start line, or an end line before the start. Shares targetLine's floor of 1.
+ */
+function targetEndLine(target: CodeTarget): number | null {
+  const endLine = target.endLine ?? null;
+  if (endLine === null || target.line === null || endLine < target.line) return null;
+  return Math.max(1, endLine);
+}
+
 type CodePanelProps = {
   /** Placement in the shell's grid. */
   className?: string;
@@ -163,6 +173,7 @@ class CodeViewBoundary extends Component<{ children: ReactNode }, { failed: bool
 
 function CodeView({ target }: { target: CodeTarget }) {
   const line = targetLine(target);
+  const endLine = targetEndLine(target);
   const [request, setRequest] = useState(() => initialWindow(line));
   const [loaded, setLoaded] = useState<LoadedLines | null>(null);
   const file = useFileWindow(target, request);
@@ -216,6 +227,7 @@ function CodeView({ target }: { target: CodeTarget }) {
               value={withoutFinalLineBreak(loaded.content)}
               firstLineNumber={loaded.start}
               revealLine={line}
+              revealEndLine={endLine}
               language={languageFor(target.path)}
               onNearEdge={loadAdjacent}
             />

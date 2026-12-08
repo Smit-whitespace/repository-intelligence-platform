@@ -413,6 +413,46 @@ class RepositoryIndexer:
             stale_chunk_ids,
         )
 
+    def remove_chunks_of_other_roots(
+        self,
+        root_directory: str,
+    ) -> int:
+        """Delete records stored under any root other than ``root_directory``.
+
+        The store at ``<root>/.rip/index`` belongs to one project, so a
+        record under another root is a leftover of the folder having been
+        moved or copied. Call it only after this run has stored the
+        project's chunks under the current root (the same ids were then
+        replaced, not removed), and never from a single-file update.
+        """
+
+        if not root_directory:
+            return 0
+
+        vector_store = self._vector_store_resolver.for_project(
+            root_directory=root_directory,
+        )
+
+        if vector_store is None:
+            return 0
+
+        leftover_chunk_ids = vector_store.get_chunk_ids(
+            where={
+                "root_directory": {
+                    "$ne": root_directory,
+                },
+            },
+        )
+
+        if leftover_chunk_ids:
+            vector_store.delete(
+                leftover_chunk_ids,
+            )
+
+        return len(
+            leftover_chunk_ids,
+        )
+
     def remove_paths(
         self,
         root_directory: str,

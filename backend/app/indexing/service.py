@@ -373,6 +373,13 @@ class IndexingService:
                 keep_chunk_ids=indexed_chunk_ids,
             )
 
+            # Records under another root are left from a moved or copied
+            # folder. Its files were stored again just above, so they no
+            # longer need the old copies.
+            self._indexer.remove_chunks_of_other_roots(
+                root_directory_str,
+            )
+
         else:
             logger.warning(
                 "Kept the existing index for %s: all %d files failed to index",

@@ -286,3 +286,160 @@ def test_build_change_is_pure_and_accepts_left_out() -> None:
     assert change.left_out == given
     assert build_change([file]).left_out == []
     assert "_masked" not in change.model_dump()
+
+
+# --- masking of names, arguments and key bodies -----------------------------
+
+BODY_A = "MIIEvQIBADANBgkqhkiG9w0BAQEFAASCBKcwggSjAgEAAoIBAQC7VJTUt9Us8cKj"
+BODY_B = "Mz9rWQ3xvB1kZpL0eYh2oN8uTqXcAaDfGhJkLmNpQrStUvWxYz0123456789abcd"
+BODY_LAST = "xYz12+/Q=="
+KEY_TEXT = (
+    "-----BEGIN " + "PRIVATE KEY-----\n"
+    + "\n".join([BODY_A, BODY_B, BODY_B[::-1], BODY_LAST])
+    + "\n-----END " + "PRIVATE KEY-----\n"
+)
+
+
+def _seen(change) -> str:  # type: ignore[no-untyped-def]
+    return _all_text(change) + "".join(versions(change, list(change.excerpts)))
+
+
+def test_credential_in_a_file_name_is_masked_in_what_the_model_sees(
+    repo: Path, stage: Stage
+) -> None:
+    stage({f"{FAKE_KEY}.py": "x = 1\n"})
+
+    change = read_staged_change(repo)
+
+    assert FAKE_KEY not in _seen(change)
+    assert change.files == [f"{FAKE_KEY}.py"]  # stored paths stay real
+
+
+def test_old_name_of_a_rename_is_masked(repo: Path) -> None:
+    _commit(repo, {f"{FAKE_KEY}.py": _numbered(20)})
+    git(repo, "mv", f"{FAKE_KEY}.py", "new.py")
+    (repo / "new.py").write_text(_numbered(20).replace("line 5\n", "five\n"), encoding="utf-8")
+    git(repo, "add", "new.py")
+
+    assert FAKE_KEY not in _seen(read_staged_change(repo))
+
+
+def test_masked_forms_of_secret_names(repo: Path, stage: Stage) -> None:
+    secret = "Zq8" + "rT5vXw" * 4
+    stage(
+        {
+            "a.py": (
+                f'connect(host, password="{secret}1")\n'
+                f"cfg = {{'api_key': '{secret}2', \"token\": \"{secret}3\"}}\n"
+                f'self.secret_key = "{secret}4"; other_token = "{secret}5"\n'
+                'token = request.headers["x"]\n'
+                'password = "changeme"\n'
+            ),
+            "conf.ini": f"api_key = {secret}6\n",
+            "conf.json": f'{{"password": "{secret}7"}}\n',
+        }
+    )
+
+    change = read_staged_change(repo)
+    seen = _seen(change)
+
+    for n in range(1, 8):
+        assert f"{secret}{n}" not in seen
+    assert 'token = request.headers["x"]' in seen
+    assert 'password = "changeme"' in seen
+
+
+def test_private_key_body_is_masked_whole_and_in_pieces(repo: Path, stage: Stage) -> None:
+    stage({"key.txt.py": 'KEY = """' + KEY_TEXT + '"""\n'})
+    seen = _seen(read_staged_change(repo))
+    for piece in (BODY_A, BODY_B, BODY_B[::-1], BODY_LAST):
+        assert piece not in seen
+
+    quoted = "KEY = (\n" + "".join(
+        f'    "{line}\n"\n' for line in KEY_TEXT.splitlines()
+    ) + ")\n"
+    (repo / "q.py").write_text(quoted, encoding="utf-8")
+    git(repo, "add", "q.py")
+    seen = _seen(read_staged_change(repo))
+    for piece in (BODY_A, BODY_B, BODY_B[::-1], BODY_LAST):
+        assert piece not in seen
+
+
+def test_private_key_seen_from_the_middle_or_the_end_is_masked(repo: Path) -> None:
+    middle = [BODY_A, BODY_B, BODY_B[::-1], BODY_A[::-1]]
+    key = "\n".join(
+        ["-----BEGIN " + "PRIVATE KEY-----", *middle, BODY_LAST, "-----END " + "PRIVATE KEY-----", ""]
+    )
+    _commit(repo, {"k.pem.py": key})
+    # Change a line far from both ends: the hunk shows only the middle.
+    padded = ["-----BEGIN " + "PRIVATE KEY-----"] + [BODY_A] * 30 + [BODY_LAST, "-----END " + "PRIVATE KEY-----", ""]
+    (repo / "k.pem.py").write_text("\n".join(padded), encoding="utf-8")
+    git(repo, "add", "k.pem.py")
+    git(repo, "commit", "-q", "-m", "padded")
+    edited = padded.copy()
+    edited[15] = BODY_B
+    (repo / "k.pem.py").write_text("\n".join(edited), encoding="utf-8")
+    git(repo, "add", "k.pem.py")
+    seen = _seen(read_staged_change(repo))
+    assert BODY_A not in seen and BODY_B not in seen
+
+    # Change near the end: the hunk has the END line but not BEGIN.
+    edited2 = padded.copy()
+    edited2[-3] = BODY_B
+    (repo / "k.pem.py").write_text("\n".join(edited2), encoding="utf-8")
+    git(repo, "add", "k.pem.py")
+    seen = _seen(read_staged_change(repo))
+    assert BODY_A not in seen and BODY_B not in seen and BODY_LAST not in seen
+
+
+def test_credential_across_the_long_line_cut_is_masked(repo: Path, stage: Stage) -> None:
+    stage({"a.py": "x = '" + "z" * 190 + FAKE_KEY + "' + '" + "y" * 1200 + "'\n"})
+
+    seen = _seen(read_staged_change(repo))
+
+    assert FAKE_KEY not in seen
+    assert FAKE_KEY[:30] not in seen
+
+
+def test_secret_file_renamed_copied_or_deleted_leaks_nothing(repo: Path) -> None:
+    content = f"TOKEN={FAKE_KEY}\nHOST=db\n" + _numbered(15)
+    _commit(repo, {".env": content})
+    git(repo, "mv", ".env", "settings.py")
+    (repo / "settings.py").write_text(content + "more=1\n", encoding="utf-8")
+    git(repo, "add", "settings.py")
+
+    change = read_staged_change(repo)
+
+    assert FAKE_KEY not in _seen(change)
+    assert "HOST=db" not in _seen(change)
+    assert _reasons(change)["settings.py"] is LeftOutReason.SECRET
+
+    git(repo, "reset", "-q", "--hard")
+    (repo / ".env").write_text(content + "edit=1\n", encoding="utf-8")
+    (repo / "copy.py").write_text(content + "edit=1\n", encoding="utf-8")
+    git(repo, "add", ".env", "copy.py")
+    change = read_staged_change(repo)
+    assert FAKE_KEY not in _seen(change)
+    assert "HOST=db" not in _seen(change)
+
+    git(repo, "reset", "-q", "--hard")
+    git(repo, "rm", "-q", ".env")
+    change = read_staged_change(repo)
+    assert "HOST=db" not in _seen(change)
+    assert _reasons(change)[".env"] is LeftOutReason.SECRET
+
+
+def test_build_change_alone_leaves_out_a_rename_from_a_secret_file() -> None:
+    file = FileDiff(
+        path="settings.py",
+        old_path=".env",
+        hunks=(Hunk((DiffLine("added", 1, "x = 1"),)),),
+        is_binary=False,
+        is_submodule=False,
+        is_deleted=False,
+    )
+
+    change = build_change([file])
+
+    assert change.parts == []
+    assert _reasons(change) == {"settings.py": LeftOutReason.SECRET}

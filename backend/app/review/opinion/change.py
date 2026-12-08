@@ -16,6 +16,7 @@ from app.core.security.secret_files import is_secret_like_name
 from app.core.tokens import count_tokens
 from app.review.diff import DiffLine, FileDiff, Hunk, parse_diff
 from app.review.git import list_staged, repo_root, staged_diff
+from app.review.opinion.masking import mask_hunk, mask_path
 from app.review.opinion.models import (
     Change,
     ChangeExcerpt,
@@ -25,7 +26,6 @@ from app.review.opinion.models import (
 )
 from app.review.paths import classify_path, is_generated_path
 from app.review.secrets import is_secret_staged
-from app.review.values import credential_tokens, mask_value, secret_values
 
 CONTEXT_LINES = 12
 MAX_EXCERPT_LINES = 12
@@ -131,8 +131,8 @@ def versions(change: Change, labels: list[str]) -> tuple[str, str]:
         indexes = wanted.get(path)
         if not indexes:
             continue
-        before.append(f"File: {path}")
-        after.append(f"File: {path}")
+        before.append(f"File: {mask_path(path)}")
+        after.append(f"File: {mask_path(path)}")
         for index in sorted(indexes):
             for line in file.hunks[index].lines:
                 if line.side != "added":
@@ -163,7 +163,10 @@ def _gather(repo: Path) -> tuple[list[FileDiff], list[LeftOut]]:
 def _skip_reason(file: FileDiff) -> LeftOutReason | None:
     pure = PurePosixPath(file.path)
     name = pure.name.lower()
-    if is_secret_like_name(pure.name):
+    if is_secret_like_name(pure.name) or (
+        file.old_path is not None
+        and is_secret_like_name(PurePosixPath(file.old_path).name)
+    ):
         return LeftOutReason.SECRET
     if file.is_submodule:
         return LeftOutReason.SUBMODULE
@@ -180,22 +183,19 @@ def _skip_reason(file: FileDiff) -> LeftOutReason | None:
     return None
 
 
-def _mask_line(text: str) -> str:
-    values = {*credential_tokens(text), *secret_values(text)}
-    # Longest first, so a value inside a longer one cannot leave a tail behind.
-    for value in sorted(values, key=len, reverse=True):
-        text = text.replace(value, mask_value(value))
+def _cut(text: str) -> str:
     if len(text) > _LONG_LINE:
-        text = text[:_KEPT_OF_LONG_LINE] + _CUT_NOTE
+        return text[:_KEPT_OF_LONG_LINE] + _CUT_NOTE
     return text
 
 
 def _mask_file(file: FileDiff) -> FileDiff:
+    # Mask first, then cut: a credential must not be split by the cut.
     hunks = tuple(
         Hunk(
             tuple(
-                DiffLine(line.side, line.number, _mask_line(line.text))
-                for line in hunk.lines
+                DiffLine(line.side, line.number, _cut(line.text))
+                for line in mask_hunk(file.path, hunk.lines)
             )
         )
         for hunk in file.hunks
@@ -336,8 +336,8 @@ def _render(file: FileDiff, pieces: list[ChangeExcerpt], *, with_heading: bool) 
         if file.is_deleted:
             notes.append("(deleted)")
         if file.old_path is not None:
-            notes.append(f"(was {file.old_path})")
-        out.append(" ".join([f"File: {file.path}", *notes]))
+            notes.append(f"(was {mask_path(file.old_path)})")
+        out.append(" ".join([f"File: {mask_path(file.path)}", *notes]))
     for piece in pieces:
         out.append(f"[{piece.label}]")
         out.append(piece.text)

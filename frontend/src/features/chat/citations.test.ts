@@ -121,7 +121,7 @@ describe("markUnverified", () => {
   });
 
   it("marks a claim that contains a mark character", () => {
-    const text = "`A` runs.";
+    const text = "`A`\uE000 runs.";
     const marked = markUnverified(text, answer([claim(text, "unverified")]));
 
     expect(marked).toBe(`\`A\` runs.${MARK_OPEN}0${MARK_CLOSE}`);

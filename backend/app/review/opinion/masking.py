@@ -20,10 +20,16 @@ from app.review.values import (
     mask_value,
 )
 
-# name, an optional quote and type annotation, = or :, then a quoted value.
+# name, an optional quote and type annotation, = : == != === or !==, then a
+# quoted value.
 _QUOTED_ENTRY = re.compile(
-    r"""(?P<name>[A-Za-z_][\w.\-]*)["']?(?:\s*:\s*[\w\[\]., |]+?)?\s*[=:]\s*"""
+    r"""(?P<name>[A-Za-z_][\w.\-]*)["']?(?:\s*:\s*[\w\[\]., |]+?)?\s*(?:===?|!==?|[=:])\s*"""
     r"""(?P<quote>["'])(?P<value>(?:\\.|(?!(?P=quote)).)*)(?P=quote)"""
+)
+# a quoted value, a comparison, then the name: "value" == settings.password
+_QUOTED_FIRST = re.compile(
+    r"""(?P<quote>["'])(?P<value>(?:\\.|(?!(?P=quote)).)*)(?P=quote)"""
+    r"""\s*(?:===?|!==?)\s*(?P<name>[A-Za-z_][\w.\-]*)"""
 )
 _BEGIN_KEY = re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----")
 _END_KEY = re.compile(r"-----END [A-Z ]*PRIVATE KEY-----")
@@ -58,6 +64,7 @@ def mask_hunk(path: str, lines: Sequence[DiffLine]) -> tuple[DiffLine, ...]:
 def _mask_text(text: str, is_code: bool) -> str:
     text = _KEY_SPAN.sub(lambda match: mask_value(match.group(0)), text)
     text = _QUOTED_ENTRY.sub(_mask_entry, text)
+    text = _QUOTED_FIRST.sub(_mask_entry, text)
     if not is_code:
         found = assignment_in(text)
         if found is not None and is_secret_like_key(found[0]) and not is_placeholder(found[1]):

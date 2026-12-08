@@ -443,3 +443,28 @@ def test_build_change_alone_leaves_out_a_rename_from_a_secret_file() -> None:
 
     assert change.parts == []
     assert _reasons(change) == {"settings.py": LeftOutReason.SECRET}
+
+
+def test_a_secret_value_in_a_comparison_is_masked(repo: Path, stage: Stage) -> None:
+    secret = "Zq8" + "rT5vXw" * 4
+    stage(
+        {
+            "t.py": (
+                f'assert settings.api_key == "{secret}1"\n'
+                f"assert settings.token != '{secret}2'\n"
+                f'if (config.password === "{secret}3") {{}}\n'
+                f'if (config.password !== "{secret}4") {{}}\n'
+                f'assert "{secret}5" == settings.password\n'
+                f"assert '{secret}6' != self.secret_key\n"
+                'assert settings.password == "changeme"\n'
+                'assert settings.name == "visible"\n'
+            )
+        }
+    )
+
+    seen = _seen(read_staged_change(repo))
+
+    for n in range(1, 7):
+        assert f"{secret}{n}" not in seen
+    assert 'settings.password == "changeme"' in seen
+    assert 'settings.name == "visible"' in seen

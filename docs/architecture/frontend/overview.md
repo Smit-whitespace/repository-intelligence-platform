@@ -2,7 +2,7 @@
 
 > **Status:** Complete
 > **Sprint Introduced:** Sprint 4
-> **Last Updated:** Sprint 17
+> **Last Updated:** Sprint 18
 > **Reading Time:** 3 minutes
 > **Audience:** Frontend contributors
 > **Prerequisites:** [System Overview](../system-overview.md)
@@ -40,7 +40,24 @@ Text meets WCAG AA (4.5:1) in every theme. `src/theme/tokens.test.ts` checks the
 
 ## Code panel
 
-`features/code/CodePanel.tsx` shows a file read-only in Monaco, a window of lines at a time (`fileWindow.ts`), loading more as you scroll to an edge. Monaco loads lazily, in its own chunk, the first time a file is shown. Only the editor worker is configured; the TypeScript, JSON, CSS and HTML language services are left out, and colouring comes from Monaco's own grammars. Monaco's themes are built in `monacoTheme.ts` from the current theme's CSS tokens, which `monacoSetup.ts` reads from computed styles at run time and re-applies when `data-theme` changes, so the editor follows the theme with no colours of its own. The target line is marked with the raised surface and an accent bar beside its number. The panel reads its file when it opens, and again after an Apply or Rollback in Editing that changes it. "Open in editor" is a plain `vscode://file/<absolute path>:<line>` link; RIP starts no program. Files chosen on the Dashboard and changed files in Editing open here.
+`features/code/CodePanel.tsx` shows a file read-only in Monaco, a window of lines at a time (`fileWindow.ts`), loading more as you scroll to an edge. Monaco loads lazily, in its own chunk, the first time a file is shown. Only the editor worker is configured; the TypeScript, JSON, CSS and HTML language services are left out, and colouring comes from Monaco's own grammars. Monaco's themes are built in `monacoTheme.ts` from the current theme's CSS tokens, which `monacoSetup.ts` reads from computed styles at run time and re-applies when `data-theme` changes, so the editor follows the theme with no colours of its own. The target is marked with the raised surface and an accent bar beside the line numbers; a target can be a range (`CodeTarget.endLine`, from the cited lines of an answer), and then the whole range is marked, with the view centred on its first line. The bar is the cue, because the raised surface alone is only 1.13 to 1.28:1 against the code. Monaco's grey highlight of other copies of the word under the cursor is off, since it painted over the selection's own colours; other occurrences of selected text use the accent at 30%. The panel reads its file when it opens, and again after an Apply or Rollback in Editing that changes it. "Open in editor" is a plain `vscode://file/<absolute path>:<line>` link; RIP starts no program. Files chosen on the Dashboard and changed files in Editing open here.
+
+## Chat citations
+
+The `citations` event of the chat stream ([Chat](../backend/chat.md#citations)) turns an answer's labels into buttons. The pieces: `features/chat/citations.ts` (the label grammar, which mirrors the backend's and runs the same test cases, plus marking unverified claims and copying), `CitationMarks.tsx` (`RangeButton`, the unverified mark) and `MarkdownMessage.tsx`, which places them. `chatStore` keeps each answer's `citations` and the project it was asked in, so a citation opens a file in that project even if another is active later.
+
+- **A citation is a small button** showing the file name and first line (`service.py:49`). Its tooltip and accessible name give the full path and line range. Clicking it opens the code panel at the first line with the whole range marked.
+- **A stale citation** still opens the file. It is marked "changed", and its tooltip says the lines no longer match the file. **An unknown label** is not a button.
+- **An unverified claim** is marked with the word "unverified" and an icon, not by colour alone. Its tooltip gives the reason in plain words.
+- **While the answer streams,** labels are muted text; they become buttons when the `citations` event arrives. If the answer was stopped or failed, they stay muted and a line says the citations were not checked. If the stream ended normally but no citations came, the line says they could not be checked.
+- **A summary line** such as "2 of 3 claims cite code" sits under the answer. An answer with no claims shows none.
+- **When fewer than half the claims are cited,** the answer also lists the files and line ranges the model was shown, each a button (the owner's decision, 2026-12-08).
+- **Copying an answer** replaces labels with `(path:start-end)`.
+- **Settings → Accuracy** also shows claims cited and claims per answer for answers runs, and the share of cited claims the code does not support (with the checks behind it) for citations runs.
+
+## Rendered checks
+
+Token tests cannot see a selection hidden under another highlight, or one that is drawn but nearly the colour of the code. `npm run test:rendered` (Playwright, in `frontend/rendered/`) opens `rendered.html`, a small page kept out of the production build (`src/rendered/states.tsx`), in each of the four themes using the Chrome that is already installed (no browser download; if Chrome is missing, install Google Chrome, and do not run `playwright install`). The page shows the real `MonacoView` and `DiffView`: plain code, cited lines, a selection, an added line and a removed line, and a selection over each. The checks take the most common colour of a small area of a screenshot and measure contrast: the selection and the cited lines' bar must be at least 3:1 against what is beside them, selected text 4.5:1, and the diff lines must keep their `+` and `-`. Find highlights, the caret, bracket matching and scrolling are checked the same way. The lowest margins are 3.35:1 and 3.46:1 against 3:1 needed. No reference screenshots are kept, because fonts differ between Windows and the CI machine. The checks run as their own CI step, `Rendered checks`.
 
 ## Hard-coded colour guard
 
@@ -65,7 +82,7 @@ Text meets WCAG AA (4.5:1) in every theme. `src/theme/tokens.test.ts` checks the
 
 - User interaction and presentation
 - Project management UI (open, recent projects, switch)
-- Chat interface (query, response, streaming)
+- Chat interface (query, response, streaming, citations that open the code panel)
 - Dashboard (backend, provider, models, version, the selected project's root and index state, repository statistics, project filter)
 - Settings (themes, models, MCP commands, accuracy)
 - Diff visualization

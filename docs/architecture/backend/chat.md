@@ -2,11 +2,11 @@
 
 > **Status:** Complete
 > **Sprint Introduced:** Sprint 6
-> **Last Updated:** Sprint 14
-> **Reading Time:** 4 minutes
+> **Last Updated:** Sprint 18
+> **Reading Time:** 8 minutes
 > **Audience:** Backend contributors
 > **Prerequisites:** [Retrieval](retrieval.md)
-> **Related ADRs:** ADR-0012, ADR-0017
+> **Related ADRs:** ADR-0012, ADR-0017, ADR-0024
 > **Related APIs:** `POST /chat`, `GET /chat/stream`
 > **Next Reading:** [Editing](editing.md)
 
@@ -66,6 +66,7 @@ sequenceDiagram
     participant RS as RetrievalService
     participant CA as ContextAssembly
     participant LLM as ChatProvider
+    participant CK as CitationChecker
 
     API->>FR: refresh(root) (at the route, before ChatService)
     FR-->>API: FreshnessResult
@@ -73,15 +74,93 @@ sequenceDiagram
     CS->>RS: search(SearchQuery)
     RS-->>CS: SearchResponse
     CS->>CA: assemble(ContextAssemblyRequest)
-    CA-->>CS: ContextAssemblyResponse (with prompt)
+    CA-->>CS: ContextAssemblyResponse (prompt and labelled excerpts)
     CS->>LLM: generate(prompt)
     LLM-->>CS: ChatResponse
-    CS-->>API: ChatResponse
+    CS->>CK: check(answer, excerpts, root)
+    CK-->>CS: AnswerCitations
+    CS-->>API: ChatResponse (content and citations)
 ```
 
 The freshness step belongs to the route, not to `ChatService`: `POST /chat` and `GET /chat/stream` first call `IndexFreshness.refresh` (ADR-0022), which updates the files changed since indexing for at most `RIP_INDEXING_REFRESH_SECONDS` and finishes the rest in a background thread. The result is returned with the answer (the `index` field of the `POST /chat` response), including a note when files could not be included. `ChatService` itself still never indexes.
 
-`GET /chat/stream` sends named server-sent events before the answer's own events: `index-progress` (`{"files": n}`, when files changed, before the update starts), `index` (the `FreshnessResult`, except when the index is up to date, not built or incompatible), and `error` (`{"status", "detail"}`) when the chat fails after the stream has started and an HTTP status is no longer possible.
+`GET /chat/stream` sends named server-sent events before the answer's own events: `index-progress` (`{"files": n}`, when files changed, before the update starts), `index` (the `FreshnessResult`, except when the index is up to date, not built or incompatible), and `error` (`{"status", "detail"}`) when the chat fails after the stream has started and an HTTP status is no longer possible. After the last text event comes one `citations` event with the same JSON as the `citations` field of `POST /chat` (see below); it is left out when the answer is empty or the check could not run, and never arrives when the stream is cut short.
+
+---
+
+## Citations
+
+Every sentence of an answer that names code should end in a link to the few lines it came from. RIP checks the link; it does not check the sentence. Terms used here: an **excerpt** is a piece of retrieved code of at most 12 lines that the model was shown under a label such as `[E7]`; a **claim** is a sentence that names code in backticks; a claim is **cited** when one of its labels points at lines the model was shown and the file still has. Decision and reasons: [ADR-0024](../../adr/adr-0024-line-citations.md).
+
+### Excerpts (`app/citations/excerpts.py`)
+
+`DefaultContextAssembly` chooses the same code as before (the 4,000-token budget is unchanged) and then splits each included chunk into excerpts, labelled `E1`, `E2`, ... in the order shown:
+
+```
+File: backend/app/chat/service.py
+
+[E7]
+    def chat(
+        self,
+        request: ChatRequest,
+...
+```
+
+- At most 12 lines. A cut falls on a blank line or before the start of a definition (`def`, `class`, a decorator, `export`, a heading) when that leaves a piece of at least 4 lines, and otherwise after 12 lines. The recorded line range leaves out blank lines at the ends.
+- The label is only `[E7]`. RIP keeps the path and line range, and returns the excerpts in `ContextAssemblyResponse.excerpts`. Labels are added after the budget is spent, so they never take room from the code.
+- The instruction asks the model to end every sentence that names a file or code with its excerpt's label, and a reminder after the code asks again (`_REMINDER` in `app/context_assembly/service.py`). The overview at the top of the context lists only files whose code is included.
+- Excerpts are cut when the answer is prepared, so existing indexes need no change.
+
+### Claims (`app/citations/claims.py`)
+
+The finished answer, with line breaks as `\n`, is split into sentences. Code blocks and headings are skipped (a line that is all bold counts as a heading). Every other line, list items included, is at least one sentence; a line splits after `.`, `!` or `?` followed by a space and a new sentence, never inside backticks or after an abbreviation such as "e.g.". A sentence is a claim when a code span in it contains a letter. A sentence about behaviour that names no code in backticks is not a claim.
+
+Understood labels: `[E3]`, `[E3][E5]`, `[E3, E5]` and `[E3-E5]` (all three), anywhere in the sentence. A label in backticks is still a label, and never makes a sentence a claim. A label on a sentence that is not a claim is checked and clickable but not counted. Labels in code blocks are ignored.
+
+### The check (`app/citations/checker.py`)
+
+`ChatService` runs `CitationChecker.check` once the answer is complete. Each label gets one status:
+
+| Status | Meaning |
+|---|---|
+| `valid` | The excerpt was shown for this answer, and the file has the same lines in the same place now |
+| `stale` | The excerpt was shown, but the lines no longer match, or the file cannot be read |
+| `unknown` | No excerpt with that label was shown |
+
+Each claim is then `cited`, or `unverified` with a reason:
+
+| Reason | When |
+|---|---|
+| `missing` | No label in the sentence |
+| `too_broad` | More than three different labels (about 36 lines at most). Wins over the others |
+| `stale` | No valid label, at least one stale |
+| `unknown` | Only unknown labels |
+
+One valid label makes a claim cited; invalid ones beside it are still shown as such. The check compares the cited lines, not the whole file, and ignores line endings. It reads files through `RepositoryWorkspace`, so secret-like files stay unreadable. With no repository context there are no excerpts, so every claim is unverified. A check that fails (it never raises to the caller) leaves `citations` out, which means "not checked", not "uncited". `with_paths` writes each known label as `[path:start-end]` for the MCP tool.
+
+**"Cited" does not mean true.** It says the lines exist, word for word. Whether they support the sentence is measured on a sample: see Round 4.
+
+### What clients get
+
+`POST /chat` returns `content` as the model wrote it, labels included, and `citations`:
+
+```json
+{
+  "claims": [
+    {"text": "`ChatService.chat` searches first [E7].", "status": "cited", "reason": null, "labels": ["E7"]}
+  ],
+  "excerpts": {
+    "E7": {"path": "backend/app/chat/service.py", "start_line": 49, "end_line": 60, "status": "valid"}
+  },
+  "shown": [{"path": "backend/app/chat/service.py", "start_line": 40, "end_line": 120}]
+}
+```
+
+Claims come in answer order, and each `text` is an exact piece of `content`, so a client finds it by searching forward (no character offsets). `excerpts` holds every label used outside code blocks; an unknown label has a status and no path. `shown` lists every range the model was given, nearby ranges merged. The MCP tool `answer_question` returns the same data with the labels in its text written as `[path:start-end]` ([MCP Server](mcp-server.md)).
+
+### Stopping a repeating answer (`app/chat/repetition.py`)
+
+Asking for citations made `qwen3:8b` repeat one sentence until the token limit in about 1 of 150 answers. `RepetitionGuard` reads an Ollama chat answer as it streams and stops it when the same sentence of 30 or more characters comes up a fourth time, then adds a note. Replayed over 806 saved answers, it stops the 4 loops (1,554 to 2,905 words each) and no other answer. Edit planning does not use it, since code repeats lines.
 
 ---
 
@@ -90,10 +169,10 @@ The freshness step belongs to the route, not to `ChatService`: `POST /chat` and 
 ### ChatService
 
 - **File:** `app/chat/service.py`
-- **Dependencies:** `RetrievalService`, `ContextAssembly`, `ChatProvider`
+- **Dependencies:** `RetrievalService`, `ContextAssembly`, `ChatProvider`, `CitationChecker` (required, so no answer goes out unchecked by accident)
 - **Methods:**
-  - `chat(request: ChatRequest) -> ChatResponse` — retrieve, assemble, generate
-  - `stream(request: ChatRequest) -> Iterator[ChatChunk]` — streaming variant
+  - `chat(request: ChatRequest) -> ChatResponse` — retrieve, assemble, generate, check; the response carries `citations`
+  - `stream(request: ChatRequest) -> Iterator[ChatChunk]` — streaming variant; after the provider's chunks, one closing chunk with no text carries `citations`
 
 ### ContextAssembly (Interface)
 
@@ -103,7 +182,7 @@ The freshness step belongs to the route, not to `ChatService`: `POST /chat` and 
 ### DefaultContextAssembly
 
 - **File:** `app/context_assembly/service.py`
-- Builds a `ChatPrompt` with system instruction + retrieved context + user query
+- Builds a `ChatPrompt` with system instruction + retrieved context (in labelled excerpts, plus a reminder) + user query, and returns the excerpts beside it
 
 ### ChatPrompt
 
@@ -119,8 +198,29 @@ The freshness step belongs to the route, not to `ChatService`: `POST /chat` and 
 
 - **File:** `app/chat/ollama_provider.py`
 - Default implementation communicating with local Ollama instance
-- Caps each answer at 4,096 tokens (`MAX_OUTPUT_TOKENS`, thinking included). Without the cap, a model caught in a repetition loop wrote one answer for over an hour and a half. An answer the cap cuts short ends with a note saying so.
+- Chooses the context window for every request (see "Context window" below), and caps each answer at 4,096 tokens (`MAX_OUTPUT_TOKENS`, thinking included) or the room left in the window, whichever is smaller. Without the cap, a model caught in a repetition loop wrote one answer for over an hour and a half. An answer the cap cuts short ends with a note giving the real limit.
+- With `stop_repeats` on (chat answers only), ends an answer that repeats a sentence, with a note.
 - Streams under the hood, even for `generate()`, so the provider's `timeout_seconds` (default 120) means "Ollama sent nothing for that long", not "the answer took that long".
+
+### CitationChecker
+
+- **File:** `app/citations/checker.py` (with `claims.py`, `excerpts.py` and `models.py` in `app/citations/`)
+- **Method:** `check(answer, excerpts, root_directory) -> AnswerCitations`
+- Lives in its own module so a later sprint's review findings can use it too.
+
+---
+
+## Context window
+
+RIP used to leave Ollama's context window (how many tokens the model can read and write in one go) to the machine's own setting. Measured on 2026-12-06 and 2026-12-07 on the reference laptop (RTX 4060, 8 GB) with `qwen3:8b`:
+
+| Window | Where the model runs | Speed |
+|---|---|---|
+| 40,960 (what RIP got from the Ollama app's setting) | 46% on the CPU | about 9 tokens/s |
+| 16,384 | 20% on the CPU | about 21 tokens/s |
+| 8,192 | all on the GPU | about 40 tokens/s |
+
+A window that is too small is worse than slow: Ollama drops the start of the prompt, instructions included, without an error. So `OllamaChatProvider` picks the window for each request: it estimates the prompt (its token count, cl100k, plus 10%, since Qwen counts differently), takes the smallest of 8,192, 16,384, 32,768, 65,536 and 131,072 that holds the prompt plus room for the answer (at least 2,048 tokens for chat, 4,096 for edit planning), and caps the answer at 4,096 tokens or the room left. Chat normally gets 8,192, which leaves about 3,000 tokens for the answer (estimated). Edit planning shares the provider and can send about 30,000 tokens, so it gets a larger one; moving between the two can make Ollama reload the model, a few seconds. Ollama never goes above the model's own maximum, so a larger edit prompt is still cut, as before. Hosted providers are unaffected. See [Models](models.md#context-window-ollama).
 
 ---
 
@@ -159,6 +259,8 @@ Context assembly is a separate abstraction because prompt construction strategy 
 
 - No conversation history management beyond a single request-response cycle
 - Context assembly uses a fixed prompt template — no customization exposed. It was chosen by measurement; see Measuring Answer Quality.
+- A cited claim is not a true claim. Only sentences that name code in backticks are claims, so a sentence about behaviour that names none is neither counted nor marked.
+- A model sometimes leaves a claim without a label. On the held-out questions about one claim in four was not cited (see Round 4).
 
 ---
 
@@ -169,6 +271,9 @@ Context assembly is a separate abstraction because prompt construction strategy 
 - **Coverage:** the share of the question's expected files the answer cites, symbols it names and concepts it explains, averaged.
 - **Invented names:** file paths, and names in code spans, that exist nowhere in the repository. Runtime files the code mentions (such as `.rip/project.json`) count as real. The scorer's own files count only for their paths and the names they define, since their examples are made up on purpose.
 - **Refusals**, length and time per answer.
+- **Claims** (since Sprint 18): claims per answer, the share that are cited and the unverified ones by reason, and seconds per answer. Coverage is scored on the text with its citation labels removed, so a label such as `E12` is never mistaken for an invented name and the number stays comparable with runs from before citations. An answer that cites `[E7]` instead of writing the path scores lower, although the reader sees the file; "coverage counting cited files" is reported beside the strict number.
+
+`python -m eval.citations` measures the other half: whether cited code supports its sentence (see Round 4). The held-out set is now 40 questions (it was 15). Every run also reports the original 15 on their own. Retrieval and coverage numbers from before Sprint 18 compare only with those 15.
 
 ```powershell
 cd backend
@@ -233,6 +338,53 @@ With freshness on, the first question of each run updated the 7 changed files in
 
 Conclusion: without freshness, a stale index cost 10 to 13 points of coverage (mostly files cited, 63% to 37%); with it, coverage matched the fresh index within the 5-point gap between the two fresh runs. The expected refusals did not return: this time the model answered from what search found instead of refusing, so the stale index showed up as answers that cite fewer of the right files, not as refusals. Run times in this round (41 to 114 s per answer) are not comparable with round 2's (about 27 s): the laptop was slower.
 
+**Round 4 (Sprint 18): line-level citations (2026-12-08 and 2026-12-09).** The question: how much of an answer is cited, and does asking for citations cost anything else? Every version ran twice, thinking off, on the same frozen and freshly indexed copy of the repository (a snapshot of v1.4.0), with the 8,192-token window, which is also what the baseline used. The baseline is the instruction and context as they were before Sprint 18, so citations are the only difference. In the tables, "a / b" is the first and the second run. Two things changed before the runs: the held-out set grew from 15 to 40 questions (25 new ones, written and committed before any prompt work, in areas the tuning set does not cover), and the scorer drops citation labels before scoring.
+
+Eight instruction wordings were tried on the 34 tuning questions, not three: wordings 1 to 6 made answers shorter (3.4 to 4.3 claims per answer, strict tuning coverage 38% to 49%), which would have made the cited share look better by claiming less. Wording 7 ships: the instruction that asks for a label on every sentence naming code, plus a reminder after the code, where a small model follows it best. Wording 8, the runner-up, also ran held-out. The choice was made on the tuning set.
+
+`qwen3:8b`, 8,192-token window, all of it on the GPU:
+
+| | Baseline, tuning (34) | Wording 7, tuning (34) | Baseline, held-out (40) | Wording 7, held-out (40) |
+|---|---|---|---|---|
+| Coverage, strict (labels removed) | 47% / 49% | 48% / 50% | 58% / 54% | **49% / 53%** |
+| Coverage, counting cited files | same | 54% / 56% | same | 62% / 65% |
+| File coverage, strict | 44% / 45% | 42% / 41% | 51% / 46% | 40% / 42% |
+| Concept coverage | 51% / 55% | 57% / 59% | 64% / 61% | 59% / 64% |
+| Original 15 held-out questions, strict | – | – | 57% / 54% | 51% / 56% |
+| Claims per answer, median | 5 / 5 | 5 / 5 | 4 / 5 | 5 / 4.5 |
+| Claims cited | – | 85% / 81% | – | 69% / 76% (84% / 76% without one runaway answer) |
+| Answers with under half their claims cited | – | 2 / 1 of 34 | – | 1 / 5 of 40 |
+| Answers inventing a name | 0% / 0% | 6% / 0% | 5% / 5% | 2% / 8% (1 and 3 of 40) |
+| Refusals | 0 | 0 | 0 | 0 |
+| Runaway answers (repeating until the token limit) | 0 | 0 | 0 | 1 / 0 (measured before the repetition guard) |
+| Seconds per answer | about 7 to 8 | 8.3 / 8.3 | about 7 to 8 | 10.4 / 8.6 |
+
+Wording 8 on held-out: strict coverage 51% / 50%, with cited files 65% / 62%, claims cited 77% / 78%.
+
+`qwen3:14b`, same snapshot, same questions, same two runs each. The baseline is the last commit before the citation code (8477774):
+
+| | Baseline, held-out (40) | Wording 7, held-out (40) |
+|---|---|---|
+| Coverage, strict (labels removed) | PENDING-14B | PENDING-14B |
+| Coverage, counting cited files | PENDING-14B | PENDING-14B |
+| Claims per answer, median | PENDING-14B | PENDING-14B |
+| Claims cited | PENDING-14B | PENDING-14B |
+| Answers with under half their claims cited | PENDING-14B | PENDING-14B |
+| Answers inventing a name | PENDING-14B | PENDING-14B |
+| Refusals | PENDING-14B | PENDING-14B |
+| Seconds per answer | PENDING-14B | PENDING-14B |
+
+**The strict coverage criterion is missed.** Averaged over the two runs, held-out coverage with `qwen3:8b` fell from 56% to 51%. Two runs of the same version differ by 4 points, so this is a real drop, though a small one. All of it is files: the model now cites a file by label instead of writing its path in the text, and the strict number does not count that (counting cited files the same answers score 62% / 65%, above the baseline). Concept coverage is level (64% / 61% to 59% / 64%), claims per answer are level, and invented names and refusals did not rise beyond noise. The wording stays on the branch, and the owner decides with the pull request: keep it, change the wording, or accept the cost.
+
+**Support, sampled.** "Cited" says the lines exist; it does not say they support the sentence. 50 cited claims per model were drawn at random from the final version's held-out answers (at most 3 per answer first, so one runaway answer cannot fill the sample; fixed seed), each with all its valid cited code. **Claude labelled all 100** from the sentence and the cited code alone, as *supports* or *does not support*; a sentence only partly supported counts as not supported. **The owner then labelled 30 of them (15 per model) without seeing Claude's label.** The numbers below are therefore Claude's judgement, with the owner's disagreement beside them as the measure of how far to trust it. If the owner had disagreed on more than 6 of the 30, the share would not be published.
+
+| Model | Cited claims that the code does not support (Claude, of 50) | The owner disagreed with Claude (of 15) |
+|---|---|---|
+| `qwen3:8b` | PENDING-SUPPORT | PENDING-SUPPORT |
+| `qwen3:14b` | PENDING-SUPPORT | PENDING-SUPPORT |
+
+**What the numbers miss.** From reading 9 answers by hand: some sentences about behaviour name no code in backticks, so they are not claims and are never checked; a few sentences are wrong although they are cited; and short questions still get two or three paragraphs. Other limits of the measurement: thinking was on in one baseline tuning run only (coverage 59%, but 18% of answers invented a name and each took about 18 s); the 8,192-token window leaves about 3,000 tokens for an answer, and with thinking on none of 34 tuning answers was cut off; and the repetition guard (Sprint 18) was added after the held-out runs, so the one runaway answer in them is real and the guard is tested by replaying 806 saved answers, not by a new run.
+
 ---
 
 ## Related Documents
@@ -245,3 +397,4 @@ Conclusion: without freshness, a stale index cost 10 to 13 points of coverage (m
 | System Overview | [../system-overview.md](../system-overview.md) |
 | ADR-0012 | [../../adr/adr-0012-repository-aware-chat.md](../../adr/adr-0012-repository-aware-chat.md) |
 | ADR-0017 | [../../adr/adr-0017-prompt-construction.md](../../adr/adr-0017-prompt-construction.md) |
+| ADR-0024 | [../../adr/adr-0024-line-citations.md](../../adr/adr-0024-line-citations.md) |

@@ -234,6 +234,24 @@ This document traces how the architecture evolved across major milestones. Each 
 
 ---
 
+## Sprint 18 — Line-Level Citations
+
+**Objective:** Let a reader check any claim in an answer in one click, and say plainly when RIP cannot.
+
+**Introduced:**
+- `app/citations`: splitting retrieved code into labelled excerpts of at most 12 lines, splitting an answer into claims, and checking each cited label against the file as it is now
+- `citations` on the chat response, a `citations` stream event, and the MCP tool `answer_question`
+- Chat citations in the app: buttons that open the code panel on the cited range, an "unverified" mark, and the list of code the model was shown when most claims are unverified
+- An Ollama context window chosen per request, and a guard that stops a repeating answer
+- A held-out set of 40 questions, `python -m eval.citations` for the support sample, and rendered checks of the code panel's states in Chrome (Playwright, development only)
+
+**Key Decisions:**
+- Cite by label (`[E7]`), keep the path and lines in RIP, compare the cited lines rather than the whole file, and say "cited", never "verified" ([ADR-0024](../adr/adr-0024-line-citations.md))
+
+**See:** [Sprint 18 freeze report](../sprints/sprint-18.md), [Chat](backend/chat.md)
+
+---
+
 ## Related Documents
 
 | Document | Link |
@@ -247,3 +265,4 @@ This document traces how the architecture evolved across major milestones. Each 
 | Sprint 15 | [sprints/sprint-15.md](../sprints/sprint-15.md) |
 | Sprint 16 | [sprints/sprint-16.md](../sprints/sprint-16.md) |
 | Sprint 17 | [sprints/sprint-17.md](../sprints/sprint-17.md) |
+| Sprint 18 | [sprints/sprint-18.md](../sprints/sprint-18.md) |

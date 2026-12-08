@@ -7,6 +7,7 @@ from ollama import Client
 from ollama import ResponseError
 
 from app.chat.exceptions import ChatProviderError
+from app.llm.locality import trusts_proxy_settings
 from app.chat.models import (
     ChatChunk,
     ChatMessage,
@@ -130,6 +131,7 @@ class OllamaChatProvider(
         self._client = Client(
             host=self._host,
             timeout=self._timeout_seconds,
+            trust_env=trusts_proxy_settings(self._host),
         )
 
     def generate(

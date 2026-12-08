@@ -145,6 +145,9 @@ def test_a_chosen_review_model_is_used_wherever_it_runs(
         ("http://localhost.evil.com:11434", "localhost.evil.com"),
         ("http://127.0.0.1@evil.com:11434", "evil.com"),
         ("http://evil.com/localhost", "evil.com"),
+        ("http://localhost.:11434", "localhost."),
+        ("http://user:pw@localhost:11434", "this machine"),
+        ("http://", "an unknown host"),
     ],
 )
 def test_only_the_real_host_counts_as_this_machine(
@@ -262,3 +265,42 @@ def test_an_old_configuration_file_without_review_still_loads() -> None:
 
     assert Capability.REVIEW not in configuration.capabilities
     assert _choose(configuration).name == "qwen3:8b"
+
+
+@pytest.mark.parametrize(
+    "model_name",
+    ["GPT-OSS:120B-CLOUD", "x:Cloud", "x:CLOUD", "x:120b-Cloud", "x: cloud "],
+)
+def test_the_cloud_tag_is_found_in_any_letter_case(
+    model_name: str,
+) -> None:
+    configuration = _configuration(
+        capabilities={"review": {"provider": "ollama", "model": model_name}},
+    )
+
+    assert _choose(configuration).runs_on == "Ollama's cloud"
+
+
+def test_a_cloud_model_behind_ollamas_openai_endpoint_is_not_local() -> None:
+    configuration = _configuration(
+        providers={
+            "ollama": {"type": "ollama"},
+            "compat": {
+                "type": "openai_compatible",
+                "base_url": "http://localhost:11434/v1",
+            },
+        },
+        primary={"provider": "compat", "model": "gpt-oss:120b-cloud"},
+    )
+
+    with pytest.raises(ModelConfigurationError, match="Ollama's cloud"):
+        _choose(configuration)
+
+
+def test_an_unconfigured_primary_is_refused_when_the_default_address_is_remote() -> None:
+    with pytest.raises(ModelConfigurationError, match="runs on other-host"):
+        choose_review_model(
+            _configuration(),
+            OllamaSettings(base_url="http://other-host:11434"),
+            CONFIG_PATH,
+        )

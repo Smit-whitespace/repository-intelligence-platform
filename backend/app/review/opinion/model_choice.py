@@ -10,18 +10,17 @@ model.
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
-from urllib.parse import urlsplit
 
 from app.chat.providers import ChatProvider
 from app.core.config.models import OllamaSettings
 from app.llm.config import (
-    LOOPBACK_HOSTS,
     ModelConfiguration,
     ProviderType,
     Task,
 )
 from app.llm.exceptions import ModelConfigurationError
 from app.llm.factory import build_chat_provider
+from app.llm.locality import hostname_of, is_this_machine
 from app.llm.resolver import EffectiveModel, ModelResolver, ModelSource
 
 THIS_MACHINE = "this machine"
@@ -29,6 +28,8 @@ THIS_MACHINE = "this machine"
 OLLAMA_CLOUD = "Ollama's cloud"
 
 ANTHROPIC_HOST = "api.anthropic.com"
+
+UNKNOWN_HOST = "an unknown host"
 
 FIRST_LOOK_ANSWER_TOKENS = 1500
 """Answer room for the first look: a short list of problems."""
@@ -138,54 +139,28 @@ def _runs_on(
 ) -> str:
     """Say where the model runs: this machine, a host name, or Ollama's cloud."""
 
-    if effective.provider_type is ProviderType.OLLAMA and _is_cloud_tag(
-        effective.model,
-    ):
-        return OLLAMA_CLOUD
-
     provider = configuration.providers[effective.provider]
 
     url = provider.base_url
 
     if not url:
-        if provider.type is ProviderType.ANTHROPIC:
-            return ANTHROPIC_HOST
+        url = ANTHROPIC_HOST if provider.type is ProviderType.ANTHROPIC else ollama.base_url
 
-        url = ollama.base_url
+    # A local Ollama forwards a cloud model to its cloud, whether it is
+    # reached through its own API or through its OpenAI-compatible one.
+    if is_this_machine(url) or provider.type is ProviderType.OLLAMA:
+        if _is_cloud_tag(effective.model):
+            return OLLAMA_CLOUD
 
-    host = _hostname(url)
-
-    if host in LOOPBACK_HOSTS:
+    if is_this_machine(url):
         return THIS_MACHINE
 
-    return host or url
+    return hostname_of(url) or UNKNOWN_HOST
 
 
 def _is_cloud_tag(
     model: str,
 ) -> bool:
-    tag = model.rpartition(":")[2]
+    tag = model.rpartition(":")[2].strip().lower()
 
     return tag == "cloud" or tag.endswith("-cloud")
-
-
-def _hostname(
-    url: str,
-) -> str:
-    """The host a URL points at, lower-cased.
-
-    It is the parsed host, never a piece of the text: ``localhost.evil.com``
-    and ``127.0.0.1@evil.com`` are not this machine. An address without a
-    scheme, such as ``localhost:11434``, is read as a host and port.
-    """
-
-    if "://" not in url:
-        url = "//" + url
-
-    try:
-        return urlsplit(
-            url,
-        ).hostname or ""
-
-    except ValueError:
-        return ""

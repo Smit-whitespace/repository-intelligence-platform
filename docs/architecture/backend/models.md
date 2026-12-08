@@ -99,7 +99,7 @@ Why: measured with `qwen3:8b` on the reference laptop (RTX 4060, 8 GB), 40,960 (
 
 Only tasks that exist in code are accepted, so the advanced level never offers settings that do nothing.
 
-**Review stays on this machine unless you choose otherwise.** Staged code is private. With no `capabilities.review` or `tasks["review.staged"]` setting, review uses the primary model only if it runs on this machine (a `localhost`, `127.0.0.1` or `::1` address, judged by the parsed host name). A hosted primary, an Ollama server on another host, or an Ollama cloud model (tag `cloud` or ending in `-cloud`) makes review stop with an error naming the setting to add. It never falls back to another model.
+**Review stays on this machine unless you choose otherwise.** Staged code is private. With no `capabilities.review` or `tasks["review.staged"]` setting, review uses the primary model only if it runs on this machine (a `localhost`, `127.0.0.1` or `::1` address, judged by the parsed host name). A hosted primary, an Ollama server on another host, or an Ollama cloud model (tag `cloud` or ending in `-cloud`) makes review stop with an error naming the setting to add. It never falls back to another model. A cloud model tag counts as Ollama's cloud even when the local Ollama is reached through its OpenAI-compatible address. Every RIP model client whose server is on this machine ignores proxy settings (`HTTP_PROXY` and the system proxy), so code sent to a local model never passes through a proxy; clients of other servers keep them.
 
 ---
 

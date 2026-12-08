@@ -7,6 +7,7 @@ from ollama import Client
 from ollama import ResponseError
 
 from app.core.config.models import OllamaSettings
+from app.llm.locality import trusts_proxy_settings
 from app.indexing.exceptions import EmbeddingError
 from app.indexing.models import EmbeddingVector
 from app.indexing.providers import EmbeddingProvider
@@ -37,6 +38,7 @@ class OllamaEmbeddingProvider(
 
         self._client = Client(
             host=self._host,
+            trust_env=trusts_proxy_settings(self._host),
         )
 
     @property

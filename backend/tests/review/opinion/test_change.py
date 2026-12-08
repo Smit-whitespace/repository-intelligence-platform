@@ -356,7 +356,7 @@ def test_private_key_body_is_masked_whole_and_in_pieces(repo: Path, stage: Stage
         assert piece not in seen
 
     quoted = "KEY = (\n" + "".join(
-        f'    "{line}\n"\n' for line in KEY_TEXT.splitlines()
+        f'    "{line}\\n"\n' for line in KEY_TEXT.splitlines()
     ) + ")\n"
     (repo / "q.py").write_text(quoted, encoding="utf-8")
     git(repo, "add", "q.py")
@@ -393,12 +393,17 @@ def test_private_key_seen_from_the_middle_or_the_end_is_masked(repo: Path) -> No
 
 
 def test_credential_across_the_long_line_cut_is_masked(repo: Path, stage: Stage) -> None:
-    stage({"a.py": "x = '" + "z" * 190 + FAKE_KEY + "' + '" + "y" * 1200 + "'\n"})
+    stage({"a.py": "x = '" + "z" * 160 + " " + FAKE_KEY + "' + '" + "y" * 1200 + "'\n"})
 
     seen = _seen(read_staged_change(repo))
 
     assert FAKE_KEY not in seen
     assert FAKE_KEY[:30] not in seen
+    # An AWS key is only recognised whole: cut before masking, it would show.
+    aws = "AKIA" + "Q7ZP3XK9M2WB5TNH"
+    (repo / "b.py").write_text("x = '" + "z" * 185 + " " + aws + "'\n", encoding="utf-8")
+    git(repo, "add", "b.py")
+    assert "AKIAQ7" not in _seen(read_staged_change(repo))
 
 
 def test_secret_file_renamed_copied_or_deleted_leaks_nothing(repo: Path) -> None:
@@ -468,3 +473,76 @@ def test_a_secret_value_in_a_comparison_is_masked(repo: Path, stage: Stage) -> N
         assert f"{secret}{n}" not in seen
     assert 'settings.password == "changeme"' in seen
     assert 'settings.name == "visible"' in seen
+
+
+def test_more_assignment_forms_are_masked(repo: Path, stage: Stage) -> None:
+    secret = "Zq8" + "rT5vXw" * 4
+    stage(
+        {
+            "a.py": (
+                f'config["password"] = "{secret}1"\n'
+                f'os.environ["API_KEY"] = "{secret}2"\n'
+                f'password := "{secret}3"\n'
+                f"'password' => '{secret}4'\n"
+                f'password = b"{secret}5"\n'
+                f'password = f"{secret}6"\n'
+                f"password = `{secret}7`\n"
+                f'password: str = "{secret}8"\n'
+            )
+        }
+    )
+
+    seen = _seen(read_staged_change(repo))
+
+    for n in range(1, 9):
+        assert f"{secret}{n}" not in seen
+
+
+def test_code_is_not_hidden_by_key_like_text(repo: Path, stage: Stage) -> None:
+    prose = "this is some ordinary prose that is long enough to look odd"
+    stage(
+        {
+            "scan.py": (
+                'if "-----BEGIN ' + 'PRIVATE KEY-----" in text:\n'
+                "    found = True\n"
+                "    return scan(text)\n"
+                "# " + prose + "\n"
+                "# " + prose + "\n"
+                "value = compute()\n"
+            )
+        }
+    )
+
+    seen = _seen(read_staged_change(repo))
+
+    assert "found = True" in seen
+    assert "return scan(text)" in seen
+    assert "value = compute()" in seen
+    assert prose in seen
+    assert " in text:" in seen
+
+
+def test_masking_is_linear_on_very_long_lines() -> None:
+    import time
+
+    from app.review.opinion.masking import mask_hunk
+
+    size = 100_000
+    shapes = [
+        "a" * size,
+        "0123456789abcdef" * (size // 16),
+        "a." * (size // 2),
+        '"' * size,
+        "'" * size,
+        '\\"' * (size // 2),
+        "password=" * (size // 9),
+        '"password": ' * (size // 12),
+        "x = " + "AKIA" * (size // 4),
+        "-----BEGIN " * (size // 11),
+        "a" * 80 + "==" + '"' * size,
+    ]
+    for shape in shapes:
+        for path in ("a.py", ".env.example"):
+            started = time.perf_counter()
+            mask_hunk(path, [DiffLine("added", 1, shape)])
+            assert time.perf_counter() - started < 1.5, shape[:20]

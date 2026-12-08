@@ -124,3 +124,15 @@ def mask_value(value: str) -> str:
     if len(value) < _MASK_FROM:
         return count
     return f"{value[:4]}…{count}"
+
+
+def secret_values(line: str) -> list[str]:
+    """Credential-shaped tokens, and the non-placeholder value of a secret-like name."""
+
+    found = [t for t in credential_tokens(line) if has_credential_shape(t)]
+    assignment = assignment_in(line)
+    if assignment is not None:
+        name, value = assignment
+        if is_secret_like_key(name) and not is_placeholder(value):
+            found.append(value)
+    return found

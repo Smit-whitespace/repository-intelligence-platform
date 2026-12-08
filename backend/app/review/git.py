@@ -133,14 +133,17 @@ def list_staged(
 def staged_diff(
     repo: Path,
     exclude: list[str],
+    context: int = 3,
 ) -> str:
     """Return the staged diff, leaving out the ``exclude`` paths.
+
+    ``context`` is the number of unchanged lines kept around each change.
 
     Callers pass every secret-like path, so their content is never
     requested from git.
     """
 
-    args = ["diff", "--cached", "-U3", "-M", "-C", *_DIFF_OPTIONS]
+    args = ["diff", "--cached", f"-U{int(context)}", "-M", "-C", *_DIFF_OPTIONS]
 
     if exclude:
         args.extend(["--", *(f":(exclude,literal){path}" for path in exclude)])

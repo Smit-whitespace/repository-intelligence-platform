@@ -33,13 +33,7 @@ from app.review.secrets import (
     check_test_secrets,
     is_secret_staged,
 )
-from app.review.values import (
-    assignment_in,
-    credential_tokens,
-    has_credential_shape,
-    is_placeholder,
-    is_secret_like_key,
-)
+from app.review.values import secret_values
 from app.review.weakening import check_weakening
 
 
@@ -286,16 +280,7 @@ def _example_values(root: Path) -> dict[str, str]:
         except GitError:
             continue
         for line in text.splitlines():
-            for value in _secret_values(line):
+            for value in secret_values(line):
                 values.setdefault(value, path)
     return values
 
-
-def _secret_values(line: str) -> list[str]:
-    found = [t for t in credential_tokens(line) if has_credential_shape(t)]
-    assignment = assignment_in(line)
-    if assignment is not None:
-        name, value = assignment
-        if is_secret_like_key(name) and not is_placeholder(value):
-            found.append(value)
-    return found

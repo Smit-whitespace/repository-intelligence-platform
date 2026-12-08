@@ -79,6 +79,7 @@ def chat(
     return ChatResponse(
         content=response.content,
         index=index,
+        citations=response.citations,
     )
 
 
@@ -91,7 +92,12 @@ def chat(
         "With a root directory, `index-progress` and `index` events "
         "report the index update first. An error after the stream has "
         "started arrives as an `error` event carrying the status and "
-        "detail the same error would return as an HTTP response."
+        "detail the same error would return as an HTTP response. After the "
+        "last text event, a `citations` event carries the claims of the "
+        "answer and how its cited lines checked out against the files as "
+        "they are now (a cited claim means the lines are there, never that "
+        "the claim is true). It is left out for an empty answer or when the "
+        "check could not run."
     ),
     response_description="Server-sent event stream of chat content chunks.",
     responses={
@@ -108,6 +114,13 @@ def chat(
                         '"updated_files": 3, "pending_files": 0, '
                         '"seconds": 1.2, "note": null}\n\n'
                         "data: Hello\n\ndata: World\n\n"
+                        "event: citations\n"
+                        'data: {"claims": [{"text": "`run` starts the job [E1].", '
+                        '"status": "cited", "reason": null, "labels": ["E1"]}], '
+                        '"excerpts": {"E1": {"path": "app/jobs.py", '
+                        '"start_line": 4, "end_line": 9, "status": "valid"}}, '
+                        '"shown": [{"path": "app/jobs.py", "start_line": 1, '
+                        '"end_line": 20}]}\n\n'
                     ),
                 },
             },
@@ -260,6 +273,15 @@ def _stream_response(
     """Convert chat chunks into Server-Sent Events."""
 
     for chunk in chunks:
+        # The closing chunk has no text: it becomes the citations event.
+        if chunk.citations is not None:
+            yield _named_event(
+                "citations",
+                chunk.citations.model_dump_json(),
+            )
+
+            continue
+
         yield _sse_event(
             chunk.content,
         )

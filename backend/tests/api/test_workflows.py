@@ -15,6 +15,7 @@ from app.chat.models import (
 )
 from app.chat.providers import ChatProvider
 from app.chat.service import ChatService
+from app.citations.checker import CitationChecker
 from app.context_assembly.service import (
     DefaultContextAssembly,
 )
@@ -196,6 +197,7 @@ def create_chat_service(
         ),
         context_assembly=DefaultContextAssembly(),
         chat_provider=chat_provider,
+        citation_checker=CitationChecker(providers.get_workspace_opener()),
     )
 
 
@@ -503,7 +505,12 @@ def test_chat_streaming_workflow() -> None:
 
     app.dependency_overrides.clear()
 
-    assert stream == ("data: Repository\n\ndata:  answer.\n\n")
+    # The text, then the citation check of the answer (no claims: it names no code).
+    assert stream == (
+        "data: Repository\n\ndata:  answer.\n\n"
+        "event: citations\n"
+        'data: {"claims":[],"excerpts":{},"shown":[]}\n\n'
+    )
 
     assert chat_provider.prompt is not None
 

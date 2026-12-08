@@ -493,6 +493,7 @@ def evaluate_answers(
                 response.content,
                 repository,
                 seconds=time.perf_counter() - started,
+                citations=response.citations,
             ),
         )
 

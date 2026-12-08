@@ -4,6 +4,7 @@ from pydantic import BaseModel
 from pydantic import ConfigDict
 from pydantic import Field
 
+from app.citations.models import AnswerCitations
 from app.indexing.models import FreshnessResult
 
 
@@ -49,6 +50,14 @@ class ChatResponse(BaseModel):
         default=None,
         description="How the index was brought up to date before this "
         "answer; absent when no project root was given.",
+    )
+
+    citations: AnswerCitations | None = Field(
+        default=None,
+        description="How the answer's claims and cited lines checked out "
+        "against the files as they are now. A cited claim means the cited "
+        "lines are in the file, never that the claim is true. Absent when "
+        "the answer was empty or could not be checked.",
     )
 
     model_config = ConfigDict(

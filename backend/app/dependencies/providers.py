@@ -9,6 +9,7 @@ from app.chat.providers import (
     ChatProvider,
 )
 from app.chat.service import ChatService
+from app.citations.checker import CitationChecker
 from app.context_assembly.providers import (
     ContextAssembly,
 )
@@ -254,6 +255,7 @@ def get_chat_service() -> ChatService:
         retrieval_service=get_retrieval_service(),
         context_assembly=get_context_assembly(),
         chat_provider=get_chat_provider(),
+        citation_checker=CitationChecker(get_workspace_opener()),
     )
 
 

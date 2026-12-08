@@ -57,8 +57,18 @@ class CitedExcerpt(BaseModel):
     status: CitationStatus
 
 
+class ShownRange(BaseModel):
+    """Lines of one file that the model was given, whether or not it cited them."""
+
+    path: str
+    start_line: int
+    end_line: int
+
+
 class AnswerCitations(BaseModel):
     """All claims of an answer, plus the excerpts they cite, by label."""
 
     claims: list[Claim]
     excerpts: dict[str, CitedExcerpt]
+    # Everything the model saw, so a weak answer can say what it was based on.
+    shown: list[ShownRange] = []

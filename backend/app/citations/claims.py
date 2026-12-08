@@ -16,7 +16,8 @@ LABELS = re.compile(r"\[E\d{1,3}(?:\s*[,–-]\s*E\d{1,3})*\]")
 _LABEL = LABELS.pattern
 _NUMBER = re.compile(r"E(\d{1,3})")
 # Same pattern as MarkdownMessage.tsx, so what the app shows as code is never a claim.
-_FENCE = re.compile(r"```(\w+)?\n([\s\S]*?)```", re.ASCII)
+# Public: the checker leaves the same fenced code alone.
+FENCE = re.compile(r"```(\w+)?\n([\s\S]*?)```", re.ASCII)
 _CODE_SPAN = re.compile(r"`([^`\n]+)`")
 _HEADING = re.compile(r"\s*#{1,6} ")
 _BOLD_ONLY = re.compile(r"\s*(?:\*\*[^*]+\*\*|__[^_]+__):?\s*")
@@ -26,7 +27,7 @@ _ABBREVIATION = re.compile(r"(?<![\w.])(?:e\.g|i\.e|etc|vs|cf|approx)\.$", re.IG
 # costs the same however long the line is.
 _ABBREVIATION_WINDOW = 7
 # A label the model wrapped in backticks is still a label.
-_WRAPPED_LABEL = re.compile(rf"`{_LABEL}`|{_LABEL}")
+WRAPPED_LABEL = re.compile(rf"`{_LABEL}`|{_LABEL}")
 # A sentence ends at . ! or ?, any closing marks, and any labels that follow, but
 # only when the next sentence visibly starts.
 _BOUNDARY = re.compile(rf"[.!?][*_)\"']*(?:\s*(?:`{_LABEL}`|{_LABEL}))*(?=\s+[A-Z`*_\"(])")
@@ -62,7 +63,7 @@ def without_labels(answer: str) -> str:
     # pattern, because a pattern retried at every space of a long run is quadratic.
     pieces: list[str] = []
     last = 0
-    for label in _WRAPPED_LABEL.finditer(answer):
+    for label in WRAPPED_LABEL.finditer(answer):
         pieces.append(answer[last : label.start()].rstrip(" \t"))
         last = label.end()
     pieces.append(answer[last:])
@@ -72,7 +73,7 @@ def without_labels(answer: str) -> str:
 def split_sentences(answer: str) -> list[Sentence]:
     """Split an answer into sentences, marking which ones are claims."""
     # Line breaks keep offsets intact and make a sentence end where a fence starts.
-    masked = _FENCE.sub(lambda m: "\n" * len(m.group()), answer)
+    masked = FENCE.sub(lambda m: "\n" * len(m.group()), answer)
     sentences: list[Sentence] = []
     offset = 0
     for line in masked.splitlines(keepends=True):

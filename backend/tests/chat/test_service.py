@@ -14,6 +14,8 @@ from app.chat.models import (
 )
 from app.chat.providers import ChatProvider
 from app.chat.service import ChatService
+from app.citations.checker import CitationChecker
+from app.citations.models import AnswerCitations, ClaimStatus, Excerpt, UnverifiedReason
 from app.context_assembly.models import (
     ContextAssemblyRequest,
     ContextAssemblyResponse,
@@ -34,6 +36,7 @@ from app.indexing.retrieval_service import (
 )
 from app.indexing.store_resolver import StaticVectorStoreResolver
 from app.indexing.stores import VectorStore
+from app.workspace.service import RepositoryWorkspace
 from app.repository.models import (
     ChunkBoundary,
     RepositoryChunkMetadata,
@@ -134,6 +137,16 @@ class FakeContextAssembly(
 
         self.called = False
 
+        self.excerpts = [
+            Excerpt(
+                label="E1",
+                path="main.py",
+                start_line=1,
+                end_line=1,
+                text="print('hello')",
+            ),
+        ]
+
         self.request: (
             ContextAssemblyRequest
             | None
@@ -158,6 +171,7 @@ class FakeContextAssembly(
                     ),
                 ],
             ),
+            excerpts=self.excerpts,
         )
 
 
@@ -179,6 +193,10 @@ class FakeChatProvider(
             None
         )
 
+        self.answer = "Hello!"
+
+        self.pieces = ["Hello", "!"]
+
     def generate(
         self,
         prompt: ChatPrompt,
@@ -190,7 +208,7 @@ class FakeChatProvider(
         self.prompt = prompt
 
         return ChatResponse(
-            content="Hello!",
+            content=self.answer,
         )
 
     def stream(
@@ -203,18 +221,40 @@ class FakeChatProvider(
 
         self.prompt = prompt
 
-        yield ChatChunk(
-            content="Hello",
-            is_final=False,
-        )
-
-        yield ChatChunk(
-            content="!",
-            is_final=True,
-        )
+        for index, piece in enumerate(self.pieces):
+            yield ChatChunk(
+                content=piece,
+                is_final=index == len(self.pieces) - 1,
+            )
 
 
-def create_chat_service() -> tuple[
+class FakeCitationChecker(CitationChecker):
+    """Records what it was asked and returns a fixed result, or fails."""
+
+    def __init__(self) -> None:
+        self.calls: list[tuple[str, Sequence[Excerpt], str | None]] = []
+
+        self.fail = False
+
+        self.result = AnswerCitations(claims=[], excerpts={})
+
+    def check(
+        self,
+        answer: str,
+        excerpts: Sequence[Excerpt],
+        root_directory: str | None,
+    ) -> AnswerCitations:
+        self.calls.append((answer, excerpts, root_directory))
+
+        if self.fail:
+            raise RuntimeError("the check broke")
+
+        return self.result
+
+
+def create_chat_service(
+    citation_checker: CitationChecker | None = None,
+) -> tuple[
     ChatService,
     FakeContextAssembly,
     FakeChatProvider,
@@ -238,6 +278,7 @@ def create_chat_service() -> tuple[
         retrieval_service=retrieval_service,
         context_assembly=context_assembly,
         chat_provider=chat_provider,
+        citation_checker=citation_checker or FakeCitationChecker(),
     )
 
     return (
@@ -317,7 +358,7 @@ def test_stream() -> None:
 
     assert len(
         chunks,
-    ) == 2
+    ) == 3
 
     assert (
         chunks[0].content
@@ -357,3 +398,111 @@ def test_stream() -> None:
         ].content
         == "Explain the repository."
     )
+
+def test_stream_ends_with_citations() -> None:
+    """The provider's chunks pass through, then one empty final chunk carries the check."""
+
+    checker = FakeCitationChecker()
+
+    service, context_assembly, chat_provider = create_chat_service(checker)
+
+    chunks = list(
+        service.stream(
+            ChatRequest(
+                query="Explain the repository.",
+                root_directory="/project",
+            ),
+        ),
+    )
+
+    assert [chunk.content for chunk in chunks] == ["Hello", "!", ""]
+
+    assert chunks[-1].is_final
+
+    assert chunks[-1].citations is checker.result
+
+    assert all(chunk.citations is None for chunk in chunks[:-1])
+
+    # The checker got the whole answer, the excerpts the model was given and the root.
+    assert checker.calls == [("Hello!", context_assembly.excerpts, "/project")]
+
+
+def test_stream_checks_the_answer_with_normalised_line_endings() -> None:
+    checker = FakeCitationChecker()
+
+    service, _, chat_provider = create_chat_service(checker)
+
+    chat_provider.pieces = ["a\r", "\nb\rc"]
+
+    list(service.stream(ChatRequest(query="q")))
+
+    assert checker.calls[0][0] == "a\nb\nc"
+
+
+def test_empty_answer_has_no_citations() -> None:
+    checker = FakeCitationChecker()
+
+    service, _, chat_provider = create_chat_service(checker)
+
+    chat_provider.pieces = []
+
+    assert list(service.stream(ChatRequest(query="q"))) == []
+
+    chat_provider.answer = " \n"
+
+    assert service.chat(ChatRequest(query="q")).citations is None
+
+    assert checker.calls == []
+
+
+def test_chat_returns_citations() -> None:
+    checker = FakeCitationChecker()
+
+    service, context_assembly, chat_provider = create_chat_service(checker)
+
+    chat_provider.answer = "one\r\ntwo\rthree"
+
+    response = service.chat(ChatRequest(query="q", root_directory="/project"))
+
+    assert response.content == "one\ntwo\nthree"
+
+    assert response.citations is checker.result
+
+    assert checker.calls == [("one\ntwo\nthree", context_assembly.excerpts, "/project")]
+
+
+def test_a_failing_check_keeps_the_answer() -> None:
+    checker = FakeCitationChecker()
+
+    checker.fail = True
+
+    service, _, _ = create_chat_service(checker)
+
+    response = service.chat(ChatRequest(query="q"))
+
+    assert response.content == "Hello!"
+
+    assert response.citations is None
+
+    chunks = list(service.stream(ChatRequest(query="q")))
+
+    assert [chunk.content for chunk in chunks] == ["Hello", "!"]
+
+    assert all(chunk.citations is None for chunk in chunks)
+
+
+def test_without_a_root_directory_a_claim_is_unverified_and_missing() -> None:
+    def refuse(root: str | Path) -> RepositoryWorkspace:
+        raise AssertionError("nothing should be opened")
+
+    service, _, chat_provider = create_chat_service(CitationChecker(refuse))
+
+    chat_provider.answer = "`main` prints a greeting."
+
+    citations = service.chat(ChatRequest(query="q")).citations
+
+    assert citations is not None
+
+    assert citations.claims[0].status == ClaimStatus.UNVERIFIED
+
+    assert citations.claims[0].reason == UnverifiedReason.MISSING

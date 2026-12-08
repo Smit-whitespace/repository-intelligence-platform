@@ -151,11 +151,9 @@ class DefaultContextAssembly(
             reverse=True,
         )
 
-        # Build context overview
-        overview = self._build_context_overview(sorted_groups)
-
         # Build formatted blocks within the token budget
         blocks: list[str] = []
+        included_groups: list[list] = []
         total_tokens = 0
 
         for group in sorted_groups:
@@ -186,8 +184,12 @@ class DefaultContextAssembly(
                 break
 
             blocks.append(block)
+            included_groups.append(group)
             total_tokens += block_token_count
 
+        # The overview names only files whose code made it into the context,
+        # so the model is not told about files it cannot see.
+        overview = self._build_context_overview(included_groups)
         repository_context = "\n\n".join(blocks)
 
         prompt = ChatPrompt(

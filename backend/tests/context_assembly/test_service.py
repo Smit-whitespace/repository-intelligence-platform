@@ -551,6 +551,40 @@ class TestDefaultContextAssembly:
         assert "oversized" not in context
         assert "small relevant snippet" in context
 
+    def test_overview_leaves_out_files_the_budget_cut(
+        self,
+    ) -> None:
+        """The overview should name only files whose code is in the context."""
+
+        assembly = DefaultContextAssembly(
+            max_context_tokens=20,
+        )
+
+        response = assembly.assemble(
+            ContextAssemblyRequest(
+                query="test",
+                results=[
+                    create_result(
+                        chunk_id="large",
+                        content=" ".join(["oversized"] * 100),
+                        relative_path="large.py",
+                        similarity=0.9,
+                    ),
+                    create_result(
+                        chunk_id="small",
+                        content="small relevant snippet",
+                        relative_path="small.py",
+                        similarity=0.8,
+                    ),
+                ],
+            ),
+        )
+
+        overview = response.prompt.messages[1].content
+
+        assert "small.py" in overview
+        assert "large.py" not in overview
+
     def test_special_token_text_does_not_fail(
         self,
     ) -> None:

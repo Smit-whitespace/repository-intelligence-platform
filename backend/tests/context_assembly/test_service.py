@@ -551,6 +551,28 @@ class TestDefaultContextAssembly:
         assert "oversized" not in context
         assert "small relevant snippet" in context
 
+    def test_special_token_text_does_not_fail(
+        self,
+    ) -> None:
+        """Source that mentions <|endoftext|> is ordinary text, not an error."""
+
+        assembly = DefaultContextAssembly()
+
+        response = assembly.assemble(
+            ContextAssemblyRequest(
+                query="test",
+                results=[
+                    create_result(
+                        content="END = '<|endoftext|>'",
+                    ),
+                ],
+            ),
+        )
+
+        context = response.prompt.messages[_CONTEXT_MSG_INDEX].content
+
+        assert "<|endoftext|>" in context
+
     def test_repository_context_stays_within_token_budget(
         self,
     ) -> None:

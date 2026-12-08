@@ -4,6 +4,7 @@ from collections.abc import Callable
 from functools import lru_cache
 from pathlib import Path
 
+from app.chat.ollama_provider import MAX_OUTPUT_TOKENS
 from app.chat.providers import (
     ChatProvider,
 )
@@ -471,6 +472,8 @@ def get_proposal_service() -> ProposalService:
             configuration=resolver.configuration,
             effective=_edit_model(),
             ollama_settings=settings.ollama,
+            # A plan is a long answer; give it the full output room.
+            min_answer_tokens=MAX_OUTPUT_TOKENS,
         )
 
     def edit_model_label() -> str:

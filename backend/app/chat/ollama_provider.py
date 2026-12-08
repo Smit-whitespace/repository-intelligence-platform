@@ -15,6 +15,7 @@ from app.chat.models import (
 )
 from app.chat.providers import ChatProvider
 from app.core.config.models import OllamaSettings
+from app.core.tokens import count_tokens
 
 MAX_OUTPUT_TOKENS = 4_096
 """The most tokens one answer may use, thinking included.
@@ -24,9 +25,54 @@ context window is full: on a laptop GPU that was over an hour for one
 answer. 4,096 tokens is about 3,000 words, far longer than a useful answer.
 """
 
-TRUNCATION_NOTE = (
-    f"\n\n_[The answer was cut off at the {MAX_OUTPUT_TOKENS:,}-token limit.]_"
-)
+CONTEXT_WINDOWS = (8_192, 16_384, 32_768, 65_536, 131_072)
+"""The context sizes RIP asks Ollama for, smallest first.
+
+A fixed set keeps the model loaded at a few known sizes instead of reloading
+for every slightly different prompt.
+"""
+
+MIN_CHAT_ANSWER_TOKENS = 2_048
+"""Room a chat answer is guaranteed when picking a context window."""
+
+_TOKENS_PER_MESSAGE = 8
+"""Rough cost of the chat template around each message."""
+
+
+def truncation_note(limit: int) -> str:
+    """The note appended when an answer hit its ``limit`` of tokens."""
+
+    return f"\n\n_[The answer was cut off at the {limit:,}-token limit.]_"
+
+
+def choose_window(
+    prompt_tokens: int,
+    min_answer_tokens: int,
+) -> tuple[int, int]:
+    """Pick ``(num_ctx, num_predict)`` for a prompt of ``prompt_tokens``.
+
+    The prompt count is raised by 10% because it is only an estimate of what
+    the model's own tokenizer will see. The window is the smallest one that
+    leaves ``min_answer_tokens`` of room, or the largest if none does.
+    """
+
+    estimate = (prompt_tokens * 11 + 9) // 10
+
+    window = next(
+        (
+            size
+            for size in CONTEXT_WINDOWS
+            if estimate + min_answer_tokens <= size
+        ),
+        CONTEXT_WINDOWS[-1],
+    )
+
+    num_predict = max(
+        min(MAX_OUTPUT_TOKENS, window - estimate),
+        min_answer_tokens,
+    )
+
+    return window, num_predict
 
 
 class OllamaChatProvider(
@@ -41,6 +87,7 @@ class OllamaChatProvider(
         base_url: str | None = None,
         think: bool | None = None,
         timeout_seconds: float | None = None,
+        min_answer_tokens: int = MIN_CHAT_ANSWER_TOKENS,
     ) -> None:
         """Initialize the Ollama client.
 
@@ -50,6 +97,8 @@ class OllamaChatProvider(
         leaves the model's default. The timeout is how long Ollama may stay
         silent, not how long an answer may take: answers are streamed, so
         it only fires when no token arrives for that long.
+        ``min_answer_tokens`` is the answer room the context window must
+        leave after the prompt.
         """
 
         self._settings = settings
@@ -63,6 +112,8 @@ class OllamaChatProvider(
         self._think = think
 
         self._timeout_seconds = timeout_seconds or settings.timeout_seconds
+
+        self._min_answer_tokens = min_answer_tokens
 
         self._client = Client(
             host=self._host,
@@ -101,16 +152,36 @@ class OllamaChatProvider(
     ) -> Iterator[ChatChunk]:
         """Stream a chat response using Ollama."""
 
+        messages = self._build_messages(
+            prompt,
+        )
+
+        # Ollama otherwise uses its default window and cuts a long prompt
+        # silently, so say how much room this prompt needs.
+        prompt_tokens = (
+            count_tokens(
+                "".join(
+                    message["content"]
+                    for message in messages
+                ),
+            )
+            + _TOKENS_PER_MESSAGE * len(messages)
+        )
+
+        num_ctx, num_predict = choose_window(
+            prompt_tokens,
+            self._min_answer_tokens,
+        )
+
         try:
             stream = self._client.chat(
                 model=self._model,
-                messages=self._build_messages(
-                    prompt,
-                ),
+                messages=messages,
                 stream=True,
                 think=self._think,
                 options={
-                    "num_predict": MAX_OUTPUT_TOKENS,
+                    "num_ctx": num_ctx,
+                    "num_predict": num_predict,
                 },
             )
 
@@ -127,7 +198,7 @@ class OllamaChatProvider(
                 # leaving a sentence hanging with no explanation.
                 if response.done and response.done_reason == "length":
                     yield ChatChunk(
-                        content=TRUNCATION_NOTE,
+                        content=truncation_note(num_predict),
                         is_final=False,
                     )
 

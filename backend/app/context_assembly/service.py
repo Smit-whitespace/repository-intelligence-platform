@@ -2,8 +2,6 @@
 
 from collections import defaultdict
 
-import tiktoken
-
 from app.chat.models import (
     ChatMessage,
     ChatPrompt,
@@ -16,6 +14,7 @@ from app.context_assembly.models import (
 from app.context_assembly.providers import (
     ContextAssembly,
 )
+from app.core.tokens import count_tokens
 
 # Chosen by measurement (Sprint 14): against the previous rules-only
 # instruction, it raised answer coverage from 34% to 46% on the tuning
@@ -52,8 +51,6 @@ _INSTRUCTION_WITHOUT_CONTEXT = (
     "unless you are certain. Never fabricate code."
 )
 
-_DEFAULT_ENCODING = "cl100k_base"
-
 
 class DefaultContextAssembly(
     ContextAssembly,
@@ -80,18 +77,15 @@ class DefaultContextAssembly(
     ) -> None:
         self._max_context_tokens = max_context_tokens
         self._min_similarity = min_similarity
-        self._encoding = tiktoken.get_encoding(_DEFAULT_ENCODING)
 
     def _count_tokens(
         self,
         text: str,
     ) -> int:
-        """Count tokens in text using the configured encoding."""
+        """Count tokens in text."""
 
-        return len(
-            self._encoding.encode(
-                text,
-            ),
+        return count_tokens(
+            text,
         )
 
     def _build_context_overview(

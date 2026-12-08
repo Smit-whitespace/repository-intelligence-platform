@@ -63,11 +63,13 @@ def build_chat_provider(
     effective: EffectiveModel,
     ollama_settings: OllamaSettings,
     min_answer_tokens: int = MIN_CHAT_ANSWER_TOKENS,
+    stop_repeats: bool = False,
 ) -> ChatProvider:
     """Create the chat adapter for a resolved model.
 
     ``min_answer_tokens`` only affects Ollama: it is the answer room the
-    context window must leave after the prompt.
+    context window must leave after the prompt. ``stop_repeats`` only
+    affects Ollama too: it ends an answer that keeps repeating a sentence.
     """
 
     provider = configuration.providers[effective.provider]
@@ -85,6 +87,7 @@ def build_chat_provider(
             think=effective.think,
             timeout_seconds=provider.timeout_seconds,
             min_answer_tokens=min_answer_tokens,
+            stop_repeats=stop_repeats,
         )
 
     if provider.type is ProviderType.OPENAI_COMPATIBLE:

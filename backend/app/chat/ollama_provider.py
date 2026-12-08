@@ -14,6 +14,7 @@ from app.chat.models import (
     ChatResponse,
 )
 from app.chat.providers import ChatProvider
+from app.chat.repetition import RepetitionGuard
 from app.core.config.models import OllamaSettings
 from app.core.tokens import count_tokens
 
@@ -37,6 +38,12 @@ MIN_CHAT_ANSWER_TOKENS = 2_048
 
 _TOKENS_PER_MESSAGE = 8
 """Rough cost of the chat template around each message."""
+
+
+REPETITION_NOTE = (
+    "\n\n_[The answer was stopped because the model was repeating itself.]_"
+)
+"""Appended when a looping answer is stopped."""
 
 
 def truncation_note(limit: int) -> str:
@@ -88,6 +95,7 @@ class OllamaChatProvider(
         think: bool | None = None,
         timeout_seconds: float | None = None,
         min_answer_tokens: int = MIN_CHAT_ANSWER_TOKENS,
+        stop_repeats: bool = False,
     ) -> None:
         """Initialize the Ollama client.
 
@@ -98,7 +106,9 @@ class OllamaChatProvider(
         silent, not how long an answer may take: answers are streamed, so
         it only fires when no token arrives for that long.
         ``min_answer_tokens`` is the answer room the context window must
-        leave after the prompt.
+        leave after the prompt. ``stop_repeats`` ends an answer that keeps
+        repeating a sentence; leave it off where repeated lines are normal,
+        such as generated code.
         """
 
         self._settings = settings
@@ -114,6 +124,8 @@ class OllamaChatProvider(
         self._timeout_seconds = timeout_seconds or settings.timeout_seconds
 
         self._min_answer_tokens = min_answer_tokens
+
+        self._stop_repeats = stop_repeats
 
         self._client = Client(
             host=self._host,
@@ -185,8 +197,36 @@ class OllamaChatProvider(
                 },
             )
 
+            guard = RepetitionGuard() if self._stop_repeats else None
+
             for response in stream:
                 content = response.message.content
+
+                if content and guard is not None:
+                    keep = guard.add(
+                        content,
+                    )
+
+                    if keep is not None:
+                        # Closing the stream makes Ollama stop generating.
+                        # What was already yielded cannot be taken back.
+                        if keep:
+                            yield ChatChunk(
+                                content=content[:keep],
+                                is_final=False,
+                            )
+
+                        yield ChatChunk(
+                            content=REPETITION_NOTE,
+                            is_final=False,
+                        )
+
+                        close = getattr(stream, "close", None)
+
+                        if close is not None:
+                            close()
+
+                        return
 
                 if content:
                     yield ChatChunk(

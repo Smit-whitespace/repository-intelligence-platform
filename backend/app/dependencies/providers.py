@@ -244,6 +244,9 @@ def get_chat_provider() -> ChatProvider:
             Task.CHAT_ANSWER,
         ),
         ollama_settings=settings.ollama,
+        # Cited answers sometimes loop; a plan is code and may repeat lines,
+        # so only the chat answer is stopped.
+        stop_repeats=True,
     )
 
 

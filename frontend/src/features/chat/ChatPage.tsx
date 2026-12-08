@@ -13,6 +13,10 @@ import { cn } from "@/lib/utils/cn";
 import { formatCount } from "@/lib/utils/format";
 import { useProjectStore } from "@/stores/projectStore";
 import { useChatStore, type ChatMessage } from "@/stores/chatStore";
+import { useUiStore } from "@/stores/uiStore";
+import type { AnswerCitations, CitedExcerpt } from "@/types/api";
+import { RangeButton } from "./CitationMarks";
+import { withPaths } from "./citations";
 import { MarkdownMessage } from "./MarkdownMessage";
 
 type StreamClient = ReturnType<typeof createSseClient>;
@@ -27,6 +31,8 @@ export function ChatPage() {
   const startAssistantMessage = useChatStore((state) => state.startAssistantMessage);
   const appendAssistantChunk = useChatStore((state) => state.appendAssistantChunk);
   const setAssistantNote = useChatStore((state) => state.setAssistantNote);
+  const setAssistantCitations = useChatStore((state) => state.setAssistantCitations);
+  const completeAssistantMessage = useChatStore((state) => state.completeAssistantMessage);
   const finishStreaming = useChatStore((state) => state.finishStreaming);
   const clearConversation = useChatStore((state) => state.clearConversation);
   const [query, setQuery] = useState("");
@@ -87,13 +93,12 @@ export function ChatPage() {
     hadContentRef.current = false;
     indexedRootRef.current = null;
     addUserMessage(trimmedQuery);
-    const assistantId = startAssistantMessage();
+    const rootDirectory = activeProject?.root_directory ?? null;
+    const assistantId = startAssistantMessage(rootDirectory);
 
     const params: Record<string, string> = {
       query: trimmedQuery,
     };
-
-    const rootDirectory = activeProject?.root_directory ?? null;
 
     if (rootDirectory) {
       params.root_directory = rootDirectory;
@@ -113,6 +118,12 @@ export function ChatPage() {
 
             if (typeof payload?.note === "string" && payload.note) {
               setAssistantNote(assistantId, payload.note);
+            }
+          } else if (event === "citations") {
+            const citations = asCitations(payload);
+
+            if (citations) {
+              setAssistantCitations(assistantId, citations);
             }
           } else if (event === "error") {
             streamRef.current?.close();
@@ -134,6 +145,9 @@ export function ChatPage() {
         },
         onDone: () => {
           streamRef.current = null;
+          // The server ended the stream normally: an answer without citations now
+          // means the check failed, not that the answer was cut off.
+          completeAssistantMessage(assistantId);
           setIndexProgress(null);
           finishStreaming();
           refreshIndexStatus();
@@ -196,7 +210,11 @@ export function ChatPage() {
         {messages.length ? (
           <div className="max-w-[72ch] space-y-8">
             {messages.map((message) => (
-              <MessageBlock key={message.id} message={message} />
+              <MessageBlock
+                key={message.id}
+                message={message}
+                streaming={isStreaming && message.id === messages[messages.length - 1]?.id}
+              />
             ))}
             {isStreaming && indexProgress !== null ? (
               <p className="text-xs text-muted-foreground">
@@ -289,8 +307,52 @@ function parseJson(data: string): Record<string, unknown> | null {
   }
 }
 
-function MessageBlock({ message }: { message: ChatMessage }) {
+/** The event payload as citations, or null when it is not the shape the backend sends. */
+function asCitations(payload: Record<string, unknown> | null): AnswerCitations | null {
+  if (!payload || !Array.isArray(payload.claims)) {
+    return null;
+  }
+
+  const excerpts = payload.excerpts;
+
+  return {
+    claims: payload.claims as AnswerCitations["claims"],
+    excerpts:
+      excerpts !== null && typeof excerpts === "object"
+        ? (excerpts as AnswerCitations["excerpts"])
+        : {},
+    shown: Array.isArray(payload.shown) ? (payload.shown as AnswerCitations["shown"]) : [],
+  };
+}
+
+function MessageBlock({ message, streaming }: { message: ChatMessage; streaming: boolean }) {
   const isUser = message.role === "user";
+  const openFile = useUiStore((state) => state.openFile);
+  const { citations, rootDirectory } = message;
+
+  // Always the project the answer was asked in, not the one that is active now.
+  function openRange(path: string, start: number, end: number) {
+    if (rootDirectory) {
+      openFile({ rootDirectory, path, line: start, endLine: end > start ? end : null });
+    }
+  }
+
+  const openExcerpt = rootDirectory
+    ? (excerpt: CitedExcerpt) => {
+        if (excerpt.path != null && excerpt.start_line != null && excerpt.end_line != null) {
+          openRange(excerpt.path, excerpt.start_line, excerpt.end_line);
+        }
+      }
+    : undefined;
+  const claimCount = citations?.claims.length ?? 0;
+  const cited = citations?.claims.filter((claim) => claim.status === "cited").length ?? 0;
+  // Fewer than half cited: say what the model was given, so the reader can look there.
+  const showShown =
+    citations !== undefined &&
+    rootDirectory != null &&
+    claimCount > 0 &&
+    cited * 2 < claimCount &&
+    citations.shown.length > 0;
 
   return (
     <article
@@ -306,7 +368,9 @@ function MessageBlock({ message }: { message: ChatMessage }) {
           size="icon"
           aria-label="Copy message"
           onClick={() => {
-            void navigator.clipboard.writeText(message.content);
+            void navigator.clipboard.writeText(
+              citations ? withPaths(message.content, citations) : message.content,
+            );
             toast.success("Message copied");
           }}
           className="h-6 w-6 opacity-0 transition-opacity focus-visible:opacity-100 group-hover:opacity-100"
@@ -326,11 +390,47 @@ function MessageBlock({ message }: { message: ChatMessage }) {
         {isUser ? (
           <p className="whitespace-pre-wrap">{message.content}</p>
         ) : message.content ? (
-          <MarkdownMessage content={message.content} />
+          <MarkdownMessage
+            content={message.content}
+            citations={citations}
+            onOpenExcerpt={openExcerpt}
+          />
         ) : (
           <p className="text-muted-foreground">Waiting for response...</p>
         )}
       </div>
+      {!isUser && citations && claimCount > 0 ? (
+        <p className="mt-2 font-sans text-xs text-muted-foreground">
+          {`${cited} of ${claimCount} claims cite code`}
+        </p>
+      ) : null}
+      {!isUser && message.content && !citations && !streaming ? (
+        <p className="mt-2 font-sans text-xs text-muted-foreground">
+          {message.completed
+            ? "The citations of this answer could not be checked."
+            : "This answer did not finish, so its citations were not checked."}
+        </p>
+      ) : null}
+      {showShown && citations ? (
+        <div className="mt-2 font-sans text-xs text-muted-foreground">
+          <p>Code the model was shown</p>
+          <ul className="mt-1 flex flex-wrap gap-1">
+            {citations.shown.map((range) => {
+              const lines = `${range.path}:${range.start_line}-${range.end_line}`;
+
+              return (
+                <li key={lines}>
+                  <RangeButton
+                    range={{ path: range.path, start: range.start_line, end: range.end_line }}
+                    label={lines}
+                    onOpen={() => openRange(range.path, range.start_line, range.end_line)}
+                  />
+                </li>
+              );
+            })}
+          </ul>
+        </div>
+      ) : null}
     </article>
   );
 }

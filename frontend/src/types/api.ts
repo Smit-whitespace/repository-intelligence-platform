@@ -223,3 +223,35 @@ export type PlanEditRequest = {
   instruction: string;
   files: string[];
 };
+
+export type UnverifiedReason = "missing" | "too_broad" | "stale" | "unknown";
+
+/** One claim sentence of an answer; mirrors `Claim` in backend/app/citations/models.py. */
+export type Claim = {
+  text: string;
+  status: "cited" | "unverified";
+  reason: UnverifiedReason | null;
+  labels: string[];
+};
+
+/** What a label of an answer points at, and whether the lines still match the file. */
+export type CitedExcerpt = {
+  path: string | null;
+  start_line: number | null;
+  end_line: number | null;
+  status: "valid" | "stale" | "unknown";
+};
+
+/** Lines of one file the model was given, cited or not. */
+export type ShownRange = {
+  path: string;
+  start_line: number;
+  end_line: number;
+};
+
+/** The payload of the chat stream's `citations` event. */
+export type AnswerCitations = {
+  claims: Claim[];
+  excerpts: Record<string, CitedExcerpt>;
+  shown: ShownRange[];
+};

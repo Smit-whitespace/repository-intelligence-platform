@@ -1,5 +1,6 @@
-import { render, screen } from "@testing-library/react";
-import { describe, expect, it } from "vitest";
+import { fireEvent, render, screen } from "@testing-library/react";
+import { describe, expect, it, vi } from "vitest";
+import type { AnswerCitations, Claim } from "@/types/api";
 import { MarkdownMessage } from "./MarkdownMessage";
 
 describe("MarkdownMessage", () => {
@@ -54,5 +55,190 @@ describe("MarkdownMessage", () => {
     );
 
     expect(highlighted).toEqual(["def", "return", "def", "return"]);
+  });
+});
+
+describe("MarkdownMessage citations", () => {
+  const SERVICE = "backend/app/chat/service.py";
+  const excerpt = (path: string, start: number, end: number, status: "valid" | "stale" = "valid") => ({
+    path,
+    start_line: start,
+    end_line: end,
+    status,
+  });
+  const citations = (
+    claims: Claim[],
+    excerpts: AnswerCitations["excerpts"] = {},
+  ): AnswerCitations => ({ claims, excerpts, shown: [] });
+  const unverified = (text: string, reason: Claim["reason"]): Claim => ({
+    text,
+    status: "unverified",
+    reason,
+    labels: [],
+  });
+
+  it("shows [E7] as muted text, not a button, before the citations arrive", () => {
+    render(<MarkdownMessage content="`run` starts it [E7]." />);
+
+    expect(screen.queryByRole("button")).toBeNull();
+    expect(screen.getByText("[E7]")).toHaveClass("text-muted-foreground");
+  });
+
+  it("turns a label into a button with the exact name and tooltip", () => {
+    const onOpen = vi.fn();
+    const known = excerpt(SERVICE, 49, 60);
+
+    render(
+      <MarkdownMessage
+        content="`run` starts it [E7]."
+        citations={citations([], { E7: known })}
+        onOpenExcerpt={onOpen}
+      />,
+    );
+
+    const button = screen.getByRole("button", {
+      name: "Open backend/app/chat/service.py, lines 49 to 60",
+    });
+    expect(button).toHaveTextContent("service.py:49-60");
+    expect(button).toHaveAttribute("title", "Open backend/app/chat/service.py, lines 49 to 60");
+    fireEvent.click(button);
+    expect(onOpen).toHaveBeenCalledWith(known);
+  });
+
+  it("says line, not lines, for one line, and marks a stale button as changed", () => {
+    render(
+      <MarkdownMessage
+        content="See [E1] and [E2]."
+        citations={citations([], {
+          E1: excerpt(SERVICE, 49, 49),
+          E2: excerpt(SERVICE, 5, 6, "stale"),
+        })}
+        onOpenExcerpt={vi.fn()}
+      />,
+    );
+
+    const one = screen.getByRole("button", { name: "Open backend/app/chat/service.py, line 49" });
+    expect(one).toHaveTextContent("service.py:49");
+    const stale = screen.getByRole("button", {
+      name: "Open backend/app/chat/service.py, lines 5 to 6. These lines no longer match the file.",
+    });
+    expect(stale).toHaveTextContent("service.py:5-6changed");
+    expect(stale).toHaveAttribute(
+      "title",
+      "Open backend/app/chat/service.py, lines 5 to 6. These lines no longer match the file.",
+    );
+  });
+
+  it("gives a range of labels one button each", () => {
+    render(
+      <MarkdownMessage
+        content="Together [E3-E5]."
+        citations={citations([], {
+          E3: excerpt("a.py", 1, 1),
+          E4: excerpt("b.py", 2, 2),
+          E5: excerpt("c.py", 3, 3),
+        })}
+        onOpenExcerpt={vi.fn()}
+      />,
+    );
+
+    expect(screen.getAllByRole("button")).toHaveLength(3);
+  });
+
+  it("renders a group of more than three labels as muted text", () => {
+    render(
+      <MarkdownMessage
+        content="Everything [E1-E999]."
+        citations={citations([], { E1: excerpt("a.py", 1, 1) })}
+        onOpenExcerpt={vi.fn()}
+      />,
+    );
+
+    expect(screen.queryByRole("button")).toBeNull();
+    expect(screen.getByText("[E1-E999]")).toHaveClass("text-muted-foreground");
+  });
+
+  it("does not make a button of an unknown label", () => {
+    render(
+      <MarkdownMessage
+        content="Maybe [E9] and [E8]."
+        citations={citations([], { E9: { path: null, start_line: null, end_line: null, status: "unknown" } })}
+        onOpenExcerpt={vi.fn()}
+      />,
+    );
+
+    expect(screen.queryByRole("button")).toBeNull();
+    expect(screen.getByText("[E9]")).toBeInTheDocument();
+    expect(screen.getByText("[E8]")).toBeInTheDocument();
+  });
+
+  it("works inside bold text and inside backticks", () => {
+    render(
+      <MarkdownMessage
+        content="**Starts it [E1]** and `[E2]`."
+        citations={citations([], { E1: excerpt("a.py", 1, 1), E2: excerpt("b.py", 2, 2) })}
+        onOpenExcerpt={vi.fn()}
+      />,
+    );
+
+    expect(screen.getAllByRole("button")).toHaveLength(2);
+    expect(screen.getByRole("button", { name: /Open a\.py/ }).closest("strong")).not.toBeNull();
+    expect(document.querySelector("code")).toBeNull();
+  });
+
+  it("leaves a fenced label as written", () => {
+    render(
+      <MarkdownMessage
+        content={"```python\nx = [E7]\n```"}
+        citations={citations([], { E7: excerpt("a.py", 1, 1) })}
+        onOpenExcerpt={vi.fn()}
+      />,
+    );
+
+    expect(screen.queryByRole("button", { name: /Open/ })).toBeNull();
+    expect(document.querySelector("pre")?.textContent).toContain("x = [E7]");
+  });
+
+  it.each([
+    ["missing", "No citation for this sentence."],
+    ["too_broad", "Cites too much code to check quickly."],
+    ["stale", "The cited lines no longer match the file."],
+    ["unknown", "Cites code the model was not shown."],
+  ] as const)("explains a %s claim in the marker tooltip", (reason, tip) => {
+    render(
+      <MarkdownMessage
+        content="`A` runs. `B` stops."
+        citations={citations([unverified("`B` stops.", reason)])}
+        onOpenExcerpt={vi.fn()}
+      />,
+    );
+
+    const mark = screen.getByText("unverified");
+    expect(mark).toHaveAttribute("title", tip);
+    expect(mark.textContent).toBe("unverified");
+  });
+
+  it("puts the marker after the claim it belongs to", () => {
+    const { container } = render(
+      <MarkdownMessage
+        content={"`A` runs.\r\n`B` stops."}
+        citations={citations([unverified("`A` runs.", "missing")])}
+      />,
+    );
+
+    const lines = container.querySelectorAll("p");
+    expect(lines[0]).toHaveTextContent("unverified");
+    expect(lines[1]).not.toHaveTextContent("unverified");
+  });
+
+  it("does not let the model fake a marker", () => {
+    render(
+      <MarkdownMessage
+        content={"Fake \uE0000\uE001 mark."}
+        citations={citations([unverified("Nothing here.", "missing")])}
+      />,
+    );
+
+    expect(screen.queryByText("unverified")).toBeNull();
   });
 });

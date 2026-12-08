@@ -461,6 +461,30 @@ def test_with_paths_removes_the_backticks_around_a_label() -> None:
     assert result == "It is [a.py:1-3] and [a.py:1-3][E9]."
 
 
+def test_with_paths_leaves_a_label_inside_longer_code_alone() -> None:
+    answer = "Use `rows[E1]` and `service.py [E1]` here."
+
+    assert with_paths(answer, _cited(E1=("a.py", 1, 3))) == answer
+
+
+def test_with_paths_swaps_a_span_of_several_labels() -> None:
+    citations = _cited(E1=("a.py", 1, 3), E2=("b.py", 5, 9))
+
+    assert with_paths("See `[E1][E2]` and `[E1], [E2]`.", citations) == (
+        "See [a.py:1-3][b.py:5-9] and [a.py:1-3], [b.py:5-9]."
+    )
+
+
+def test_a_label_inside_longer_code_is_not_a_citation(
+    checker: CitationChecker, project: Path
+) -> None:
+    result = checker.check("`service.py [E1]` runs the search.", [RUN], str(project))
+
+    assert result.claims[0].status == ClaimStatus.UNVERIFIED
+    assert result.claims[0].reason == UnverifiedReason.MISSING
+    assert result.excerpts == {}
+
+
 def test_with_paths_leaves_a_group_of_more_than_three_labels_as_written() -> None:
     # The checker calls such a claim too broad; expanding [E1-E999] would also
     # make the result a thousand times longer than the answer.

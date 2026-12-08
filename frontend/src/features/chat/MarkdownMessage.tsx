@@ -3,7 +3,14 @@ import { Fragment, useMemo } from "react";
 import { toast } from "sonner";
 import type { AnswerCitations, CitedExcerpt } from "@/types/api";
 import { LabelGroup, UnverifiedMark } from "./CitationMarks";
-import { LABELS, MARK_CLOSE, MARK_OPEN, markUnverified, stripMarks } from "./citations";
+import {
+  LABEL_ONLY_CODE,
+  LABELS,
+  MARK_CLOSE,
+  MARK_OPEN,
+  markUnverified,
+  stripMarks,
+} from "./citations";
 
 type MarkdownMessageProps = {
   content: string;
@@ -18,7 +25,6 @@ type Citing = Pick<MarkdownMessageProps, "citations" | "onOpenExcerpt">;
 /** A label group, or a mark; one capture group, so split() keeps both. */
 const LABEL_OR_MARK = new RegExp(`(${LABELS.source}|${MARK_OPEN}\\d+${MARK_CLOSE})`);
 const MARK = new RegExp(`^${MARK_OPEN}(\\d+)${MARK_CLOSE}$`);
-const LABEL_ONLY_CODE = new RegExp(`^\`${LABELS.source}\`$`);
 
 type Segment =
   | {

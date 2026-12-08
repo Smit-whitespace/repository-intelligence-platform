@@ -99,10 +99,36 @@ describe("MarkdownMessage citations", () => {
     const button = screen.getByRole("button", {
       name: "Open backend/app/chat/service.py, lines 49 to 60",
     });
-    expect(button).toHaveTextContent("service.py:49-60");
+    expect(button.textContent).toBe("service.py:49");
     expect(button).toHaveAttribute("title", "Open backend/app/chat/service.py, lines 49 to 60");
     fireEvent.click(button);
     expect(onOpen).toHaveBeenCalledWith(known);
+  });
+
+  it("makes no button of a label inside longer code", () => {
+    render(
+      <MarkdownMessage
+        content="`service.py [E7]` runs the search and `rows[E7]` reads."
+        citations={citations([], { E7: excerpt(SERVICE, 49, 60) })}
+        onOpenExcerpt={vi.fn()}
+      />,
+    );
+
+    expect(screen.queryByRole("button")).toBeNull();
+    expect(screen.getByText("service.py [E7]").tagName).toBe("CODE");
+    expect(screen.getByText("rows[E7]").tagName).toBe("CODE");
+  });
+
+  it("gives a code span of several labels one button each", () => {
+    render(
+      <MarkdownMessage
+        content="`run` starts it `[E7][E8]` and `[E7], [E8]`."
+        citations={citations([], { E7: excerpt(SERVICE, 49, 60), E8: excerpt(SERVICE, 70, 75) })}
+        onOpenExcerpt={vi.fn()}
+      />,
+    );
+
+    expect(screen.getAllByRole("button")).toHaveLength(4);
   });
 
   it("says line, not lines, for one line, and marks a stale button as changed", () => {
@@ -118,11 +144,11 @@ describe("MarkdownMessage citations", () => {
     );
 
     const one = screen.getByRole("button", { name: "Open backend/app/chat/service.py, line 49" });
-    expect(one).toHaveTextContent("service.py:49");
+    expect(one.textContent).toBe("service.py:49");
     const stale = screen.getByRole("button", {
       name: "Open backend/app/chat/service.py, lines 5 to 6. These lines no longer match the file.",
     });
-    expect(stale).toHaveTextContent("service.py:5-6changed");
+    expect(stale.textContent).toBe("service.py:5changed");
     expect(stale).toHaveAttribute(
       "title",
       "Open backend/app/chat/service.py, lines 5 to 6. These lines no longer match the file.",
@@ -232,7 +258,7 @@ describe("MarkdownMessage citations", () => {
   });
 
   it("does not let the model fake a marker before the citations arrive", () => {
-    render(<MarkdownMessage content={"Fake 0 mark."} />);
+    render(<MarkdownMessage content={"Fake \uE0000\uE001 mark."} />);
 
     expect(screen.queryByText("unverified")).toBeNull();
   });

@@ -7,10 +7,20 @@ import type { AnswerCitations } from "@/types/api";
  */
 export const LABELS = /\[E\d{1,3}(?:\s*[,–-]\s*E\d{1,3})*\]/;
 
-/** A label the model wrapped in backticks is still a label. */
-const WRAPPED_LABEL = new RegExp(`\`${LABELS.source}\`|${LABELS.source}`, "g");
+/** Labels with separators and nothing else: what a code span must hold to still be a citation. */
+const LABEL_RUN = `${LABELS.source}(?:[\\s,]*${LABELS.source})*`;
+/** A code span of only labels, such as `[E1]` or `[E1], [E2]`, in backticks. */
+export const LABEL_ONLY_CODE = new RegExp(`^\`\\s*${LABEL_RUN}\\s*\`$`);
+/**
+ * Where a label counts, scanning left to right (`_TOKEN` in backend/app/citations/claims.py):
+ * a code span of only labels (a label the model wrapped in backticks is still a label), any
+ * other code span (a label inside it is code, not a citation), or a bare label.
+ */
+const TOKEN_SOURCE = `(\`\\s*${LABEL_RUN}\\s*\`)|(\`[^\`\\n]+\`)|(${LABELS.source})`;
 /** Fenced code, as MarkdownMessage and the backend see it. */
 const FENCE = /```(\w+)?\n([\s\S]*?)```/g;
+/** A heading line; the backend never reads one as a claim. */
+const HEADING_LINE = /^[ \t]*#{1,6}[ \t].*$/gm;
 
 /** The most labels one claim may cite; `MAX_LABELS_PER_CLAIM` in backend/app/citations/checker.py. */
 export const MAX_LABELS_PER_CLAIM = 3;
@@ -20,9 +30,9 @@ export const MAX_LABELS_PER_CLAIM = 3;
  * private-use characters, which no model has a reason to write, and they are
  * stripped from the content first so none can be faked.
  */
-export const MARK_OPEN = "";
-export const MARK_CLOSE = "";
-const MARK_CHARS = /[]/g;
+export const MARK_OPEN = "\uE000";
+export const MARK_CLOSE = "\uE001";
+const MARK_CHARS = /[\uE000\uE001]/g;
 
 /**
  * Distinct labels in order of appearance, ranges expanded. With `limit`, stops
@@ -65,9 +75,16 @@ function collectLabels(text: string, limit = Infinity): string[] {
   return [...found].map((number) => `E${number}`);
 }
 
-/** Distinct labels in order of appearance, with ranges expanded. */
+/**
+ * Distinct labels in order of appearance, with ranges expanded. A label inside a code
+ * span that holds more than labels is code and is not read.
+ */
 export function labelsIn(text: string): string[] {
-  return collectLabels(text);
+  const counted = [...text.matchAll(new RegExp(TOKEN_SOURCE, "g"))]
+    .filter((token) => token[2] === undefined)
+    .map((token) => token[0]);
+
+  return collectLabels(counted.join(" "));
 }
 
 /**
@@ -84,9 +101,9 @@ export function stripMarks(content: string): string {
   return content.replace(MARK_CHARS, "");
 }
 
-/** Start and end of each fenced block. */
-function fenceRanges(text: string): Array<[number, number]> {
-  return [...text.matchAll(FENCE)].map((match) => [
+/** Start and end of each fenced block and heading line: where no claim is looked for. */
+function skippedRanges(text: string): Array<[number, number]> {
+  return [...text.matchAll(FENCE), ...text.matchAll(HEADING_LINE)].map((match) => [
     match.index,
     match.index + match[0].length,
   ]);
@@ -96,35 +113,39 @@ function fenceRanges(text: string): Array<[number, number]> {
  * Put a mark after each unverified claim. Claims are looked up in order, each
  * searched for after the last one found, so a sentence written twice is marked
  * where it is the unverified one. A claim that is not found (or only inside
- * fenced code) is skipped and the answer stays unmarked there.
+ * fenced code or a heading, which are never claims) is skipped and the answer
+ * stays unmarked there.
  */
 export function markUnverified(content: string, citations: AnswerCitations): string {
   // The backend splits the answer at "\n"; a streamed "\r\n" would shift nothing
   // but could keep a claim from matching.
   const text = stripMarks(content).replace(/\r\n?/g, "\n");
-  const fences = fenceRanges(text);
+  const skipped = skippedRanges(text);
   const pieces: string[] = [];
   let taken = 0;
   let from = 0;
 
   citations.claims.forEach((claim, index) => {
-    if (!claim.text) {
+    // The answer was stripped of mark characters, so the claim must be too.
+    const needle = stripMarks(claim.text);
+
+    if (!needle) {
       return;
     }
 
-    let at = text.indexOf(claim.text, from);
-    let fence = fences.find(([start, end]) => at >= start && at < end);
+    let at = text.indexOf(needle, from);
+    let range = skipped.find(([start, end]) => at >= start && at < end);
 
-    while (at !== -1 && fence) {
-      at = text.indexOf(claim.text, fence[1]);
-      fence = fences.find(([start, end]) => at >= start && at < end);
+    while (at !== -1 && range) {
+      at = text.indexOf(needle, range[1]);
+      range = skipped.find(([start, end]) => at >= start && at < end);
     }
 
     if (at === -1) {
       return;
     }
 
-    const end = at + claim.text.length;
+    const end = at + needle.length;
     from = end;
 
     if (claim.status === "unverified") {
@@ -148,11 +169,9 @@ export function withPaths(content: string, citations: AnswerCitations): string {
   const rewrite = (group: string) => {
     const labels = groupLabels(group);
 
-    return labels === null
-      ? group
-      : labels.map((label) => reference(label, citations)).join("");
+    return labels === null ? null : labels.map((label) => reference(label, citations)).join("");
   };
-  const outside = (piece: string) => piece.replace(WRAPPED_LABEL, rewrite);
+  const outside = (piece: string) => replaceLabels(piece, rewrite);
 
   const pieces: string[] = [];
   let last = 0;
@@ -165,6 +184,41 @@ export function withPaths(content: string, citations: AnswerCitations): string {
   pieces.push(outside(content.slice(last)));
 
   return pieces.join("");
+}
+
+/**
+ * Replace each label group that counts as a citation with `rewrite(group)`; null
+ * leaves a group as written. A code span of only labels loses its backticks unless
+ * one of its groups is left. A label inside any other code span is not touched
+ * (`replace_labels` in backend/app/citations/claims.py).
+ */
+function replaceLabels(text: string, rewrite: (group: string) => string | null): string {
+  return text.replace(new RegExp(TOKEN_SOURCE, "g"), (whole, only, code) => {
+    if (code) {
+      return whole;
+    }
+
+    let kept = false;
+    const swap = (group: string) => {
+      const next = rewrite(group);
+
+      if (next === null) {
+        kept = true;
+        return group;
+      }
+
+      return next;
+    };
+    const labels = new RegExp(LABELS.source, "g");
+
+    if (!only) {
+      return whole.replace(labels, swap);
+    }
+
+    const rewritten = whole.slice(1, -1).trim().replace(labels, swap);
+
+    return kept ? whole : rewritten;
+  });
 }
 
 /** The lines of a range as written in a button or reference: `49` or `49-60`. */

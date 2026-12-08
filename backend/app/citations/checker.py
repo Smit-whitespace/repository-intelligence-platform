@@ -9,11 +9,10 @@ their size and nothing here raises on odd input. When a check cannot be made
 ``stale``, never ``valid``.
 """
 
-import re
 from collections.abc import Callable, Sequence
 from pathlib import Path
 
-from app.citations.claims import FENCE, WRAPPED_LABEL, labels_in, split_sentences
+from app.citations.claims import FENCE, labels_in, replace_labels, split_sentences
 from app.citations.models import (
     AnswerCitations,
     CitationStatus,
@@ -73,19 +72,19 @@ def with_paths(answer: str, citations: AnswerCitations) -> str:
     would make the result a thousand times longer than the answer.
     """
 
-    def rewrite(group: re.Match[str]) -> str:
-        labels = labels_in(group.group())
+    def rewrite(group: str) -> str | None:
+        labels = labels_in(group)
         if len(labels) > MAX_LABELS_PER_CLAIM:
-            return group.group()
+            return None
         return "".join(_reference(label, citations) for label in labels)
 
     pieces: list[str] = []
     last = 0
     for fence in FENCE.finditer(answer):
-        pieces.append(WRAPPED_LABEL.sub(rewrite, answer[last : fence.start()]))
+        pieces.append(replace_labels(answer[last : fence.start()], rewrite))
         pieces.append(fence.group())
         last = fence.end()
-    pieces.append(WRAPPED_LABEL.sub(rewrite, answer[last:]))
+    pieces.append(replace_labels(answer[last:], rewrite))
     return "".join(pieces)
 
 

@@ -25,6 +25,12 @@ describe("labelsIn", () => {
     ["a [E5-E3]", ["E5", "E3"]],
     ["a `[E07]`", ["E7"]],
     ["E7 (E7) [e7] [E] [E1234]", []],
+    ["`service.py [E1]` runs it", []],
+    ["`rows[E1]` and `[E1] x`", []],
+    ["`rows[E1]` then [E2]", ["E2"]],
+    ["a `[E1][E2]`", ["E1", "E2"]],
+    ["a `[E1], [E2]`", ["E1", "E2"]],
+    ["a ` [E1] [E2] `", ["E1", "E2"]],
   ])("reads %j", (text, labels) => {
     expect(labelsIn(text)).toEqual(labels);
   });
@@ -49,6 +55,18 @@ describe("withPaths", () => {
   it("writes one line as a single number, drops backticks, keeps unknown labels", () => {
     expect(withPaths("`[E2]` and [E1, E9].", answer([], excerpts))).toBe(
       "(b.py:7) and (a.py:1-3)[E9].",
+    );
+  });
+
+  it("leaves a label inside longer code alone", () => {
+    const text = "Use `rows[E1]` and `service.py [E1]` here.";
+
+    expect(withPaths(text, answer([], excerpts))).toBe(text);
+  });
+
+  it("writes a code span of several labels as several references", () => {
+    expect(withPaths("See `[E1][E2]` and `[E1], [E2]`.", answer([], excerpts))).toBe(
+      "See (a.py:1-3)(b.py:7) and (a.py:1-3), (b.py:7).",
     );
   });
 
@@ -93,6 +111,20 @@ describe("markUnverified", () => {
     const marked = markUnverified(text, answer([claim("`A` runs.", "unverified")]));
 
     expect(marked).toBe(`\`\`\`\n\`A\` runs.\n\`\`\`\n\`A\` runs.${MARK_OPEN}0${MARK_CLOSE}`);
+  });
+
+  it("does not mark a heading that looks like the claim", () => {
+    const text = "### `Foo`\n- `Foo`";
+    const marked = markUnverified(text, answer([claim("`Foo`", "unverified")]));
+
+    expect(marked).toBe(`### \`Foo\`\n- \`Foo\`${MARK_OPEN}0${MARK_CLOSE}`);
+  });
+
+  it("marks a claim that contains a mark character", () => {
+    const text = "`A` runs.";
+    const marked = markUnverified(text, answer([claim(text, "unverified")]));
+
+    expect(marked).toBe(`\`A\` runs.${MARK_OPEN}0${MARK_CLOSE}`);
   });
 
   it("strips mark characters the model wrote", () => {

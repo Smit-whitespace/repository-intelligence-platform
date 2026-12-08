@@ -113,7 +113,7 @@ File: backend/app/chat/service.py
 
 ### Claims (`app/citations/claims.py`)
 
-The finished answer, with line breaks as `\n`, is split into sentences. Code blocks and headings are skipped (a line that is all bold counts as a heading). Every other line, list items included, is at least one sentence; a line splits after `.`, `!` or `?` followed by a space and a new sentence, never inside backticks or after an abbreviation such as "e.g.". A sentence is a claim when a code span in it contains a letter. A sentence about behaviour that names no code in backticks is not a claim.
+The finished answer, with line breaks as `\n`, is split into sentences. Code blocks and headings are skipped (a line that is all bold counts as a heading). Every other line, list items included, is at least one sentence; a line splits after `.`, `!` or `?` followed by a space and a new sentence (one that starts with a capital letter of any alphabet, a backtick, a quote, a bracket or an emphasis mark), never inside backticks or after an abbreviation such as "e.g.". A sentence is a claim when a code span in it contains a letter. A sentence about behaviour that names no code in backticks is not a claim. A label inside a code span that holds more than labels (`rows[E1]`) is code, not a citation; a span of only labels (`[E1][E2]`) is one.
 
 Understood labels: `[E3]`, `[E3][E5]`, `[E3, E5]` and `[E3-E5]` (all three), anywhere in the sentence. A label in backticks is still a label, and never makes a sentence a claim. A label on a sentence that is not a claim is checked and clickable but not counted. Labels in code blocks are ignored.
 

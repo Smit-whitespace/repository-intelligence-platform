@@ -1,7 +1,7 @@
 import { TriangleAlert } from "lucide-react";
 import type { ReactNode } from "react";
 import type { AnswerCitations, CitedExcerpt, Claim } from "@/types/api";
-import { groupLabels, lineRange } from "./citations";
+import { groupLabels } from "./citations";
 
 /** What a reader can do with a range of lines: open it in the code panel. */
 type Range = { path: string; start: number; end: number };
@@ -36,7 +36,7 @@ export function RangeButton({
   onOpen,
 }: {
   range: Range;
-  /** The button text; defaults to `file.py:49`. */
+  /** The button text; defaults to the file name and first line, `file.py:49`. */
   label?: string;
   stale?: boolean;
   onOpen: () => void;
@@ -45,7 +45,7 @@ export function RangeButton({
 
   return (
     <button type="button" title={name} aria-label={name} onClick={onOpen} className={BUTTON}>
-      {label ?? `${baseName(range.path)}:${lineRange(range.start, range.end)}`}
+      {label ?? `${baseName(range.path)}:${range.start}`}
       {stale ? <span className="font-sans text-warning">changed</span> : null}
     </button>
   );

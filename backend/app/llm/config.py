@@ -45,7 +45,7 @@ _API_KEY_ENV_PATTERN = re.compile(
     r"[A-Z][A-Z0-9_]*_API_KEY",
 )
 
-_LOOPBACK_HOSTS = frozenset(
+LOOPBACK_HOSTS = frozenset(
     {
         "localhost",
         "127.0.0.1",
@@ -72,6 +72,8 @@ class Capability(StrEnum):
 
     EDIT = "edit"
 
+    REVIEW = "review"
+
 
 class Task(StrEnum):
     """A specific generation step that RIP performs.
@@ -86,10 +88,14 @@ class Task(StrEnum):
     EDIT_PLAN = "edit.plan"
     """Writing search/replace edits from an instruction."""
 
+    REVIEW_STAGED = "review.staged"
+    """Giving an opinion on the staged change."""
+
 
 TASK_CAPABILITY: dict[Task, Capability] = {
     Task.CHAT_ANSWER: Capability.CHAT,
     Task.EDIT_PLAN: Capability.EDIT,
+    Task.REVIEW_STAGED: Capability.REVIEW,
 }
 """The capability each task belongs to (its level-2 fallback)."""
 
@@ -151,7 +157,7 @@ class ProviderConfig(BaseModel):
                 self.base_url,
             )
 
-            if url.scheme != "https" and url.hostname not in _LOOPBACK_HOSTS:
+            if url.scheme != "https" and url.hostname not in LOOPBACK_HOSTS:
                 raise ValueError(
                     "base_url must use https:// when an API key is sent to "
                     "a server other than this machine.",

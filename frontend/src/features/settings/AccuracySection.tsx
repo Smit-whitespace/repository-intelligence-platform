@@ -5,7 +5,8 @@ import { useEvalRuns } from "@/lib/api/queries";
 import type { EvalRun } from "@/types/api";
 
 type Format = "percent" | "decimal" | "count";
-type Metric = { label: string; key: string; format: Format };
+// `fallback` is the key to show when a run has no `key`, such as a run saved before it existed.
+type Metric = { label: string; key: string; format: Format; fallback?: string };
 
 const metrics: Record<EvalRun["kind"], Metric[]> = {
   retrieval: [
@@ -19,6 +20,13 @@ const metrics: Record<EvalRun["kind"], Metric[]> = {
     { label: "Coverage", key: "coverage", format: "percent" },
     { label: "Invented names", key: "answers_with_invented_names", format: "percent" },
     { label: "Refusals", key: "refusals", format: "percent" },
+    { label: "Claims cited", key: "cited_claims", format: "percent" },
+    {
+      label: "Claims per answer",
+      key: "claims_per_answer_median",
+      fallback: "claims_per_answer",
+      format: "decimal",
+    },
     { label: "Answers", key: "answers", format: "count" },
   ],
   review: [
@@ -26,12 +34,19 @@ const metrics: Record<EvalRun["kind"], Metric[]> = {
     { label: "Clean false alarms", key: "clean_false_alarms", format: "count" },
     { label: "False alarms per commit", key: "false_alarms_per_commit", format: "decimal" },
   ],
+  citations: [
+    { label: "Not supported by the cited code", key: "unsupported", format: "percent" },
+    { label: "Labelled by Claude", key: "labelled", format: "count" },
+    { label: "Checked by a person", key: "owner_checked", format: "count" },
+    { label: "Disagreed", key: "owner_disagreed", format: "count" },
+  ],
 };
 
 const kindTitles: Record<EvalRun["kind"], string> = {
   retrieval: "Retrieval",
   answers: "Answers",
   review: "Review",
+  citations: "Citations",
 };
 
 function formatValue(value: number, format: Format) {
@@ -44,10 +59,12 @@ function formatValue(value: number, format: Format) {
   return String(value);
 }
 
+function valueOf(run: EvalRun, metric: Metric) {
+  return run.summary[metric.key] ?? (metric.fallback ? run.summary[metric.fallback] : undefined);
+}
+
 function RunTable({ run }: { run: EvalRun }) {
-  const shown = (metrics[run.kind] ?? []).filter(
-    (metric) => run.summary[metric.key] !== undefined,
-  );
+  const shown = (metrics[run.kind] ?? []).filter((metric) => valueOf(run, metric) !== undefined);
   const details = [
     new Date(run.finished_at).toLocaleDateString(),
     run.set,
@@ -69,7 +86,7 @@ function RunTable({ run }: { run: EvalRun }) {
           {shown.map((metric) => (
             <Tr key={metric.key}>
               <Td>{metric.label}</Td>
-              <Td numeric>{formatValue(run.summary[metric.key] as number, metric.format)}</Td>
+              <Td numeric>{formatValue(valueOf(run, metric) as number, metric.format)}</Td>
             </Tr>
           ))}
         </TBody>

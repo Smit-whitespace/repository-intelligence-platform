@@ -124,7 +124,8 @@ def main() -> None:
     )
 
     print(
-        f"claims: {summary['claims_per_answer']:.1f} per answer, "
+        f"claims: {summary['claims_per_answer']:.1f} per answer "
+        f"(median {summary['claims_per_answer_median']:.1f}), "
         f"{_percent(summary['claim_sentences'])} of sentences, "
         f"coverage with citations {_percent(summary['coverage_with_citations'])}"
         + (

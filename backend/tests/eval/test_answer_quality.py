@@ -327,6 +327,7 @@ class TestClaimSummary:
         summary = summarize_scores([first, second])
 
         assert summary["claims_per_answer"] == 1.5
+        assert summary["claims_per_answer_median"] == 1.5
         assert summary["claim_sentences"] == 0.75
         assert summary["cited_claims"] == pytest.approx(1 / 3)
         assert summary["unverified_missing"] == pytest.approx(1 / 3)
@@ -351,3 +352,16 @@ class TestClaimSummary:
         assert summary["claim_sentences"] == 0.0
         assert summarize_scores([])["claim_sentences"] is None
         assert summarize_scores([])["claims_per_answer"] is None
+
+    def test_one_stuck_answer_moves_the_mean_but_not_the_median(self) -> None:
+        scores = [_counted("`open_project` runs.", []) for _ in range(4)]
+        scores.append(_counted("`root` is used.", []))
+        scores[-1].claim_count = 149
+        for score in scores[:-1]:
+            score.claim_count = 1
+
+        summary = summarize_scores(scores)
+
+        assert summary["claims_per_answer"] == pytest.approx(153 / 5)
+        assert summary["claims_per_answer_median"] == 1.0
+        assert summarize_scores([])["claims_per_answer_median"] is None

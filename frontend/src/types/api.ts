@@ -22,7 +22,7 @@ export type SystemVersion = {
 };
 
 export type EvalRun = {
-  kind: "retrieval" | "answers" | "review";
+  kind: "retrieval" | "answers" | "review" | "citations";
   finished_at: string;
   set: string | null;
   model: string | null;

@@ -7,7 +7,7 @@ from typing import Literal
 
 from app.system.eval_runs import EVAL_RUNS_DIR
 
-EvalKind = Literal["retrieval", "answers", "review"]
+EvalKind = Literal["retrieval", "answers", "review", "citations"]
 
 
 def default_run_path(

@@ -82,6 +82,63 @@ describe("SettingsPage", () => {
     expect(screen.queryByText(/unknown/i)).not.toBeInTheDocument();
   });
 
+  it("shows how many claims are cited and the median claims per answer", async () => {
+    runs = [
+      {
+        kind: "answers",
+        finished_at: "2026-12-01T10:00:00Z",
+        set: "tuning",
+        model: "qwen3",
+        summary: { cited_claims: 0.62, claims_per_answer: 9.5, claims_per_answer_median: 3 },
+        file: "a.json",
+      },
+    ];
+    renderPage();
+    expect(await screen.findByText("Claims cited")).toBeInTheDocument();
+    expect(screen.getByText("62%")).toBeInTheDocument();
+    expect(screen.getByText("Claims per answer")).toBeInTheDocument();
+    expect(screen.getByText("3.00")).toBeInTheDocument();
+    expect(screen.queryByText("9.50")).not.toBeInTheDocument();
+  });
+
+  it("shows the mean claims per answer when the run has no median", async () => {
+    runs = [
+      {
+        kind: "answers",
+        finished_at: "2026-12-01T10:00:00Z",
+        set: "tuning",
+        model: "qwen3",
+        summary: { claims_per_answer: 9.5 },
+        file: "a.json",
+      },
+    ];
+    renderPage();
+    expect(await screen.findByText("9.50")).toBeInTheDocument();
+  });
+
+  it("shows how often the cited code supports its claim", async () => {
+    runs = [
+      {
+        kind: "citations",
+        finished_at: "2026-12-03T10:00:00Z",
+        set: "support sample",
+        model: "qwen3",
+        summary: { unsupported: 0.24, labelled: 50, owner_checked: 15, owner_disagreed: 2 },
+        file: "citations-1.json",
+      },
+    ];
+    renderPage();
+    expect(await screen.findByText("Citations")).toBeInTheDocument();
+    expect(screen.getByText("Not supported by the cited code")).toBeInTheDocument();
+    expect(screen.getByText("24%")).toBeInTheDocument();
+    expect(screen.getByText("Labelled by Claude")).toBeInTheDocument();
+    expect(screen.getByText("50")).toBeInTheDocument();
+    expect(screen.getByText("Checked by a person")).toBeInTheDocument();
+    expect(screen.getByText("15")).toBeInTheDocument();
+    expect(screen.getByText("Disagreed")).toBeInTheDocument();
+    expect(screen.getByText("2")).toBeInTheDocument();
+  });
+
   it("explains how to create eval runs when there are none", async () => {
     renderPage();
     expect(await screen.findByText(/No eval runs yet/)).toBeInTheDocument();

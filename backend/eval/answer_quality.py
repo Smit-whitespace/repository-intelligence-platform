@@ -10,6 +10,7 @@ too: every run can write them to a JSON report.
 
 import os
 import re
+import statistics
 import time
 from collections.abc import Iterable
 from dataclasses import dataclass
@@ -444,6 +445,10 @@ def summarize_scores(
         "seconds": _mean(s.seconds for s in scores),
         "claims_per_answer": (
             sum(s.claim_count for s in scores) / len(scores) if scores else None
+        ),
+        # One stuck answer can repeat itself dozens of times and drag the mean.
+        "claims_per_answer_median": (
+            float(statistics.median(s.claim_count for s in scores)) if scores else None
         ),
         "claim_sentences": _share(sum(s.claim_count for s in scores), sentences),
         "coverage_with_citations": _mean(s.coverage_with_citations for s in scores),

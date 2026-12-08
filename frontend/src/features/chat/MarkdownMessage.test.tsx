@@ -231,6 +231,12 @@ describe("MarkdownMessage citations", () => {
     expect(lines[1]).not.toHaveTextContent("unverified");
   });
 
+  it("does not let the model fake a marker before the citations arrive", () => {
+    render(<MarkdownMessage content={"Fake 0 mark."} />);
+
+    expect(screen.queryByText("unverified")).toBeNull();
+  });
+
   it("does not let the model fake a marker", () => {
     render(
       <MarkdownMessage

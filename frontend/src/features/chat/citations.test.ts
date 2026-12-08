@@ -43,19 +43,19 @@ describe("withPaths", () => {
   };
 
   it("writes a known label as its path and lines", () => {
-    expect(withPaths("`A` runs [E1].", answer([], excerpts))).toBe("`A` runs [a.py:1-3].");
+    expect(withPaths("`A` runs [E1].", answer([], excerpts))).toBe("`A` runs (a.py:1-3).");
   });
 
   it("writes one line as a single number, drops backticks, keeps unknown labels", () => {
     expect(withPaths("`[E2]` and [E1, E9].", answer([], excerpts))).toBe(
-      "[b.py:7] and [a.py:1-3][E9].",
+      "(b.py:7) and (a.py:1-3)[E9].",
     );
   });
 
   it("leaves fenced code and groups of more than three labels as written", () => {
     const text = "```\n[E1]\n```\n[E1-E999] [E1]";
 
-    expect(withPaths(text, answer([], excerpts))).toBe("```\n[E1]\n```\n[E1-E999] [a.py:1-3]");
+    expect(withPaths(text, answer([], excerpts))).toBe("```\n[E1]\n```\n[E1-E999] (a.py:1-3)");
   });
 });
 

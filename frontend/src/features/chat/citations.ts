@@ -139,8 +139,9 @@ export function markUnverified(content: string, citations: AnswerCitations): str
 }
 
 /**
- * Write each known label as `[path:start-end]`, leaving fenced code alone, as
- * `with_paths` in backend/app/citations/checker.py does. Used when copying an
+ * Write each known label as `(path:start-end)`, leaving fenced code alone. The
+ * rules for which labels to expand follow `with_paths` in backend/app/citations/checker.py,
+ * which writes brackets for AI agents; people copying an answer get parentheses. Used when copying an
  * answer, so the copy names files instead of labels nobody can look up.
  */
 export function withPaths(content: string, citations: AnswerCitations): string {
@@ -178,5 +179,5 @@ function reference(label: string, citations: AnswerCitations): string {
     return `[${label}]`;
   }
 
-  return `[${known.path}:${lineRange(known.start_line, known.end_line)}]`;
+  return `(${known.path}:${lineRange(known.start_line, known.end_line)})`;
 }

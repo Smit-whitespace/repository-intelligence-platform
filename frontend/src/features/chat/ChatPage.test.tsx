@@ -254,6 +254,29 @@ describe("ChatPage citations", () => {
     });
   });
 
+  it("opens a one-line excerpt at that line with no range", async () => {
+    renderPage();
+    await ask();
+    act(() => mocks.options!.onMessage(ANSWER));
+    act(() =>
+      mocks.options!.onEvent!(
+        "citations",
+        payload({
+          excerpts: { E1: { path: SERVICE, start_line: 49, end_line: 49, status: "valid" } },
+        }),
+      ),
+    );
+
+    fireEvent.click(screen.getAllByRole("button", { name: /line 49$/ })[0]);
+
+    expect(useUiStore.getState().codePanel).toEqual({
+      rootDirectory: "A:/repo",
+      path: SERVICE,
+      line: 49,
+      endLine: null,
+    });
+  });
+
   it("shows no summary for an answer with no claims", async () => {
     renderPage();
     await ask();
@@ -301,7 +324,7 @@ describe("ChatPage citations", () => {
     fireEvent.click(copies[copies.length - 1]);
 
     expect(writeText).toHaveBeenCalledWith(
-      `\`run\` starts it [${SERVICE}:49-60]. \`stop\` ends it. \`kill\` is fast [${SERVICE}:49-60].`,
+      `\`run\` starts it (${SERVICE}:49-60). \`stop\` ends it. \`kill\` is fast (${SERVICE}:49-60).`,
     );
   });
 

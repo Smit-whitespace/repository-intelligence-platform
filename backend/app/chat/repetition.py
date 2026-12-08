@@ -348,8 +348,13 @@ class RepetitionGuard:
             return None
 
         if len(sentence) < MIN_SENTENCE_LENGTH:
-            # Something else was said between the copies; not a loop.
-            self._counts.clear()
+            # Never counted. One not said before is something new, like a
+            # long one; one said before changes nothing, so a loop cannot
+            # hide behind a repeated "Done.".
+            if sentence not in self._seen:
+                self._seen.add(sentence)
+
+                self._counts.clear()
 
             return None
 

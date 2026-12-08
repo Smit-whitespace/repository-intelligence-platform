@@ -247,7 +247,18 @@ def test_a_loop_cut_in_the_middle_of_a_sentence_still_stops() -> None:
     )
 
 
-def test_a_short_sentence_clears_the_counts() -> None:
-    text = (SENTENCE + " Yes. ") * 6
+def test_a_loop_with_a_repeated_short_sentence_stops() -> None:
+    text = "The service validates the path before reading. Done. " * 8
+
+    whole = stopped_text([text])
+
+    assert whole is not None
+    assert whole.count("The service validates the path before reading.") == 3
+    assert stopped_text(list(text)) is not None
+    assert stopped_text([text[:20], text[20:77], text[77:]]) is not None
+
+
+def test_a_new_short_sentence_clears_the_counts_once() -> None:
+    text = "".join(f"{SENTENCE} Step {n}. " for n in range(6))
 
     assert stopped_text([text]) is None

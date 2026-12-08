@@ -21,6 +21,7 @@ with the same seed, and the draw is made from those.
 
 import argparse
 import json
+import os
 import random
 import sys
 from collections.abc import Callable, Sequence
@@ -77,7 +78,13 @@ def sample(
 
         seen_models.add(model)
 
-        taken = _draw(data.get("answers", []), run_index, model, workspace)
+        taken, skipped = _draw(data.get("answers", []), run_index, model, workspace)
+
+        if skipped:
+            print(
+                f"{model}: skipped {skipped} claims whose cited code could not be "
+                "read in full from the snapshot.",
+            )
 
         if len(taken) < SAMPLE_PER_MODEL:
             print(
@@ -88,9 +95,24 @@ def sample(
         items.extend(taken)
 
     directory.mkdir(parents=True, exist_ok=True)
-    target.write_text(json.dumps(items, indent=2), encoding="utf-8")
+    _save(target, items)
 
     print(f"Wrote {len(items)} claims to {target}")
+
+
+def _save(
+    path: Path,
+    data: object,
+) -> None:
+    """Write JSON so that an interrupted write leaves the old file whole.
+
+    ``write_text`` empties the file first; a kill in the middle would lose
+    every label made so far.
+    """
+
+    temporary = path.with_name(path.name + ".tmp")
+    temporary.write_text(json.dumps(data, indent=2), encoding="utf-8")
+    os.replace(temporary, path)
 
 
 def _open_snapshot(
@@ -110,7 +132,9 @@ def _draw(
     run_index: int,
     model: str,
     workspace: RepositoryWorkspace,
-) -> list[dict[str, Any]]:
+) -> tuple[list[dict[str, Any]], int]:
+    """The claims to label, and how many were skipped because their code was incomplete."""
+
     rng = random.Random(SEED)
 
     pool: list[tuple[int, int, dict[str, Any]]] = []
@@ -130,6 +154,7 @@ def _draw(
     rng.shuffle(pool)
 
     taken: list[dict[str, Any]] = []
+    skipped = 0
 
     for answer_index, claim_index, claim in pool:
         if len(taken) == SAMPLE_PER_MODEL:
@@ -138,8 +163,9 @@ def _draw(
         answer = answers[answer_index]
         code = _code(claim, answer.get("excerpts", {}), workspace)
 
-        # Without its code a claim cannot be judged.
+        # Without all of its code a claim cannot be judged fairly.
         if not code:
+            skipped += 1
             continue
 
         taken.append(
@@ -152,7 +178,7 @@ def _draw(
             },
         )
 
-    return taken
+    return taken, skipped
 
 
 def _code(
@@ -172,16 +198,17 @@ def _code(
 
         path, start, end = excerpt.get("path"), excerpt.get("start_line"), excerpt.get("end_line")
 
+        # Judging a claim on part of its code could wrongly call it unsupported.
         if not isinstance(path, str) or not isinstance(start, int) or not isinstance(end, int):
-            continue
+            return []
 
         try:
             read = workspace.read_file(path, start, end)
         except (WorkspaceError, OSError):
-            continue
+            return []
 
         if read.truncated or (read.start_line, read.end_line) != (start, end):
-            continue
+            return []
 
         piece = {"path": path, "start_line": start, "end_line": end, "text": read.content}
 
@@ -299,7 +326,7 @@ def label(
             return
 
         owner[id_] = SUPPORTS if key == "y" else DOES_NOT_SUPPORT
-        path.write_text(json.dumps(owner, indent=2), encoding="utf-8")
+        _save(path, owner)
 
     _write(out, f"All {len(order)} labelled. Thank you.")
 
@@ -384,7 +411,17 @@ def _read_labels(
     if not path.exists():
         raise SystemExit(f"{path} does not exist yet.")
 
-    return cast(dict[str, str], json.loads(path.read_text(encoding="utf-8")))
+    labels = json.loads(path.read_text(encoding="utf-8"))
+
+    # A typo such as "unsupported" must not count as a label of either kind.
+    for id_, value in labels.items():
+        if value not in (SUPPORTS, DOES_NOT_SUPPORT):
+            raise SystemExit(
+                f"{path.name}: {id_} is labelled {value!r}; "
+                f"it must be {SUPPORTS!r} or {DOES_NOT_SUPPORT!r}.",
+            )
+
+    return cast(dict[str, str], labels)
 
 
 def main(

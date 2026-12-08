@@ -416,3 +416,67 @@ def test_main_dispatches_subcommands(tmp_path, snapshot) -> None:
     )
 
     assert (work / "sample.json").exists()
+
+
+def test_an_interrupted_write_leaves_the_previous_owner_labels(
+    tmp_path, snapshot, monkeypatch
+) -> None:
+    work = _prepare(tmp_path, snapshot)
+    first = _owner_first(work)
+    previous = json.dumps({first: "supports"})
+    (work / "owner.json").write_text(previous, encoding="utf-8")
+
+    def interrupted(*args, **kwargs):
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(citations.os, "replace", interrupted)
+
+    with pytest.raises(KeyboardInterrupt):
+        label(work, ask=_asker(["y"]), out=io.StringIO())
+
+    assert (work / "owner.json").read_text(encoding="utf-8") == previous
+
+
+def _owner_first(work: Path) -> str:
+    return citations._owner_ids(_read(work, "sample.json"))[0]
+
+
+def test_a_claim_with_one_unreadable_excerpt_is_skipped_and_counted(
+    tmp_path, snapshot, capsys
+) -> None:
+    run = _answers_file(
+        tmp_path,
+        "m.json",
+        "a/one",
+        [
+            [_claim("Half. [E1][E2]", labels=["E1", "E2"])],
+            [_claim("Whole. [E1]", labels=["E1"])],
+        ],
+        excerpts={
+            "E1": {"path": "src/a.py", "start_line": 1, "end_line": 2, "status": "valid"},
+            "E2": {"path": "src/a.py", "start_line": 28, "end_line": 40, "status": "valid"},
+        },
+    )
+    # E2 reaches past the end of the file; E1 alone is fine for the second claim.
+    items = _sample(tmp_path, snapshot, run)
+
+    assert [item["claim"] for item in items] == ["Whole."]
+    assert "skipped 1" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("bad", ["unsupported", "Supports", True, None])
+def test_a_label_that_is_not_one_of_the_two_is_rejected(tmp_path, snapshot, bad) -> None:
+    work = _prepare(tmp_path, snapshot)
+    _label_everything(work, 0)
+
+    claude = _read(work, "claude.json")
+    victim = next(iter(claude))
+    claude[victim] = bad
+    (work / "claude.json").write_text(json.dumps(claude), encoding="utf-8")
+
+    with pytest.raises(SystemExit) as error:
+        report(work, tmp_path / "runs")
+
+    assert victim in str(error.value)
+    assert repr(bad) in str(error.value) or str(bad) in str(error.value)
+    assert not (tmp_path / "runs").exists()

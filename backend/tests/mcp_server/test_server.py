@@ -186,6 +186,9 @@ async def test_lists_all_tools_with_annotations_and_schemas(
 
         assert tool.annotations.read_only_hint is (name != "reindex")
 
+        # Only the answer can send repository code to an outside model.
+        assert tool.annotations.open_world_hint is (name == "answer_question"), name
+
 
 @pytest.mark.anyio
 async def test_server_sends_usage_instructions(
@@ -548,6 +551,8 @@ async def test_answer_question_returns_paths_and_claims(
     annotations = tools["answer_question"].annotations
 
     assert annotations is not None and annotations.read_only_hint
+    # A hosted chat model receives the retrieved code, so the tool reaches outside RIP.
+    assert annotations.open_world_hint is True
 
     description = tools["answer_question"].description or ""
 

@@ -49,7 +49,7 @@ Tools a mode does not allow are not registered at all. `apply` is an explicit op
 
 **Line endings.** An edit's `search` may use `\n` or `\r\n` regardless of the file's line endings, and `replace` is written with the line endings of the text it replaces, so an agent cannot accidentally mix them.
 
-Every tool returns structured JSON (with an output schema) and is annotated with MCP's read-only hints, so clients can approve read-only tools more freely. The server also sends usage instructions that tell the agent which tool fits which question.
+Every tool returns structured JSON (with an output schema) and is annotated with MCP's read-only hints, so clients can approve read-only tools more freely. `answer_question` is also marked open-world, because a hosted chat model receives the retrieved code; every other tool is closed-world. The server also sends usage instructions that tell the agent which tool fits which question.
 
 ---
 

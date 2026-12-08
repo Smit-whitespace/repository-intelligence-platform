@@ -99,6 +99,15 @@ _READ_ONLY = ToolAnnotations(
     open_world_hint=False,
 )
 
+# The same, except that the chat model may be a hosted one: then the retrieved code
+# leaves this machine, and a client may ask for approval on the open-world hint.
+_ANSWER = ToolAnnotations(
+    read_only_hint=True,
+    destructive_hint=False,
+    idempotent_hint=True,
+    open_world_hint=True,
+)
+
 _T = TypeVar("_T")
 
 
@@ -450,7 +459,7 @@ def _add_answer_tool(
     """Register ``answer_question``."""
 
     @server.tool(
-        annotations=_READ_ONLY,
+        annotations=_ANSWER,
     )
     async def answer_question(
         question: str,

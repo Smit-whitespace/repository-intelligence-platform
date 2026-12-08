@@ -812,6 +812,22 @@ def test_a_looping_stream_is_closed_and_no_more_of_it_is_read() -> None:
     assert stream.read < 10
 
 
+def test_a_looping_stream_is_closed_before_the_kept_text_is_yielded() -> None:
+    """If the reader goes away at the first chunk, the model must still stop."""
+
+    provider, stream = _looping_provider(stop_repeats=True)
+
+    chunks = provider.stream(PROMPT)
+
+    for chunk in chunks:
+        if stream.closed:
+            break
+
+        assert chunk.content != REPETITION_NOTE
+
+    assert stream.closed
+
+
 def test_a_loop_is_passed_through_unchanged_when_stopping_is_off() -> None:
     provider, stream = _looping_provider(stop_repeats=False, pieces=8)
 

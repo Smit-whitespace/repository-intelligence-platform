@@ -17,7 +17,8 @@ _LABEL = LABELS.pattern
 _NUMBER = re.compile(r"E(\d{1,3})")
 # Same pattern as MarkdownMessage.tsx, so what the app shows as code is never a claim.
 # Public: the checker leaves the same fenced code alone.
-FENCE = re.compile(r"```(\w+)?\n([\s\S]*?)```", re.ASCII)
+FENCE_MARK = "```"
+FENCE = re.compile(rf"{FENCE_MARK}(\w+)?\n([\s\S]*?){FENCE_MARK}", re.ASCII)
 _CODE_SPAN = re.compile(r"`([^`\n]+)`")
 _HEADING = re.compile(r"\s*#{1,6} ")
 _BOLD_ONLY = re.compile(r"\s*(?:\*\*[^*]+\*\*|__[^_]+__):?\s*")

@@ -209,7 +209,14 @@ class OllamaChatProvider(
 
                     if keep is not None:
                         # Closing the stream makes Ollama stop generating.
-                        # What was already yielded cannot be taken back.
+                        # Do it before yielding, so the model stops even if
+                        # the reader goes away at the next chunk. What was
+                        # already yielded cannot be taken back.
+                        close = getattr(stream, "close", None)
+
+                        if close is not None:
+                            close()
+
                         if keep:
                             yield ChatChunk(
                                 content=content[:keep],
@@ -220,11 +227,6 @@ class OllamaChatProvider(
                             content=REPETITION_NOTE,
                             is_final=False,
                         )
-
-                        close = getattr(stream, "close", None)
-
-                        if close is not None:
-                            close()
 
                         return
 

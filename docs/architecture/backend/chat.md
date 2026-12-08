@@ -160,7 +160,7 @@ Claims come in answer order, and each `text` is an exact piece of `content`, so 
 
 ### Stopping a repeating answer (`app/chat/repetition.py`)
 
-Asking for citations made `qwen3:8b` repeat one sentence until the token limit in about 1 of 150 answers. `RepetitionGuard` reads an Ollama chat answer as it streams and stops it when the same sentence of 30 or more characters comes up a fourth time, then adds a note. Replayed over 806 saved answers, it stops the 4 loops (1,554 to 2,905 words each) and no other answer. Edit planning does not use it, since code repeats lines.
+Asking for citations made `qwen3:8b` repeat one sentence until the token limit in about 1 of 150 answers. `RepetitionGuard` reads an Ollama chat answer as it streams and stops it when the same sentence of 30 or more characters comes up a fourth time, then adds a note. Copies are counted only while nothing new is said: a sentence or a line of fenced code that has not come up before, or a short sentence, starts the counting over, so a list whose items share a line is left alone. Replayed over 806 saved answers, it stops the 4 loops (1,554 to 2,905 words each) and no other answer. Edit planning does not use it, since code repeats lines.
 
 ---
 

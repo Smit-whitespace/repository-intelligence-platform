@@ -30,7 +30,8 @@ After Sprint 18:
                       one `citations` event
     MCP               answer_question: the answer with [path:start-end], claims as data
     OllamaChatProvider  window chosen per request (8,192 for chat); RepetitionGuard
-                      stops an answer that repeats a sentence a fourth time
+                      stops an answer that repeats a sentence a fourth time,
+                      counting only while nothing new is said
     Chat page         citations are buttons that open the code panel on the range;
                       "unverified" mark; "n of m claims cite code"; the list of code the
                       model was shown when fewer than half the claims are cited
@@ -145,7 +146,7 @@ Checked by hand in the browser: the chat page with a real answer, a citation cli
 
 - **Only sentences that name code in backticks are claims.** A sentence about behaviour that names none is never checked or marked. Reading 9 answers by hand also found a few cited sentences that were wrong.
 - **A quarter to a third of claims are uncited** with `qwen3:8b` on held-out questions (24% to 31%, and 5 of 40 answers in one run had fewer than half cited). There is no target for the share; the first measurement sets what can honestly be promised.
-- **The strict coverage miss** (above), and the model repeating a sentence about 1 in 150 answers before the guard. The guard was added after the held-out runs and tested by replaying 806 saved answers, not by a new run. It can let one extra copy through, and its review noted two small clean-ups that were not made (the stream is closed after the last pieces are yielded, and one stopping case is a character late).
+- **The strict coverage miss** (above), and the model repeating a sentence about 1 in 150 answers before the guard. The guard was added after the held-out runs and tested by replaying 806 saved answers, not by a new run. It can let one extra copy through. The final review found that it cut off correct list answers whose items share a line, so copies are now counted only while nothing new is said; it also closes the stream before yielding the kept text, and the case that stopped a copy late is fixed.
 - **Settings → Accuracy shows only the newest citations run**, which is one model. Both models' numbers are in the docs.
 - **An unverified claim's reason is only in a tooltip,** so keyboard and touch users do not see it.
 - **A list heading such as `- **`Foo`**` counts as a claim.** The design says every list item is at least one sentence.

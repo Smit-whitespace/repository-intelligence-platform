@@ -190,3 +190,64 @@ def test_a_dot_inside_a_number_does_not_end_a_sentence() -> None:
     guard = RepetitionGuard()
 
     assert guard.add(text * 3) is None
+
+
+FUNCTIONS = ("load_chunks", "rank_hits", "build_prompt", "stream_answer", "check_labels")
+
+
+def test_a_list_whose_items_share_a_file_line_finishes() -> None:
+    text = "".join(
+        f"- **Function:** `{name}` does its own part of the work here.\n"
+        "- **File:** `backend/app/chat/service.py`\n"
+        for name in FUNCTIONS
+    )
+
+    assert stopped_text([text]) is None
+    assert stopped_text(list(text)) is None
+
+
+def test_a_list_whose_items_end_with_the_same_sentence_finishes() -> None:
+    text = "".join(
+        f"- `{name}` does its own part of the work here. "
+        "It raises `WorkspaceError` when the path is not allowed.\n"
+        for name in FUNCTIONS
+    )
+
+    assert stopped_text([text]) is None
+    assert stopped_text(list(text)) is None
+
+
+def test_a_list_whose_items_differ_only_in_their_code_finishes() -> None:
+    text = "".join(
+        "Here is how this step is used by the caller.\n"
+        f"```python\n{name}(first, second)\n```\n"
+        for name in FUNCTIONS
+    )
+
+    assert stopped_text([text]) is None
+    assert stopped_text(list(text)) is None
+
+
+def test_a_loop_that_contains_a_code_block_stops() -> None:
+    text = (SENTENCE + "\n```python\nrun_the_step(first)\n```\n") * 8
+
+    whole = stopped_text([text])
+
+    assert whole is not None
+    assert whole.count(SENTENCE) == 3
+    assert_same_stop(whole, stopped_text(list(text)))
+
+
+def test_a_loop_cut_in_the_middle_of_a_sentence_still_stops() -> None:
+    text = (SENTENCE + " ") * 6
+
+    assert_same_stop(
+        stopped_text([text]),
+        stopped_text([text[:7], text[7:60], text[60:]]),
+    )
+
+
+def test_a_short_sentence_clears_the_counts() -> None:
+    text = (SENTENCE + " Yes. ") * 6
+
+    assert stopped_text([text]) is None

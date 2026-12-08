@@ -5,11 +5,16 @@ answers: the same one to three sentences, up to 2,900 words, until the token
 limit. Over 806 saved answers a sentence of 30 characters or more appeared at
 most twice in 802 of them and 38 to 139 times in the 4 loops, so stopping at
 the fourth copy never touches a normal answer.
+
+A list of different items can still repeat a line in every item (a
+``File:`` line, a closing sentence), so copies are only counted while
+nothing new is said: a sentence that has not come up before in the answer
+starts the counting over. A real loop brings nothing new.
 """
 
 from collections import Counter
 
-from app.citations.claims import LABELS
+from app.citations.claims import FENCE_MARK, LABELS
 
 MAX_SENTENCE_REPEATS = 3
 """How many times the same sentence may appear; the next copy stops the answer."""
@@ -17,7 +22,7 @@ MAX_SENTENCE_REPEATS = 3
 MIN_SENTENCE_LENGTH = 30
 """Shorter sentences ("Yes, it is.") repeat in normal answers and don't count."""
 
-_FENCE = "```"
+_FENCE = FENCE_MARK
 
 _LABEL_CHARACTERS = frozenset("[E0123456789,-– \t")
 
@@ -51,6 +56,12 @@ class RepetitionGuard:
 
     def __init__(self) -> None:
         self._counts: Counter[str] = Counter()
+
+        self._seen: set[str] = set()
+        """Every sentence and line of code read so far."""
+
+        self._code_line: list[str] = []
+        """The current line inside a fenced code block."""
 
         self._sentence: list[str] = []
 
@@ -124,10 +135,15 @@ class RepetitionGuard:
         return None
 
     def _end_of_line(self) -> int | None:
-        if self._state == _LABEL:
-            self._label_failed()
+        stop = self._label_failed() if self._state == _LABEL else None
 
-        stop = self._finish()
+        if stop is None:
+            stop = self._finish()
+
+        if self._in_fence and self._line_head != _FENCE:
+            self._code_line_ended()
+
+        self._code_line = []
 
         if self._line_head == _FENCE:
             self._in_fence = not self._in_fence
@@ -152,8 +168,14 @@ class RepetitionGuard:
                 # An opening fence line is not text; drop what is read of it.
                 self._reset_sentence()
 
-        # Code repeats lines for good reasons, so none of it counts.
+        # Code repeats lines for good reasons, so none of it counts; only a
+        # line not seen before matters, because it is something new.
         if self._in_fence or self._line_head == _FENCE:
+            if self._in_fence:
+                self._code_line.append(
+                    character,
+                )
+
             return None
 
         if self._state == _LABEL:
@@ -293,6 +315,22 @@ class RepetitionGuard:
 
         self._label = ""
 
+    def _code_line_ended(self) -> None:
+        """A line of fenced code is new, or it is not; it is never counted."""
+
+        line = " ".join(
+            "".join(
+                self._code_line,
+            ).split(),
+        )
+
+        if line and line not in self._seen:
+            self._seen.add(
+                line,
+            )
+
+            self._counts.clear()
+
     def _finish(self) -> int | None:
         """Count the sentence just ended; say where to cut if it is too many."""
 
@@ -306,10 +344,27 @@ class RepetitionGuard:
 
         self._sentence = []
 
-        if len(sentence) < MIN_SENTENCE_LENGTH:
+        if not sentence:
             return None
 
-        self._counts[sentence] += 1
+        if len(sentence) < MIN_SENTENCE_LENGTH:
+            # Something else was said between the copies; not a loop.
+            self._counts.clear()
+
+            return None
+
+        if sentence in self._seen:
+            # A clear forgets copies, not that the sentence was said once.
+            self._counts[sentence] = self._counts.get(sentence, 1) + 1
+
+        else:
+            self._seen.add(
+                sentence,
+            )
+
+            self._counts.clear()
+
+            self._counts[sentence] = 1
 
         if self._counts[sentence] > MAX_SENTENCE_REPEATS:
             return start

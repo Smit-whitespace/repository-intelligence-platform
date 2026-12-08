@@ -554,7 +554,7 @@ async def test_answer_question_returns_paths_and_claims(
     assert "cited" in description
 
     # The status value "unverified" is quoted; the claim itself is only "cited".
-    assert not re.search(r"verified", description.lower())
+    assert not re.search(r"(?<![a-z])verified(?![a-z])", description.lower())
 
 
 @pytest.mark.anyio

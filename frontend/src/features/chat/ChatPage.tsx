@@ -52,11 +52,18 @@ export function ChatPage() {
     });
   }, [messages]);
 
+  // Leaving the page ends an answer in progress. A closed stream fires neither
+  // onError nor onDone, so without this the store would stay "streaming" for the
+  // next visit. A cleanup with no stream (React StrictMode runs one at mount) does nothing.
   useEffect(
     () => () => {
-      streamRef.current?.close();
+      if (streamRef.current) {
+        streamRef.current.close();
+        streamRef.current = null;
+        finishStreaming();
+      }
     },
-    [],
+    [finishStreaming],
   );
 
   // After a stream that updated the index, the Dashboard's index state

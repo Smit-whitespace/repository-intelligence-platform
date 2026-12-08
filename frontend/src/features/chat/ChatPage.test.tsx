@@ -1,5 +1,6 @@
 import { act, fireEvent, render, screen } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { StrictMode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { useChatStore } from "@/stores/chatStore";
 import { useProjectStore } from "@/stores/projectStore";
@@ -298,6 +299,56 @@ describe("ChatPage citations", () => {
     expect(
       screen.getByText("This answer did not finish, so its citations were not checked."),
     ).toBeInTheDocument();
+  });
+
+  it("ends the answer when the page is left in the middle of it", async () => {
+    const client = new QueryClient();
+    const first = render(
+      <QueryClientProvider client={client}>
+        <ChatPage />
+      </QueryClientProvider>,
+    );
+    await ask();
+    act(() => mocks.options!.onMessage("Half an answ"));
+    expect(screen.getByText("Generating response")).toBeInTheDocument();
+
+    first.unmount();
+    renderPage(client);
+
+    expect(screen.queryByText("Generating response")).toBeNull();
+    expect(screen.getByLabelText("Chat query")).toBeEnabled();
+    expect(
+      screen.getByText("This answer did not finish, so its citations were not checked."),
+    ).toBeInTheDocument();
+  });
+
+  it("keeps streaming under StrictMode, whose extra cleanup runs before any stream exists", async () => {
+    render(
+      <StrictMode>
+        <QueryClientProvider client={new QueryClient()}>
+          <ChatPage />
+        </QueryClientProvider>
+      </StrictMode>,
+    );
+    await ask();
+    act(() => mocks.options!.onMessage("Half an answ"));
+
+    expect(screen.getByText("Generating response")).toBeInTheDocument();
+  });
+
+  it("leaves a finished answer alone when the page is left", async () => {
+    const first = render(
+      <QueryClientProvider client={new QueryClient()}>
+        <ChatPage />
+      </QueryClientProvider>,
+    );
+    await ask();
+    act(() => mocks.options!.onMessage("A whole answer."));
+    act(() => mocks.options!.onDone!());
+
+    first.unmount();
+
+    expect(useChatStore.getState().isStreaming).toBe(false);
   });
 
   it("says an answer that finished without a check could not be checked", async () => {

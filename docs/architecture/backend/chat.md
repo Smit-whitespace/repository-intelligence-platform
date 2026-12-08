@@ -106,7 +106,7 @@ File: backend/app/chat/service.py
 ...
 ```
 
-- At most 12 lines. A cut falls on a blank line or before the start of a definition (`def`, `class`, a decorator, `export`, a heading) when that leaves a piece of at least 4 lines, and otherwise after 12 lines. The recorded line range leaves out blank lines at the ends.
+- At most 12 lines. A cut falls on a blank line or before the start of a definition (`def`, `async def`, `class`, `function`, `const`, a decorator, `export`, a heading) when that leaves a piece of at least 4 lines, and otherwise after 12 lines. The recorded line range leaves out blank lines at the ends.
 - The label is only `[E7]`. RIP keeps the path and line range, and returns the excerpts in `ContextAssemblyResponse.excerpts`. Labels are added after the budget is spent, so they never take room from the code.
 - The instruction asks the model to end every sentence that names a file or code with its excerpt's label, and a reminder after the code asks again (`_REMINDER` in `app/context_assembly/service.py`). The overview at the top of the context lists only files whose code is included.
 - Excerpts are cut when the answer is prepared, so existing indexes need no change.
@@ -273,7 +273,7 @@ Context assembly is a separate abstraction because prompt construction strategy 
 - **Refusals**, length and time per answer.
 - **Claims** (since Sprint 18): claims per answer, the share that are cited and the unverified ones by reason, and seconds per answer. Coverage is scored on the text with its citation labels removed, so a label such as `E12` is never mistaken for an invented name and the number stays comparable with runs from before citations. An answer that cites `[E7]` instead of writing the path scores lower, although the reader sees the file; "coverage counting cited files" is reported beside the strict number.
 
-`python -m eval.citations` measures the other half: whether cited code supports its sentence (see Round 4). The held-out set is now 40 questions (it was 15). Every run also reports the original 15 on their own. Retrieval and coverage numbers from before Sprint 18 compare only with those 15.
+`python -m eval.citations` measures the other half: whether cited code supports its sentence (see Round 4). The held-out set is now 40 questions (it was 15). Every held-out run also reports the original 15 on their own. Retrieval and coverage numbers from before Sprint 18 compare only with those 15.
 
 ```powershell
 cd backend
@@ -361,7 +361,7 @@ Eight instruction wordings were tried on the 34 tuning questions, not three: wor
 
 Wording 8 on held-out: strict coverage 51% / 50%, with cited files 65% / 62%, claims cited 77% / 78%.
 
-`qwen3:14b`, same snapshot, same questions, same two runs each. The baseline is the last commit before the citation code (8477774):
+`qwen3:14b`, same snapshot, same questions, same two runs each. The baseline is the last commit before the labelled excerpts (8477774):
 
 | | Baseline, held-out (40) | Wording 7, held-out (40) |
 |---|---|---|
@@ -376,14 +376,14 @@ Wording 8 on held-out: strict coverage 51% / 50%, with cited files 65% / 62%, cl
 
 **The strict coverage criterion is missed.** Averaged over the two runs, held-out coverage with `qwen3:8b` fell from 56% to 51%. Two runs of the same version differ by 4 points, so this is a real drop, though a small one. All of it is files: the model now cites a file by label instead of writing its path in the text, and the strict number does not count that (counting cited files the same answers score 62% / 65%, above the baseline). Concept coverage is level (64% / 61% to 59% / 64%), claims per answer are level, and invented names and refusals did not rise beyond noise. The wording stays on the branch, and the owner decides with the pull request: keep it, change the wording, or accept the cost.
 
-**Support, sampled.** "Cited" says the lines exist; it does not say they support the sentence. 50 cited claims per model were drawn at random from the final version's held-out answers (at most 3 per answer first, so one runaway answer cannot fill the sample; fixed seed), each with all its valid cited code. **Claude labelled all 100** from the sentence and the cited code alone, as *supports* or *does not support*; a sentence only partly supported counts as not supported. **The owner then labelled 30 of them (15 per model) without seeing Claude's label.** The numbers below are therefore Claude's judgement, with the owner's disagreement beside them as the measure of how far to trust it. If the owner had disagreed on more than 6 of the 30, the share would not be published.
+**Support, sampled.** "Cited" says the lines exist; it does not say they support the sentence. 50 cited claims per model were drawn at random from the final version's held-out answers (at most 3 per answer first, so one runaway answer cannot fill the sample; fixed seed), each with all its valid cited code. **Claude labelled all 100** from the sentence and the cited code alone, as *supports* or *does not support*; a sentence only partly supported counts as not supported. **The owner labels 30 of them (15 per model) without seeing Claude's labels; those are still open.** Until then the numbers below are Claude's judgement alone. If the owner disagrees on more than 6 of the 30, the share is withdrawn.
 
 | Model | Cited claims that the code does not support (Claude, of 50) | The owner disagreed with Claude (of 15) |
 |---|---|---|
 | `qwen3:8b` | PENDING-SUPPORT | PENDING-SUPPORT |
 | `qwen3:14b` | PENDING-SUPPORT | PENDING-SUPPORT |
 
-**What the numbers miss.** From reading 9 answers by hand: some sentences about behaviour name no code in backticks, so they are not claims and are never checked; a few sentences are wrong although they are cited; and short questions still get two or three paragraphs. Other limits of the measurement: thinking was on in one baseline tuning run only (coverage 59%, but 18% of answers invented a name and each took about 18 s); the 8,192-token window leaves about 3,000 tokens for an answer, and with thinking on none of 34 tuning answers was cut off; and the repetition guard (Sprint 18) was added after the held-out runs, so the one runaway answer in them is real and the guard is tested by replaying 806 saved answers, not by a new run.
+**What the numbers miss.** From reading 9 answers by hand: some sentences about behaviour name no code in backticks, so they are not claims and are never checked; a few sentences are wrong although they are cited; and short questions still get two or three paragraphs. Other limits of the measurement: thinking was on in one baseline tuning run only (coverage 59%, but 18% of answers invented a name and each took about 18 s); the 8,192-token window leaves about 3,000 tokens for an answer, and with thinking on none of 34 tuning answers was cut off; and the repetition guard (Sprint 18) was added after the held-out runs, so the one runaway answer in them is real and the guard is tested by replaying 886 saved answers, not by a new run.
 
 ---
 

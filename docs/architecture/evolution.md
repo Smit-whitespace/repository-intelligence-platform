@@ -2,7 +2,7 @@
 
 > **Status:** Complete
 > **Sprint Introduced:** Sprint 12.1
-> **Last Updated:** Sprint 13
+> **Last Updated:** Sprint 18
 > **Reading Time:** 3 minutes
 > **Audience:** All contributors
 > **Prerequisites:** [System Overview](system-overview.md)

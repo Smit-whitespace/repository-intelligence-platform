@@ -42,7 +42,7 @@ After Sprint 18:
 
 ## Files Changed
 
-79 files, 7,636 lines added and 207 removed against `main`, before this documentation (about 2,700 lines of that are backend tests).
+84 files, 7,683 lines added and 217 removed against `main`, before this documentation (about 2,700 lines of that are backend tests).
 
 | File | Action | Description |
 |------|--------|-------------|
@@ -64,6 +64,7 @@ After Sprint 18:
 | `frontend/rendered.html`, `src/rendered/states.tsx`, `rendered/states.rendered.ts`, `playwright.config.ts` | Created | The rendered checks |
 | `.github/workflows/ci.yml` | Modified | A "Rendered checks" step |
 | `frontend/package.json` | Modified | `@playwright/test` 1.65.2 (development only) and `test:rendered` |
+| `backend/app/indexing/chroma_store.py`, `indexer.py` | Modified | A moved or copied project folder keeps every file searchable |
 | `docs/adr/adr-0024-line-citations.md`, this report, chat, MCP, models, frontend, validation, API, roadmap and README | Created / Modified | Documentation |
 
 ## Vertical Slices
@@ -86,6 +87,7 @@ After Sprint 18:
 | 13 — Support sample | `python -m eval.citations` and Settings → Accuracy | ✅ |
 | 14 — `qwen3:14b` and the sample | Baseline and final runs on the 14B model; Claude labels 100 pairs, the owner 30 | Pending: numbers in [Round 4](../architecture/backend/chat.md#measuring-answer-quality) |
 | 15 — Documentation | This report, ADR-0024, chat, MCP, models, frontend, validation, API | ✅ |
+| 16 — Moved project folder | Found while trying the app: after the repository folder was moved, 258 of its files were missing from search. A full index run now takes over the old records. Confirmed on the real index: no file missing | ✅ |
 
 ## Results
 
@@ -113,7 +115,7 @@ Full tables with both runs of each version: [Round 4](../architecture/backend/ch
 | `qwen3:8b` | PENDING-SUPPORT | PENDING-SUPPORT |
 | `qwen3:14b` | PENDING-SUPPORT | PENDING-SUPPORT |
 
-**Claude labelled the support sample, not the owner.** The owner labelled 30 of the 100 pairs without seeing Claude's label; the second column is how often the two disagreed.
+**Claude labelled the support sample.** The second column is for the owner, who labels 30 of the 100 pairs without seeing Claude's labels. Those 30 are still open. A pair counts as supported only if the sentence's main point can be seen in the cited lines; partly supported counts as not supported. The usual miss is a citation of the file header or imports next to the right code.
 
 ## Exit Criteria
 
@@ -123,7 +125,7 @@ Full tables with both runs of each version: [Round 4](../architecture/backend/ch
 | Both shares reported for both models: claims cited, and cited claims the code doesn't support | `qwen3:8b` claims cited: reported. `qwen3:14b` and both support shares: see the Results tables |
 | Held-out coverage and claims per answer not below the baseline beyond noise | **Coverage: missed.** Strict coverage fell from 56% to 51% (mean of two runs); noise is 4 points. Claims per answer: level |
 | Invented names and refusals don't rise beyond noise | Met. Invented names 5% / 5% before, 2% / 8% after; no refusals |
-| Chat with `qwen3:8b` runs fully on the GPU of the reference laptop | Met in the measurements: 8,192-token window, all on the GPU. Confirming it inside the running app is part of the hand check |
+| Chat with `qwen3:8b` runs fully on the GPU of the reference laptop | Met: 8,192-token window, all on the GPU |
 | The rendered checks pass in all four themes, locally and in CI | Locally: yes; lowest margins 3.35:1 and 3.46:1 against 3:1 needed. CI: the pull request's run is the first |
 | A new ADR; chat, MCP, frontend and evaluation docs updated | Met: [ADR-0024](../adr/adr-0024-line-citations.md) and the pages listed above |
 
@@ -133,22 +135,26 @@ Full tables with both runs of each version: [Round 4](../architecture/backend/ch
 
 | Gate | Result | Notes |
 |------|--------|-------|
-| Ruff | Run for the pull request | Filled in by the final run of all checks |
-| MyPy | Run for the pull request | `app` and `eval` |
-| Pytest | Run for the pull request | The two Windows skips of earlier sprints are expected |
-| Frontend | Run for the pull request | typecheck, ESLint, Vitest, build |
-| Rendered checks | Run locally for the pull request | Four themes; the selection, the cited lines' bar, the diff signs, find highlights, caret and scrolling |
+| Ruff | ✅ | |
+| MyPy | ✅ | 163 files in `app` and `eval` |
+| Pytest | 1,226 passed, 2 skipped | The two Windows skips of earlier sprints |
+| Frontend | ✅ 298 tests | typecheck, ESLint, Vitest, build |
+| Rendered checks | 68 passed, locally | Four themes; the selection, the cited lines' bar, the diff signs, find highlights, caret and scrolling |
 | CI | Not yet | The pull request's CI is the first run of the rendered checks |
 
-Checked by hand in the browser: the chat page with a real answer, a citation click, and the list of shown code. To be confirmed by the main session before the pull request.
+Checked by hand in the app with a real answer: a citation click opens the code panel with the cited lines highlighted, the "unverified" mark and the summary line show, all four themes are readable, nothing overflows at 800 px, and citations work with Tab and Enter.
 
 ## Known Technical Debt
 
 - **Only sentences that name code in backticks are claims.** A sentence about behaviour that names none is never checked or marked. Reading 9 answers by hand also found a few cited sentences that were wrong.
 - **A quarter to a third of claims are uncited** with `qwen3:8b` on held-out questions (24% to 31%, and 5 of 40 answers in one run had fewer than half cited). There is no target for the share; the first measurement sets what can honestly be promised.
-- **The strict coverage miss** (above), and the model repeating a sentence about 1 in 150 answers before the guard. The guard was added after the held-out runs and tested by replaying 806 saved answers, not by a new run. It can let one extra copy through. The final review found that it cut off correct list answers whose items share a line, so copies are now counted only while nothing new is said; it also closes the stream before yielding the kept text, and the case that stopped a copy late is fixed.
+- **The strict coverage miss** (above), and the model repeating a sentence about 1 in 150 answers before the guard. The guard was added after the held-out runs and tested by replaying 886 saved answers, not by a new run. It can let one extra copy through. The final review found that it cut off correct list answers whose items share a line, so copies are now counted only while nothing new is said; it also closes the stream before yielding the kept text, and the case that stopped a copy late is fixed.
 - **Settings → Accuracy shows only the newest citations run**, which is one model. Both models' numbers are in the docs.
-- **An unverified claim's reason is only in a tooltip,** so keyboard and touch users do not see it.
+- **An unverified claim's reason is only in a tooltip,** so sighted keyboard and touch users do not see it.
+- **The code panel no longer greys out other copies of the word under the cursor.** That grey hid the new highlights. Other copies of selected text use the accent at 30%.
+- **Semantic search compares the project path as it is written,** so a project opened under a differently spelled path finds nothing until it is indexed under that path. Older than this sprint.
+- **After a project folder is moved, the next full index run embeds every file once more.**
+- **The support sample skips cited claims whose code can no longer be read.**
 - **A list heading such as `- **`Foo`**` counts as a claim.** The design says every list item is at least one sentence.
 - **Text after a code fence on the same line is read as a new line,** so a leading `# ` or `- ` there counts as a heading or list marker. Rare.
 - **A file with form feeds counts lines differently from the workspace,** so a citation in it shows as stale. This fails safe.
@@ -174,7 +180,7 @@ Checked by hand in the browser: the chat page with a real answer, a citation cli
 - **A prompt change can cost something elsewhere, and a small model follows what it reads last.** The chosen wording repeats the request after the code for that reason, and it still cost held-out coverage.
 - **Token contrast tests cannot see everything.** Monaco draws its selection before its line highlights, so the cited lines painted over a selection, and no colour test noticed. The rendered checks read the pixels Chrome drew.
 - **A test that can't fail is worse than none.** One MCP test checked that the word "verified" was absent but held raw control characters in its pattern, so it never failed. Review found it.
-- **Replay beats waiting.** The repetition guard was tested over 806 saved answers instead of waiting for the next loop, and stops the 4 loops and no other answer.
+- **Replay beats waiting.** The repetition guard was tested over 886 saved answers instead of waiting for the next loop, and stops the 4 loops and no other answer.
 - **Say who labelled it.** The support share is Claude's judgement of 100 pairs. The owner's 30 blind labels say how far to trust it, and the number is published with the disagreement beside it.
 
 ---

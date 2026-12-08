@@ -1,7 +1,7 @@
 """Save each eval run under ``.eval-runs/`` so Settings can show the latest."""
 
 from collections.abc import Mapping
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Literal
 
@@ -15,12 +15,22 @@ def default_run_path(
     now: datetime | None = None,
     directory: Path = EVAL_RUNS_DIR,
 ) -> Path:
-    """Where this run is saved: ``<kind>-<UTC time>.json``; creates the directory."""
+    """Where this run is saved: ``<kind>-<UTC time>.json``; creates the directory.
+
+    A name already taken moves on a second at a time, so two runs that finish
+    within the same second never overwrite each other.
+    """
 
     now = now or datetime.now(UTC)
     directory.mkdir(parents=True, exist_ok=True)
 
-    return directory / f"{kind}-{now:%Y%m%dT%H%M%SZ}.json"
+    path = directory / f"{kind}-{now:%Y%m%dT%H%M%SZ}.json"
+
+    while path.exists():
+        now += timedelta(seconds=1)
+        path = directory / f"{kind}-{now:%Y%m%dT%H%M%SZ}.json"
+
+    return path
 
 
 def run_record(

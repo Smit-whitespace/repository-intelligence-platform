@@ -10,6 +10,11 @@ if it does not make these worse. Do not edit them to fit a result.
 
 from eval.models import RetrievalTestCase
 
+HOLDOUT_ORIGINAL_COUNT = 15
+"""The questions up to here were answered by every run before Sprint 18; the
+rest were added after, and a run reports the first 15 on their own so it
+stays comparable with those runs."""
+
 HOLDOUT: list[RetrievalTestCase] = [
     RetrievalTestCase(
         query="Where does the app keep the API token after signing in?",
@@ -104,8 +109,140 @@ HOLDOUT: list[RetrievalTestCase] = [
         ],
         expected_concepts=["sign-in link", "startup"],
     ),
+    RetrievalTestCase(
+        query="What happens to a commit when RIP's own check cannot run?",
+        expected_file_paths=["backend/app/review/hook.py"],
+        expected_concepts=["pre-commit hook", "exit status", "commit allowed"],
+    ),
+    RetrievalTestCase(
+        query="How does the staged-change check read what is about to be committed without opening secret files?",
+        expected_file_paths=["backend/app/review/git.py"],
+        expected_concepts=["staged diff", "secret files", "never read"],
+    ),
+    RetrievalTestCase(
+        query="Which file names does RIP treat as holding credentials?",
+        expected_file_paths=["backend/app/core/security/secret_files.py"],
+        expected_concepts=["file name", "env files", "template"],
+    ),
+    RetrievalTestCase(
+        query="How can a developer accept a finding from the commit check with a comment?",
+        expected_file_paths=["backend/app/review/acceptance.py"],
+        expected_concepts=["note", "reason", "rip accepted"],
+    ),
+    RetrievalTestCase(
+        query="How does the commit check notice a skipped test or an assertion that cannot fail?",
+        expected_file_paths=["backend/app/review/weakening.py"],
+        expected_concepts=["skipped test", "assertion", "noqa"],
+    ),
+    RetrievalTestCase(
+        query="Why does the commit check ignore minified output and very long lines?",
+        expected_file_paths=["backend/app/review/paths.py"],
+        expected_concepts=["generated files", "long lines", "minified"],
+    ),
+    RetrievalTestCase(
+        query="How does the commit check combine its findings into one report that can block?",
+        expected_file_paths=["backend/app/review/engine.py"],
+        expected_concepts=["staged", "report", "block"],
+    ),
+    RetrievalTestCase(
+        query="How does Settings find the latest saved accuracy results?",
+        expected_file_paths=["backend/app/system/eval_runs.py"],
+        expected_concepts=["saved run", "newest", "kind"],
+    ),
+    RetrievalTestCase(
+        query="What command does RIP give for connecting Claude Code to a repository?",
+        expected_file_paths=["backend/app/system/mcp_connection.py"],
+        expected_concepts=["claude mcp add", "json", "stdio"],
+    ),
+    RetrievalTestCase(
+        query="Where is the chosen chat and embedding model saved, and what if that file is broken?",
+        expected_file_paths=["backend/app/llm/store.py"],
+        expected_concepts=["models json", "per user", "invalid"],
+    ),
+    RetrievalTestCase(
+        query="Can settings still be given with the project's old environment variable prefix?",
+        expected_file_paths=["backend/app/core/config/provider.py"],
+        expected_concepts=["LOC", "warning", "rename"],
+    ),
+    RetrievalTestCase(
+        query="How does RIP avoid hashing every file again each time it checks whether the index is out of date?",
+        expected_file_paths=["backend/app/indexing/freshness.py"],
+        expected_concepts=["hash cache", "modified time", "size"],
+    ),
+    RetrievalTestCase(
+        query="How can I make the repository scan run again instead of returning the saved result?",
+        expected_file_paths=["backend/app/api/routes/repository.py"],
+        expected_concepts=["refresh", "cache", "unchanged"],
+    ),
+    RetrievalTestCase(
+        query="How is a per-user secret file created so that two processes end up with the same secret?",
+        expected_file_paths=["backend/app/core/storage/secret_file.py"],
+        expected_concepts=["owner only", "0600", "same secret"],
+    ),
+    RetrievalTestCase(
+        query="Which folders do the repository tools refuse to read or write, and why?",
+        expected_file_paths=["backend/app/core/storage/locations.py"],
+        expected_concepts=["git", "hooks", "case"],
+    ),
+    RetrievalTestCase(
+        query="How does the app remember which colour theme was picked?",
+        expected_file_paths=["frontend/src/stores/themeStore.ts"],
+        expected_concepts=["local storage", "light", "dark"],
+    ),
+    RetrievalTestCase(
+        query="How does a chosen theme get applied to the whole page?",
+        expected_file_paths=["frontend/src/app/providers/ThemeProvider.tsx"],
+        expected_concepts=["data theme", "dark", "root"],
+    ),
+    RetrievalTestCase(
+        query="How does the system theme follow the operating system's dark mode?",
+        expected_file_paths=[
+            "frontend/src/theme/useResolvedTheme.ts",
+            "frontend/src/theme/resolveTheme.ts",
+        ],
+        expected_concepts=["prefers color scheme", "media", "dark"],
+    ),
+    RetrievalTestCase(
+        query="How does the top bar let me switch between projects I opened before?",
+        expected_file_paths=["frontend/src/components/layout/ProjectSwitcher.tsx"],
+        expected_concepts=["listbox", "missing", "escape"],
+    ),
+    RetrievalTestCase(
+        query="How are recently opened projects remembered, and when are two folder paths the same project?",
+        expected_file_paths=["frontend/src/stores/recentProjectsStore.ts"],
+        expected_concepts=["drive", "case", "limit"],
+    ),
+    RetrievalTestCase(
+        query="How does the code panel load a very long file?",
+        expected_file_paths=["frontend/src/features/code/fileWindow.ts"],
+        expected_concepts=["window", "next", "join"],
+    ),
+    RetrievalTestCase(
+        query="How is the link that opens a file in the editor built?",
+        expected_file_paths=["frontend/src/features/code/vscodeLink.ts"],
+        expected_concepts=["vscode", "percent", "path"],
+    ),
+    RetrievalTestCase(
+        query="How does the test that forbids hard-coded colours decide what counts as one?",
+        expected_file_paths=["frontend/src/test/colourGuard.ts"],
+        expected_concepts=["hex", "tailwind", "gradient"],
+    ),
+    RetrievalTestCase(
+        query="What does the user see when a backend request fails?",
+        expected_file_paths=[
+            "frontend/src/components/common/ApiErrorState.tsx",
+            "frontend/src/lib/api/errors.ts",
+        ],
+        expected_concepts=["detail", "status", "request failed"],
+    ),
+    RetrievalTestCase(
+        query="How is a validation command typed in the Editing page split into arguments?",
+        expected_file_paths=["frontend/src/features/editing/commandLine.ts"],
+        expected_concepts=["quotes", "argument", "shell"],
+    ),
 ]
 
 __all__ = [
     "HOLDOUT",
+    "HOLDOUT_ORIGINAL_COUNT",
 ]

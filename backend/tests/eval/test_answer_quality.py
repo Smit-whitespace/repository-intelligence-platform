@@ -2,7 +2,17 @@
 
 from pathlib import Path
 
-from eval.answer_quality import Repository
+import pytest
+
+from app.citations.models import (
+    AnswerCitations,
+    CitationStatus,
+    CitedExcerpt,
+    Claim,
+    ClaimStatus,
+    UnverifiedReason,
+)
+from eval.answer_quality import AnswerScore, Repository
 from eval.answer_quality import invented_identifiers
 from eval.answer_quality import invented_paths
 from eval.answer_quality import load_repository
@@ -47,6 +57,67 @@ class TestScoreAnswer:
         assert score.coverage == 1.0
         assert score.invented == 0
         assert not score.refused
+
+    def test_labels_do_not_change_scores(self) -> None:
+        answer = (
+            "`ProjectInitializationService` in "
+            "`backend/app/projects/initialization_service.py` orchestrates "
+            "initializing a project: `open_project` calls `build_index`."
+        )
+        labelled = answer.replace(
+            "orchestrates", "orchestrates [E12]"
+        ).replace("`build_index`.", "`build_index` `[E12]`.")
+
+        plain = score_answer(CASE, answer, REPOSITORY)
+        score = score_answer(CASE, labelled, REPOSITORY)
+
+        assert score.invented == 0
+        assert score.coverage == plain.coverage == 1.0
+        assert score.answer == labelled
+
+    def test_cited_file_counts_only_in_the_second_coverage(self) -> None:
+        citations = AnswerCitations(
+            claims=[],
+            excerpts={
+                "E1": CitedExcerpt(
+                    path="backend/app/projects/initialization_service.py",
+                    start_line=1,
+                    end_line=9,
+                    status=CitationStatus.VALID,
+                ),
+                "E2": CitedExcerpt(
+                    path="frontend/src/stores/authStore.ts",
+                    start_line=1,
+                    end_line=2,
+                    status=CitationStatus.STALE,
+                ),
+            },
+        )
+
+        score = score_answer(
+            CASE, "It starts a project. [E1]", REPOSITORY, citations=citations
+        )
+
+        assert score.file_coverage == 0.0
+        assert score.file_coverage_with_citations == 1.0
+        assert score.coverage_with_citations > score.coverage
+
+    def test_a_stale_excerpt_does_not_count_as_citing_its_file(self) -> None:
+        citations = AnswerCitations(
+            claims=[],
+            excerpts={
+                "E1": CitedExcerpt(
+                    path="backend/app/projects/initialization_service.py",
+                    start_line=1,
+                    end_line=9,
+                    status=CitationStatus.STALE,
+                ),
+            },
+        )
+
+        score = score_answer(CASE, "It starts a project.", REPOSITORY, citations=citations)
+
+        assert score.file_coverage_with_citations == 0.0
 
     def test_file_name_alone_counts_as_a_citation(self) -> None:
         score = score_answer(CASE, "See initialization_service.py.", REPOSITORY)
@@ -223,3 +294,59 @@ class TestSummarize:
 
         assert summary["answers"] == 0
         assert summary["coverage"] is None
+
+
+def _counted(answer: str, claims: list[Claim]) -> AnswerScore:
+    return score_answer(
+        CASE,
+        answer,
+        REPOSITORY,
+        citations=AnswerCitations(claims=claims, excerpts={}),
+    )
+
+
+class TestClaimSummary:
+    def test_summary_counts_claims(self) -> None:
+        cited = Claim(text="a", status=ClaimStatus.CITED, labels=["E1"])
+        missing = Claim(
+            text="b", status=ClaimStatus.UNVERIFIED, reason=UnverifiedReason.MISSING, labels=[]
+        )
+        stale = Claim(
+            text="c", status=ClaimStatus.UNVERIFIED, reason=UnverifiedReason.STALE, labels=["E2"]
+        )
+        first = _counted(
+            "`open_project` runs. [E1] `build_index` follows.",
+            [cited, missing],
+        )
+        second = _counted("`root` is used. [E2] Done.", [stale])
+
+        assert (first.sentences, first.claim_count) == (2, 2)
+        assert (second.sentences, second.claim_count) == (2, 1)
+
+        summary = summarize_scores([first, second])
+
+        assert summary["claims_per_answer"] == 1.5
+        assert summary["claim_sentences"] == 0.75
+        assert summary["cited_claims"] == pytest.approx(1 / 3)
+        assert summary["unverified_missing"] == pytest.approx(1 / 3)
+        assert summary["unverified_stale"] == pytest.approx(1 / 3)
+        assert summary["unverified_too_broad"] == 0.0
+        assert summary["unverified_unknown"] == 0.0
+
+    def test_without_citations_claims_are_still_counted(self) -> None:
+        score = score_answer(CASE, "`open_project` runs. Then it ends.", REPOSITORY)
+
+        assert (score.sentences, score.claim_count) == (2, 1)
+        assert score.claims == [] and score.excerpts == {}
+
+        summary = summarize_scores([score])
+
+        assert summary["claim_sentences"] == 0.5
+        assert "cited_claims" not in summary
+
+    def test_a_share_with_nothing_to_divide_by_is_none(self) -> None:
+        summary = summarize_scores([score_answer(CASE, "Plain words.", REPOSITORY)])
+
+        assert summary["claim_sentences"] == 0.0
+        assert summarize_scores([])["claim_sentences"] is None
+        assert summarize_scores([])["claims_per_answer"] is None

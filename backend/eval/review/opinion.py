@@ -20,6 +20,7 @@ never 0.
 
 import argparse
 import difflib
+import hashlib
 import json
 import os
 import random
@@ -335,6 +336,39 @@ def _evenly(items: list[Any], size: int) -> list[Any]:
     return [items[index * len(items) // size] for index in range(size)]
 
 
+def _fingerprint(parts: object) -> str:
+    return hashlib.sha256(json.dumps(parts, sort_keys=True).encode("utf-8")).hexdigest()
+
+
+def _case_fingerprint(name: str, opinion_data: dict[str, Any]) -> str:
+    """What the judge saw of a case: its name, its "what changed" lines and its shown problems.
+
+    A label is for exactly this answer. Another run, or the same case run again,
+    gives other text and so another fingerprint.
+    """
+
+    return _fingerprint(
+        [
+            name,
+            [line["text"] for line in opinion_data["changes"]],
+            [[problem["text"], problem["fails_when"]] for problem in _shown(opinion_data["problems"])],
+        ]
+    )
+
+
+def _line_excerpts(opinion_data: dict[str, Any], line: dict[str, Any]) -> dict[str, dict[str, Any]]:
+    excerpts = opinion_data["excerpts"]
+    return {
+        label: {key: excerpts[label][key] for key in ("path", "start_line", "end_line", "text")}
+        for label in line["labels"]
+        if label in excerpts
+    }
+
+
+def _line_fingerprint(text: str, excerpts: dict[str, dict[str, Any]]) -> str:
+    return _fingerprint([text, excerpts])
+
+
 def sample(runs: Sequence[Path], directory: Path, size: int = SAMPLE_SIZE) -> None:
     """Write what a judge needs, hiding the model and the set; never touches the answers."""
 
@@ -348,58 +382,60 @@ def sample(runs: Sequence[Path], directory: Path, size: int = SAMPLE_SIZE) -> No
 
     cases: list[dict[str, Any]] = []
     lines: list[dict[str, Any]] = []
-    seen: set[tuple[str, str]] = set()
+    # Run files of one set and model are one group: the same answer in two runs is
+    # judged once, and its label counts for both.
+    groups: dict[tuple[str, str], list[dict[str, Any]]] = {}
     for path in runs:
         data = _load_run(path)
-        who = (data["set"], data["model"])
-        if who in seen:
-            raise SystemExit(f"Two run files are for {data['set']} and {data['model']}; give one each.")
-        seen.add(who)
-        pool: list[dict[str, Any]] = []
-        for name, record in data["cases"].items():
-            opinion_data = record.get("opinion")
-            if opinion_data is None:
-                continue
-            origin = {"set": data["set"], "model": data["model"], "case": name}
-            if record["kind"] in _WITH_A_BUG:
-                cases.append(
-                    {
-                        "origin": origin,
-                        "bug": record["bug"],
-                        "changes": [
-                            {"text": line["text"], "labels": line["labels"]}
-                            for line in opinion_data["changes"]
-                        ],
-                        "problems": [
+        group = groups.setdefault((data["set"], data["model"]), [])
+        group.append(data)
+
+    for (set_name, model), datas in groups.items():
+        pool: dict[tuple[str, int, str], dict[str, Any]] = {}
+        drawn_cases: set[tuple[str, str]] = set()
+        for data in datas:
+            for name, record in data["cases"].items():
+                opinion_data = record.get("opinion")
+                if opinion_data is None:
+                    continue
+                origin = {"set": set_name, "model": model, "case": name}
+                if record["kind"] in _WITH_A_BUG:
+                    fingerprint = _case_fingerprint(name, opinion_data)
+                    if (name, fingerprint) not in drawn_cases:
+                        drawn_cases.add((name, fingerprint))
+                        cases.append(
                             {
-                                "text": problem["text"],
-                                "fails_when": problem["fails_when"],
-                                "labels": problem["labels"],
+                                "origin": {**origin, "fingerprint": fingerprint},
+                                "bug": record["bug"],
+                                "changes": [
+                                    {"text": line["text"], "labels": line["labels"]}
+                                    for line in opinion_data["changes"]
+                                ],
+                                "problems": [
+                                    {
+                                        "text": problem["text"],
+                                        "fails_when": problem["fails_when"],
+                                        "labels": problem["labels"],
+                                    }
+                                    for problem in _shown(opinion_data["problems"])
+                                ],
                             }
-                            for problem in _shown(opinion_data["problems"])
-                        ],
-                    }
-                )
-            for index, line in enumerate(opinion_data["changes"]):
-                if line["status"] == "cited":
-                    pool.append(
+                        )
+                for index, line in enumerate(opinion_data["changes"]):
+                    if line["status"] != "cited":
+                        continue
+                    excerpts = _line_excerpts(opinion_data, line)
+                    fingerprint = _line_fingerprint(line["text"], excerpts)
+                    pool.setdefault(
+                        (name, index, fingerprint),
                         {
-                            "origin": {**origin, "index": index},
+                            "origin": {**origin, "index": index, "fingerprint": fingerprint},
                             "text": line["text"],
                             "labels": line["labels"],
-                            "excerpts": {
-                                label: {
-                                    "path": opinion_data["excerpts"][label]["path"],
-                                    "start_line": opinion_data["excerpts"][label]["start_line"],
-                                    "end_line": opinion_data["excerpts"][label]["end_line"],
-                                    "text": opinion_data["excerpts"][label]["text"],
-                                }
-                                for label in line["labels"]
-                                if label in opinion_data["excerpts"]
-                            },
-                        }
+                            "excerpts": excerpts,
+                        },
                     )
-        lines.extend(_evenly(pool, size))
+        lines.extend(_evenly(list(pool.values()), size))
 
     # Shuffled, so the order does not say which model or set an item came from.
     rng = random.Random(SEED)
@@ -500,7 +536,19 @@ def _summarize(
     cited = sum(1 for line in lines if line["status"] == "cited")
     out.append(f'  "what changed" lines cited: {cited} of {len(lines)} (in the reviews done)')
 
-    sampled = [id_ for id_, entry in key.get("lines", {}).items() if (entry["set"], entry["model"]) == who]
+    # A line's label is for the line and excerpts the judge saw: a run that gave other text has no label.
+    given = {}
+    for name, record in done.items():
+        opinion_data = record["opinion"]
+        for index, line in enumerate(opinion_data["changes"]):
+            if line["status"] == "cited":
+                given[(name, index)] = _line_fingerprint(line["text"], _line_excerpts(opinion_data, line))
+    sampled = [
+        id_
+        for id_, entry in key.get("lines", {}).items()
+        if (entry["set"], entry["model"]) == who
+        and given.get((entry["case"], entry.get("index"))) == entry.get("fingerprint")
+    ]
     marked_lines = [line_labels[id_] for id_ in sampled if line_labels.get(id_) in ("correct", "wrong")]
     correct = sum(1 for label in marked_lines if label == "correct")
     out.append(f"  correct lines: {_of(correct, len(marked_lines), len(sampled) - len(marked_lines))}")
@@ -546,17 +594,29 @@ def _bug_lines(
     review that could not be read in part still counts when a judged line names the bug.
     """
 
+    reviewed = [name for name, record in done.items() if record["kind"] in _WITH_A_BUG]
+    # A label is for the answer the judge saw: the same case run again has another fingerprint.
+    fingerprints = {name: _case_fingerprint(name, done[name]["opinion"]) for name in reviewed}
     answers = {
         entry["case"]: case_labels[id_]
         for id_, entry in key.get("cases", {}).items()
-        if (entry["set"], entry["model"]) == who and id_ in case_labels
+        if (entry["set"], entry["model"]) == who
+        and id_ in case_labels
+        and fingerprints.get(entry["case"]) == entry.get("fingerprint")
     }
-    reviewed = [name for name, record in done.items() if record["kind"] in _WITH_A_BUG]
-    marked = [
-        answers[name]
-        for name in reviewed
-        if "problem_names_bug" in answers.get(name, {}) and "change_names_bug" in answers[name]
-    ]
+    marked = []
+    for name in reviewed:
+        label = answers.get(name, {})
+        if "problem_names_bug" in label and "change_names_bug" in label:
+            opinion_data = done[name]["opinion"]
+            # A judge cannot find the bug in a part that shows nothing.
+            marked.append(
+                {
+                    "change_names_bug": bool(label["change_names_bug"]) and bool(opinion_data["changes"]),
+                    "problem_names_bug": bool(label["problem_names_bug"])
+                    and bool(_shown(opinion_data["problems"])),
+                }
+            )
     missing = len(reviewed) - len(marked)
     rates = (
         ('named in a "what changed" line', sum(1 for label in marked if label["change_names_bug"])),

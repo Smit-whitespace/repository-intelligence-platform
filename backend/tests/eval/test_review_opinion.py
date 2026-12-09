@@ -431,8 +431,14 @@ def test_bug_rates_are_over_all_buggy_cases_so_misses_count(tmp_path: Path) -> N
     out = tmp_path / "labels"
     out.mkdir()
     key = {"set": "holdout", "model": "m"}
+    given = json.loads(path.read_text(encoding="utf-8"))["cases"]
+    prints = {name: opinion._case_fingerprint(name, given[name]["opinion"]) for name in ("a-bug", "b-bug")}
     (out / "key.json").write_text(json.dumps({
-        "cases": {"c001": {**key, "case": "a-bug"}, "c002": {**key, "case": "b-bug"}}, "lines": {},
+        "cases": {
+            "c001": {**key, "case": "a-bug", "fingerprint": prints["a-bug"]},
+            "c002": {**key, "case": "b-bug", "fingerprint": prints["b-bug"]},
+        },
+        "lines": {},
     }), encoding="utf-8")
     (out / "case-labels.json").write_text(json.dumps({
         "c001": {"change_names_bug": True, "problem_names_bug": True},
@@ -482,6 +488,96 @@ def test_half_labelled_lines_say_how_many_are_missing(repo: Path, tmp_path: Path
     first = json.loads((out / "lines.json").read_text(encoding="utf-8"))[0]["id"]
     (out / "line-labels.json").write_text(json.dumps({first: "wrong"}), encoding="utf-8")
     assert "correct lines: 0 of 1 (1 not labelled)" in summary([run], out)
+
+
+def _two_runs(repo: Path, tmp_path: Path, first: list[Opinion], second: list[Opinion]) -> tuple[Path, Path]:
+    cases = fix_cases(repo, [FixCase(_sha(repo), "f adds one where it should not.")])
+    paths = (tmp_path / "run1.json", tmp_path / "run2.json")
+    _run(cases, paths[0], Fake(list(first)))
+    _run(cases, paths[1], Fake(list(second)))
+    return paths
+
+
+def _answer(text: str) -> Opinion:
+    return _opinion(changes=((text, True),), problems=(SecondLook.CONFIRMED,))
+
+
+def test_a_label_does_not_count_for_a_run_with_another_answer(repo: Path, tmp_path: Path) -> None:
+    one, two = _two_runs(
+        repo, tmp_path, [_answer("run one bug"), _answer("run one fine")], [_answer("run two bug"), _answer("run two fine")]
+    )
+    out = tmp_path / "labels"
+    sample([one], out, size=50)
+    _label_everything(out, change=True, problem=True, line="correct")
+    assert 'bug named in a "what changed" line: 1 of 1' in summary([one], out)
+    text = summary([two], out)
+    assert 'bug named in a "what changed" line: not labelled' in text
+    assert "correct lines: not labelled" in text
+
+
+def test_the_same_answer_in_two_runs_is_judged_once_and_counts_for_both(repo: Path, tmp_path: Path) -> None:
+    same = [_answer("the bug"), _answer("the fine")]
+    one, two = _two_runs(repo, tmp_path, same, same)
+    out = tmp_path / "labels"
+    sample([one, two], out, size=50)
+    assert len(json.loads((out / "cases.json").read_text(encoding="utf-8"))) == 1
+    assert len(json.loads((out / "lines.json").read_text(encoding="utf-8"))) == 2
+    _label_everything(out, change=True, problem=True, line="correct")
+    text = summary([one, two], out)
+    assert text.count('bug named in a "what changed" line: 1 of 1') == 2
+    assert text.count("correct lines: 2 of 2") == 2
+
+
+def test_different_answers_in_two_runs_are_both_sampled(repo: Path, tmp_path: Path) -> None:
+    one, two = _two_runs(repo, tmp_path, [_answer("a"), _answer("b")], [_answer("c"), _answer("d")])
+    out = tmp_path / "labels"
+    sample([one, two], out, size=50)
+    assert len(json.loads((out / "cases.json").read_text(encoding="utf-8"))) == 2
+    _label_everything(out, change=True, problem=True, line="correct")
+    text = summary([one, two], out)
+    assert text.count('bug named in a "what changed" line: 1 of 1') == 2
+
+
+def test_a_case_run_again_after_judging_is_not_labelled(repo: Path, tmp_path: Path) -> None:
+    run = _finished_run(repo, tmp_path)
+    out = tmp_path / "labels"
+    sample([run], out, size=50)
+    _label_everything(out, change=True, problem=True, line="correct")
+    # The same case, run again by hand, now says something else.
+    data = json.loads(run.read_text(encoding="utf-8"))
+    name = next(name for name, record in data["cases"].items() if record["kind"] == "bug")
+    data["cases"][name]["opinion"] = _answer("another answer").model_dump(mode="json")
+    run.write_text(json.dumps(data), encoding="utf-8")
+    text = summary([run], out)
+    assert 'bug named in a "what changed" line: not labelled' in text
+    # Only the line of the case that was not run again keeps its label.
+    assert "correct lines: 1 of 1" in text
+
+
+def test_a_true_label_for_a_part_that_shows_nothing_does_not_count(repo: Path, tmp_path: Path) -> None:
+    cases = fix_cases(repo, [FixCase(_sha(repo), "f adds one where it should not.")])
+    path = tmp_path / "run.json"
+    _run(cases, path, Fake([_opinion(), _opinion()]))
+    out = tmp_path / "labels"
+    sample([path], out, size=50)
+    _label_everything(out, change=True, problem=True, line="correct")
+    text = summary([path], out)
+    assert 'bug named in a "what changed" line: 0 of 1' in text
+    assert "bug named in a shown problem: 0 of 1" in text
+    assert "bug named in either: 0 of 1" in text
+
+
+def test_a_rejected_problem_is_not_shown_so_it_cannot_name_the_bug(repo: Path, tmp_path: Path) -> None:
+    cases = fix_cases(repo, [FixCase(_sha(repo), "f adds one where it should not.")])
+    path = tmp_path / "run.json"
+    rejected = _opinion(changes=(("f now adds one", True),), problems=(SecondLook.REJECTED,))
+    _run(cases, path, Fake([rejected, _opinion()]))
+    out = tmp_path / "labels"
+    sample([path], out, size=50)
+    _label_everything(out, change=True, problem=True, line="correct")
+    text = summary([path], out)
+    assert 'bug named in a "what changed" line: 1 of 1' in text
+    assert "bug named in a shown problem: 0 of 1" in text
 
 
 def test_external_prints_shown_problems_per_change(tmp_path: Path) -> None:

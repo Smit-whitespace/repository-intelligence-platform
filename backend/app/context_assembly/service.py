@@ -52,9 +52,10 @@ _INSTRUCTION_WITH_CONTEXT = (
 # Repeated after the code, because small models follow what they read last.
 # Not counted in the code budget.
 _REMINDER = (
-    "\n\nRemember: answer in two or three full paragraphs, name the files by "
-    "path, and end every sentence that names a file or code with its excerpt "
-    "label, such as [E3]."
+    "\n\nRemember: give the direct answer, then a full explanation that names "
+    "every relevant file by path and every class and function involved. End "
+    "every sentence that names a file or code with its excerpt label, such as "
+    "[E3]."
 )
 
 _INSTRUCTION_WITHOUT_CONTEXT = (

@@ -772,9 +772,9 @@ class TestLabelledExcerpts:
         )
 
         assert response.prompt.messages[_CONTEXT_MSG_INDEX].content.endswith(
-            "last_line()\n\nRemember: answer in two or three full paragraphs, name the files by "
-            "path, and end every sentence that names a file or code with its excerpt label, "
-            "such as [E3]."
+            "last_line()\n\nRemember: give the direct answer, then a full explanation that "
+            "names every relevant file by path and every class and function involved. End "
+            "every sentence that names a file or code with its excerpt label, such as [E3]."
         )
 
     def test_no_context_has_no_excerpts(self) -> None:

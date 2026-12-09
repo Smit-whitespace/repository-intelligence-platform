@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { useAuthStore } from "@/stores/authStore";
-import { createSseClient, parseEvent } from "./sseClient";
+import { createSseClient, parseEvent, StreamError } from "./sseClient";
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -85,6 +85,47 @@ describe("createSseClient", () => {
 
     expect(error.message).toContain("401");
     expect(useAuthStore.getState().rejected).toBe(true);
+  });
+
+  it("passes on the status and the server's message of a refused stream", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () =>
+        Response.json({ detail: "Open the top folder A:/repo instead." }, { status: 400 }),
+      ),
+    );
+
+    const error = await new Promise<Error>((resolve) => {
+      createSseClient("/review/staged/stream?root_directory=x", {
+        onMessage: () => undefined,
+        onError: resolve,
+      });
+    });
+
+    expect(error).toBeInstanceOf(StreamError);
+    expect(error.message).toBe("Stream failed with status 400");
+    expect((error as StreamError).status).toBe(400);
+    expect((error as StreamError).detail).toBe("Open the top folder A:/repo instead.");
+  });
+
+  it("keeps at most 500 characters of the message, and only if it is text", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => Response.json({ detail: "x".repeat(900) }, { status: 400 })),
+    );
+    const long = await new Promise<StreamError>((resolve) => {
+      createSseClient("/a", { onMessage: () => undefined, onError: (e) => resolve(e as StreamError) });
+    });
+    expect(long.detail).toHaveLength(500);
+
+    for (const body of ['{"detail":[{"msg":"x"}]}', "not json", "{}"]) {
+      vi.stubGlobal("fetch", vi.fn(async () => new Response(body, { status: 422 })));
+      const error = await new Promise<StreamError>((resolve) => {
+        createSseClient("/a", { onMessage: () => undefined, onError: (e) => resolve(e as StreamError) });
+      });
+      expect(error.status).toBe(422);
+      expect(error.detail).toBeNull();
+    }
   });
 
   it("sends named events to onEvent and unnamed ones to onMessage", async () => {

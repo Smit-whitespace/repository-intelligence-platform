@@ -1,5 +1,6 @@
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { StreamError } from "@/lib/sse/sseClient";
 import { useProjectStore } from "@/stores/projectStore";
 import { useUiStore } from "@/stores/uiStore";
 import { ReviewPage } from "./ReviewPage";
@@ -18,7 +19,8 @@ const mocks = vi.hoisted(() => ({
   starts: 0,
 }));
 
-vi.mock("@/lib/sse/sseClient", () => ({
+vi.mock("@/lib/sse/sseClient", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/sse/sseClient")>()),
   createSseClient: (path: string, options: Options) => {
     mocks.options = options;
     mocks.path = path;
@@ -232,6 +234,69 @@ describe("ReviewPage while it runs", () => {
     act(() => old.onEvent!("checks", JSON.stringify(CHECKS)));
 
     expect(screen.queryByText("debug-print")).toBeNull();
+  });
+});
+
+describe("ReviewPage late events", () => {
+  it("ignores an opinion and the end of a replaced run after a restart", () => {
+    render(<ReviewPage />);
+    start();
+    const old = mocks.options!;
+    fireEvent.click(screen.getByRole("button", { name: "Stop" }));
+    start();
+
+    act(() => old.onEvent!("opinion", JSON.stringify(OPINION)));
+    act(() => old.onDone!());
+
+    expect(screen.queryByText(/^Opinion of/)).toBeNull();
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(screen.getByRole("button", { name: "Stop" })).toBeInTheDocument();
+  });
+
+  it("ignores an event after another project was chosen", () => {
+    render(<ReviewPage />);
+    start();
+    const old = mocks.options!;
+    act(() =>
+      useProjectStore.setState({
+        activeProject: { name: "q", root_directory: "A:/other" },
+      } as never),
+    );
+
+    act(() => old.onEvent!("checks", JSON.stringify(CHECKS)));
+    act(() => old.onEvent!("opinion", JSON.stringify(OPINION)));
+
+    expect(screen.queryByText("debug-print")).toBeNull();
+    expect(screen.queryByText(/^Opinion of/)).toBeNull();
+  });
+
+  it("ignores an error and the end of the stream after Stop", () => {
+    render(<ReviewPage />);
+    start();
+    send("checks", CHECKS);
+    const old = mocks.options!;
+    fireEvent.click(screen.getByRole("button", { name: "Stop" }));
+
+    act(() => old.onError!(new Error("late")));
+    act(() => old.onDone!());
+    act(() => old.onEvent!("error", JSON.stringify({ status: 500, detail: "late" })));
+
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(screen.getByRole("status")).toHaveTextContent("Review stopped.");
+  });
+
+  it("takes in nothing after the review has finished", () => {
+    render(<ReviewPage />);
+    start();
+    send("checks", CHECKS);
+    send("opinion", OPINION);
+    const finished = mocks.options!;
+
+    act(() => finished.onEvent!("error", JSON.stringify({ status: 500, detail: "late" })));
+    act(() => finished.onDone!());
+
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(screen.getByRole("status")).toHaveTextContent("Review finished.");
   });
 });
 
@@ -483,7 +548,7 @@ describe("ReviewPage states", () => {
   it("says when the folder is not a git repository", () => {
     render(<ReviewPage />);
     start();
-    act(() => mocks.options!.onError!(new Error("Stream failed with status 400")));
+    act(() => mocks.options!.onError!(new StreamError(400, null)));
 
     expect(screen.getByText(/not the top folder of a git repository/i)).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Try again" })).toBeInTheDocument();
@@ -512,6 +577,72 @@ describe("ReviewPage states", () => {
     expect(screen.queryByText("Ollama is not running on this machine.")).toBeNull();
     expect(screen.queryByText("debug-print")).toBeNull();
     expect(screen.getByRole("button", { name: "Stop" })).toBeInTheDocument();
+  });
+
+  it("shows the server's own message for a refused stream", () => {
+    render(<ReviewPage />);
+    start();
+    act(() =>
+      mocks.options!.onError!(new StreamError(400, "Open the top folder A:/top instead.")),
+    );
+
+    expect(screen.getByRole("alert")).toHaveTextContent("Open the top folder A:/top instead.");
+  });
+
+  it("says the pattern findings are still valid only when they arrived", () => {
+    render(<ReviewPage />);
+    start();
+    act(() => mocks.options!.onDone!());
+    expect(screen.getByRole("alert")).toHaveTextContent("The review stopped before it finished.");
+    expect(screen.getByRole("alert")).not.toHaveTextContent("still valid");
+
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    send("checks", CHECKS);
+    act(() => mocks.options!.onDone!());
+    expect(screen.getByRole("alert")).toHaveTextContent("The pattern findings above are still valid.");
+
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    fireEvent.click(screen.getByRole("button", { name: "Stop" }));
+    expect(screen.getByRole("status")).toHaveTextContent("Review stopped.");
+    expect(screen.getByRole("status")).not.toHaveTextContent("still valid");
+  });
+
+  it("says the review stopped, with the findings still valid, after Stop", () => {
+    render(<ReviewPage />);
+    start();
+    send("checks", CHECKS);
+    fireEvent.click(screen.getByRole("button", { name: "Stop" }));
+
+    expect(screen.getByRole("status")).toHaveTextContent(
+      "Review stopped. The pattern findings above are still valid.",
+    );
+  });
+
+  it("keeps one polite status region that says when the review finished", () => {
+    render(<ReviewPage />);
+    expect(screen.getAllByRole("status")).toHaveLength(1);
+    start();
+    send("checks", CHECKS);
+    send("opinion", OPINION);
+
+    expect(screen.getAllByRole("status")).toHaveLength(1);
+    expect(screen.getByRole("status")).toHaveAttribute("aria-live", "polite");
+    expect(screen.getByRole("status")).toHaveTextContent("Review finished.");
+  });
+
+  it("points aria-controls at the change only while it is shown", () => {
+    render(<ReviewPage />);
+    start();
+    send("checks", CHECKS);
+    send("opinion", OPINION);
+    const button = screen.getAllByRole("button", { name: "Show change" })[0]!;
+
+    expect(button).not.toHaveAttribute("aria-controls");
+    fireEvent.click(button);
+    const id = button.getAttribute("aria-controls")!;
+    expect(document.getElementById(id)).not.toBeNull();
+    fireEvent.click(button);
+    expect(button).not.toHaveAttribute("aria-controls");
   });
 
   it("says when the stream ends without a result", () => {

@@ -140,6 +140,7 @@ def test_a_staged_secret_file_is_left_out_and_never_reaches_the_stream_or_the_mo
     response = _stream(client, staged)
 
     assert SECRET not in response.text and "private-db" not in response.text
+    assert seen  # the model was asked, so the check below is not empty
     assert all(SECRET not in text and "private-db" not in text for text in seen)
     opinion = dict(_events(response))["opinion"]
     assert {"path": ".env", "reason": "secret file"} in opinion["left_out"]

@@ -611,13 +611,14 @@ def test_the_part_after_bearer_or_basic_is_masked_in_any_string(
                 'x = "Bearer short"\n'
                 'y = "Bearer your_token_goes_here_please"\n'
                 'z = "Bearer ${AUTH_TOKEN_FROM_ENVIRONMENT}"\n'
+                f'pair = "Bearer {secret}4, Basic {secret}5"\n'
             )
         }
     )
 
     seen = _seen(read_staged_change(repo))
 
-    for n in range(1, 4):
+    for n in range(1, 6):
         assert f"{secret}{n}" not in seen
     assert "Bearer " in seen
     assert 'x = "Bearer short"' in seen

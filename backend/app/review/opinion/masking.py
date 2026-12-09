@@ -109,9 +109,9 @@ def _mask_strings(text: str) -> str:
         if owned and not is_placeholder(value):
             spans.append((opening + 1, closing))
             continue
-        bearer = _BEARER.search(value)
-        if bearer is not None and not is_placeholder(bearer.group("token")):
-            spans.append((opening + 1 + bearer.start("token"), opening + 1 + bearer.end("token")))
+        for bearer in _BEARER.finditer(value):  # every token: a pasted header pair has two
+            if not is_placeholder(bearer.group("token")):
+                spans.append((opening + 1 + bearer.start("token"), opening + 1 + bearer.end("token")))
     for start, end in reversed(spans):
         text = text[:start] + mask_value(text[start:end]) + text[end:]
     return text

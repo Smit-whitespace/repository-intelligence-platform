@@ -600,9 +600,15 @@ def _config_file(tmp_path: Path, monkeypatch, *, review: bool, primary_url: str)
     )
     path = tmp_path / "models.json"
     path.write_text(configuration.model_dump_json(), encoding="utf-8")
-    # The command reads this file through the product's own store, so a real
-    # configuration file is what its choice is made from.
-    store = ModelConfigStore(path=path, defaults=configuration)
+    # The command reads this file through the product's own store. The store's
+    # defaults are another configuration (a local primary, no review model), so a
+    # file that is never read gives a different answer and the tests fail.
+    defaults = ModelConfiguration(
+        providers={"local": ProviderConfig(type=ProviderType.OLLAMA, base_url="http://localhost:11434")},
+        primary=ModelRef(provider="local", model="default-model:1b"),
+        embedding=ModelRef(provider="local", model="embed"),
+    )
+    store = ModelConfigStore(path=path, defaults=defaults)
     monkeypatch.setattr(providers, "get_model_config_store", lambda: store)
     return path
 

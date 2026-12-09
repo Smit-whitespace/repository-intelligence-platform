@@ -116,6 +116,17 @@ def changed_since(repo: Path, change: Change) -> set[str]:
     }
 
 
+def mask_working_lines(path: str, lines: Sequence[tuple[int, str]]) -> list[str]:
+    """Lines of a working file as an excerpt of the same lines would hold them.
+
+    Masked and cut like the staged lines, so a line the model saw masked is not
+    taken for a changed one when it is compared with the file.
+    """
+
+    hunk = mask_hunk(path, [DiffLine("context", number, text) for number, text in lines])
+    return [_cut(line.text) for line in hunk]
+
+
 def versions(change: Change, labels: list[str]) -> tuple[str, str]:
     """The code before and after, for the hunks holding these labels."""
 

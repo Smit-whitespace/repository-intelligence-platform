@@ -24,6 +24,9 @@ from app.api.routes.projects import (
 from app.api.routes.repository import (
     router as repository_router,
 )
+from app.api.routes.review import (
+    router as review_router,
+)
 from app.api.routes.system import (
     router as system_router,
 )
@@ -66,6 +69,7 @@ for router in (
     chat_router,
     editing_router,
     workspace_router,
+    review_router,
 ):
     api_router.include_router(
         router,

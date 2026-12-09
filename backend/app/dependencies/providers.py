@@ -392,6 +392,17 @@ def get_review_model() -> ReviewModel:
     )
 
 
+def get_review_model_factory() -> Callable[[], ReviewModel]:
+    """The function the review stream calls to choose its model.
+
+    A function and not a model, so the choice is made only when there is
+    something for the model to read, and a configuration error reaches the
+    page as a stream error after the pattern report, never before it.
+    """
+
+    return get_review_model
+
+
 @lru_cache(maxsize=1)
 def get_model_resolver() -> ModelResolver:
     """Return the resolver for the current model configuration."""

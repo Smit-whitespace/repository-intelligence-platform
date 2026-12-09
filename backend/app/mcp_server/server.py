@@ -10,7 +10,7 @@ the protocol loop (pings and cancellation keep working).
 """
 
 import json
-from collections.abc import Awaitable, Callable, Generator
+from collections.abc import Awaitable, Callable
 from enum import StrEnum
 from pathlib import Path
 from typing import Any, TypeVar, cast
@@ -45,11 +45,11 @@ from app.mcp_server.models import (
 )
 from app.review.engine import review_staged
 from app.review.git import GitError
-from app.review.opinion.change import changed_since, read_staged_change
+from app.review.opinion.change import read_staged_change
+from app.review.opinion.flow import opinion_of, review_change
 from app.review.opinion.model_choice import ReviewModel
-from app.review.opinion.models import Change, Opinion, Progress, SecondLook
+from app.review.opinion.models import Change, Opinion, SecondLook
 from app.review.opinion.render import opinion_data
-from app.review.opinion.reviewer import OpinionReviewer
 from app.review.report import render_json, safe_text
 from app.review.toplevel import require_repository_top
 from app.workspace.exceptions import WorkspaceError
@@ -616,31 +616,10 @@ def _with_opinion(
     """
 
     try:
-        # A generator: closing it stops the review where it is.
-        stream = cast(
-            "Generator[Progress | Opinion]",
-            OpinionReviewer(
-                review_model(),
-            ).review(
-                change,
-                lambda: changed_since(top, change),
-            ),
-        )
-
-        try:
-            opinion = next(
-                (item for item in stream if isinstance(item, Opinion)),
-                None,
-            )
-
-        finally:
-            stream.close()
-
-        if opinion is None:
-            raise RuntimeError("the review gave no opinion")
-
         data = opinion_data(
-            opinion,
+            opinion_of(
+                review_change(top, change, review_model),
+            ),
         )
 
         # An assistant gets how many problems the second look rejected, not the problems.

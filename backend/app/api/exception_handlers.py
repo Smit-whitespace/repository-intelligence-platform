@@ -28,6 +28,7 @@ from app.projects.exceptions import (
 )
 from app.llm.exceptions import ModelConfigurationError
 from app.repository.exceptions import RepositoryScanError
+from app.review.git import GitError
 from app.workspace.exceptions import (
     FileTooLargeError,
     NotATextFileError,
@@ -62,6 +63,9 @@ _STATUS_BY_EXCEPTION: dict[type[Exception], int] = {
     WorkspaceFileNotFoundError: 404,
     FileTooLargeError: 413,
     NotATextFileError: 415,
+    # A folder that is not a repository, or not its top (the review routes);
+    # the message is written for the person.
+    GitError: 400,
 }
 """Specific subclasses that need a different status than their base.
 

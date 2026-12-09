@@ -95,28 +95,13 @@ def _progress(text: str) -> None:
 def _review_model() -> "ReviewModel":
     """The model that gives the opinion, from the user's model configuration.
 
-    Imported here so that a review without ``--ask-model`` never loads the
-    model code (ADR-0023).
+    The one place that chooses it is ``get_review_model``; it is imported here so
+    that a review without ``--ask-model`` never loads the model code (ADR-0023).
     """
 
-    from app.core.config.provider import get_settings
-    from app.llm.store import (
-        ModelConfigStore,
-        configuration_from_ollama_settings,
-        default_config_path,
-    )
-    from app.review.opinion.model_choice import choose_review_model
+    from app.dependencies.providers import get_review_model
 
-    settings = get_settings()
-    path = (
-        Path(settings.models.config_path).expanduser()
-        if settings.models.config_path
-        else default_config_path()
-    )
-    store = ModelConfigStore(
-        path=path, defaults=configuration_from_ollama_settings(settings.ollama)
-    )
-    return choose_review_model(store.load(), settings.ollama, path)
+    return get_review_model()
 
 
 def _ask_model(repo: Path, *, show_all: bool) -> tuple[dict[str, object] | None, str | None, str]:

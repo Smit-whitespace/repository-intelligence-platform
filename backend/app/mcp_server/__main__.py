@@ -22,6 +22,7 @@ from app.dependencies.providers import (
     get_indexing_service,
     get_project_service,
     get_proposal_service,
+    get_review_model,
     get_workspace_opener,
     refresh_model_configuration_if_changed,
 )
@@ -107,6 +108,7 @@ def main(
         before_call=refresh_model_configuration_if_changed,
         index_freshness=get_index_freshness(),
         chat_service=get_chat_service,
+        review_model=get_review_model,
     ).run(
         "stdio",
     )

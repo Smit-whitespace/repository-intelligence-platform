@@ -278,9 +278,9 @@ def _code_commit() -> str:
 def _configured_review() -> tuple[str, str, Review]:
     """The configured review model, the way ``rip review --ask-model`` chooses it."""
 
-    from app.cli import _review_model
+    from app.dependencies.providers import get_review_model
 
-    model = _review_model()
+    model = get_review_model()
     reviewer = OpinionReviewer(model)
 
     def review(change: Change) -> Opinion:

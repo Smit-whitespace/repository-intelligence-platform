@@ -18,6 +18,7 @@ from app.editing.proposals import (
 )
 from app.editing.validation import ValidationReport
 from app.indexing.models import FreshnessResult
+from app.review.opinion.models import Opinion
 
 
 class ProposalFileSummary(BaseModel):
@@ -141,4 +142,24 @@ class AnsweredQuestion(BaseModel):
     index: FreshnessResult | None = Field(
         default=None,
         description="How the index was brought up to date before answering.",
+    )
+
+
+class StagedReview(BaseModel):
+    """The pattern review of the staged changes, and another model's opinion of them."""
+
+    report: dict[str, object] = Field(
+        description="The pattern findings, the same data as `rip review --staged --json`. "
+        "Read these first: they are plain checks, not a model's guess.",
+    )
+
+    opinion: Opinion | None = Field(
+        default=None,
+        description="Another model's opinion of the staged change. It can be wrong. "
+        "Null when nothing is staged or the model could not give one; see opinion_error.",
+    )
+
+    opinion_error: str | None = Field(
+        default=None,
+        description="Why there is no opinion, when one was wanted. The report is still valid.",
     )

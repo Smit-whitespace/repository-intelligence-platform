@@ -30,7 +30,7 @@ from app.review.opinion.models import (
     Progress,
     SecondLook,
 )
-from app.review.opinion.parse import RawProblem, parse_review, parse_verdict
+from app.review.opinion.parse import RawProblem, RawReview, parse_review, parse_verdict
 from app.review.opinion.prompts import first_request, second_request
 
 MAX_SECOND_LOOKS = 6
@@ -76,20 +76,19 @@ class OpinionReviewer:
 
         started = time.monotonic()
         if not change.parts:
-            yield self._opinion(change, [], [], set(), started)
+            yield self._opinion(change, [], set(), started)
             return
 
         first = self._model.first_look()
         found: list[_Found] = []
         total_parts = len(change.parts)
         for number, part in enumerate(change.parts, start=1):
-            answer = None
+            answer = RawReview([], [], readable=False)
             for _ in range(2):
                 yield Progress(step="reading", number=number, total=total_parts)
                 answer = parse_review(first.generate(first_request(part)).content)
                 if answer.readable:
                     break
-            assert answer is not None
             found.append(
                 _Found(
                     part,
@@ -124,13 +123,12 @@ class OpinionReviewer:
                 look = SecondLook.CONFIRMED if verdict else SecondLook.REJECTED
                 checked[(part_index, problem_index)] = _Checked(look, explanation)
 
-        yield self._opinion(change, found, queue, set(changed()), started, checked)
+        yield self._opinion(change, found, set(changed()), started, checked)
 
     def _opinion(
         self,
         change: Change,
         found: list[_Found],
-        queue: list[tuple[int, int]],
         stale: set[str],
         started: float,
         checked: dict[tuple[int, int], _Checked] | None = None,
@@ -155,7 +153,15 @@ class OpinionReviewer:
                     )
                 )
 
-        cited = {label for line in (*lines, *problems) for label in line.labels}
+        # Only a line that points at something shows its code: a cited line, or
+        # one that was cited until the file changed. A line with no label, too
+        # many, or one the part does not hold points at nothing.
+        cited = {
+            label
+            for line in (*lines, *problems)
+            if line.status is ClaimStatus.CITED or line.reason is UnverifiedReason.STALE
+            for label in line.labels
+        }
         files, left_out = _files_and_left_out(change, found)
         return Opinion(
             model=self._model.name,

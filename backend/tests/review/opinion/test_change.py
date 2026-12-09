@@ -668,3 +668,47 @@ def test_the_new_masking_rules_are_linear_on_very_long_lines() -> None:
             started = time.perf_counter()
             mask_hunk(path, [DiffLine("added", 1, shape)])
             assert time.perf_counter() - started < 1.5, shape[:20]
+
+
+# --- protected folders -------------------------------------------------------
+
+
+def test_files_in_protected_folders_are_left_out_like_secret_files(
+    repo: Path, stage: Stage
+) -> None:
+    git(repo, "config", "core.excludesFile", "")
+    stage(
+        {
+            ".rip/notes.py": "inside_rip = 1\n",
+            ".local_openclaw/old.py": "inside_old = 1\n",
+            "pkg/.RIP/deep.py": "inside_deep = 1\n",
+            "kept.py": "visible = 1\n",
+        }
+    )
+
+    change = read_staged_change(repo)
+    seen = _seen(change)
+
+    assert "inside_" not in seen
+    assert "visible = 1" in seen
+    reasons = _reasons(change)
+    assert reasons[".rip/notes.py"] is LeftOutReason.SECRET
+    assert reasons[".local_openclaw/old.py"] is LeftOutReason.SECRET
+    assert reasons["pkg/.RIP/deep.py"] is LeftOutReason.SECRET
+    assert "kept.py" not in reasons
+
+
+def test_a_rename_out_of_a_protected_folder_is_left_out() -> None:
+    file = FileDiff(
+        path="moved.py",
+        old_path=".rip/index/state.py",
+        hunks=(Hunk((DiffLine("added", 1, "x = 1"),)),),
+        is_binary=False,
+        is_submodule=False,
+        is_deleted=False,
+    )
+
+    change = build_change([file])
+
+    assert change.parts == []
+    assert _reasons(change) == {"moved.py": LeftOutReason.SECRET}

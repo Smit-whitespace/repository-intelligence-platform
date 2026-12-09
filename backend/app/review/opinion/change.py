@@ -13,6 +13,7 @@ from math import ceil
 from pathlib import Path, PurePosixPath
 
 from app.core.security.secret_files import is_secret_like_name
+from app.core.storage.locations import is_protected_path
 from app.core.tokens import count_tokens
 from app.review.diff import DiffLine, FileDiff, Hunk, parse_diff
 from app.review.git import list_staged, repo_root, staged_diff
@@ -162,7 +163,7 @@ def _gather(repo: Path) -> tuple[list[FileDiff], list[LeftOut]]:
     exclude: list[str] = []
     left_out: list[LeftOut] = []
     for item in list_staged(root):
-        if is_secret_staged(item):
+        if is_secret_staged(item) or _is_protected(item.path, item.old_path):
             exclude.append(item.path)
             if item.old_path is not None:
                 exclude.append(item.old_path)
@@ -171,12 +172,28 @@ def _gather(repo: Path) -> tuple[list[FileDiff], list[LeftOut]]:
     return files, left_out
 
 
+def _is_protected(path: str, old_path: str | None) -> bool:
+    """Is the path, or the one a rename came from, in a folder the workspace
+    never reads (``.rip``, its old names, ``.git``)? Such files are left out
+    like secret files, with the same reason."""
+
+    return any(
+        is_protected_path(Path(candidate))
+        for candidate in (path, old_path)
+        if candidate is not None
+    )
+
+
 def _skip_reason(file: FileDiff) -> LeftOutReason | None:
     pure = PurePosixPath(file.path)
     name = pure.name.lower()
-    if is_secret_like_name(pure.name) or (
-        file.old_path is not None
-        and is_secret_like_name(PurePosixPath(file.old_path).name)
+    if (
+        is_secret_like_name(pure.name)
+        or (
+            file.old_path is not None
+            and is_secret_like_name(PurePosixPath(file.old_path).name)
+        )
+        or _is_protected(file.path, file.old_path)
     ):
         return LeftOutReason.SECRET
     if file.is_submodule:

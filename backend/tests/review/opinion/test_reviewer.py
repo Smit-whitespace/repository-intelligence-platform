@@ -524,3 +524,71 @@ def test_review_staged_opinion_reads_the_index_and_notices_changes(repo: Path) -
     assert isinstance(opinion, Opinion)
     assert opinion.files == ["a.py"]
     assert opinion.changes[0].reason is UnverifiedReason.STALE
+
+
+def _four_hunks() -> Change:
+    change = build_change(
+        [
+            FileDiff(
+                "a.py",
+                None,
+                tuple(_edit("a.py", f"x = {n}", f"x = {n + 1}", 10 + n * 40) for n in range(4)),
+                False,
+                False,
+                False,
+            )
+        ]
+    )
+    assert change.parts[0].labels == ["E1", "E2", "E3", "E4"]
+    return change
+
+
+_UNCITED_AND_CITED = "\n".join(
+    [
+        "BEHAVIOUR",
+        "- [E1] Before: a. Now: b.",
+        "- [E9] Before: c. Now: d.",
+        "",
+        "PROBLEMS",
+        "PROBLEM: It breaks [E3, E4, E1, E2]",
+        "FAILS WHEN: x",
+        "PROBLEM: It also breaks [E3] and [E9]",
+        "FAILS WHEN: y",
+        "PROBLEM: It loses data [E2]",
+        "FAILS WHEN: z",
+    ]
+)
+
+
+def test_excerpts_hold_only_lines_that_are_cited() -> None:
+    setup = Setup([_UNCITED_AND_CITED], [_verdict("CONFIRMED")] * 3)
+
+    _, opinion = _run(_four_hunks(), setup)
+
+    # E3 and E4 are named only by lines that point at nothing in particular.
+    assert list(opinion.excerpts) == ["E1", "E2"]
+
+
+def test_a_stale_line_keeps_its_excerpt_and_a_line_without_a_reason_to_show_does_not() -> None:
+    setup = Setup([_UNCITED_AND_CITED], [_verdict("CONFIRMED")] * 3)
+
+    _, opinion = _run(_four_hunks(), setup, changed={"a.py"})
+
+    assert opinion.problems[2].reason is UnverifiedReason.STALE
+    assert list(opinion.excerpts) == ["E1", "E2"]
+
+
+def test_a_problem_citing_its_own_part_and_another_sends_only_its_own_code() -> None:
+    change = _three_parts()
+    own, other = _first(change, 1), _first(change, 0)
+    setup = Setup(
+        [_answer(), _answer((f"It breaks [{own}] and [{other}]", "x")), _answer()],
+        [_verdict("CONFIRMED")],
+    )
+
+    _, opinion = _run(change, setup)
+
+    sent = "\n".join(message.content for message in setup.log[-1][1].messages)
+    assert change.excerpts[own].text.splitlines()[1][1:] in sent
+    assert change.excerpts[other].text.splitlines()[1][1:] not in sent
+    assert opinion.problems[0].reason is UnverifiedReason.UNKNOWN

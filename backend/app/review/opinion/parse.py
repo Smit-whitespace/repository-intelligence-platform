@@ -27,7 +27,9 @@ _HEADING = re.compile(
 _PROBLEM = re.compile(r"problem[\s\d#]{0,6}(?:\([^)\n]{0,30}\))?[*_]{0,4}\s{0,5}:", re.IGNORECASE)
 # Without a colon, only where a problem is expected ("PROBLEM x [E1]").
 _PROBLEM_BARE = re.compile(r"problem(?=[\s\d#*_(])[\s\d#]{0,6}(?:\([^)\n]{0,30}\))?[*_]{0,4}\s{0,5}", re.IGNORECASE)
-_PROBLEM_IN_PROSE = re.compile(r"PROBLEM[\s\d#]{0,6}[*_]{0,4}\s{0,5}:")
+# "The PROBLEM: x": the only place a problem may start after a few words. Further
+# into a sentence it is prose ("the code above has a PROBLEM: it is risky").
+_PROBLEM_AFTER_THE = re.compile(r"the\s{1,3}PROBLEM[\s\d#]{0,6}[*_]{0,4}\s{0,5}:", re.IGNORECASE)
 _FAILS_WHEN = re.compile(r"fails\s{1,5}when[*_]{0,4}\s{0,5}:", re.IGNORECASE)
 # At the start of a line the colon may be missing ("FAILS WHEN y", "FAILS WHEN - y").
 _FAILS_WHEN_START = re.compile(r"fails\s{1,5}when\b[*_]{0,4}\s{0,5}[:\-\u2013\u2014]?\s{0,5}", re.IGNORECASE)
@@ -123,13 +125,12 @@ def parse_review(answer: str) -> RawReview:
             open_draft = None
             explicit_none = True
             continue
-        problem = _PROBLEM.match(stripped) or (in_problems and _PROBLEM_BARE.match(stripped))
-        prose = _PROBLEM_IN_PROSE.search(stripped) if in_problems and not problem else None
-        if problem or prose:
+        problem = _PROBLEM.match(stripped)
+        if problem is None and in_problems:
+            problem = _PROBLEM_BARE.match(stripped) or _PROBLEM_AFTER_THE.match(stripped)
+        if problem is not None:
             close_change()
-            match = problem or prose
-            assert match is not None
-            open_draft = start(stripped[match.end() :])
+            open_draft = start(stripped[problem.end() :])
             continue
         fails = _FAILS_WHEN_START.match(stripped)
         if fails and (in_problems or open_draft is not None):

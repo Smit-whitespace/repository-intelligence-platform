@@ -102,3 +102,25 @@ def test_in_at_the_start_of_ordinary_text_is_kept() -> None:
     review = parse_review("BEHAVIOUR\n- In the loop it was removed [E1].")
 
     assert review.changes[0].text == "In the loop it was removed."
+
+
+def test_problem_in_the_middle_of_prose_after_a_closed_problem_starts_nothing() -> None:
+    answer = (
+        "PROBLEMS\nPROBLEM: x [E1]\nFAILS WHEN: empty\n\n"
+        "The code above has a PROBLEM: it is risky [E2].\n"
+        "Another PROBLEM: it is slow [E3]."
+    )
+
+    review = parse_review(answer)
+
+    assert [p.text for p in review.problems] == ["x"]
+
+
+@pytest.mark.parametrize(
+    "line",
+    ["PROBLEM: y [E2]", "- PROBLEM: y [E2]", "2. PROBLEM: y [E2]", "The PROBLEM: y [E2]", "**PROBLEM:** y [E2]"],
+)
+def test_problem_at_the_start_after_a_bullet_or_after_the_starts_one(line: str) -> None:
+    review = parse_review(f"PROBLEMS\nPROBLEM: x [E1]\nFAILS WHEN: empty\n\n{line}\nFAILS WHEN: b")
+
+    assert [p.text for p in review.problems] == ["x", "y"]

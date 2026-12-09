@@ -340,6 +340,19 @@ def test_a_part_unreadable_twice_leaves_its_files_out() -> None:
     assert opinion.left_out == [LeftOut(path="b.py", reason=LeftOutReason.UNREADABLE)]
 
 
+def test_a_part_still_unreadable_after_the_second_try_keeps_its_changes() -> None:
+    change = _single()
+    cut_off = "BEHAVIOUR\n- [E1] Before: a. Now: b."
+    setup = Setup([cut_off, cut_off])
+
+    _, opinion = _run(change, setup)
+
+    assert [(c.text, c.labels) for c in opinion.changes] == [("Before: a. Now: b.", ["E1"])]
+    assert opinion.problems == []
+    assert opinion.files == []
+    assert opinion.left_out == [LeftOut(path="a.py", reason=LeftOutReason.UNREADABLE)]
+
+
 def test_a_file_shown_by_another_part_is_not_left_out() -> None:
     change = build_change([_new_file("big.py", 1, count=250)])
     assert len(change.parts) > 1

@@ -94,7 +94,7 @@ class OpinionReviewer:
                 _Found(
                     part,
                     [(line.text, line.labels) for line in answer.changes],
-                    answer.problems if answer.readable else [],
+                    answer.problems,
                     answer.readable,
                 )
             )

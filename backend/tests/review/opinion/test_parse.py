@@ -169,8 +169,18 @@ def test_a_cut_off_last_problem_is_kept_without_its_fails_when() -> None:
     assert review.readable
 
 
-def test_changes_alone_are_readable() -> None:
-    assert parse_review("BEHAVIOUR\n- [E1] Before: a. Now: b.").readable
+def test_changes_alone_are_not_readable_but_are_kept() -> None:
+    review = parse_review("BEHAVIOUR\n- [E1] Before: a. Now: b.")
+
+    assert not review.readable
+    assert _labels(review.changes) == [["E1"]]
+
+
+def test_changes_and_a_problems_section_nobody_could_read_are_not_readable() -> None:
+    review = parse_review("BEHAVIOUR\n- [E1] a\nPROBLEMS\n??? (garbled)")
+
+    assert not review.readable
+    assert _labels(review.changes) == [["E1"]]
 
 
 @pytest.mark.parametrize(

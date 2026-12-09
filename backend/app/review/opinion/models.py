@@ -5,9 +5,11 @@ without the model stays on the standard library.
 """
 
 from enum import StrEnum
+from typing import Literal
 
 from pydantic import BaseModel, PrivateAttr
 
+from app.citations.models import ClaimStatus, UnverifiedReason
 from app.review.diff import FileDiff
 
 
@@ -67,3 +69,41 @@ class Change(BaseModel):
 
     _prints: dict[str, str] = PrivateAttr(default_factory=dict)
     """Path to a hash of the staged diff as it was read."""
+
+
+class SecondLook(StrEnum):
+    CONFIRMED = "confirmed"
+    REJECTED = "rejected"
+    NOT_CHECKED = "not checked again"
+
+
+class OpinionLine(BaseModel):
+    text: str
+    labels: list[str]
+    status: ClaimStatus
+    reason: UnverifiedReason | None = None
+
+
+class Problem(OpinionLine):
+    fails_when: str
+    second_look: SecondLook
+    explanation: str
+
+
+class Opinion(BaseModel):
+    model: str
+    runs_on: str
+    changes: list[OpinionLine]
+    problems: list[Problem]
+    excerpts: dict[str, ChangeExcerpt]
+    """Only the excerpts the lines cite."""
+
+    files: list[str]
+    left_out: list[LeftOut]
+    seconds: float
+
+
+class Progress(BaseModel):
+    step: Literal["reading", "checking"]
+    number: int
+    total: int

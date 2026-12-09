@@ -14,6 +14,8 @@ from app.citations.models import ClaimStatus
 from app.review.opinion.models import (
     Change,
     ChangeExcerpt,
+    LeftOut,
+    LeftOutReason,
     Opinion,
     OpinionLine,
     Problem,
@@ -65,6 +67,7 @@ def _opinion(
     model: str = "model-a",
     changes: tuple[tuple[str, bool], ...] = (),
     problems: tuple[SecondLook, ...] = (),
+    left_out: tuple[LeftOutReason, ...] = (),
 ) -> Opinion:
     """Lines are (text, cited); the problems are one each, with this second look."""
 
@@ -96,7 +99,7 @@ def _opinion(
         ],
         excerpts={"E1": excerpt},
         files=["app/a.py"],
-        left_out=[],
+        left_out=[LeftOut(path="app/b.py", reason=reason) for reason in left_out],
         seconds=1.0,
     )
 
@@ -118,10 +121,13 @@ class Fake:
         return _opinion(changes=(("f now adds one", True),))
 
 
-def _run(cases: list[Case], path: Path, review: Fake, model: str = "model-a", only: str | None = None) -> None:
+def _run(
+    cases: list[Case], path: Path, review: Fake, model: str = "model-a",
+    only: str | None = None, commit: str = "abc123", mixed_code: bool = False,
+) -> None:
     run_cases(
         cases, path, set_name="holdout", model=model, runs_on="this machine",
-        review=review, commit="abc123", only=only, say=lambda text: None,
+        review=review, commit=commit, only=only, mixed_code=mixed_code, say=lambda text: None,
     )
 
 
@@ -248,15 +254,40 @@ def test_a_file_of_another_model_is_refused(repo: Path, tmp_path: Path) -> None:
         _run(cases, path, Fake(), model="model-b")
 
 
-def test_a_new_code_commit_is_added_to_the_file(repo: Path, tmp_path: Path) -> None:
+def test_another_code_commit_is_refused_unless_mixed_code_is_given(repo: Path, tmp_path: Path) -> None:
     cases = fix_cases(repo, [FixCase(_sha(repo), "f adds one where it should not.")])
     path = tmp_path / "run.json"
     _run(cases, path, Fake([RuntimeError("x")]))
-    run_cases(
-        cases, path, set_name="holdout", model="model-a", runs_on="this machine",
-        review=Fake(), commit="def456", say=lambda text: None,
-    )
-    assert json.loads(path.read_text(encoding="utf-8"))["commits"] == ["abc123", "def456"]
+    before = path.read_text(encoding="utf-8")
+    with pytest.raises(SystemExit, match="--mixed-code"):
+        _run(cases, path, Fake(), commit="def456")
+    assert path.read_text(encoding="utf-8") == before
+    _run(cases, path, Fake(), commit="def456", mixed_code=True)
+    data = json.loads(path.read_text(encoding="utf-8"))
+    assert data["commits"] == ["abc123", "def456"]
+    # Each case says which code it was reviewed with.
+    assert [record["commit"] for record in data["cases"].values()] == ["def456", "abc123"]
+
+
+def test_a_change_with_nothing_to_review_is_a_failed_case(repo: Path, tmp_path: Path) -> None:
+    # The only changed files are a test and prose: no source change, no parts.
+    (repo / "tests" / "test_a.py").write_text("def test_f():\n    assert f(1) == 3\n", encoding="utf-8")
+    (repo / "README.md").write_text("three\n", encoding="utf-8")
+    _git(repo, "commit", "-q", "-am", "docs and tests only")
+    cases = fix_cases(repo, [FixCase(_sha(repo), "Nothing is wrong in a change that has no source.")])
+    review = Fake()
+    path = tmp_path / "run.json"
+    _run(cases, path, review)
+    assert review.seen == []
+    for record in json.loads(path.read_text(encoding="utf-8"))["cases"].values():
+        assert "nothing to review" in record["error"] and record["opinion"] is None
+
+
+def test_the_run_file_stores_how_many_cases_the_set_has(repo: Path, tmp_path: Path) -> None:
+    cases = fix_cases(repo, [FixCase(_sha(repo), "f adds one where it should not.")])
+    path = tmp_path / "run.json"
+    _run(cases, path, Fake(), only=cases[0].name)
+    assert json.loads(path.read_text(encoding="utf-8"))["expected"] == {"bug": 1, "fine": 1}
 
 
 def test_only_runs_the_named_case(repo: Path, tmp_path: Path) -> None:
@@ -332,8 +363,7 @@ def test_sampling_again_never_touches_existing_labels(repo: Path, tmp_path: Path
     run = _finished_run(repo, tmp_path)
     out = tmp_path / "labels"
     sample([run], out, size=50)
-    (out / "case-labels.json").write_text('{"c01": {"change_names_bug": true}}', encoding="utf-8")
-    (out / "line-labels.json").write_text('{"l01": "correct"}', encoding="utf-8")
+    _label_everything(out, change=True, problem=True, line="correct")
     before = {name: (out / name).read_text(encoding="utf-8") for name in sorted(path.name for path in out.iterdir())}
     with pytest.raises(SystemExit, match="already"):
         sample([run], out, size=50)
@@ -351,33 +381,74 @@ def _label_everything(out: Path, *, change: bool, problem: bool, line: str) -> N
     (out / "line-labels.json").write_text(json.dumps({item["id"]: line for item in lines}), encoding="utf-8")
 
 
-def test_the_summary_counts_from_a_hand_made_run(tmp_path: Path) -> None:
+def _hand_made_run(tmp_path: Path, *, expected: dict[str, int] | None) -> Path:
+    """Three buggy changes expected (one not run) and four fine ones (one of each outcome)."""
+
     def case(kind: str, opinion_data: dict[str, object] | None, seconds: float, error: str | None = None) -> dict[str, object]:
         return {"kind": kind, "bug": "A bug." if kind == "bug" else None, "model": "m",
-                "seconds": seconds, "error": error, "opinion": opinion_data}
+                "seconds": seconds, "error": error, "opinion": opinion_data, "parts": 1, "commit": "abc"}
 
-    def data(problems: list[str], lines: list[bool]) -> dict[str, object]:
+    def data(problems: list[str], lines: list[bool], left: tuple[LeftOutReason, ...] = ()) -> dict[str, object]:
         return _opinion("m", tuple(("l", cited) for cited in lines), tuple(
-            SecondLook(look) for look in problems)).model_dump(mode="json")
+            SecondLook(look) for look in problems), left).model_dump(mode="json")
 
-    run = {
+    run: dict[str, object] = {
         "set": "holdout", "model": "m", "runs_on": "this machine", "commits": ["abc"],
         "cases": {
             "a-bug": case("bug", data(["confirmed"], [True, True]), 10.0),
             "b-bug": case("bug", data([], [True, False]), 30.0),
             "a-fine": case("fine", data(["confirmed", "rejected"], [True]), 20.0),
-            "b-fine": case("fine", data(["rejected"], [True]), 40.0),
-            "c-fine": case("fine", None, 0.0, "the model stopped"),
+            "b-fine": case("fine", data(["rejected"], [True], (LeftOutReason.LIMIT,)), 40.0),
+            "c-fine": case("fine", data([], [], (LeftOutReason.UNREADABLE,)), 5.0),
+            "d-fine": case("fine", None, 0.0, "the model stopped"),
         },
     }
+    if expected is not None:
+        run["expected"] = expected
     path = tmp_path / "run.json"
     path.write_text(json.dumps(run), encoding="utf-8")
+    return path
+
+
+def test_the_summary_counts_every_case_the_set_has(tmp_path: Path) -> None:
+    path = _hand_made_run(tmp_path, expected={"bug": 3, "fine": 4})
     text = summary([path], None)
+    # A half-run file says so first, with the numbers over what was expected.
+    assert text.startswith("INCOMPLETE: 5 of 7 reviewed\n")
     assert "holdout / m (this machine)" in text
-    assert "fine changes with a shown problem: 1 of 2" in text
+    assert "fine changes (4): shown problem 1, no problem 1, no clear answer 1, failed 1, not run 0" in text
+    assert "changes only partly reviewed (a file left out, for example over the size limit): 1" in text
     assert '"what changed" lines cited: 5 of 6' in text
-    assert "seconds per change: median 25.0, slowest 40.0" in text
-    assert "failed, to be run again: 1" in text
+    assert "seconds per change: median 20.0, slowest 40.0 (5 changes)" in text
+
+
+def test_a_complete_file_has_no_incomplete_line(repo: Path, tmp_path: Path) -> None:
+    assert "INCOMPLETE" not in summary([_finished_run(repo, tmp_path)], None)
+
+
+def test_bug_rates_are_over_all_buggy_cases_so_misses_count(tmp_path: Path) -> None:
+    path = _hand_made_run(tmp_path, expected={"bug": 3, "fine": 4})
+    out = tmp_path / "labels"
+    out.mkdir()
+    key = {"set": "holdout", "model": "m"}
+    (out / "key.json").write_text(json.dumps({
+        "cases": {"c001": {**key, "case": "a-bug"}, "c002": {**key, "case": "b-bug"}}, "lines": {},
+    }), encoding="utf-8")
+    (out / "case-labels.json").write_text(json.dumps({
+        "c001": {"change_names_bug": True, "problem_names_bug": True},
+        "c002": {"change_names_bug": False, "problem_names_bug": False},
+    }), encoding="utf-8")
+    text = summary([path], out)
+    # The third buggy change was never run: a miss, not left out of the count.
+    assert 'bug named in a "what changed" line: 1 of 3' in text
+    assert "bug named in a shown problem: 1 of 3" in text
+    assert "bug named in either: 1 of 3" in text
+
+
+def test_a_file_without_a_stored_count_still_counts_what_it_holds(tmp_path: Path) -> None:
+    text = summary([_hand_made_run(tmp_path, expected=None)], None)
+    assert text.startswith("INCOMPLETE: 5 of 6 reviewed\n")
+    assert "bug named in either: not labelled" in text
 
 
 def test_labels_make_the_numbers_that_need_them(repo: Path, tmp_path: Path) -> None:
@@ -386,8 +457,9 @@ def test_labels_make_the_numbers_that_need_them(repo: Path, tmp_path: Path) -> N
     sample([run], out, size=50)
     _label_everything(out, change=True, problem=False, line="correct")
     text = summary([run], out)
-    assert "bug named by a shown problem: 0 of 1" in text
-    assert "bug named by a shown problem or a line: 1 of 1" in text
+    assert 'bug named in a "what changed" line: 1 of 1' in text
+    assert "bug named in a shown problem: 0 of 1" in text
+    assert "bug named in either: 1 of 1" in text
     assert "correct lines: 2 of 2" in text
 
 
@@ -395,11 +467,12 @@ def test_numbers_without_labels_say_not_labelled(repo: Path, tmp_path: Path) -> 
     run = _finished_run(repo, tmp_path)
     for directory in (None, tmp_path / "empty"):
         text = summary([run], directory)
-        assert "bug named by a shown problem: not labelled" in text
-        assert "bug named by a shown problem or a line: not labelled" in text
+        assert 'bug named in a "what changed" line: not labelled' in text
+        assert "bug named in a shown problem: not labelled" in text
+        assert "bug named in either: not labelled" in text
         assert "correct lines: not labelled" in text
     # What needs no label is still counted.
-    assert "fine changes with a shown problem: 1 of 1" in summary([run], None)
+    assert "fine changes (1): shown problem 1, no problem 0" in summary([run], None)
 
 
 def test_half_labelled_lines_say_how_many_are_missing(repo: Path, tmp_path: Path) -> None:
@@ -427,5 +500,23 @@ def test_external_prints_shown_problems_per_change(tmp_path: Path) -> None:
     )
     text = summary([path], None)
     assert "shown problems per change: 0.50 (1 over 2 changes)" in text
+    assert "external changes (2): shown problem 1, no problem 1, no clear answer 0, failed 0, not run 0" in text
     assert "bug named" not in text
+
+
+def test_an_unreadable_review_is_not_a_clean_one(tmp_path: Path) -> None:
+    folder = tmp_path / "ext"
+    folder.mkdir()
+    diff = "diff --git a/a.py b/a.py\n--- a/a.py\n+++ b/a.py\n@@ -1 +1 @@\n-x = 1\n+x = 2\n"
+    for name in ("one", "two"):
+        (folder / f"{name}.diff").write_text(diff, encoding="utf-8")
+    path = tmp_path / "ext.json"
+    unreadable = _opinion("m", left_out=(LeftOutReason.UNREADABLE,))
+    run_cases(
+        opinion.external_case_list(folder), path, set_name="external", model="m", runs_on="this machine",
+        review=Fake([unreadable, RuntimeError("stopped")]), commit="abc", say=lambda text: None,
+    )
+    text = summary([path], None)
+    assert text.startswith("INCOMPLETE: 1 of 2 reviewed\n")
+    assert "external changes (2): shown problem 0, no problem 0, no clear answer 1, failed 1, not run 0" in text
 

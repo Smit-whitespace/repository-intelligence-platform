@@ -26,15 +26,16 @@ import random
 import statistics
 import sys
 import time
+from collections import Counter
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from typing import Any
 
 from app.review.diff import parse_diff
-from app.review.git import GitError, StagedPath, run_git
-from app.review.opinion.change import CONTEXT_LINES, _PROSE_SUFFIXES, build_change
-from app.review.opinion.models import Change, Opinion
+from app.review.git import DIFF_OPTIONS, GitError, StagedPath, run_git
+from app.review.opinion.change import CONTEXT_LINES, PROSE_SUFFIXES, build_change
+from app.review.opinion.models import Change, LeftOutReason, Opinion
 from app.review.opinion.reviewer import OpinionReviewer
 from app.review.paths import classify_path
 from app.review.secrets import is_secret_staged
@@ -69,16 +70,11 @@ _KEY_FILE = "key.json"
 _CASE_LABELS_FILE = "case-labels.json"
 _LINE_LABELS_FILE = "line-labels.json"
 
-# The same flags the staged diff is read with, so a commit reads like a staged change.
-_DIFF_FLAGS = [
-    "--no-ext-diff",
-    "--no-textconv",
-    "--no-color",
-    "--src-prefix=a/",
-    "--dst-prefix=b/",
-]
-
 Review = Callable[[Change], Opinion]
+
+
+class NothingToReview(Exception):
+    """A change with no parts: no request would be made, so it must not look like a clean review."""
 
 
 @dataclass(frozen=True)
@@ -99,7 +95,7 @@ def _is_source(path: str) -> bool:
 
     return (
         not classify_path(path).is_test
-        and PurePosixPath(path).suffix.lower() not in _PROSE_SUFFIXES
+        and PurePosixPath(path).suffix.lower() not in PROSE_SUFFIXES
     )
 
 
@@ -128,7 +124,7 @@ def commit_change(repo: Path, sha: str, *, reverse: bool) -> Change:
     old, new = (sha, parent) if reverse else (parent, sha)
     text = run_git(
         repo,
-        ["diff", f"-U{CONTEXT_LINES}", "-M", "-C", *_DIFF_FLAGS, old, new, "--", *specs],
+        ["diff", f"-U{CONTEXT_LINES}", "-M", "-C", *DIFF_OPTIONS, old, new, "--", *specs],
     )
     return build_change(parse_diff(text))
 
@@ -218,9 +214,16 @@ def run_cases(
     review: Review,
     commit: str,
     only: str | None = None,
+    mixed_code: bool = False,
     say: Callable[[str], None] = print,
 ) -> None:
-    """Review every case not finished in ``path``, saving after each."""
+    """Review every case not finished in ``path``, saving after each.
+
+    The file keeps how many cases the whole set has, even when ``only`` runs one,
+    so every rate can be put over what was expected. It continues only under the
+    code commit it was started with, unless ``mixed_code``: results from two
+    versions of the code are not one measurement.
+    """
 
     chosen = [case for case in cases if only is None or case.name == only]
     if not chosen:
@@ -237,15 +240,24 @@ def run_cases(
                 )
     else:
         data = {"set": set_name, "model": model, "runs_on": runs_on, "commits": [], "cases": {}}
+    data["expected"] = dict(Counter(case.kind for case in cases))
 
     for case in chosen:
         if _is_finished(data["cases"].get(case.name)):
             say(f"{case.name}: done before")
             continue
         if commit not in data["commits"]:
+            if data["commits"] and not mixed_code:
+                raise SystemExit(
+                    f"{path} was made with the code at {', '.join(data['commits'])}, "
+                    f"and this is {commit}. Results from two versions of the code are not "
+                    "one measurement: use a new file, or pass --mixed-code to continue anyway."
+                )
             data["commits"].append(commit)
         record: dict[str, Any] = {
             "kind": case.kind,
+            "commit": commit,
+            "parts": 0,
             "bug": case.bug,
             "model": model,
             "seconds": 0.0,
@@ -255,10 +267,18 @@ def run_cases(
         started = time.monotonic()
         try:
             change = case.build()
+            record["parts"] = len(change.parts)
+            if not change.parts:
+                raise NothingToReview(
+                    "nothing to review: no source change was left to show the model (only tests, prose or files "
+                    "the review leaves out)"
+                )
             started = time.monotonic()
             record["opinion"] = review(change).model_dump(mode="json")
         except Exception as error:
-            record["error"] = f"{type(error).__name__}: {error}"
+            record["error"] = (
+                str(error) if isinstance(error, NothingToReview) else f"{type(error).__name__}: {error}"
+            )
         record["seconds"] = round(time.monotonic() - started, 1)
         data["cases"][case.name] = record
         _save(path, data)
@@ -443,59 +463,138 @@ def _summarize(
     case_labels: dict[str, Any],
     line_labels: dict[str, Any],
 ) -> str:
+    """One block per run file. Every rate is over the cases the set has, never over the finished ones."""
+
     records: dict[str, dict[str, Any]] = data["cases"]
+    expected = _expected(data)
+    total = sum(expected.values())
     done = {name: record for name, record in records.items() if _is_finished(record)}
     failed = len(records) - len(done)
-    out = [f"{data['set']} / {data['model']} ({data['runs_on']})"]
-    out.append(f"  changes reviewed: {len(done)}" + (f", failed, to be run again: {failed}" if failed else ""))
+    not_run = total - len(records)
 
-    buggy = [name for name, record in done.items() if record["kind"] in _WITH_A_BUG]
+    out = []
+    if failed or not_run:
+        out.append(f"INCOMPLETE: {len(done)} of {total} reviewed")
+    out.append(f"{data['set']} / {data['model']} ({data['runs_on']})")
+    out.append(f"  changes reviewed: {len(done)} of {total} (failed: {failed}, not run: {not_run})")
+
+    buggy = sum(expected.get(kind, 0) for kind in _WITH_A_BUG)
     if buggy:
-        answers = {
-            entry["case"]: case_labels[id_]
-            for id_, entry in key.get("cases", {}).items()
-            if (entry["set"], entry["model"]) == who and id_ in case_labels
-        }
-        marked = [
-            answers[name]
-            for name in buggy
-            if name in answers
-            and "problem_names_bug" in answers[name]
-            and "change_names_bug" in answers[name]
-        ]
-        missing = len(buggy) - len(marked)
-        by_problem = sum(1 for label in marked if label["problem_names_bug"])
-        by_either = sum(1 for label in marked if label["problem_names_bug"] or label["change_names_bug"])
-        out.append(f"  bug named by a shown problem: {_of(by_problem, len(marked), missing)}")
-        out.append(f"  bug named by a shown problem or a line: {_of(by_either, len(marked), missing)}")
+        out.extend(_bug_lines(who, key, case_labels, done, buggy))
 
-    fine = [record for record in done.values() if record["kind"] == "fine"]
-    if fine:
-        flagged = sum(1 for record in fine if _shown(record["opinion"]["problems"]))
-        out.append(f"  fine changes with a shown problem: {flagged} of {len(fine)}")
+    for kind in (FINE, EXTERNAL_KIND):
+        if expected.get(kind):
+            out.append(_outcomes(kind, expected[kind], records, done))
+    external_done = [record for record in done.values() if record["kind"] == EXTERNAL_KIND]
+    if expected.get(EXTERNAL_KIND):
+        shown = sum(len(_shown(record["opinion"]["problems"])) for record in external_done)
+        count = expected[EXTERNAL_KIND]
+        out.append(f"  shown problems per change: {shown / count:.2f} ({shown} over {count} changes)")
 
-    external = [record for record in done.values() if record["kind"] == "external"]
-    if external:
-        shown = sum(len(_shown(record["opinion"]["problems"])) for record in external)
-        out.append(
-            f"  shown problems per change: {shown / len(external):.2f} ({shown} over {len(external)} changes)"
-        )
+    partly = sum(1 for record in done.values() if _partly_reviewed(record))
+    out.append(
+        f"  changes only partly reviewed (a file left out, for example over the size limit): {partly}"
+    )
 
     lines = [line for record in done.values() for line in record["opinion"]["changes"]]
     cited = sum(1 for line in lines if line["status"] == "cited")
-    out.append(f'  "what changed" lines cited: {cited} of {len(lines)}')
+    out.append(f'  "what changed" lines cited: {cited} of {len(lines)} (in the reviews done)')
 
     sampled = [id_ for id_, entry in key.get("lines", {}).items() if (entry["set"], entry["model"]) == who]
     marked_lines = [line_labels[id_] for id_ in sampled if line_labels.get(id_) in ("correct", "wrong")]
     correct = sum(1 for label in marked_lines if label == "correct")
     out.append(f"  correct lines: {_of(correct, len(marked_lines), len(sampled) - len(marked_lines))}")
 
-    seconds = [record["seconds"] for record in done.values()]
-    if seconds:
+    # A change that made no request tells nothing about how long a review takes.
+    timed = [record["seconds"] for record in done.values() if record.get("parts", 1) > 0]
+    if timed:
         out.append(
-            f"  seconds per change: median {statistics.median(seconds):.1f}, slowest {max(seconds):.1f}"
+            f"  seconds per change: median {statistics.median(timed):.1f}, "
+            f"slowest {max(timed):.1f} ({len(timed)} changes)"
         )
     return "\n".join(out)
+
+
+def _expected(data: dict[str, Any]) -> dict[str, int]:
+    """How many cases of each kind the set has; for an old file, at least what it holds."""
+
+    held = Counter(record["kind"] for record in data["cases"].values())
+    stored: dict[str, int] = data.get("expected") or {}
+    return {kind: max(stored.get(kind, 0), held.get(kind, 0)) for kind in {*stored, *held}}
+
+
+def _unreadable(record: dict[str, Any]) -> bool:
+    return any(item["reason"] == LeftOutReason.UNREADABLE.value for item in record["opinion"]["left_out"])
+
+
+def _partly_reviewed(record: dict[str, Any]) -> bool:
+    """Files were left out for a reason of the change itself, such as the size limit."""
+
+    return any(item["reason"] != LeftOutReason.UNREADABLE.value for item in record["opinion"]["left_out"])
+
+
+def _bug_lines(
+    who: tuple[str, str],
+    key: dict[str, Any],
+    case_labels: dict[str, Any],
+    done: dict[str, dict[str, Any]],
+    buggy: int,
+) -> list[str]:
+    """How often the bug is named, over every buggy change the set has.
+
+    A change that failed or was never run named nothing, so it is a miss. A
+    review that could not be read in part still counts when a judged line names the bug.
+    """
+
+    answers = {
+        entry["case"]: case_labels[id_]
+        for id_, entry in key.get("cases", {}).items()
+        if (entry["set"], entry["model"]) == who and id_ in case_labels
+    }
+    reviewed = [name for name, record in done.items() if record["kind"] in _WITH_A_BUG]
+    marked = [
+        answers[name]
+        for name in reviewed
+        if "problem_names_bug" in answers.get(name, {}) and "change_names_bug" in answers[name]
+    ]
+    missing = len(reviewed) - len(marked)
+    rates = (
+        ('named in a "what changed" line', sum(1 for label in marked if label["change_names_bug"])),
+        ("named in a shown problem", sum(1 for label in marked if label["problem_names_bug"])),
+        (
+            "named in either",
+            sum(1 for label in marked if label["problem_names_bug"] or label["change_names_bug"]),
+        ),
+    )
+    if reviewed and not marked:
+        return [f"  bug {what}: not labelled" for what, _ in rates]
+    return [f"  bug {what}: {yes} of {buggy}" + (f" ({missing} not labelled)" if missing else "") for what, yes in rates]
+
+
+def _outcomes(
+    kind: str,
+    count: int,
+    records: dict[str, dict[str, Any]],
+    done: dict[str, dict[str, Any]],
+) -> str:
+    """Where each change of a kind ends up: exactly one of five, adding up to the set."""
+
+    shown = quiet = unclear = 0
+    for record in done.values():
+        if record["kind"] != kind:
+            continue
+        if _shown(record["opinion"]["problems"]):
+            shown += 1
+        elif _unreadable(record):
+            unclear += 1
+        else:
+            quiet += 1
+    failed = sum(1 for name, record in records.items() if record["kind"] == kind and name not in done)
+    not_run = count - shown - quiet - unclear - failed
+    return (
+        f"  {kind} changes ({count}): shown problem {shown}, no problem {quiet}, "
+        f"no clear answer {unclear}, failed {failed}, not run {not_run}"
+    )
 
 
 # --- the command -------------------------------------------------------------
@@ -513,6 +612,11 @@ def main(argv: Sequence[str] | None = None) -> None:
     run.add_argument("--set", required=True, choices=SETS, dest="set_name")
     run.add_argument("--json", required=True, type=Path, dest="json_path")
     run.add_argument("--only", help="run only the case with this name")
+    run.add_argument(
+        "--mixed-code",
+        action="store_true",
+        help="continue a file that was started under another version of the code",
+    )
     run.add_argument("--repo", type=Path, default=ROOT, help="the repository holding the fix commits")
 
     drawn = commands.add_parser("sample", help="write the cases and lines a judge labels")
@@ -545,6 +649,7 @@ def main(argv: Sequence[str] | None = None) -> None:
             review=review,
             commit=_code_commit(),
             only=args.only,
+            mixed_code=args.mixed_code,
         )
         print(f"Saved: {args.json_path}")
     elif args.command == "sample":

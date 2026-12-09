@@ -28,7 +28,7 @@ _SAFE_OPTIONS = (
     "core.quotepath=off",
 )
 
-_DIFF_OPTIONS = (
+DIFF_OPTIONS = (
     "--no-ext-diff",
     "--no-textconv",
     "--no-color",
@@ -143,7 +143,7 @@ def staged_diff(
     requested from git.
     """
 
-    args = ["diff", "--cached", f"-U{int(context)}", "-M", "-C", *_DIFF_OPTIONS]
+    args = ["diff", "--cached", f"-U{int(context)}", "-M", "-C", *DIFF_OPTIONS]
 
     if exclude:
         args.extend(["--", *(f":(exclude,literal){path}" for path in exclude)])

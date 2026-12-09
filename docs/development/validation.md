@@ -67,7 +67,7 @@ Some things only show in a browser: a selection hidden under another highlight, 
 
 ## Evaluation commands
 
-These measure quality rather than guard a merge. Run them from `backend/`. Each saves its result under `.eval-runs/`, which is not committed.
+These measure quality rather than guard a merge. Run them from `backend/`. The first three save their result under `.eval-runs/`, which is not committed; the model review below saves where `--json` says.
 
 ```bash
 uv run python -m eval --help
@@ -83,7 +83,7 @@ python -m eval.review.opinion sample --runs PATH... --dir DIR [--size 50]
 python -m eval.review.opinion summary --runs PATH... [--dir DIR]
 ```
 
-`run` saves after every case and continues an existing file; a file is only continued with the same set and model, and a case that failed is run again. `holdout` is the set to believe: its 24 fix commits were not looked at while the prompts were written, while `tuning` was. Each fix commit is reviewed reversed (the bug is back) and forward (the fix itself, where nothing is wrong). `sample` writes the cases and "what changed" lines to judge, without the model or set they came from, and refuses to draw again over an existing sample. Answers go in `case-labels.json` and `line-labels.json` in the same folder. `summary` prints `not labelled` for any number that needs an answer nobody gave.
+`run` saves after every case and continues an existing file; a file is only continued with the same set, model, place and version of the code (`--mixed-code` overrides the last), and a case that failed is run again. A change with no source to show the model counts as failed. Every rate is over the number of cases the set has, so a half-run file starts with `INCOMPLETE` and failed or unrun cases count as misses. `holdout` is the set to believe: its 24 fix commits were not looked at while the prompts were written, while `tuning` was. Each fix commit is reviewed reversed (the bug is back) and forward (the fix itself, where nothing is wrong). The external set is other people's diffs saved with 3 lines of context, not the 12 a staged change gets, so the model sees less around each change there. `sample` writes the cases and "what changed" lines to judge, without the model or set they came from, and refuses to draw again over an existing sample. Answers go in `case-labels.json` and `line-labels.json` in the same folder. `summary` prints `not labelled` for any number that needs an answer nobody gave.
 
 ## Pre-commit
 

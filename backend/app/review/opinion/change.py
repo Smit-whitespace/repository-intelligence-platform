@@ -34,7 +34,7 @@ MAX_PARTS = 8
 _LONG_LINE = 1000
 _KEPT_OF_LONG_LINE = 200
 _CUT_NOTE = " … (line cut)"
-_PROSE_SUFFIXES = frozenset({".md", ".mdx", ".rst", ".txt", ".adoc"})
+PROSE_SUFFIXES = frozenset({".md", ".mdx", ".rst", ".txt", ".adoc"})
 _LOCK_NAMES = frozenset(
     {"package-lock.json", "npm-shrinkwrap.json", "pnpm-lock.yaml", "go.sum"}
 )
@@ -176,7 +176,7 @@ def _skip_reason(file: FileDiff) -> LeftOutReason | None:
         return LeftOutReason.GENERATED
     if name in _LOCK_NAMES or name.endswith(".lock"):
         return LeftOutReason.LOCK
-    if pure.suffix.lower() in _PROSE_SUFFIXES:
+    if pure.suffix.lower() in PROSE_SUFFIXES:
         return LeftOutReason.PROSE
     if not any(line.side != "context" for hunk in file.hunks for line in hunk.lines):
         return LeftOutReason.EMPTY

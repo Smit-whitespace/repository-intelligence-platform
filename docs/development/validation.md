@@ -65,6 +65,26 @@ Some things only show in a browser: a selection hidden under another highlight, 
 - **It starts its own Vite server** on port 4179, so nothing needs to be running.
 - **CI runs it as its own step**, "Rendered checks", between Vitest and the build. It had not run in CI before Sprint 18's pull request, so that run is its first proof there.
 
+## Evaluation commands
+
+These measure quality rather than guard a merge. Run them from `backend/`. Each saves its result under `.eval-runs/`, which is not committed.
+
+```bash
+uv run python -m eval --help
+uv run python -m eval.citations --help
+uv run python -m eval.review --history-repo .. --limit 200
+```
+
+The model's review of a staged change is measured by `eval.review.opinion`. It calls the configured review model, so it needs that model running on this machine and is never part of CI:
+
+```bash
+python -m eval.review.opinion run --set tuning|holdout|planted|external --json PATH [--only NAME]
+python -m eval.review.opinion sample --runs PATH... --dir DIR [--size 50]
+python -m eval.review.opinion summary --runs PATH... [--dir DIR]
+```
+
+`run` saves after every case and continues an existing file; a file is only continued with the same set and model, and a case that failed is run again. `holdout` is the set to believe: its 24 fix commits were not looked at while the prompts were written, while `tuning` was. Each fix commit is reviewed reversed (the bug is back) and forward (the fix itself, where nothing is wrong). `sample` writes the cases and "what changed" lines to judge, without the model or set they came from, and refuses to draw again over an existing sample. Answers go in `case-labels.json` and `line-labels.json` in the same folder. `summary` prints `not labelled` for any number that needs an answer nobody gave.
+
 ## Pre-commit
 
 If pre-commit is installed:

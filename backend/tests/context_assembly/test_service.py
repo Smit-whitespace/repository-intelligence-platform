@@ -2,6 +2,7 @@
 
 from pathlib import Path
 
+from app.citations.claims import without_labels
 from app.chat.models import (
     ChatRole,
 )
@@ -51,6 +52,12 @@ def create_result(
 
 _CONTEXT_MSG_INDEX = 2
 _USER_MSG_INDEX = 3
+
+
+def code_only(context: str) -> str:
+    """The context as the code budget counts it: no labels, no closing reminder."""
+
+    return without_labels(context.partition("\n\nRemember:")[0])
 
 
 class TestDefaultContextAssembly:
@@ -551,6 +558,62 @@ class TestDefaultContextAssembly:
         assert "oversized" not in context
         assert "small relevant snippet" in context
 
+    def test_overview_leaves_out_files_the_budget_cut(
+        self,
+    ) -> None:
+        """The overview should name only files whose code is in the context."""
+
+        assembly = DefaultContextAssembly(
+            max_context_tokens=20,
+        )
+
+        response = assembly.assemble(
+            ContextAssemblyRequest(
+                query="test",
+                results=[
+                    create_result(
+                        chunk_id="large",
+                        content=" ".join(["oversized"] * 100),
+                        relative_path="large.py",
+                        similarity=0.9,
+                    ),
+                    create_result(
+                        chunk_id="small",
+                        content="small relevant snippet",
+                        relative_path="small.py",
+                        similarity=0.8,
+                    ),
+                ],
+            ),
+        )
+
+        overview = response.prompt.messages[1].content
+
+        assert "small.py" in overview
+        assert "large.py" not in overview
+
+    def test_special_token_text_does_not_fail(
+        self,
+    ) -> None:
+        """Source that mentions <|endoftext|> is ordinary text, not an error."""
+
+        assembly = DefaultContextAssembly()
+
+        response = assembly.assemble(
+            ContextAssemblyRequest(
+                query="test",
+                results=[
+                    create_result(
+                        content="END = '<|endoftext|>'",
+                    ),
+                ],
+            ),
+        )
+
+        context = response.prompt.messages[_CONTEXT_MSG_INDEX].content
+
+        assert "<|endoftext|>" in context
+
     def test_repository_context_stays_within_token_budget(
         self,
     ) -> None:
@@ -577,7 +640,7 @@ class TestDefaultContextAssembly:
 
         context = response.prompt.messages[_CONTEXT_MSG_INDEX].content
 
-        assert assembly._count_tokens(context) <= max_tokens
+        assert assembly._count_tokens(code_only(context)) <= max_tokens
 
     def test_context_budget_with_multiple_files_and_chunks(
         self,
@@ -620,4 +683,103 @@ class TestDefaultContextAssembly:
 
         context = response.prompt.messages[_CONTEXT_MSG_INDEX].content
 
-        assert assembly._count_tokens(context) <= max_tokens
+        assert assembly._count_tokens(code_only(context)) <= max_tokens
+
+class TestLabelledExcerpts:
+    """The code is shown as labelled excerpts, and labels cost no budget."""
+
+    def test_excerpts_are_labelled_in_order(self) -> None:
+        assembly = DefaultContextAssembly()
+        long_body = "\n".join(f"line {i}" for i in range(20))
+
+        response = assembly.assemble(
+            ContextAssemblyRequest(
+                query="test",
+                results=[
+                    create_result(chunk_id="a", content=long_body, relative_path="src/a.py", start_line=5, similarity=0.9),
+                    create_result(chunk_id="b", content="b_only()", relative_path="src/b.py", start_line=3, similarity=0.8),
+                ],
+            ),
+        )
+
+        context = response.prompt.messages[_CONTEXT_MSG_INDEX].content
+        excerpts = response.excerpts
+
+        assert [e.label for e in excerpts] == ["E1", "E2", "E3"]
+        assert [e.path for e in excerpts] == ["src/a.py", "src/a.py", "src/b.py"]
+        assert (excerpts[0].start_line, excerpts[0].end_line) == (5, 16)
+        assert (excerpts[2].start_line, excerpts[2].end_line) == (3, 3)
+        positions = [context.index(f"[{e.label}]\n{e.text}") for e in excerpts]
+        assert positions == sorted(positions)
+
+    def test_paths_are_posix(self) -> None:
+        response = DefaultContextAssembly().assemble(
+            ContextAssemblyRequest(
+                query="test",
+                results=[create_result(relative_path="src\\deep\\a.py")],
+            ),
+        )
+
+        assert all("\\" not in e.path for e in response.excerpts)
+
+    def test_labels_do_not_use_the_code_budget(self) -> None:
+        results = [
+            create_result(chunk_id="a", content="alpha()\nbeta()", relative_path="a.py", similarity=0.9),
+            create_result(chunk_id="b", content="gamma()\ndelta()", relative_path="b.py", similarity=0.8),
+        ]
+        roomy = DefaultContextAssembly(max_context_tokens=10000).assemble(
+            ContextAssemblyRequest(query="test", results=results),
+        )
+        unlabelled = code_only(roomy.prompt.messages[_CONTEXT_MSG_INDEX].content)
+        exact = DefaultContextAssembly()._count_tokens(unlabelled)  # noqa: SLF001
+
+        tight = DefaultContextAssembly(max_context_tokens=exact).assemble(
+            ContextAssemblyRequest(query="test", results=results),
+        )
+
+        assert [e.path for e in tight.excerpts] == [e.path for e in roomy.excerpts]
+
+    def test_blank_chunk_is_left_out(self) -> None:
+        response = DefaultContextAssembly().assemble(
+            ContextAssemblyRequest(
+                query="test",
+                results=[
+                    create_result(chunk_id="blank", content="\n\n", relative_path="blank.py", similarity=0.9),
+                    create_result(chunk_id="code", content="real()", relative_path="real.py", similarity=0.8),
+                ],
+            ),
+        )
+
+        assert [e.path for e in response.excerpts] == ["real.py"]
+        assert "blank.py" not in response.prompt.messages[1].content
+
+    def test_instruction_explains_the_labels(self) -> None:
+        response = DefaultContextAssembly().assemble(
+            ContextAssemblyRequest(query="test", results=[create_result()]),
+        )
+
+        assert (
+            "- The code is split into excerpts, each starting with a label such as [E1]. "
+            "End every sentence that names a file or code with the label of the excerpt it "
+            "comes from, for example: `main` starts the server [E3]."
+        ) in response.prompt.messages[0].content
+
+    def test_context_ends_with_the_reminder(self) -> None:
+        """Small models follow what they read last, so the request is repeated after the code."""
+
+        response = DefaultContextAssembly().assemble(
+            ContextAssemblyRequest(query="test", results=[create_result(content="last_line()")]),
+        )
+
+        assert response.prompt.messages[_CONTEXT_MSG_INDEX].content.endswith(
+            "last_line()\n\nRemember: give the direct answer, then a full explanation that "
+            "names every relevant file by path and every class and function involved. End "
+            "every sentence that names a file or code with its excerpt label, such as [E3]."
+        )
+
+    def test_no_context_has_no_excerpts(self) -> None:
+        response = DefaultContextAssembly().assemble(
+            ContextAssemblyRequest(query="test", results=[]),
+        )
+
+        assert response.excerpts == []

@@ -92,12 +92,18 @@ class ChromaVectorStore(VectorStore):
         self,
         chunks: Sequence[IndexedChunk],
     ) -> None:
-        """Store indexed chunks."""
+        """Store indexed chunks, replacing any record with the same id.
+
+        A chunk id does not include the project root, so after a project
+        folder moves, an unchanged file has the ids it had before. Chroma's
+        ``add`` ignores an id it already holds, which would leave that
+        record under the old root; ``upsert`` moves it to the current one.
+        """
 
         if not chunks:
             return
 
-        self._collection.add(
+        self._collection.upsert(
             ids=[chunk.chunk_id for chunk in chunks],
             documents=[chunk.content for chunk in chunks],
             embeddings=cast(

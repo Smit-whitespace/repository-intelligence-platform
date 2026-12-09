@@ -19,6 +19,10 @@ from mcp.server.mcpserver import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 from mcp.types import ToolAnnotations
 
+from app.chat.exceptions import ChatException
+from app.chat.models import ChatRequest
+from app.chat.service import ChatService
+from app.citations.checker import with_paths
 from app.core.version import APPLICATION_VERSION
 from app.editing.exceptions import EditingError
 from app.editing.proposal_service import ProposalService
@@ -30,7 +34,9 @@ from app.indexing.exceptions import IndexingError
 from app.indexing.freshness import IndexFreshness
 from app.indexing.models import FreshnessResult, IndexingResult, IndexStatus
 from app.indexing.service import IndexingService
+from app.llm.exceptions import ModelConfigurationError
 from app.mcp_server.models import (
+    AnsweredQuestion,
     ProposalDetail,
     ProposalList,
     ProposalSummary,
@@ -69,6 +75,11 @@ Repository Intelligence Platform (RIP): read-only tools for one repository.
   were still pending), so there is no need to reindex after editing
   files. Use reindex to rebuild the whole index, for example after
   changing the embedding model.
+- answer_question asks RIP's configured chat model a question about the
+  repository. Its answer cites code as [path:start-end]; a claim marked
+  cited was backed by lines that were shown to the model and still exist,
+  which is not proof that the sentence is true. Read the lines before
+  relying on them.
 - Files excluded by the repository's .gitignore are not listed, searched
   or indexed, but read_file can still open them by path.
 - Secret-like files (.env, credentials, private keys) and the .git and
@@ -86,6 +97,15 @@ _READ_ONLY = ToolAnnotations(
     destructive_hint=False,
     idempotent_hint=True,
     open_world_hint=False,
+)
+
+# The same, except that the chat model may be a hosted one: then the retrieved code
+# leaves this machine, and a client may ask for approval on the open-world hint.
+_ANSWER = ToolAnnotations(
+    read_only_hint=True,
+    destructive_hint=False,
+    idempotent_hint=True,
+    open_world_hint=True,
 )
 
 _T = TypeVar("_T")
@@ -106,7 +126,13 @@ async def _call(
             function,
         )
 
-    except (WorkspaceError, IndexingError, EditingError) as error:
+    except (
+        WorkspaceError,
+        IndexingError,
+        EditingError,
+        ChatException,
+        ModelConfigurationError,
+    ) as error:
         raise ToolError(
             str(error),
         ) from error
@@ -153,12 +179,16 @@ def build_server(
     editing_mode: EditingMode = EditingMode.OFF,
     before_call: Callable[[], None] | None = None,
     index_freshness: IndexFreshness | None = None,
+    chat_service: Callable[[], ChatService] | None = None,
 ) -> MCPServer:
     """Create an MCP server exposing tools for one bound workspace.
 
     Editing tools are registered only when a proposal service is given
     and ``editing_mode`` allows them; a tool that is not registered
-    cannot be called at all.
+    cannot be called at all. ``answer_question`` is registered only when
+    ``chat_service`` is given. It is a function, called on every question,
+    so a chat model changed in the RIP app is used by the next question
+    and never swapped for another one without the person choosing it.
     """
 
     if proposal_service is None:
@@ -396,6 +426,15 @@ def build_server(
 
         return result
 
+    if chat_service is not None:
+        _add_answer_tool(
+            server=server,
+            root=root,
+            chat_service=chat_service,
+            index_freshness=index_freshness,
+            call=call,
+        )
+
     if editing_mode is not EditingMode.OFF:
         assert proposal_service is not None
 
@@ -408,6 +447,77 @@ def build_server(
         )
 
     return server
+
+
+def _add_answer_tool(
+    server: MCPServer,
+    root: Path,
+    chat_service: Callable[[], ChatService],
+    index_freshness: IndexFreshness | None,
+    call: Callable[[Callable[[], Any]], Awaitable[Any]],
+) -> None:
+    """Register ``answer_question``."""
+
+    @server.tool(
+        annotations=_ANSWER,
+    )
+    async def answer_question(
+        question: str,
+    ) -> AnsweredQuestion:
+        """Ask RIP's configured chat model a question about this repository.
+
+        The model answers from code RIP retrieves, so this can take a
+        minute or more. The answer names code as [path:start-end]. In
+        citations, a claim is cited when it points at lines that were
+        shown to the model and are still in the file now; that does not
+        make the sentence true, so read the lines before relying on them.
+        A claim whose status is "unverified" has no such lines, or its
+        lines changed.
+        citations is null when the answer was empty or could not be
+        checked. Fails with a message if the chat model is not reachable
+        or not configured; RIP never switches to another model.
+        """
+
+        if not question.strip():
+            raise ToolError(
+                "Ask a question.",
+            )
+
+        def answer() -> AnsweredQuestion:
+            # Update changed files first; ChatService itself never indexes.
+            index = (
+                index_freshness.refresh(
+                    root,
+                )
+                if index_freshness is not None
+                else None
+            )
+
+            response = chat_service().chat(
+                ChatRequest(
+                    query=question,
+                    root_directory=str(
+                        root,
+                    ),
+                ),
+            )
+
+            return AnsweredQuestion(
+                answer=(
+                    with_paths(
+                        response.content,
+                        response.citations,
+                    )
+                    if response.citations is not None
+                    else response.content
+                ),
+                citations=response.citations,
+                index=index,
+            )
+
+        return await call(
+            answer,
+        )
 
 
 def _add_editing_tools(

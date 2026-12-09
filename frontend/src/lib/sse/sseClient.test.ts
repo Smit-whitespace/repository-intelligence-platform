@@ -115,4 +115,35 @@ describe("createSseClient", () => {
     expect(messages).toEqual(["Hi"]);
     expect(events).toEqual([["index-progress", '{"files":3}']]);
   });
+
+  it("does not call onDone after the reader closed the stream", async () => {
+    // An error event and the end of the stream arrive together; the page closes the
+    // stream on the error and must not then be told the stream ended normally.
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => new Response(streamOf('event: error\ndata: {"detail":"x"}\n\n'), { status: 200 })),
+    );
+
+    const onDone = vi.fn();
+    const onError = vi.fn();
+    let closed: () => void = () => undefined;
+    const seen = new Promise<void>((resolve) => {
+      closed = resolve;
+    });
+    const client = createSseClient("/chat/stream?query=x", {
+      onMessage: () => undefined,
+      onEvent: () => {
+        client.close();
+        closed();
+      },
+      onDone,
+      onError,
+    });
+
+    await seen;
+    await new Promise((resolve) => setTimeout(resolve, 20));
+
+    expect(onDone).not.toHaveBeenCalled();
+    expect(onError).not.toHaveBeenCalled();
+  });
 });

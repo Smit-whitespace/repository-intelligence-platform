@@ -1,9 +1,9 @@
 """Notice when a streamed answer keeps repeating a sentence.
 
-With citations requested, ``qwen3:8b`` fell into a loop in about 1 of 150
+With citations requested, ``qwen3:8b`` fell into a loop in about 1 of 200
 answers: the same one to three sentences, up to 2,900 words, until the token
-limit. Over 806 saved answers a sentence of 30 characters or more appeared at
-most twice in 802 of them and 38 to 139 times in the 4 loops, so stopping at
+limit. Over 886 saved answers a sentence of 30 characters or more appeared at
+most twice in 882 of them and 38 to 139 times in the 4 loops, so stopping at
 the fourth copy never touches a normal answer.
 
 A list of different items can still repeat a line in every item (a

@@ -78,14 +78,14 @@ After Sprint 18:
 | 5 — Baseline | `qwen3:8b` before any citation change, tuning and held-out, two runs each; thinking-on check | ✅ |
 | 6 — Excerpts | Chunks cut into labelled excerpts of at most 12 lines, outside the code budget | ✅ |
 | 7 — Checker | Labels checked against the file; claims cited or unverified with a reason; REST and stream | ✅ |
-| 8 — Instruction | Eight wordings tried on the tuning set; wording 7 chosen and confirmed on held-out | ✅ |
+| 8 — Instruction | Eight wordings tried on the tuning set; wording 7 chosen first, then wording 8 after it cut the 14B model's claims by about 40%; both checked on held-out | ✅ |
 | 8b — Repetition guard | Stops an Ollama chat answer when a sentence comes up a fourth time | ✅ |
 | 9 — MCP | `answer_question` | ✅ |
 | 10 — Code panel range | A target with an end line, highlighted along the range | ✅ |
 | 11 — Chat page | Citation buttons, unverified marks, summary, list of shown code, copy as `(path:start-end)` | ✅ |
 | 12 — Selection and rendered checks | Selection is the accent; Chrome checks in four themes | ✅ |
 | 13 — Support sample | `python -m eval.citations` and Settings → Accuracy | ✅ |
-| 14 — `qwen3:14b` and the sample | Baseline and final runs on the 14B model; Claude labels 100 pairs, the owner 30 | Pending: numbers in [Round 4](../architecture/backend/chat.md#measuring-answer-quality) |
+| 14 — `qwen3:14b` and the sample | Baseline and final runs on the 14B model; Claude labels 100 pairs, the owner 30 | ✅ except the owner's 30 labels, which are open |
 | 15 — Documentation | This report, ADR-0024, chat, MCP, models, frontend, validation, API | ✅ |
 | 16 — Moved project folder | Found while trying the app: after the repository folder was moved, 258 of its files were missing from search. A full index run now takes over the old records. Confirmed on the real index: no file missing | ✅ |
 
@@ -93,43 +93,50 @@ After Sprint 18:
 
 Full tables with both runs of each version: [Round 4](../architecture/backend/chat.md#measuring-answer-quality). On a snapshot of v1.4.0, thinking off, window 8,192 tokens, each version run twice (first run / second run):
 
-| `qwen3:8b`, 40 held-out questions | Before | With citations (wording 7) |
+| `qwen3:8b`, 40 held-out questions | Before | With citations (wording 8) |
 |---|---|---|
-| Coverage, labels removed | 58% / 54% | **49% / 53%** |
-| Coverage, counting cited files | same | 62% / 65% |
-| Claims per answer (median) | 4 / 5 | 5 / 4.5 |
-| Claims cited | – | 69% / 76% |
-| Answers with under half their claims cited | – | 1 / 5 of 40 |
-| Answers inventing a name | 5% / 5% | 2% / 8% |
+| Coverage, labels removed | 58% / 54% | **51% / 50%** |
+| Coverage, counting cited files | same | 65% / 62% |
+| Claims per answer (median) | 4 / 5 | 5 / 4 |
+| Claims cited | – | 77% / 78% |
+| Answers with under half their claims cited | – | 4 / 2 of 40 |
+| Answers inventing a name | 5% / 5% | 5% / 8% |
 | Refusals | 0 | 0 |
-| Seconds per answer | about 7 to 8 | 10.4 / 8.6 |
+| Seconds per answer | about 7 to 8 | 8.0 / 8.2 |
 
-| `qwen3:14b`, 40 held-out questions | Before | With citations (wording 7) |
+| `qwen3:14b`, 40 held-out questions | Before | With citations (wording 8) |
 |---|---|---|
-| Coverage, labels removed | PENDING-14B | PENDING-14B |
-| Claims cited | PENDING-14B | PENDING-14B |
-| Answers with under half their claims cited | PENDING-14B | PENDING-14B |
+| Coverage, labels removed | 64% / 64% | **52% / 56%** |
+| Coverage, counting cited files | same | 65% / 67% |
+| Claims per answer (median) | 6.5 / 7 | 6.5 / 6 |
+| Claims cited | – | 73% / 73% |
+| Answers with under half their claims cited | – | 3 / 4 of 40 |
+| Answers inventing a name | 2 / 1 of 40 | 0 / 2 of 40 |
+| Refusals | 0 | 0 |
+| Seconds per answer | 64.6 / 55.1 | 57.1 / 54.6 |
+
+**Wording 8 ships, not wording 7.** Wording 7 was chosen first, on `qwen3:8b`. Its reminder asks for "two or three full paragraphs", and with `qwen3:14b` that cut claims per answer by about 40% (held-out median 4 / 4). Wording 8 asks for the direct answer, then a full explanation that names every relevant file, class and function. With 8B the two tie; with 14B wording 8 keeps the claims.
 
 | Cited claims that the code does not support | Claude's labels (of 50) | The owner disagreed (of 15) |
 |---|---|---|
-| `qwen3:8b` | PENDING-SUPPORT | PENDING-SUPPORT |
-| `qwen3:14b` | PENDING-SUPPORT | PENDING-SUPPORT |
+| `qwen3:8b` | 29 (58%) | open |
+| `qwen3:14b` | 17 (34%) | open |
 
-**Claude labelled the support sample.** The second column is for the owner, who labels 30 of the 100 pairs without seeing Claude's labels. Those 30 are still open. A pair counts as supported only if the sentence's main point can be seen in the cited lines; partly supported counts as not supported. The usual miss is a citation of the file header or imports next to the right code.
+**Claude labelled the support sample.** The second column is for the owner, who labels 30 of the 100 pairs without seeing Claude's labels. Those 30 are still open. A pair counts as supported only if the sentence's main point can be seen in the cited lines; partly supported counts as not supported. Of the 46 not supported, 19 cite lines about something else, 14 are partly supported or stop before the part that matters, and 12 cite the place next to the right one, such as the file header or a signature without its body. In the sample, 29 of 50 (58%) of `qwen3:8b`'s cited claims were not supported by their lines, so "cited" means "go and look", not "true"; the owner can label their 30 with `python -m eval.citations label` in `backend`, then `python -m eval.citations report`.
 
 ## Exit Criteria
 
 | Criterion | Result |
 |-----------|--------|
 | Citations are checked on every completed answer, in the app, REST, the stream and MCP | Met, covered by tests of the chat routes, the stream and the MCP tool. A check that fails leaves `citations` out, and the app says the answer was not checked |
-| Both shares reported for both models: claims cited, and cited claims the code doesn't support | `qwen3:8b` claims cited: reported. `qwen3:14b` and both support shares: see the Results tables |
-| Held-out coverage and claims per answer not below the baseline beyond noise | **Coverage: missed.** Strict coverage fell from 56% to 51% (mean of two runs); noise is 4 points. Claims per answer: level |
-| Invented names and refusals don't rise beyond noise | Met. Invented names 5% / 5% before, 2% / 8% after; no refusals |
+| Both shares reported for both models: claims cited, and cited claims the code doesn't support | Met: both in the Results tables. The support share is Claude's labels until the owner's 30 are in |
+| Held-out coverage and claims per answer not below the baseline beyond noise | **Coverage: missed with both models.** Strict coverage fell from 56% to 50.5% with `qwen3:8b` and from 64% to 54% with `qwen3:14b` (mean of two runs); runs of the same version differ by up to 5 points. Claims per answer: level with 8B, slightly lower with 14B (6.5 / 6 against 6.5 / 7) |
+| Invented names and refusals don't rise beyond noise | Met. Invented names 5% / 5% before and 5% / 8% after with 8B, 2 / 1 and 0 / 2 of 40 with 14B; no refusals |
 | Chat with `qwen3:8b` runs fully on the GPU of the reference laptop | Met: 8,192-token window, all on the GPU |
 | The rendered checks pass in all four themes, locally and in CI | Locally: yes; lowest margins 3.35:1 and 3.46:1 against 3:1 needed. CI: the pull request's run is the first |
 | A new ADR; chat, MCP, frontend and evaluation docs updated | Met: [ADR-0024](../adr/adr-0024-line-citations.md) and the pages listed above |
 
-**The coverage criterion is missed, and the cost is real.** With citation labels removed, the held-out answers name fewer files in their text. The loss is files: the model writes `[E4]` instead of the path, and the reader sees the file, but the strict number does not count it. Counting cited files, the same answers score higher than before. Eight wordings were tried; the runner-up scored 51% / 50% strict. Whether to keep the wording is the owner's decision with the pull request.
+**The coverage criterion is missed, and the cost is real.** With citation labels removed, the held-out answers name fewer files in their text: 5 points fewer with 8B, 10 with 14B. The loss is files: the model writes `[E4]` instead of the path, and the reader sees the file, but the strict number does not count it. Counting cited files, the same answers score at or above the baseline with both models. Eight wordings were tried; wording 7 scored 49% / 53% with 8B and 52% / 49% with 14B, with far fewer claims on 14B. Whether to keep the wording is the owner's decision with the pull request.
 
 ## Validation Results
 
@@ -137,7 +144,7 @@ Full tables with both runs of each version: [Round 4](../architecture/backend/ch
 |------|--------|-------|
 | Ruff | ✅ | |
 | MyPy | ✅ | 163 files in `app` and `eval` |
-| Pytest | 1,226 passed, 2 skipped | The two Windows skips of earlier sprints |
+| Pytest | 1,226 passed, 2 skipped | The two Windows skips of earlier sprints. The last run, after the switch to wording 8, was in a shell that may not create symlinks: 1,220 passed, 8 skipped (the 6 symlink tests) |
 | Frontend | ✅ 298 tests | typecheck, ESLint, Vitest, build |
 | Rendered checks | 68 passed, locally | Four themes; the selection, the cited lines' bar, the diff signs, find highlights, caret and scrolling |
 | CI | Not yet | The pull request's CI is the first run of the rendered checks |
@@ -147,8 +154,8 @@ Checked by hand in the app with a real answer: a citation click opens the code p
 ## Known Technical Debt
 
 - **Only sentences that name code in backticks are claims.** A sentence about behaviour that names none is never checked or marked. Reading 9 answers by hand also found a few cited sentences that were wrong.
-- **A quarter to a third of claims are uncited** with `qwen3:8b` on held-out questions (24% to 31%, and 5 of 40 answers in one run had fewer than half cited). There is no target for the share; the first measurement sets what can honestly be promised.
-- **The strict coverage miss** (above), and the model repeating a sentence about 1 in 150 answers before the guard. The guard was added after the held-out runs and tested by replaying 886 saved answers, not by a new run. It can let one extra copy through. The final review found that it cut off correct list answers whose items share a line, so copies are now counted only while nothing new is said; it also closes the stream before yielding the kept text, and the case that stopped a copy late is fixed.
+- **About a quarter of claims are uncited** on held-out questions (23% and 22% with `qwen3:8b`, 27% in both runs with `qwen3:14b`; up to 4 of 40 answers in a run had fewer than half cited). There is no target for the share; the first measurement sets what can honestly be promised.
+- **The strict coverage miss** (above), and the model repeating a sentence about 1 in 200 answers before the guard. The guard was added after the measured runs and tested by replaying 886 saved answers, not by a new run. It can let one extra copy through. The final review found that it cut off correct list answers whose items share a line, so copies are now counted only while nothing new is said; it also closes the stream before yielding the kept text, and the case that stopped a copy late is fixed.
 - **Settings → Accuracy shows only the newest citations run**, which is one model. Both models' numbers are in the docs.
 - **An unverified claim's reason is only in a tooltip,** so sighted keyboard and touch users do not see it.
 - **The code panel no longer greys out other copies of the word under the cursor.** That grey hid the new highlights. Other copies of selected text use the accent at 30%.
@@ -178,6 +185,7 @@ Checked by hand in the app with a real answer: a citation click opens the code p
 - **A higher share can mean less was said.** Wordings 1 to 6 made answers shorter (3.4 to 4.3 claims per answer against about 5), which makes the cited share look better. Claims per answer was reported next to it for that reason, and it is what rejected those wordings. One runaway answer also held 149 of 282 claims, so the support sample takes at most three claims per answer.
 - **Decide the strict number before measuring, and report both.** The design named strict coverage as the criterion. The lenient number, which counts cited files, is higher than the baseline; the strict one is lower. Reporting only one would have told a different story.
 - **A prompt change can cost something elsewhere, and a small model follows what it reads last.** The chosen wording repeats the request after the code for that reason, and it still cost held-out coverage.
+- **A wording tuned on one model can cap another.** "Two or three full paragraphs" suited `qwen3:8b`, which wrote about that much anyway, and cut `qwen3:14b`'s claims by 40%. Running the second model on the tuning set before choosing would have found it a day earlier.
 - **Token contrast tests cannot see everything.** Monaco draws its selection before its line highlights, so the cited lines painted over a selection, and no colour test noticed. The rendered checks read the pixels Chrome drew.
 - **A test that can't fail is worse than none.** One MCP test checked that the word "verified" was absent but held raw control characters in its pattern, so it never failed. Review found it.
 - **Replay beats waiting.** The repetition guard was tested over 886 saved answers instead of waiting for the next loop, and stops the 4 loops and no other answer.

@@ -160,7 +160,7 @@ Claims come in answer order, and each `text` is an exact piece of `content`, so 
 
 ### Stopping a repeating answer (`app/chat/repetition.py`)
 
-Asking for citations made `qwen3:8b` repeat one sentence until the token limit in about 1 of 150 answers. `RepetitionGuard` reads an Ollama chat answer as it streams and stops it when the same sentence of 30 or more characters comes up a fourth time, then adds a note. Copies are counted only while nothing new is said: a sentence (long or short) or a line of fenced code that has not come up before starts the counting over; a short sentence is never counted, so a repeated "Done." cannot hide a loop, and a list whose items share a line is left alone. Replayed over 806 saved answers, it stops the 4 loops (1,554 to 2,905 words each) and no other answer. Edit planning does not use it, since code repeats lines.
+Asking for citations made `qwen3:8b` repeat one sentence until the token limit in about 1 of 200 answers. `RepetitionGuard` reads an Ollama chat answer as it streams and stops it when the same sentence of 30 or more characters comes up a fourth time, then adds a note. Copies are counted only while nothing new is said: a sentence (long or short) or a line of fenced code that has not come up before starts the counting over; a short sentence is never counted, so a repeated "Done." cannot hide a loop, and a list whose items share a line is left alone. Replayed over 886 saved answers, it stops the 4 loops (1,554 to 2,905 words each) and no other answer. Edit planning does not use it, since code repeats lines.
 
 ---
 
@@ -340,50 +340,58 @@ Conclusion: without freshness, a stale index cost 10 to 13 points of coverage (m
 
 **Round 4 (Sprint 18): line-level citations (2026-12-08 and 2026-12-09).** The question: how much of an answer is cited, and does asking for citations cost anything else? Every version ran twice, thinking off, on the same frozen and freshly indexed copy of the repository (a snapshot of v1.4.0), with the 8,192-token window, which is also what the baseline used. The baseline is the instruction and context as they were before Sprint 18, so citations are the only difference. In the tables, "a / b" is the first and the second run. Two things changed before the runs: the held-out set grew from 15 to 40 questions (25 new ones, written and committed before any prompt work, in areas the tuning set does not cover), and the scorer drops citation labels before scoring.
 
-Eight instruction wordings were tried on the 34 tuning questions, not three: wordings 1 to 6 made answers shorter (3.4 to 4.3 claims per answer, strict tuning coverage 38% to 49%), which would have made the cited share look better by claiming less. Wording 7 ships: the instruction that asks for a label on every sentence naming code, plus a reminder after the code, where a small model follows it best. Wording 8, the runner-up, also ran held-out. The choice was made on the tuning set.
+Eight instruction wordings were tried on the 34 tuning questions, not three: wordings 1 to 6 made answers shorter (3.4 to 4.3 claims per answer, strict tuning coverage 38% to 49%), which would have made the cited share look better by claiming less. Wordings 7 and 8 kept the claims with `qwen3:8b` and tied on its held-out questions, and wording 7 was chosen first. Its reminder asks for "two or three full paragraphs", and on `qwen3:14b` that cut claims per answer by about 40% held-out (median 6.5 / 7 to 4 / 4) and by more than half on the tuning set (median 9 to 4): the length it named capped the bigger model. **Wording 8 ships.** The instruction asks for a label on every sentence that names code, and the reminder after the code, where a small model follows it best, reads: "give the direct answer, then a full explanation that names every relevant file by path and every class and function involved. End every sentence that names a file or code with its excerpt label, such as [E3]." On the 14B tuning run it kept the claims (median 7, against 4 for wording 7 and 9 for the baseline); two 14B held-out runs then confirmed it. That used the held-out set a second time, for a choice between two wordings.
 
 `qwen3:8b`, 8,192-token window, all of it on the GPU:
 
-| | Baseline, tuning (34) | Wording 7, tuning (34) | Baseline, held-out (40) | Wording 7, held-out (40) |
+| | Baseline, tuning (34) | Wording 8, tuning (34) | Baseline, held-out (40) | Wording 8, held-out (40) |
 |---|---|---|---|---|
-| Coverage, strict (labels removed) | 47% / 49% | 48% / 50% | 58% / 54% | **49% / 53%** |
-| Coverage, counting cited files | same | 54% / 56% | same | 62% / 65% |
-| File coverage, strict | 44% / 45% | 42% / 41% | 51% / 46% | 40% / 42% |
-| Concept coverage | 51% / 55% | 57% / 59% | 64% / 61% | 59% / 64% |
-| Original 15 held-out questions, strict | – | – | 57% / 54% | 51% / 56% |
-| Claims per answer, median | 5 / 5 | 5 / 5 | 4 / 5 | 5 / 4.5 |
-| Claims cited | – | 85% / 81% | – | 69% / 76% (84% / 76% without one runaway answer) |
-| Answers with under half their claims cited | – | 2 / 1 of 34 | – | 1 / 5 of 40 |
-| Answers inventing a name | 0% / 0% | 6% / 0% | 5% / 5% | 2% / 8% (1 and 3 of 40) |
+| Coverage, strict (labels removed) | 47% / 49% | 50% / 48% | 58% / 54% | **51% / 50%** |
+| Coverage, counting cited files | same | 56% / 55% | same | 65% / 62% |
+| File coverage, strict | 44% / 45% | 47% / 39% | 51% / 46% | 36% / 42% |
+| Concept coverage | 51% / 55% | 55% / 57% | 64% / 61% | 65% / 58% |
+| Original 15 held-out questions, strict | – | – | 57% / 54% | 48% / 57% |
+| Claims per answer, median | 5 / 5 | 6 / 5 | 4 / 5 | 5 / 4 |
+| Claims cited | – | 86% / 86% | – | 77% / 78% |
+| Answers with under half their claims cited | – | 1 / 0 of 34 | – | 4 / 2 of 40 |
+| Answers inventing a name | 0% / 0% | 0% / 6% | 5% / 5% | 5% / 8% (2 and 3 of 40) |
 | Refusals | 0 | 0 | 0 | 0 |
-| Runaway answers (repeating until the token limit) | 0 | 0 | 0 | 1 / 0 (measured before the repetition guard) |
-| Seconds per answer | about 7 to 8 | 8.3 / 8.3 | about 7 to 8 | 10.4 / 8.6 |
+| Runaway answers (repeating until the token limit) | 0 | 1 / 0 (measured before the repetition guard) | 0 | 0 / 0 |
+| Seconds per answer | about 7 to 8 | 11.3 / 8.0 | about 7 to 8 | 8.0 / 8.2 |
 
-Wording 8 on held-out: strict coverage 51% / 50%, with cited files 65% / 62%, claims cited 77% / 78%.
+Wording 7 on held-out with `qwen3:8b`: strict coverage 49% / 53%, with cited files 62% / 65%, claims per answer 5 / 4.5, claims cited 69% / 76% (84% / 76% without one runaway answer).
 
-`qwen3:14b`, same snapshot, same questions, same two runs each. The baseline is the last commit before the labelled excerpts (8477774):
+`qwen3:14b`, same snapshot, same questions, same two runs each. The baseline is the last commit before the labelled excerpts (8477774). The model does not fit the 8 GB GPU: at the 8,192-token window about 42% of it runs on the CPU, at about 6 tokens a second.
 
-| | Baseline, held-out (40) | Wording 7, held-out (40) |
-|---|---|---|
-| Coverage, strict (labels removed) | PENDING-14B | PENDING-14B |
-| Coverage, counting cited files | PENDING-14B | PENDING-14B |
-| Claims per answer, median | PENDING-14B | PENDING-14B |
-| Claims cited | PENDING-14B | PENDING-14B |
-| Answers with under half their claims cited | PENDING-14B | PENDING-14B |
-| Answers inventing a name | PENDING-14B | PENDING-14B |
-| Refusals | PENDING-14B | PENDING-14B |
-| Seconds per answer | PENDING-14B | PENDING-14B |
+| | Baseline, held-out (40) | Wording 7, held-out (40) | Wording 8, held-out (40) |
+|---|---|---|---|
+| Coverage, strict (labels removed) | 64% / 64% | 52% / 49% | **52% / 56%** |
+| Coverage, counting cited files | same | 67% / 62% | 65% / 67% |
+| File coverage, strict | 64% / 62% | 40% / 38% | 40% / 49% |
+| Concept coverage | 65% / 65% | 63% / 61% | 63% / 64% |
+| Original 15 held-out questions, strict | 68% / 62% | 59% / 56% | 52% / 61% |
+| Claims per answer, median | 6.5 / 7 | 4 / 4 | 6.5 / 6 |
+| Claims cited | – | 83% / 79% | 73% / 73% |
+| Answers with under half their claims cited | – | 2 / 1 of 40 | 3 / 4 of 40 |
+| Answers inventing a name | 2 / 1 of 40 | 1 / 0 of 40 | 0 / 2 of 40 |
+| Refusals | 0 | 0 | 0 |
+| Runaway answers | 0 | 0 | 0 |
+| Seconds per answer | 64.6 / 55.1 | 42.6 / 42.5 | 57.1 / 54.6 |
 
-**The strict coverage criterion is missed.** Averaged over the two runs, held-out coverage with `qwen3:8b` fell from 56% to 51%. Two runs of the same version differ by 4 points, so this is a real drop, though a small one. All of it is files: the model now cites a file by label instead of writing its path in the text, and the strict number does not count that (counting cited files the same answers score 62% / 65%, above the baseline). Concept coverage is level (64% / 61% to 59% / 64%), claims per answer are level, and invented names and refusals did not rise beyond noise. The wording stays on the branch, and the owner decides with the pull request: keep it, change the wording, or accept the cost.
+On the 34 tuning questions, one run each, `qwen3:14b` scored: baseline 58% strict and a median of 9 claims; wording 6 42% and 5; wording 7 47% and 4; wording 8 50% and 7.
 
-**Support, sampled.** "Cited" says the lines exist; it does not say they support the sentence. 50 cited claims per model were drawn at random from the final version's held-out answers (at most 3 per answer first, so one runaway answer cannot fill the sample; fixed seed), each with all its valid cited code. **Claude labelled all 100** from the sentence and the cited code alone, as *supports* or *does not support*; a sentence only partly supported counts as not supported. **The owner labels 30 of them (15 per model) without seeing Claude's labels; those are still open.** Until then the numbers below are Claude's judgement alone. If the owner disagrees on more than 6 of the 30, the share is withdrawn.
+**The strict coverage criterion is missed, with both models.** Averaged over the two runs, held-out strict coverage fell from 56% to 50.5% with `qwen3:8b` and from 64% to 54% with `qwen3:14b`. Two runs of the same version differ by up to 5 points. The 14B drop is large; the 8B drop is small, but both wording 8 runs are below both baseline runs (51% and 50% against 58% and 54%). Nearly all of it is files: the model now cites a file by label instead of writing its path in the text, and the strict number does not count that. Counting cited files, the same answers score 65% / 62% (8B) and 65% / 67% (14B), at or above the baseline. Concept coverage is level with both models; claims per answer are level with 8B and slightly lower with 14B (median 6.5 / 6 against 6.5 / 7); invented names and refusals did not rise beyond noise. The owner decides with the pull request: keep the wording, change it, or accept the cost.
+
+**Support, sampled.** "Cited" says the lines exist; it does not say they support the sentence. 50 cited claims per model were drawn at random from wording 8's first held-out run (at most 3 per answer first, so one runaway answer cannot fill the sample; fixed seed), each with all its valid cited code. **Claude labelled all 100** from the sentence and the cited code alone, as *supports* or *does not support*; a sentence only partly supported counts as not supported. **The owner labels 30 of them (15 per model) without seeing Claude's labels; those are still open.** Until then the numbers below are Claude's judgement alone. If the owner disagrees on more than 6 of the 30, the share is withdrawn.
 
 | Model | Cited claims that the code does not support (Claude, of 50) | The owner disagreed with Claude (of 15) |
 |---|---|---|
-| `qwen3:8b` | PENDING-SUPPORT | PENDING-SUPPORT |
-| `qwen3:14b` | PENDING-SUPPORT | PENDING-SUPPORT |
+| `qwen3:8b` | 29 (58%) | open |
+| `qwen3:14b` | 17 (34%) | open |
 
-**What the numbers miss.** From reading 9 answers by hand: some sentences about behaviour name no code in backticks, so they are not claims and are never checked; a few sentences are wrong although they are cited; and short questions still get two or three paragraphs. Other limits of the measurement: thinking was on in one baseline tuning run only (coverage 59%, but 18% of answers invented a name and each took about 18 s); the 8,192-token window leaves about 3,000 tokens for an answer, and with thinking on none of 34 tuning answers was cut off; and the repetition guard (Sprint 18) was added after the held-out runs, so the one runaway answer in them is real and the guard is tested by replaying 886 saved answers, not by a new run.
+Of the 46 not supported, 19 cite lines about something else (another function or another layer), 14 are partly supported or stop before the part that matters, 12 cite the place next to the right one (the file header, the imports, a signature without its body), and 1 is contradicted by its lines. An earlier sample drawn from wording 7's held-out answers and labelled the same way had 23 and 17 of 50 not supported. With 50 claims per model, two samples can differ by about 20 points by chance, so the 8B change from 23 to 29 is not a measured difference between the wordings. The bigger model's cited claims are supported more often, with either wording.
+
+**What the numbers miss.** From reading answers by hand (9 with wording 7; 5 with wording 8, 3 from `qwen3:14b` and 2 from `qwen3:8b`): some sentences about behaviour name no code in backticks, so they are not claims and are never checked, and a few sentences are wrong although they are cited (one says the Editing page applies a proposal through the MCP server; another that Settings computes precision and recall). With wording 8 an answer starts with a direct sentence and its length follows the question (the held-out median is about 140 words with 8B and about 190 with 14B); with wording 7 short questions still got two or three paragraphs. Other limits of the measurement: thinking was on in one baseline tuning run only (coverage 59%, but 18% of answers invented a name and each took about 18 s); the 8,192-token window leaves about 3,000 tokens for an answer, and with thinking on none of 34 tuning answers was cut off; and the repetition guard (Sprint 18) was added after these runs, so the two runaway answers in them (one in wording 8's tuning runs, one in wording 7's held-out runs) are real, and the guard is tested by replaying 886 saved answers, not by a new run.
 
 ---
 

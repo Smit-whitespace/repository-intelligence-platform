@@ -1,3 +1,5 @@
+import json
+import os
 import subprocess
 from pathlib import Path
 from typing import Any
@@ -194,3 +196,46 @@ def test_malformed_name_status_is_a_git_error(
 
     with pytest.raises(GitError, match="unexpected format"):
         list_staged(tmp_path)
+
+
+GIT_REPOSITORY_VARIABLES = (
+    "GIT_DIR",
+    "GIT_WORK_TREE",
+    "GIT_INDEX_FILE",
+    "GIT_COMMON_DIR",
+    "GIT_OBJECT_DIRECTORY",
+    "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+    "GIT_NAMESPACE",
+    "GIT_PREFIX",
+)
+
+
+def test_a_long_running_process_forgets_the_repository_variables(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from app.review.git import forget_repository_variables
+
+    for name in GIT_REPOSITORY_VARIABLES:
+        monkeypatch.setenv(name, "somewhere")
+    monkeypatch.setenv("GIT_OPTIONAL_LOCKS", "0")
+
+    forget_repository_variables()
+
+    for name in GIT_REPOSITORY_VARIABLES:
+        assert name not in os.environ
+    assert os.environ["GIT_OPTIONAL_LOCKS"] == "0"  # only the repository ones go
+
+
+def test_the_command_still_honours_the_index_of_git_commit_a(
+    git_repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
+) -> None:
+    from app.cli import main
+
+    (git_repo / "other.py").write_text("b = 2\n", encoding="utf-8")
+    monkeypatch.setenv("GIT_INDEX_FILE", str(tmp_path / "second_index"))
+    _git(git_repo, "add", "other.py")
+    monkeypatch.chdir(git_repo)
+
+    assert main(["review", "--staged", "--json"]) == 0
+
+    assert json.loads(capfd.readouterr().out)["checked_files"] == 1

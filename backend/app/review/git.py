@@ -58,6 +58,32 @@ class StagedPath:
     """Where a renamed or copied path came from, otherwise ``None``."""
 
 
+REPOSITORY_VARIABLES = (
+    "GIT_DIR",
+    "GIT_WORK_TREE",
+    "GIT_INDEX_FILE",
+    "GIT_COMMON_DIR",
+    "GIT_OBJECT_DIRECTORY",
+    "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+    "GIT_NAMESPACE",
+    "GIT_PREFIX",
+)
+
+
+def forget_repository_variables() -> None:
+    """Remove the variables that tell git which repository to use from this process.
+
+    ``run_git`` passes the environment on, because ``git commit -a`` hands a hook
+    its temporary index through ``GIT_INDEX_FILE``; the command and the hook keep
+    them. A long-running process (the MCP server, the API) is tied to one folder
+    and may be started from a hook or an editor's git shell: with ``GIT_DIR`` set
+    it would read another repository's staged files. It calls this at startup.
+    """
+
+    for name in REPOSITORY_VARIABLES:
+        os.environ.pop(name, None)
+
+
 def run_git(
     repo: Path,
     args: list[str],

@@ -31,6 +31,7 @@ from app.mcp_server.server import (
     build_server,
 )
 from app.projects.exceptions import InvalidProjectError
+from app.review.git import forget_repository_variables
 
 
 def main(
@@ -66,6 +67,10 @@ def main(
     arguments = parser.parse_args(
         argv,
     )
+
+    # Tied to one folder for its whole life: a git variable inherited from a hook
+    # or an editor must not point the staged-change review at another repository.
+    forget_repository_variables()
 
     configure_logging(
         level=settings.logging.level,

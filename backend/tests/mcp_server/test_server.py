@@ -735,6 +735,7 @@ async def test_answer_question_rejects_a_blank_question(
 
 def _server_parameters(
     root: Path,
+    extra_env: dict[str, str] | None = None,
 ) -> StdioServerParameters:
     return StdioServerParameters(
         command=sys.executable,
@@ -767,6 +768,7 @@ def _server_parameters(
             },
             "HOME": str(root.parent / "home"),
             "USERPROFILE": str(root.parent / "home"),
+            **(extra_env or {}),
         },
     )
 

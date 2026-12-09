@@ -255,3 +255,67 @@ export type AnswerCitations = {
   excerpts: Record<string, CitedExcerpt>;
   shown: ShownRange[];
 };
+
+/** One pattern finding of the review; mirrors the `checks` event of `/review/staged/stream`. */
+export type ReviewFinding = {
+  check_id: string;
+  path: string;
+  line: number | null;
+  side: "added" | "removed" | "file";
+  message: string;
+  informational: boolean;
+  accepted: boolean;
+  self_accepted: boolean;
+  reason: string | null;
+  blocks: boolean;
+};
+
+/** The pattern report: the first event of a review, valid whatever happens next. */
+export type ReviewChecks = {
+  findings: ReviewFinding[];
+  checked_files: number;
+  changed_lines: number;
+  not_checked: Record<string, number>;
+  generated: string[];
+  long_lines: { path: string; line: number }[];
+  long_lines_skipped: number;
+  seconds: number;
+};
+
+export type ReviewProgress = { phase: "reading" | "checking"; number: number; total: number };
+
+/** The staged lines a sentence of the opinion points at; `path` is null where masking would change it. */
+export type ReviewExcerpt = {
+  label: string;
+  path: string | null;
+  start_line: number | null;
+  end_line: number | null;
+  removed_start: number | null;
+  removed_end: number | null;
+  text: string;
+};
+
+export type OpinionLine = {
+  text: string;
+  labels: string[];
+  status: "cited" | "unverified";
+  reason: UnverifiedReason | null;
+};
+
+export type OpinionProblem = OpinionLine & {
+  fails_when: string;
+  second_look: "confirmed" | "rejected" | "not checked again";
+  explanation: string;
+};
+
+export type ReviewOpinion = {
+  model: string;
+  runs_on: string;
+  changes: OpinionLine[];
+  problems: OpinionProblem[];
+  excerpts: Record<string, ReviewExcerpt>;
+  files: string[];
+  left_out: { path: string; reason: string }[];
+  seconds: number;
+  changed_in_working_copy: string[];
+};

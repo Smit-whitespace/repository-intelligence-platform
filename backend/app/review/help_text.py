@@ -33,6 +33,10 @@ Asking a model (never in the hook):
   rejected. If no review model is set, the primary model is used only when it
   runs on this machine. The opinion never blocks a commit.
 
+  With --json the report and the opinion are one document. If the model fails,
+  the process exits with 2 while the report's "exit_code" is still 0: the
+  failure is in "opinion_error", and the pattern findings stand.
+
 Exit codes: 0 nothing blocks, 1 something blocks, 2 an error (the hook then
 says RIP's check did not run and lets the commit through), 130 stopped with
 Ctrl+C.

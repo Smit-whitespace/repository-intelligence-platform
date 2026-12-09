@@ -177,7 +177,7 @@ data: {"model": "qwen3:8b", "runs_on": "this machine", "changes": [{"text": "Bef
 - Every text is masked as in `rip review --ask-model`. An excerpt's `path` is the real path, so the page can open it; where masking would change a path, `path` is `null` and the excerpt cannot be opened.
 - When nothing is staged that the model can read (only secret files, lock files and the like), no model is chosen or asked: `opinion` follows `checks` with empty `model` and `runs_on`, no `changes` or `problems`, and the files in `left_out`.
 - The opinion is untrusted text written by a model that read the staged code. It can be wrong, and the staged code is sent to wherever that model runs (`runs_on`).
-- Closing the connection stops the review before its next request to the model.
+- Closing the connection stops the review before its next request to the model. A request to the model that is already running is not interrupted: it finishes, and its answer is dropped.
 
 **Errors before the stream starts:** `403` for a folder that is not a registered project, `404` for a folder that does not exist, `400` for a folder that is not in a git repository or is not the top of its repository (the message names the top folder), `401` without the token.
 

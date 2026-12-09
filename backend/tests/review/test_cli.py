@@ -515,3 +515,130 @@ def test_the_hook_command_imports_no_model_code(staged_edit: Path) -> None:  # t
     loaded = [line.split("|")[-1].strip() for line in text.splitlines() if "|" in line]
     assert "app.cli" in loaded
     assert [m for m in loaded if m.startswith(forbidden)] == []
+
+
+def test_help_says_json_can_exit_2_while_the_report_says_0(capsys) -> None:  # type: ignore[no-untyped-def]
+    with pytest.raises(SystemExit):
+        main(["review", "--help"])
+
+    help_text = " ".join(capsys.readouterr().out.split())
+    assert "exits with 2 while the report's" in help_text and '"exit_code" is still 0' in help_text
+
+
+def test_json_with_a_failed_model_exits_2_while_the_report_exit_code_is_0(
+    staged_edit: Path, fake_model, capfd
+) -> None:  # type: ignore[no-untyped-def]
+    fake_model([ChatProviderError("model is down")])
+
+    assert _ask("--json") == 2
+
+    assert json.loads(capfd.readouterr().out)["exit_code"] == 0
+
+
+def test_json_output_has_no_raw_escape_or_bidi_character_from_model_text_or_a_path(
+    repo: Path, stage, fake_model, monkeypatch, capfd
+) -> None:  # type: ignore[no-untyped-def]
+    path = "a\u202ereversed.py"
+    stage({path: "".join(f"line{n} = {n}\n" for n in range(1, 11))})
+    git(repo, "commit", "-q", "-m", "first")
+    stage({path: "".join(f"line{n} = {n}\n" for n in range(1, 5)) + "x = 2\n" + "".join(f"line{n} = {n}\n" for n in range(6, 11))})
+    monkeypatch.chdir(repo)
+    hostile = (
+        "BEHAVIOUR\n- [E1] Before: \x1b[2Kx \u202eevil \u200b\x9b done\n\nPROBLEMS\n"
+        "PROBLEM: It \x1b]0;title\x07 breaks [E1]\nFAILS WHEN: \u2066x\u2069"
+    )
+    fake_model([hostile], ["It \x1b[31mcannot\u202e.\nVERDICT: CONFIRMED"])
+
+    assert _ask("--json") == 0
+
+    raw = capfd.readouterr().out
+    for bad in ("\x1b", "\u202e", "\u200b", "\x9b", "\x07", "\u2066", "\u2069"):
+        assert bad not in raw
+    assert json.loads(raw)["opinion"] is not None
+
+
+def test_text_output_escapes_a_path_in_a_file_without_a_clear_answer(
+    repo: Path, stage, fake_model, monkeypatch, capfd
+) -> None:  # type: ignore[no-untyped-def]
+    path = "b\u202eevil.py"
+    stage({path: "".join(f"line{n} = {n}\n" for n in range(1, 11))})
+    git(repo, "commit", "-q", "-m", "first")
+    stage({path: "x = 2\n" + "".join(f"line{n} = {n}\n" for n in range(2, 11))})
+    monkeypatch.chdir(repo)
+    fake_model(["I cannot say.", "Still nothing."])
+
+    assert _ask() == 0
+
+    out = capfd.readouterr().out
+    assert "No clear answer about problems in: " in out
+    assert "\u202e" not in out and "\x1b" not in out
+    assert r"\u{202e}" in out
+
+
+# --- the command's own choice of model -------------------------------------
+
+
+def _config_file(tmp_path: Path, monkeypatch, *, review: bool, primary_url: str) -> Path:  # type: ignore[no-untyped-def]
+    from app.dependencies import providers
+    from app.llm.store import ModelConfigStore
+    from app.llm.config import (
+        Capability,
+        ModelConfiguration,
+        ModelRef,
+        ProviderConfig,
+        ProviderType,
+    )
+
+    configuration = ModelConfiguration(
+        providers={
+            "local": ProviderConfig(type=ProviderType.OLLAMA, base_url="http://localhost:11434"),
+            "far": ProviderConfig(type=ProviderType.OLLAMA, base_url=primary_url),
+        },
+        primary=ModelRef(provider="far", model="big:70b"),
+        capabilities={Capability.REVIEW: ModelRef(provider="local", model="review-model:8b")} if review else {},
+        embedding=ModelRef(provider="local", model="embed"),
+    )
+    path = tmp_path / "models.json"
+    path.write_text(configuration.model_dump_json(), encoding="utf-8")
+    # The command reads this file through the product's own store, so a real
+    # configuration file is what its choice is made from.
+    store = ModelConfigStore(path=path, defaults=configuration)
+    monkeypatch.setattr(providers, "get_model_config_store", lambda: store)
+    return path
+
+
+def test_the_command_chooses_the_review_model_from_the_configuration_file(
+    staged_edit: Path, tmp_path: Path, monkeypatch, capfd
+) -> None:  # type: ignore[no-untyped-def]
+    _config_file(tmp_path, monkeypatch, review=True, primary_url="http://gpu.example.com:11434")
+    built: list[tuple[str, bool | None]] = []
+    log: list[str] = []
+
+    def fake_build(configuration, effective, ollama, **kwargs):  # type: ignore[no-untyped-def]
+        built.append((effective.model, effective.think))
+        return _Scripted([ONE_PROBLEM] if effective.think is False else ["It cannot.\nVERDICT: CONFIRMED"], log)
+
+    monkeypatch.setattr("app.review.opinion.model_choice.build_chat_provider", fake_build)
+
+    assert _ask("--json") == 0
+
+    document = json.loads(capfd.readouterr().out)
+    assert document["opinion"]["model"] == "review-model:8b"
+    assert document["opinion"]["runs_on"] == "this machine"
+    assert built == [("review-model:8b", False), ("review-model:8b", True)]
+
+
+def test_the_command_refuses_a_primary_model_that_runs_elsewhere_and_asks_nothing(
+    staged_edit: Path, tmp_path: Path, monkeypatch, capfd
+) -> None:  # type: ignore[no-untyped-def]
+    _config_file(tmp_path, monkeypatch, review=False, primary_url="http://gpu.example.com:11434")
+    built: list[object] = []
+    monkeypatch.setattr(
+        "app.review.opinion.model_choice.build_chat_provider", lambda *a, **k: built.append(1)
+    )
+
+    assert _ask() == 2
+
+    err = capfd.readouterr().err
+    assert "gpu.example.com" in err and "capabilities.review" in err
+    assert built == []

@@ -432,7 +432,7 @@ def test_bug_rates_are_over_all_buggy_cases_so_misses_count(tmp_path: Path) -> N
     out.mkdir()
     key = {"set": "holdout", "model": "m"}
     given = json.loads(path.read_text(encoding="utf-8"))["cases"]
-    prints = {name: opinion._case_fingerprint(name, given[name]["opinion"]) for name in ("a-bug", "b-bug")}
+    prints = {name: opinion._case_fingerprint(name, given[name]["bug"], given[name]["opinion"]) for name in ("a-bug", "b-bug")}
     (out / "key.json").write_text(json.dumps({
         "cases": {
             "c001": {**key, "case": "a-bug", "fingerprint": prints["a-bug"]},
@@ -616,3 +616,39 @@ def test_an_unreadable_review_is_not_a_clean_one(tmp_path: Path) -> None:
     assert text.startswith("INCOMPLETE: 1 of 2 reviewed\n")
     assert "external changes (2): shown problem 0, no problem 0, no clear answer 1, failed 1, not run 0" in text
 
+
+
+def test_the_case_fingerprint_covers_the_bug_sentence_and_the_labels() -> None:
+    base = _opinion(changes=(("same text", True),), problems=(SecondLook.CONFIRMED,)).model_dump(mode="json")
+    relabelled = json.loads(json.dumps(base))
+    relabelled["changes"][0]["labels"] = ["E2"]
+    moved = json.loads(json.dumps(base))
+    moved["problems"][0]["labels"] = ["E2"]
+
+    first = opinion._case_fingerprint("a-bug", "A bug.", base)
+
+    assert opinion._case_fingerprint("a-bug", "A bug.", json.loads(json.dumps(base))) == first
+    assert opinion._case_fingerprint("a-bug", "Another bug.", base) != first
+    assert opinion._case_fingerprint("a-bug", "A bug.", relabelled) != first
+    assert opinion._case_fingerprint("a-bug", "A bug.", moved) != first
+
+
+def test_a_key_entry_without_a_fingerprint_never_matches(tmp_path: Path) -> None:
+    path = _hand_made_run(tmp_path, expected={"bug": 3, "fine": 4})
+    out = tmp_path / "labels"
+    out.mkdir()
+    key = {"set": "holdout", "model": "m"}
+    (out / "key.json").write_text(json.dumps({
+        "cases": {"c001": {**key, "case": "a-bug"}, "c002": {**key, "case": "not-a-case"}},
+        "lines": {"l001": {**key, "case": "a-fine", "index": 5}},
+    }), encoding="utf-8")
+    (out / "case-labels.json").write_text(json.dumps({
+        "c001": {"change_names_bug": True, "problem_names_bug": True},
+        "c002": {"change_names_bug": True, "problem_names_bug": True},
+    }), encoding="utf-8")
+    (out / "line-labels.json").write_text(json.dumps({"l001": "correct"}), encoding="utf-8")
+
+    text = summary([path], out)
+
+    assert 'bug named in a "what changed" line: not labelled' in text
+    assert "correct lines: not labelled" in text

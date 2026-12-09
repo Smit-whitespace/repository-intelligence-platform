@@ -340,8 +340,9 @@ def _fingerprint(parts: object) -> str:
     return hashlib.sha256(json.dumps(parts, sort_keys=True).encode("utf-8")).hexdigest()
 
 
-def _case_fingerprint(name: str, opinion_data: dict[str, Any]) -> str:
-    """What the judge saw of a case: its name, its "what changed" lines and its shown problems.
+def _case_fingerprint(name: str, bug: str | None, opinion_data: dict[str, Any]) -> str:
+    """What the judge saw of a case: its name, the bug sentence, its "what changed" lines and
+    its shown problems, each with the labels it cites.
 
     A label is for exactly this answer. Another run, or the same case run again,
     gives other text and so another fingerprint.
@@ -350,8 +351,12 @@ def _case_fingerprint(name: str, opinion_data: dict[str, Any]) -> str:
     return _fingerprint(
         [
             name,
-            [line["text"] for line in opinion_data["changes"]],
-            [[problem["text"], problem["fails_when"]] for problem in _shown(opinion_data["problems"])],
+            bug,
+            [[line["text"], line["labels"]] for line in opinion_data["changes"]],
+            [
+                [problem["text"], problem["fails_when"], problem["labels"]]
+                for problem in _shown(opinion_data["problems"])
+            ],
         ]
     )
 
@@ -400,7 +405,7 @@ def sample(runs: Sequence[Path], directory: Path, size: int = SAMPLE_SIZE) -> No
                     continue
                 origin = {"set": set_name, "model": model, "case": name}
                 if record["kind"] in _WITH_A_BUG:
-                    fingerprint = _case_fingerprint(name, opinion_data)
+                    fingerprint = _case_fingerprint(name, record["bug"], opinion_data)
                     if (name, fingerprint) not in drawn_cases:
                         drawn_cases.add((name, fingerprint))
                         cases.append(
@@ -547,6 +552,7 @@ def _summarize(
         id_
         for id_, entry in key.get("lines", {}).items()
         if (entry["set"], entry["model"]) == who
+        and entry.get("fingerprint") is not None
         and given.get((entry["case"], entry.get("index"))) == entry.get("fingerprint")
     ]
     marked_lines = [line_labels[id_] for id_ in sampled if line_labels.get(id_) in ("correct", "wrong")]
@@ -596,12 +602,13 @@ def _bug_lines(
 
     reviewed = [name for name, record in done.items() if record["kind"] in _WITH_A_BUG]
     # A label is for the answer the judge saw: the same case run again has another fingerprint.
-    fingerprints = {name: _case_fingerprint(name, done[name]["opinion"]) for name in reviewed}
+    fingerprints = {name: _case_fingerprint(name, done[name]["bug"], done[name]["opinion"]) for name in reviewed}
     answers = {
         entry["case"]: case_labels[id_]
         for id_, entry in key.get("cases", {}).items()
         if (entry["set"], entry["model"]) == who
         and id_ in case_labels
+        and entry.get("fingerprint") is not None
         and fingerprints.get(entry["case"]) == entry.get("fingerprint")
     }
     marked = []

@@ -278,3 +278,11 @@ def test_opinion_data_is_masked_and_holds_every_problem() -> None:
     assert "rip: accepted" not in dumped
     assert data["model"] == "qwen3:8b"
     assert data["seconds"] == 48.4
+
+
+def test_the_footer_says_one_file_and_two_files() -> None:
+    one = render_opinion(make(changes=[cited("x", "E1")], files=["a.py"]), show_all=False)
+    two = render_opinion(make(changes=[cited("x", "E1")], files=["a.py", "b.py"]), show_all=False)
+
+    assert "Reviewed 1 file in " in one and "1 files" not in one
+    assert "Reviewed 2 files in " in two

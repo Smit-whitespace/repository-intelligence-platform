@@ -97,7 +97,9 @@ def _footer(opinion: Opinion, *, reviewed: bool) -> list[str]:
     ]
     parts: list[str] = []
     if reviewed:
-        parts.append(f"Reviewed {len(opinion.files)} files in {opinion.seconds:.0f} s.")
+        count = len(opinion.files)
+        noun = "file" if count == 1 else "files"
+        parts.append(f"Reviewed {count} {noun} in {opinion.seconds:.0f} s.")
     if left:
         parts.append("Not reviewed: " + ", ".join(left))
     return [" ".join(parts)] if parts else []

@@ -546,3 +546,125 @@ def test_masking_is_linear_on_very_long_lines() -> None:
             started = time.perf_counter()
             mask_hunk(path, [DiffLine("added", 1, shape)])
             assert time.perf_counter() - started < 1.5, shape[:20]
+
+
+# --- secrets passed as arguments, bearer tokens, more languages -------------
+
+
+def test_a_secret_passed_as_the_string_after_its_name_is_masked(
+    repo: Path, stage: Stage
+) -> None:
+    secret = "Zq8" + "rT5vXw" * 4
+    stage(
+        {
+            "a.go": (
+                f'os.Setenv("API_KEY", "{secret}1")\n'
+                f'monkeypatch.setenv("API_KEY", "{secret}2")\n'
+                f'os.getenv("API_KEY", "{secret}3")\n'
+                f'environ.get("DB_PASSWORD",   "{secret}4")\n'
+                f'os.Setenv("HOME", "{secret}5")\n'
+                'os.Setenv("API_KEY", "changeme")\n'
+            )
+        }
+    )
+
+    seen = _seen(read_staged_change(repo))
+
+    for n in range(1, 5):
+        assert f"{secret}{n}" not in seen
+    assert f"{secret}5" in seen  # a name that is not secret-like owns nothing
+    assert 'os.Setenv("API_KEY", "changeme")' in seen
+
+
+def test_an_opening_parenthesis_between_the_operator_and_the_string_is_allowed(
+    repo: Path, stage: Stage
+) -> None:
+    secret = "Zq8" + "rT5vXw" * 4
+    stage(
+        {
+            "a.py": (
+                f'password = ("{secret}1")\n'
+                f'token = ( b"{secret}2")\n'
+                f'api_key: str = (("{secret}3"))\n'
+                f'name = ("{secret}4")\n'
+            )
+        }
+    )
+
+    seen = _seen(read_staged_change(repo))
+
+    for n in range(1, 4):
+        assert f"{secret}{n}" not in seen
+    assert f"{secret}4" in seen
+
+
+def test_the_part_after_bearer_or_basic_is_masked_in_any_string(
+    repo: Path, stage: Stage
+) -> None:
+    secret = "Zq8" + "rT5vXw" * 4
+    stage(
+        {
+            "a.py": (
+                f'headers = {{"Authorization": "Bearer {secret}1"}}\n'
+                f"send('Basic {secret}2')\n"
+                f'curl("-H", "Authorization: Bearer {secret}3")\n'
+                'x = "Bearer short"\n'
+                'y = "Bearer your_token_goes_here_please"\n'
+                'z = "Bearer ${AUTH_TOKEN_FROM_ENVIRONMENT}"\n'
+            )
+        }
+    )
+
+    seen = _seen(read_staged_change(repo))
+
+    for n in range(1, 4):
+        assert f"{secret}{n}" not in seen
+    assert "Bearer " in seen
+    assert 'x = "Bearer short"' in seen
+    assert "your_token_goes_here_please" in seen
+    assert "${AUTH_TOKEN_FROM_ENVIRONMENT}" in seen
+
+
+def test_other_languages_count_as_code_so_unquoted_expressions_stay_readable(
+    repo: Path, stage: Stage
+) -> None:
+    secret = "Zq8" + "rT5vXw" * 4
+    line = "password = read_password(reader)\n"
+    names = ["a.go", "a.java", "a.cs", "a.rs", "a.rb", "a.php", "a.kt", "a.swift", "a.c", "a.cpp", "a.h"]
+    stage({name: line + f'token = "{secret}"\n' for name in names})
+
+    seen = _seen(read_staged_change(repo))
+
+    assert "(21 chars)" not in seen  # nothing was masked as an unquoted value
+    assert "read_password(reader)" in seen
+    assert secret not in seen  # a quoted value is masked in code as before
+
+
+def test_a_notes_file_still_masks_an_unquoted_value(repo: Path, stage: Stage) -> None:
+    stage({"notes.txt": "password = read_password(reader)\n"})
+
+    assert "read_password(reader)" not in _seen(read_staged_change(repo))
+
+
+def test_the_new_masking_rules_are_linear_on_very_long_lines() -> None:
+    import time
+
+    from app.review.opinion.masking import mask_hunk
+
+    size = 100_000
+    shapes = [
+        '"password", ' * (size // 12),
+        '"a", ' * (size // 5),
+        '"password",' + '"' * size,
+        "Bearer " * (size // 7),
+        '"Bearer ' + "a" * size,
+        "'Basic '" * (size // 8),
+        '= ("' * (size // 4),
+        "password = (" * (size // 12) + '"x"',
+        "(" * size + '"x"',
+    ]
+    for shape in shapes:
+        for path in ("a.py", "a.go", ".env.example"):
+            started = time.perf_counter()
+            mask_hunk(path, [DiffLine("added", 1, shape)])
+            assert time.perf_counter() - started < 1.5, shape[:20]

@@ -13,6 +13,7 @@ before and after it.
 
 import re
 from collections.abc import Sequence
+from pathlib import PurePosixPath
 
 from app.review.diff import DiffLine
 from app.review.paths import classify_path
@@ -40,6 +41,17 @@ _PEM_HEADER = re.compile(r"(?:Proc-Type|DEK-Info):")
 _BASE64 = re.compile(r"[A-Za-z0-9+/=]+")
 _LONG_BASE64 = 40
 _EDGE = " \t\"'`,+\\"
+_BEARER = re.compile(r"""\b(?:Bearer|Basic)[ \t]+(?P<token>[^\s'"`]{16,})""", re.IGNORECASE)
+_NAME_ONLY = re.compile(r"[\w.\-]+")
+_MAX_NAME = 80
+# Languages whose unquoted expressions are code, not values. The pattern
+# checks keep their own, shorter list (``app.review.paths``).
+_MASKING_CODE_SUFFIXES = frozenset(
+    {
+        ".go", ".java", ".cs", ".rs", ".rb", ".php", ".kt", ".kts", ".swift",
+        ".c", ".h", ".cpp", ".cc", ".cxx", ".hpp", ".hh",
+    }
+)
 
 
 def mask_path(path: str) -> str:
@@ -52,7 +64,7 @@ def mask_hunk(path: str, lines: Sequence[DiffLine]) -> tuple[DiffLine, ...]:
     """Mask every line of one hunk of ``path``."""
 
     whole = _key_body_lines(lines)
-    is_code = classify_path(path).is_code
+    is_code = classify_path(path).is_code or PurePosixPath(path).suffix.lower() in _MASKING_CODE_SUFFIXES
     out = []
     for index, line in enumerate(lines):
         text = mask_value(line.text) if index in whole else _mask_text(line.text, is_code)
@@ -84,14 +96,22 @@ def _mask_strings(text: str) -> str:
     """Mask the content of each quoted string that a secret-like name owns."""
 
     spans: list[tuple[int, int]] = []
-    for opening, closing in _strings(text):
+    strings = _strings(text)
+    for index, (opening, closing) in enumerate(strings):
         if closing - opening <= 1:
             continue
         value = text[opening + 1 : closing]
-        if is_placeholder(value):
-            continue
-        if _name_before(text, opening) or _name_after(text, closing):
+        owned = (
+            _name_before(text, opening)
+            or _name_after(text, closing)
+            or _named_by_previous(text, strings, index)
+        )
+        if owned and not is_placeholder(value):
             spans.append((opening + 1, closing))
+            continue
+        bearer = _BEARER.search(value)
+        if bearer is not None and not is_placeholder(bearer.group("token")):
+            spans.append((opening + 1 + bearer.start("token"), opening + 1 + bearer.end("token")))
     for start, end in reversed(spans):
         text = text[:start] + mask_value(text[start:end]) + text[end:]
     return text
@@ -126,7 +146,7 @@ def _name_before(text: str, opening: int) -> bool:
     for _ in range(2):  # a prefix such as b, f or rb
         if k > floor and text[k - 1].isalpha():
             k -= 1
-    while k > floor and text[k - 1] in " \t":
+    while k > floor and text[k - 1] in " \t(":  # ``password = ("...")``
         k -= 1
     operator = next(
         (op for op in _OPERATORS if k - len(op) >= floor and text.startswith(op, k - len(op))),
@@ -153,6 +173,25 @@ def _name_before(text: str, opening: int) -> bool:
             name, k = _name_ending_at(text, k, floor)
             return bool(name) and is_secret_like_key(name)
     return False
+
+
+def _named_by_previous(
+    text: str, strings: list[tuple[int, int]], index: int
+) -> bool:
+    """Is the string the one after a secret-like name, as in
+    ``os.Setenv("API_KEY", "...")``? Only a comma and spaces may lie between."""
+
+    if index == 0:
+        return False
+    before_open, before_close = strings[index - 1]
+    opening = strings[index][0]
+    if before_close >= len(text) or not 0 < before_close - before_open - 1 <= _MAX_NAME:
+        return False
+    gap = text[before_close + 1 : opening]
+    if "," not in gap or gap.strip(" \t,") or gap.count(",") > 1:
+        return False
+    name = text[before_open + 1 : before_close]
+    return _NAME_ONLY.fullmatch(name) is not None and is_secret_like_key(name)
 
 
 def _name_ending_at(text: str, end: int, floor: int) -> tuple[str, int]:

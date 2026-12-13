@@ -15,6 +15,7 @@ from app.review.diff import FileDiff
 
 class LeftOutReason(StrEnum):
     SECRET = "secret file"
+    PROTECTED = "protected folder"
     BINARY = "binary"
     SUBMODULE = "submodule"
     GENERATED = "generated"
@@ -32,7 +33,7 @@ class LeftOut(BaseModel):
 
 class ChangeExcerpt(BaseModel):
     label: str
-    """``E1``, ``E2``, ... counted through the whole change."""
+    """``E1``, ``E2``, ... in the order excerpts are placed in parts."""
 
     path: str
     start_line: int | None

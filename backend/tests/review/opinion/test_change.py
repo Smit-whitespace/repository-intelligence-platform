@@ -674,7 +674,7 @@ def test_the_new_masking_rules_are_linear_on_very_long_lines() -> None:
 # --- protected folders -------------------------------------------------------
 
 
-def test_files_in_protected_folders_are_left_out_like_secret_files(
+def test_files_in_protected_folders_are_left_out_with_a_reason_of_their_own(
     repo: Path, stage: Stage
 ) -> None:
     git(repo, "config", "core.excludesFile", "")
@@ -693,9 +693,9 @@ def test_files_in_protected_folders_are_left_out_like_secret_files(
     assert "inside_" not in seen
     assert "visible = 1" in seen
     reasons = _reasons(change)
-    assert reasons[".rip/notes.py"] is LeftOutReason.SECRET
-    assert reasons[".local_openclaw/old.py"] is LeftOutReason.SECRET
-    assert reasons["pkg/.RIP/deep.py"] is LeftOutReason.SECRET
+    assert reasons[".rip/notes.py"] is LeftOutReason.PROTECTED
+    assert reasons[".local_openclaw/old.py"] is LeftOutReason.PROTECTED
+    assert reasons["pkg/.RIP/deep.py"] is LeftOutReason.PROTECTED
     assert "kept.py" not in reasons
 
 
@@ -712,4 +712,46 @@ def test_a_rename_out_of_a_protected_folder_is_left_out() -> None:
     change = build_change([file])
 
     assert change.parts == []
-    assert _reasons(change) == {"moved.py": LeftOutReason.SECRET}
+    assert _reasons(change) == {"moved.py": LeftOutReason.PROTECTED}
+
+
+# --- labels ------------------------------------------------------------------
+
+
+def test_a_fix_after_a_huge_file_gets_a_label_the_citation_pattern_can_read() -> None:
+    from app.citations.claims import labels_in
+
+    big = tuple(DiffLine("added", n, f"v{n} = {n}") for n in range(1, 15001))
+    fix = Hunk(
+        (
+            DiffLine("context", 1, "a = 1"),
+            DiffLine("removed", 2, "b = 1"),
+            DiffLine("added", 2, "b = 2"),
+        )
+    )
+    change = build_change(
+        [
+            FileDiff("a_big.py", None, (Hunk(big),), False, False, False, is_new=True),
+            FileDiff("b_fix.py", None, (fix,), False, False, False),
+        ]
+    )
+
+    labels = [label for label, item in change.excerpts.items() if item.path == "b_fix.py"]
+
+    assert len(labels) == 1
+    assert len(labels[0]) <= 4  # E plus at most three digits
+    assert labels_in(f"- [{labels[0]}] Before: b was 1. Now it is 2.") == [labels[0]]
+    assert all(len(label) <= 4 for label in change.excerpts)
+
+
+def test_labels_count_up_in_the_order_the_excerpts_are_placed() -> None:
+    lines = tuple(DiffLine("added", n, f"x{n} = {n}") for n in range(1, 61))
+    change = build_change([FileDiff("a.py", None, (Hunk(lines),), False, False, False, is_new=True)])
+
+    placed = [label for part in change.parts for label in part.labels]
+
+    assert placed == [f"E{n}" for n in range(1, len(placed) + 1)]
+    assert list(change.excerpts) == placed
+    for part in change.parts:
+        for label in part.labels:
+            assert f"[{label}]" in part.text

@@ -72,6 +72,12 @@ def credential_tokens(text: str) -> list[str]:
     return [m.group(0) for shape in _CREDENTIAL_SHAPES for m in shape.finditer(text)]
 
 
+def credential_spans(text: str) -> list[tuple[int, int]]:
+    """Where each credential-shaped token starts and ends in ``text``."""
+
+    return [m.span() for shape in _CREDENTIAL_SHAPES for m in shape.finditer(text)]
+
+
 def is_secret_like_key(name: str) -> bool:
     folded = name.casefold().replace("-", "_")
     return any(word in folded for word in _SECRET_WORDS)

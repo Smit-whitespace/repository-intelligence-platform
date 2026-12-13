@@ -17,6 +17,7 @@ def test_the_unreadable_reason_is_the_text_the_page_compares_with() -> None:
 def test_the_other_reasons_are_the_texts_the_page_shows_after_not_reviewed() -> None:
     assert {reason.value for reason in LeftOutReason} == {
         "secret file",
+        "protected folder",
         "binary",
         "submodule",
         "generated",

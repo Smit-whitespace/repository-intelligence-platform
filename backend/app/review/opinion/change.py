@@ -69,22 +69,20 @@ def build_change(
     where: dict[str, tuple[str, int]] = {}
     excerpts: dict[str, ChangeExcerpt] = {}
     shown: list[str] = []
-    number = 0
 
     for file in masked.values():
         blocks: list[_Block] = []
         for index, hunk in enumerate(file.hunks):
-            pieces = []
-            for chunk in _chunks(hunk.lines):
-                number += 1
-                pieces.append(_excerpt(f"E{number}", file.path, chunk))
-                where[f"E{number}"] = (file.path, index)
-            blocks.append(_Block(pieces))
+            # No label yet: the packer numbers an excerpt when it places it,
+            # so a label never goes past what the citation pattern can read.
+            pieces = [_excerpt("", file.path, chunk) for chunk in _chunks(hunk.lines)]
+            blocks.append(_Block(pieces, index))
         placed = packer.place_file(file, blocks)
         for block in blocks:
             for piece in block.pieces:
-                if piece.label in packer.placed_labels:
+                if piece.label:
                     excerpts[piece.label] = piece
+                    where[piece.label] = (file.path, block.index)
         if placed == 0:
             skipped.append(LeftOut(path=file.path, reason=LeftOutReason.LIMIT))
         else:
@@ -163,11 +161,13 @@ def _gather(repo: Path) -> tuple[list[FileDiff], list[LeftOut]]:
     exclude: list[str] = []
     left_out: list[LeftOut] = []
     for item in list_staged(root):
-        if is_secret_staged(item) or _is_protected(item.path, item.old_path):
+        secret = is_secret_staged(item)
+        if secret or _is_protected(item.path, item.old_path):
             exclude.append(item.path)
             if item.old_path is not None:
                 exclude.append(item.old_path)
-            left_out.append(LeftOut(path=item.path, reason=LeftOutReason.SECRET))
+            reason = LeftOutReason.SECRET if secret else LeftOutReason.PROTECTED
+            left_out.append(LeftOut(path=item.path, reason=reason))
     files = parse_diff(staged_diff(root, exclude, CONTEXT_LINES))
     return files, left_out
 
@@ -175,7 +175,7 @@ def _gather(repo: Path) -> tuple[list[FileDiff], list[LeftOut]]:
 def _is_protected(path: str, old_path: str | None) -> bool:
     """Is the path, or the one a rename came from, in a folder the workspace
     never reads (``.rip``, its old names, ``.git``)? Such files are left out
-    like secret files, with the same reason."""
+    like secret files, with a reason of their own."""
 
     return any(
         is_protected_path(Path(candidate))
@@ -187,15 +187,13 @@ def _is_protected(path: str, old_path: str | None) -> bool:
 def _skip_reason(file: FileDiff) -> LeftOutReason | None:
     pure = PurePosixPath(file.path)
     name = pure.name.lower()
-    if (
-        is_secret_like_name(pure.name)
-        or (
-            file.old_path is not None
-            and is_secret_like_name(PurePosixPath(file.old_path).name)
-        )
-        or _is_protected(file.path, file.old_path)
+    if is_secret_like_name(pure.name) or (
+        file.old_path is not None
+        and is_secret_like_name(PurePosixPath(file.old_path).name)
     ):
         return LeftOutReason.SECRET
+    if _is_protected(file.path, file.old_path):
+        return LeftOutReason.PROTECTED
     if file.is_submodule:
         return LeftOutReason.SUBMODULE
     if file.is_binary:
@@ -277,6 +275,8 @@ class _Block:
     """The excerpts of one hunk, which stay together when they fit."""
 
     pieces: list[ChangeExcerpt]
+    index: int
+    """Which hunk of the file the pieces come from."""
 
 
 @dataclass
@@ -292,7 +292,8 @@ class _Packer:
 
     def __init__(self) -> None:
         self.parts: list[_Part] = []
-        self.placed_labels: set[str] = set()
+        self.placed = 0
+        """How many excerpts have a label: the next one is ``E{placed + 1}``."""
 
     def place_file(self, file: FileDiff, blocks: list[_Block]) -> int:
         """Place a file's excerpts; returns how many were shown."""
@@ -317,7 +318,7 @@ class _Packer:
 
         if self._fit_current(file, pieces):
             return True
-        fresh = _render(file, pieces, with_heading=True)
+        fresh = _render(file, pieces, with_heading=True, first=self.placed + 1)
         if count_tokens(fresh) > MAX_PART_TOKENS:
             return False
         return self._new_part(file, pieces)
@@ -331,7 +332,9 @@ class _Packer:
         if not self.parts:
             return False
         part = self.parts[-1]
-        added = _render(file, pieces, with_heading=part.path != file.path)
+        added = _render(
+            file, pieces, with_heading=part.path != file.path, first=self.placed + 1
+        )
         if count_tokens(part.text + added) > MAX_PART_TOKENS:
             return False
         self._append(part, file, pieces, added)
@@ -342,7 +345,8 @@ class _Packer:
             return False
         part = _Part()
         self.parts.append(part)
-        self._append(part, file, pieces, _render(file, pieces, with_heading=True))
+        added = _render(file, pieces, with_heading=True, first=self.placed + 1)
+        self._append(part, file, pieces, added)
         return True
 
     def _append(
@@ -351,11 +355,16 @@ class _Packer:
         part.text += added
         part.path = file.path
         for piece in pieces:
+            self.placed += 1
+            piece.label = f"E{self.placed}"
             part.labels.append(piece.label)
-            self.placed_labels.add(piece.label)
 
 
-def _render(file: FileDiff, pieces: list[ChangeExcerpt], *, with_heading: bool) -> str:
+def _render(
+    file: FileDiff, pieces: list[ChangeExcerpt], *, with_heading: bool, first: int
+) -> str:
+    """The text of ``pieces`` as the part will hold it, numbered from ``first``."""
+
     out = []
     if with_heading:
         notes = []
@@ -366,7 +375,7 @@ def _render(file: FileDiff, pieces: list[ChangeExcerpt], *, with_heading: bool) 
         if file.old_path is not None:
             notes.append(f"(was {mask_path(file.old_path)})")
         out.append(" ".join([f"File: {mask_path(file.path)}", *notes]))
-    for piece in pieces:
-        out.append(f"[{piece.label}]")
+    for number, piece in enumerate(pieces, first):
+        out.append(f"[E{number}]")
         out.append(piece.text)
     return "\n".join(out) + "\n"

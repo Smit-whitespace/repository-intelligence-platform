@@ -293,9 +293,23 @@ def test_ask_model_prints_the_pattern_report_then_the_opinion(
     assert out.index("rip review --staged") < out.index("Opinion of fake-model on this machine.")
     assert "What changed — check that you meant each of these" in out
     assert "a.py:" in out and "Before: x was 1. Now: x is 2." in out
+    assert "The model raised 1 possible problem; 1 survived its second look. --all shows them." in out
+    assert "Possible problems (1)" not in out
+    assert "Second look: confirmed." not in out
+    assert log == ["request", "request"]
+
+
+def test_ask_model_all_shows_the_problem_with_its_second_look(
+    staged_edit: Path, fake_model, capfd
+) -> None:  # type: ignore[no-untyped-def]
+    fake_model([ONE_PROBLEM], ["It does.\nVERDICT: CONFIRMED"])
+
+    assert _ask("--all") == 0
+
+    out = capfd.readouterr().out
     assert "Possible problems (1)" in out
     assert "Second look: confirmed." in out
-    assert log == ["request", "request"]
+    assert "hidden by default" not in out
 
 
 def test_full_text_output_example(staged_edit: Path, fake_model, capfd) -> None:  # type: ignore[no-untyped-def]

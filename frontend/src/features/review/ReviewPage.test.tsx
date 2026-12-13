@@ -317,15 +317,15 @@ describe("ReviewPage opinion", () => {
       "debug-print",
       "Opinion of qwen3:8b on this machine. It saw only the staged changes. It can be wrong.",
       "What changed — check that you meant each of these",
-      "Possible problems (2)",
-      "Show 1 rejected",
+      "Possible problems",
+      "Show 3 possible problems",
       "Reviewed 2 files in 41 s.",
     ].map((part) => text.indexOf(part));
 
     expect(order.every((index) => index >= 0)).toBe(true);
     expect([...order].sort((a, b) => a - b)).toEqual(order);
     expect(screen.getByRole("heading", { name: "What changed — check that you meant each of these" })).toBeInTheDocument();
-    expect(screen.getByRole("heading", { name: "Possible problems (2)" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Possible problems" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Review staged changes" })).toBeInTheDocument();
   });
 
@@ -338,6 +338,7 @@ describe("ReviewPage opinion", () => {
 
   it("marks a problem that was not checked a second time", () => {
     finish();
+    fireEvent.click(screen.getByRole("button", { name: "Show 3 possible problems" }));
 
     expect(screen.getByText(/Not looked at twice/).parentElement).toHaveTextContent(
       "(not checked a second time)",
@@ -346,15 +347,31 @@ describe("ReviewPage opinion", () => {
     expect(screen.getByText(/Second look: confirmed\. It does\./)).toBeInTheDocument();
   });
 
-  it("shows the rejected problems only on request", () => {
-    finish();
+  it("hides the problems by default and shows every one on request", () => {
+    render(<ReviewPage />);
+    start();
+    send("checks", CHECKS);
+    send("opinion", { ...OPINION, problems: OPINION.problems.slice(0, 2) });
 
+    expect(screen.queryByText("It breaks the lookup")).toBeNull();
     expect(screen.queryByText("Wrong guess")).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: "Show 1 rejected" }));
+    expect(screen.queryByText(/Fails when: x is empty/)).toBeNull();
+    expect(screen.queryByRole("heading", { name: /Possible problems \(/ })).toBeNull();
+    expect(
+      screen.getByText(
+        "Possible problems are hidden by default: in RIP's tests the model raised them on many correct changes too.",
+      ),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText("The model raised 2 possible problems; 1 survived its second look."),
+    ).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Show 2 possible problems" }));
 
+    expect(screen.getByText("It breaks the lookup")).toBeInTheDocument();
     expect(screen.getByText("Wrong guess")).toBeInTheDocument();
     expect(screen.getByText(/rejected in the second look/)).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: /Show 1 rejected/ })).toBeNull();
+    expect(screen.queryByRole("button", { name: /Show 2 possible problems/ })).toBeNull();
+    expect(screen.queryByText(/hidden by default/)).toBeNull();
   });
 
   it("opens the code panel at the cited lines, marked changed when the file changed", () => {
@@ -476,18 +493,27 @@ describe("ReviewPage opinion", () => {
     ).toBeInTheDocument();
   });
 
-  it("says no problem survived when every one was rejected", () => {
+  it("counts a single rejected problem as 1 raised and 0 survived, with no button when none", () => {
     render(<ReviewPage />);
     start();
     send("checks", CHECKS);
     send("opinion", { ...OPINION, problems: [OPINION.problems[1]], left_out: [] });
 
     expect(
-      screen.getByText(
-        "No possible problem survived the second look. That does not mean there is none.",
-      ),
+      screen.getByText("The model raised 1 possible problem; 0 survived its second look."),
     ).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Show 1 rejected" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Show 1 possible problem" })).toBeInTheDocument();
+    expect(screen.queryByText(/No possible problem survived/)).toBeNull();
+  });
+
+  it("has no show button when the model reported no problem", () => {
+    render(<ReviewPage />);
+    start();
+    send("checks", CHECKS);
+    send("opinion", { ...OPINION, problems: [], left_out: [] });
+
+    expect(screen.queryByRole("button", { name: /Show \d+ possible problem/ })).toBeNull();
+    expect(screen.queryByText(/hidden by default/)).toBeNull();
   });
 
   it("counts files without a clear answer, in the right number", () => {

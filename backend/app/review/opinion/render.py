@@ -41,27 +41,30 @@ def render_opinion(opinion: Opinion, *, show_all: bool) -> str:
         out += ["", "What changed — check that you meant each of these"]
         out.extend(_line(item, opinion.excerpts) for item in opinion.changes)
 
-    rejected = [p for p in opinion.problems if p.second_look is SecondLook.REJECTED]
-    shown = opinion.problems if show_all else [p for p in opinion.problems if p not in rejected]
     out.append("")
-    if shown:
-        out.append(f"Possible problems ({len(shown)})")
-        for problem in shown:
+    if opinion.problems and show_all:
+        out.append(f"Possible problems ({len(opinion.problems)})")
+        for problem in opinion.problems:
             out.extend(_problem(problem, opinion.excerpts))
     elif opinion.problems:
+        # The model raised problems on many correct changes in RIP's own
+        # measurement, so they are only a count until the reader asks.
+        survived = sum(1 for p in opinion.problems if p.second_look is not SecondLook.REJECTED)
+        raised = len(opinion.problems)
+        noun = "possible problem" if raised == 1 else "possible problems"
         out.append(
-            "No possible problem survived the second look. That does not mean there is none."
+            "Possible problems are hidden by default: in RIP's tests the model raised "
+            "them on many correct changes too."
+        )
+        out.append(
+            f"The model raised {raised} {noun}; {survived} survived its second look. "
+            "--all shows them."
         )
     elif unreadable:
         out.append(f"The model gave no clear answer about problems in {len(unreadable)} file(s).")
     else:
         out.append("The model reported no problem. That does not mean there is none.")
 
-    if rejected and not show_all:
-        out.append(
-            f"{len(rejected)} possible problem(s) did not survive the second look "
-            "and are not shown (--all shows them)."
-        )
     if unreadable:
         out.append(
             "No clear answer about problems in: "

@@ -12,20 +12,18 @@ export function Opinion({
   opinion,
   checks,
   root,
-  showRejected,
-  onShowRejected,
+  showProblems,
+  onShowProblems,
 }: {
   opinion: ReviewOpinion;
   checks: ReviewChecks | null;
   root: string;
-  showRejected: boolean;
-  onShowRejected: () => void;
+  showProblems: boolean;
+  onShowProblems: () => void;
 }) {
   const unreadable = opinion.left_out.filter((item) => item.reason === UNREADABLE);
-  const rejected = opinion.problems.filter((problem) => problem.second_look === "rejected");
-  const shown = showRejected
-    ? opinion.problems
-    : opinion.problems.filter((problem) => problem.second_look !== "rejected");
+  const survived = opinion.problems.filter((problem) => problem.second_look !== "rejected");
+  const shown = showProblems ? opinion.problems : [];
   const nothing =
     !opinion.files.length &&
     !opinion.changes.length &&
@@ -102,20 +100,29 @@ export function Opinion({
             <h2 id="review-problems" className="text-sm font-semibold text-foreground">
               Possible problems
             </h2>
-            <p className="text-sm">
-              {opinion.problems.length
-                ? "No possible problem survived the second look. That does not mean there is none."
-                : unreadable.length
+            {opinion.problems.length ? (
+              <>
+                {/* Many correct changes drew a problem in RIP's own measurement. */}
+                <p className="text-sm">
+                  Possible problems are hidden by default: in RIP&apos;s tests the model raised
+                  them on many correct changes too.
+                </p>
+                <p className="text-sm">
+                  {`The model raised ${formatCount(opinion.problems.length, "possible problem")}; ${survived.length} survived its second look.`}
+                </p>
+                <Button variant="secondary" size="sm" onClick={onShowProblems}>
+                  {`Show ${formatCount(opinion.problems.length, "possible problem")}`}
+                </Button>
+              </>
+            ) : (
+              <p className="text-sm">
+                {unreadable.length
                   ? `The model gave no clear answer about problems in ${formatCount(unreadable.length, "file")}.`
                   : "The model reported no problem. That does not mean there is none."}
-            </p>
+              </p>
+            )}
           </>
         )}
-        {rejected.length && !showRejected ? (
-          <Button variant="secondary" size="sm" onClick={onShowRejected}>
-            {`Show ${rejected.length} rejected`}
-          </Button>
-        ) : null}
         {unreadable.length ? (
           <p className="text-sm">
             {`No clear answer about problems in: ${unreadable.map((item) => item.path).join(", ")}`}

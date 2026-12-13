@@ -75,7 +75,7 @@ function parse(data: string): Record<string, unknown> | null {
 export function ReviewPage() {
   const root = useProjectStore((state) => state.activeProject?.root_directory ?? null);
   const [run, setRun] = useState<Run>(IDLE);
-  const [showRejected, setShowRejected] = useState(false);
+  const [showProblems, setShowProblems] = useState(false);
   const streamRef = useRef<Stream | null>(null);
   // Events of a review that was stopped, or replaced, must not change the page.
   const runIdRef = useRef(0);
@@ -110,7 +110,7 @@ export function ReviewPage() {
       }
     };
 
-    setShowRejected(false);
+    setShowProblems(false);
     setRun({ ...IDLE, status: "running" });
     streamRef.current = createSseClient(
       `/review/staged/stream?${new URLSearchParams({ root_directory: root }).toString()}`,
@@ -254,8 +254,8 @@ export function ReviewPage() {
             opinion={run.opinion}
             checks={run.checks}
             root={root}
-            showRejected={showRejected}
-            onShowRejected={() => setShowRejected(true)}
+            showProblems={showProblems}
+            onShowProblems={() => setShowProblems(true)}
           />
         ) : null}
       </div>

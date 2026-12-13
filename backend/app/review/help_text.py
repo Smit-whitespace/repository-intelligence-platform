@@ -29,9 +29,11 @@ Asking a model (never in the hook):
   rip review --staged --ask-model also asks the configured review model to
   describe the staged changes and to name possible problems. It sees only the
   staged changes, and it can be wrong: each line points at the code it rests
-  on, so check that code. --all also shows the problems its second look
-  rejected. If no review model is set, the primary model is used only when it
-  runs on this machine. The opinion never blocks a commit.
+  on, so check that code. Its possible problems are hidden by default,
+  because in RIP's tests the model raised them on many correct changes too:
+  --all shows them all, each with its second look's verdict. If no review
+  model is set, the primary model is used only when it runs on this machine.
+  The opinion never blocks a commit.
 
   With --json the report and the opinion are one document. If the model fails,
   the process exits with 2 while the report's "exit_code" is still 0: the

@@ -128,8 +128,8 @@ ReactDOM.createRoot(document.getElementById("root") as HTMLElement).render(
           opinion={REVIEW_OPINION}
           checks={REVIEW_CHECKS}
           root="A:/repo"
-          showRejected={false}
-          onShowRejected={() => {}}
+          showProblems={false}
+          onShowProblems={() => {}}
         />
       </div>
     </React.StrictMode>

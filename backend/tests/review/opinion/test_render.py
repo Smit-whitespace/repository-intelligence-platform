@@ -98,70 +98,79 @@ def test_unverified_line_shows_unverified_in_place_of_its_place() -> None:
     assert "  unverified   Claims." in out
 
 
-def test_problem_section_counts_and_shows_second_look() -> None:
-    out = render_opinion(
-        make(problems=[problem("No longer rejects.", SecondLook.CONFIRMED, "E1")]),
-        show_all=False,
-    )
-
-    assert "Possible problems (1)\n" in out
-    assert "a/git.py:152-163   No longer rejects.\n" in out
-    assert "Fails when: the path is HEAD:.env" in out
-    assert "Second look: confirmed. It does." in out
-    assert "did not survive" not in out
-    assert "The model reported no problem" not in out
+HIDDEN = (
+    "Possible problems are hidden by default: in RIP's tests the model raised them "
+    "on many correct changes too.\n"
+)
 
 
-def test_unchecked_problem_is_shown_and_says_so() -> None:
-    out = render_opinion(
-        make(problems=[problem("Maybe.", SecondLook.NOT_CHECKED, "E1", explanation="")]),
-        show_all=False,
-    )
-
-    assert "Possible problems (1)" in out
-    assert "Maybe. (not checked a second time)" in out
-
-
-def test_rejected_problems_are_hidden_and_counted() -> None:
+def test_problems_are_hidden_by_default_and_counted() -> None:
     out = render_opinion(
         make(
             problems=[
-                problem("Real.", SecondLook.CONFIRMED, "E1"),
+                problem("Real one.", SecondLook.CONFIRMED, "E1"),
                 problem("Wrong one.", SecondLook.REJECTED, "E1"),
-                problem("Wrong two.", SecondLook.REJECTED, "E1"),
             ]
         ),
         show_all=False,
     )
 
-    assert "Possible problems (1)" in out
+    assert "Real one." not in out
     assert "Wrong one." not in out
+    assert "Fails when" not in out
+    assert "Second look:" not in out
+    assert "Possible problems (" not in out
+    assert HIDDEN in out
     assert (
-        "2 possible problem(s) did not survive the second look and are not shown "
-        "(--all shows them).\n"
+        "The model raised 2 possible problems; 1 survived its second look. "
+        "--all shows them.\n"
     ) in out
+    assert "did not survive" not in out
+    assert "The model reported no problem" not in out
 
 
-def test_all_shows_rejected_problems_marked() -> None:
-    out = render_opinion(
-        make(problems=[problem("Wrong one.", SecondLook.REJECTED, "E1")]), show_all=True
-    )
-
-    assert "Possible problems (1)" in out
-    assert "Wrong one. (rejected in the second look)" in out
-    assert "are not shown" not in out
-
-
-def test_all_rejected_says_none_survived() -> None:
+def test_one_rejected_problem_says_none_survived_its_second_look() -> None:
     out = render_opinion(
         make(problems=[problem("Wrong.", SecondLook.REJECTED, "E1")]), show_all=False
     )
 
+    assert HIDDEN in out
     assert (
-        "No possible problem survived the second look. That does not mean there is none.\n"
+        "The model raised 1 possible problem; 0 survived its second look. "
+        "--all shows them.\n"
     ) in out
-    assert "Possible problems (" not in out
-    assert "The model reported no problem" not in out
+    assert "No possible problem survived" not in out
+    assert "Wrong." not in out
+
+
+def test_all_shows_every_problem_with_its_second_look() -> None:
+    out = render_opinion(
+        make(
+            problems=[
+                problem("No longer rejects.", SecondLook.CONFIRMED, "E1"),
+                problem("Wrong one.", SecondLook.REJECTED, "E1"),
+            ]
+        ),
+        show_all=True,
+    )
+
+    assert "Possible problems (2)\n" in out
+    assert "a/git.py:152-163   No longer rejects.\n" in out
+    assert "Fails when: the path is HEAD:.env" in out
+    assert "Second look: confirmed. It does." in out
+    assert "Wrong one. (rejected in the second look)" in out
+    assert "hidden by default" not in out
+    assert "did not survive" not in out
+
+
+def test_unchecked_problem_is_shown_with_all_and_says_so() -> None:
+    out = render_opinion(
+        make(problems=[problem("Maybe.", SecondLook.NOT_CHECKED, "E1", explanation="")]),
+        show_all=True,
+    )
+
+    assert "Possible problems (1)" in out
+    assert "Maybe. (not checked a second time)" in out
 
 
 def test_no_problem_reported() -> None:
@@ -169,6 +178,7 @@ def test_no_problem_reported() -> None:
 
     assert "The model reported no problem. That does not mean there is none.\n" in out
     assert "No possible problem survived" not in out
+    assert "hidden by default" not in out
 
 
 def test_footer_reviewed_and_not_reviewed() -> None:
@@ -215,7 +225,7 @@ def test_unreadable_file_with_a_problem_to_show_keeps_the_problem() -> None:
             problems=[problem("Real.", SecondLook.CONFIRMED, "E1")],
             left_out=[LeftOut(path="u.py", reason=LeftOutReason.UNREADABLE)],
         ),
-        show_all=False,
+        show_all=True,
     )
 
     assert "Possible problems (1)" in out

@@ -363,7 +363,9 @@ describe("ReviewPage opinion", () => {
       ),
     ).toBeInTheDocument();
     expect(
-      screen.getByText("The model raised 2 possible problems; 1 survived its second look."),
+      screen.getByText(
+        "The model raised 2 possible problems: 1 confirmed by its second look, 1 rejected, 0 not checked.",
+      ),
     ).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Show 2 possible problems" }));
 
@@ -493,14 +495,16 @@ describe("ReviewPage opinion", () => {
     ).toBeInTheDocument();
   });
 
-  it("counts a single rejected problem as 1 raised and 0 survived, with no button when none", () => {
+  it("counts a single rejected problem as raised and rejected, with a button to show it", () => {
     render(<ReviewPage />);
     start();
     send("checks", CHECKS);
     send("opinion", { ...OPINION, problems: [OPINION.problems[1]], left_out: [] });
 
     expect(
-      screen.getByText("The model raised 1 possible problem; 0 survived its second look."),
+      screen.getByText(
+        "The model raised 1 possible problem: 0 confirmed by its second look, 1 rejected, 0 not checked.",
+      ),
     ).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Show 1 possible problem" })).toBeInTheDocument();
     expect(screen.queryByText(/No possible problem survived/)).toBeNull();
@@ -679,6 +683,101 @@ describe("ReviewPage states", () => {
 
     expect(screen.getByText(/The review stopped before it finished/)).toBeInTheDocument();
     expect(screen.getByText("debug-print")).toBeInTheDocument();
+  });
+
+  it("counts problems never checked as not checked, not as confirmed", () => {
+    render(<ReviewPage />);
+    start();
+    send("checks", CHECKS);
+    send("opinion", {
+      ...OPINION,
+      problems: [OPINION.problems[0], OPINION.problems[0], OPINION.problems[2]],
+      left_out: [],
+    });
+
+    expect(
+      screen.getByText(
+        "The model raised 3 possible problems: 2 confirmed by its second look, 0 rejected, 1 not checked.",
+      ),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/survived/)).toBeNull();
+  });
+
+  it("opens nothing for a finding on a removed line", () => {
+    render(<ReviewPage />);
+    start();
+    send("checks", {
+      ...CHECKS,
+      findings: [{ ...CHECKS.findings[0], side: "removed", line: 7 }],
+    });
+
+    const row = screen.getByText("debug-print").closest("li")!;
+    expect(within(row).queryByRole("button")).toBeNull();
+    expect(row).toHaveTextContent("src/a.py:7");
+    expect(row).toHaveTextContent("(removed)");
+  });
+
+  it("opens nothing for a file-level finding of a secret file", () => {
+    render(<ReviewPage />);
+    start();
+    send("checks", {
+      ...CHECKS,
+      findings: [
+        {
+          ...CHECKS.findings[0],
+          check_id: "RIP-S3",
+          path: ".env",
+          line: null,
+          side: "file",
+          message: "secret file is staged; its content was not read",
+        },
+      ],
+    });
+
+    const row = screen.getByText("RIP-S3").closest("li")!;
+    expect(within(row).queryByRole("button")).toBeNull();
+    expect(row).toHaveTextContent(".env");
+  });
+
+  it("opens nothing for a finding whose path was masked", () => {
+    render(<ReviewPage />);
+    start();
+    send("checks", {
+      ...CHECKS,
+      findings: [{ ...CHECKS.findings[0], path: "src/sk-a1B…(36 chars).py", path_hidden: true }],
+    });
+
+    const row = screen.getByText("debug-print").closest("li")!;
+    expect(within(row).queryByRole("button")).toBeNull();
+    expect(row).toHaveTextContent("path hidden");
+  });
+
+  it("still opens an ordinary finding when the server says its path is not hidden", () => {
+    render(<ReviewPage />);
+    start();
+    send("checks", {
+      ...CHECKS,
+      findings: [{ ...CHECKS.findings[0], path_hidden: false }],
+    });
+
+    expect(screen.getByRole("button", { name: /Open src\/a\.py, line 4/ })).toBeInTheDocument();
+  });
+
+  it("shows the lines the code checks skipped for being too long", () => {
+    render(<ReviewPage />);
+    start();
+    send("checks", {
+      ...CHECKS,
+      long_lines: [
+        { path: "bundle.js", line: 1 },
+        { path: "src/a.py", line: 9 },
+      ],
+      long_lines_skipped: 2,
+    });
+
+    expect(
+      screen.getByText("Not checked (line over 1,000 characters): bundle.js:1, src/a.py:9"),
+    ).toBeInTheDocument();
   });
 
   it("lists each finding with its rule id, place and message", () => {

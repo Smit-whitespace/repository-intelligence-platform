@@ -22,7 +22,8 @@ export function Opinion({
   onShowProblems: () => void;
 }) {
   const unreadable = opinion.left_out.filter((item) => item.reason === UNREADABLE);
-  const survived = opinion.problems.filter((problem) => problem.second_look !== "rejected");
+  const count = (look: OpinionProblem["second_look"]) =>
+    opinion.problems.filter((problem) => problem.second_look === look).length;
   const shown = showProblems ? opinion.problems : [];
   const nothing =
     !opinion.files.length &&
@@ -108,7 +109,7 @@ export function Opinion({
                   them on many correct changes too.
                 </p>
                 <p className="text-sm">
-                  {`The model raised ${formatCount(opinion.problems.length, "possible problem")}; ${survived.length} survived its second look.`}
+                  {`The model raised ${formatCount(opinion.problems.length, "possible problem")}: ${count("confirmed")} confirmed by its second look, ${count("rejected")} rejected, ${count("not checked again")} not checked.`}
                 </p>
                 <Button variant="secondary" size="sm" onClick={onShowProblems}>
                   {`Show ${formatCount(opinion.problems.length, "possible problem")}`}

@@ -64,7 +64,7 @@ def _parser() -> argparse.ArgumentParser:
     review.add_argument(
         "--all",
         action="store_true",
-        help="with --ask-model, also show problems the second look rejected",
+        help="show the model's possible problems, hidden by default, each with its second look's verdict",
     )
     review.add_argument(
         "--install-hook",
@@ -120,10 +120,12 @@ def _ask_model(repo: Path, *, show_all: bool) -> tuple[dict[str, object] | None,
     steps = {"reading": "Reading part", "checking": "Checking problem"}
     show_progress = _stderr_is_terminal()
     try:
-        model = _review_model()
-        # It is a generator; closing it stops the review where it is.
+        # The change is read first and the model is chosen only if there is
+        # something to ask it, so a broken configuration cannot hide "nothing
+        # to review". It is a generator; closing it stops the review where it is.
         stream = cast(
-            "Generator[Progress | Opinion]", reviewer.review_staged_opinion(repo, model)
+            "Generator[Progress | Opinion]",
+            reviewer.review_staged_with(repo, _review_model),
         )
         try:
             for item in stream:
@@ -200,7 +202,7 @@ def _run(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
             "opinion": opinion,
             "opinion_error": safe_text(error) if error is not None else None,
         }
-        _write(render_json(report, extra) + "\n")
+        _write(render_json(report, extra))
     elif error is not None:
         sys.stderr.write(f"rip: {terminal_text(error)}\n")
     else:

@@ -325,7 +325,12 @@ def _load_run(path: Path) -> dict[str, Any]:
 
 
 def _shown(problems: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """What the command shows without ``--all``: not what the second look rejected."""
+    """The problems the measurement counts: those the second look did not reject.
+
+    The command hides every problem unless ``--all`` is given; this is what
+    would be shown if only the rejected ones were hidden, which is how the
+    rates were defined before problems were hidden by default.
+    """
 
     return [problem for problem in problems if problem["second_look"] != "rejected"]
 

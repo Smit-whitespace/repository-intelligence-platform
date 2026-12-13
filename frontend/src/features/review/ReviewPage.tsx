@@ -306,12 +306,31 @@ export function Checks({ checks, root }: { checks: ReviewChecks; root: string })
           {`Not checked: ${formatCount(skipped, "file")} (${Object.keys(checks.not_checked).sort().join(", ")}) — no rules for these languages.`}
         </p>
       ) : null}
+      {checks.long_lines.length ? (
+        <p className="text-xs text-muted-foreground">
+          {`Not checked (line over 1,000 characters): ${checks.long_lines.map((item) => `${item.path}:${item.line}`).join(", ")}`}
+        </p>
+      ) : null}
       {checks.generated.length ? (
         <p className="text-xs text-muted-foreground">
           {`Not checked (generated or minified): ${checks.generated.join(", ")}`}
         </p>
       ) : null}
     </section>
+  );
+}
+
+/** The check about a secret file: the workspace never opens such a file. */
+const SECRET_FILE_CHECK = "RIP-S3";
+
+/**
+ * A finding opens the working file only where its place is one in that file: not
+ * on a removed line (its number is a committed one), not for a secret file, and
+ * not where masking changed the path.
+ */
+function canOpen(finding: ReviewFinding): boolean {
+  return (
+    !finding.path_hidden && finding.side !== "removed" && finding.check_id !== SECRET_FILE_CHECK
   );
 }
 
@@ -322,7 +341,13 @@ function FindingRow({ finding, onOpen }: { finding: ReviewFinding; onOpen: () =>
   return (
     <>
       <span className="font-mono text-xs text-muted-foreground">{finding.check_id}</span>
-      <RangeButton range={{ path: finding.path, start: line, end: line }} label={place} onOpen={onOpen} />
+      {canOpen(finding) ? (
+        <RangeButton range={{ path: finding.path, start: line, end: line }} label={place} onOpen={onOpen} />
+      ) : (
+        <span className="mx-0.5 font-mono text-xs text-muted-foreground">
+          {finding.path_hidden ? "path hidden" : place}
+        </span>
+      )}
       {finding.side === "removed" ? <span className="text-xs text-muted-foreground">(removed)</span> : null}
       <span> {finding.message}</span>
       {finding.informational ? <span className="text-xs text-muted-foreground"> (informational)</span> : null}

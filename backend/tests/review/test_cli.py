@@ -293,7 +293,7 @@ def test_ask_model_prints_the_pattern_report_then_the_opinion(
     assert out.index("rip review --staged") < out.index("Opinion of fake-model on this machine.")
     assert "What changed — check that you meant each of these" in out
     assert "a.py:" in out and "Before: x was 1. Now: x is 2." in out
-    assert "The model raised 1 possible problem; 1 survived its second look. --all shows them." in out
+    assert "The model raised 1 possible problem: 1 confirmed by its second look, 0 rejected, 0 not checked. --all shows them." in out
     assert "Possible problems (1)" not in out
     assert "Second look: confirmed." not in out
     assert log == ["request", "request"]
@@ -443,14 +443,14 @@ def test_ctrl_c_stops_closes_the_review_and_exits_130(
     fake_model([])
     closed: list[bool] = []
 
-    def generator(repo: Path, model: ReviewModel) -> Iterator[Progress]:
+    def generator(repo: Path, choose: Callable[[], ReviewModel]) -> Iterator[Progress]:
         try:
             yield Progress(step="reading", number=1, total=1)
             yield Progress(step="reading", number=1, total=2)
         finally:
             closed.append(True)
 
-    monkeypatch.setattr("app.review.opinion.reviewer.review_staged_opinion", generator)
+    monkeypatch.setattr("app.review.opinion.reviewer.review_staged_with", generator)
     monkeypatch.setattr("app.cli._stderr_is_terminal", lambda: True)
     calls: list[int] = []
 
@@ -662,3 +662,50 @@ def test_the_command_refuses_a_primary_model_that_runs_elsewhere_and_asks_nothin
     err = capfd.readouterr().err
     assert "gpu.example.com" in err and "capabilities.review" in err
     assert built == []
+
+
+def test_nothing_staged_does_not_choose_a_model_even_if_the_configuration_is_broken(
+    repo: Path, monkeypatch, capfd
+) -> None:  # type: ignore[no-untyped-def]
+    from app.llm.exceptions import ModelConfigurationError
+
+    def refuse() -> ReviewModel:
+        raise ModelConfigurationError("Review has no model of its own. Set capabilities.review.")
+
+    monkeypatch.setattr("app.cli._review_model", refuse)
+    monkeypatch.chdir(repo)
+
+    assert _ask() == 0
+
+    captured = capfd.readouterr()
+    assert "Nothing to review: no staged changes the model can read." in captured.out
+    assert "capabilities.review" not in captured.err + captured.out
+
+
+def test_only_a_secret_file_staged_does_not_choose_a_model(
+    repo: Path, stage, monkeypatch, capfd
+) -> None:  # type: ignore[no-untyped-def]
+    def refuse() -> ReviewModel:
+        raise AssertionError("no model may be chosen")
+
+    stage({".env": "TOKEN=1\n"})
+    monkeypatch.setattr("app.cli._review_model", refuse)
+    monkeypatch.chdir(repo)
+
+    _ask()
+
+    out = capfd.readouterr().out
+    assert "Nothing to review: no staged changes the model can read." in out
+    assert ".env (secret file)" in out
+
+
+@pytest.mark.parametrize("ask", [False, True])
+def test_json_output_ends_with_one_new_line(
+    ask: bool, staged_edit: Path, fake_model, capfd
+) -> None:  # type: ignore[no-untyped-def]
+    fake_model([ONE_PROBLEM], ["VERDICT: REJECTED"])
+
+    main(["review", "--staged", "--json", *(["--ask-model"] if ask else [])])
+
+    out = capfd.readouterr().out
+    assert out.endswith("}\n") and not out.endswith("\n\n")

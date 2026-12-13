@@ -268,6 +268,8 @@ export type ReviewFinding = {
   self_accepted: boolean;
   reason: string | null;
   blocks: boolean;
+  /** True where masking changed `path`, so it must not be opened. Older servers omit it. */
+  path_hidden?: boolean;
 };
 
 /** The pattern report: the first event of a review, valid whatever happens next. */

@@ -194,9 +194,10 @@ def render_json(report: ReviewReport, extra: dict[str, object] | None = None) ->
     text = json.dumps(data, indent=2, ensure_ascii=False)
     # json escapes C0 itself; DEL, C1 and format characters (bidi overrides)
     # get standard \u escapes too, which decode back to the same strings.
-    return "".join(
+    escaped = "".join(
         json.dumps(ch)[1:-1]
         if ord(ch) >= 0x7F and unicodedata.category(ch) in _ESCAPED_CATEGORIES
         else ch
         for ch in text
     )
+    return escaped + "\n"

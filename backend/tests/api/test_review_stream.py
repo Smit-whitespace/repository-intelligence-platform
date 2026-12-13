@@ -351,3 +351,33 @@ def test_a_client_that_goes_away_stops_the_review(
     events.close()
 
     assert closed == [True]
+
+
+def test_a_finding_says_when_masking_changed_its_path(monkeypatch: pytest.MonkeyPatch) -> None:
+    from app.review.models import Finding
+    from app.review.report import ReviewedFinding, ReviewReport
+
+    key = "sk-" + "a1B2c3D4" * 4
+    plain = Finding("RIP-S1", "src/a.py", 4, "added", "m")
+    masked = Finding("RIP-S1", f"src/{key}.py", 4, "added", "m")
+    report = ReviewReport(
+        findings=(
+            ReviewedFinding(plain, False, False, None, False),
+            ReviewedFinding(masked, False, False, None, False),
+        ),
+        checked_files=2,
+        changed_lines=2,
+        not_checked={},
+        notes=0,
+        seconds=0.1,
+        blocking_requested=False,
+    )
+    monkeypatch.setattr(review_route, "review_staged", lambda *a, **k: report)
+    monkeypatch.setattr(review_route, "read_staged_change", lambda top: MagicMock(parts=[]))
+    monkeypatch.setattr(review_route, "_opinion_event", lambda opinion, workspace: "")
+
+    first = next(iter(review_route.review_events(Path("."), MagicMock(), lambda: _model([]))))
+
+    rows = json.loads(first.split("data: ", 1)[1])["findings"]
+    assert [row["path_hidden"] for row in rows] == [False, True]
+    assert key not in first

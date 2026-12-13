@@ -6,6 +6,7 @@ acceptance syntax are masked and control characters escaped. A line's place
 is built from the excerpts it cites, never from what the model wrote.
 """
 
+import unicodedata
 from typing import Any
 
 from app.citations.models import ClaimStatus
@@ -17,8 +18,9 @@ from app.review.opinion.models import (
     Problem,
     SecondLook,
 )
-from app.review.report import safe_text, terminal_text
+from app.review.report import printable, safe_text, terminal_text
 
+_PAGE_ESCAPED = frozenset({"Cf", "Zl", "Zp"})
 _UNCHECKED = " (not checked a second time)"
 _REJECTED = " (rejected in the second look)"
 
@@ -49,16 +51,21 @@ def render_opinion(opinion: Opinion, *, show_all: bool) -> str:
     elif opinion.problems:
         # The model raised problems on many correct changes in RIP's own
         # measurement, so they are only a count until the reader asks.
-        survived = sum(1 for p in opinion.problems if p.second_look is not SecondLook.REJECTED)
         raised = len(opinion.problems)
         noun = "possible problem" if raised == 1 else "possible problems"
+        count = {look: 0 for look in SecondLook}
+        for item in opinion.problems:
+            count[item.second_look] += 1
         out.append(
             "Possible problems are hidden by default: in RIP's tests the model raised "
             "them on many correct changes too."
         )
+        # A problem that was never checked is not one that passed its check.
         out.append(
-            f"The model raised {raised} {noun}; {survived} survived its second look. "
-            "--all shows them."
+            f"The model raised {raised} {noun}: "
+            f"{count[SecondLook.CONFIRMED]} confirmed by its second look, "
+            f"{count[SecondLook.REJECTED]} rejected, "
+            f"{count[SecondLook.NOT_CHECKED]} not checked. --all shows them."
         )
     elif unreadable:
         out.append(f"The model gave no clear answer about problems in {len(unreadable)} file(s).")
@@ -75,16 +82,31 @@ def render_opinion(opinion: Opinion, *, show_all: bool) -> str:
 
 
 def opinion_data(opinion: Opinion) -> dict[str, object]:
-    """The whole opinion for JSON, rejected problems included, every text masked."""
+    """The whole opinion for the page and MCP, rejected problems included.
 
-    data = _masked(opinion.model_dump(mode="json"))
-    assert isinstance(data, dict)
+    Every text is masked, and bidi controls, C1 controls and line or paragraph
+    separators are escaped as the terminal does, because a page shows the
+    decoded text. A line break or tab inside a text stays as it is.
+    """
+
+    data: dict[str, object] = _masked(opinion.model_dump(mode="json"))
     return data
+
+
+def _page_text(text: str) -> str:
+    out: list[str] = []
+    for ch in safe_text(text):
+        category = unicodedata.category(ch)
+        if category in _PAGE_ESCAPED or (category == "Cc" and ord(ch) >= 0x7F):
+            out.append(printable(ch))
+        else:
+            out.append(ch)
+    return "".join(out)
 
 
 def _masked(value: Any) -> Any:
     if isinstance(value, str):
-        return safe_text(value)
+        return _page_text(value)
     if isinstance(value, list):
         return [_masked(item) for item in value]
     if isinstance(value, dict):

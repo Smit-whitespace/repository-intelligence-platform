@@ -182,8 +182,38 @@ class OpinionReviewer:
 def review_staged_opinion(repo: Path, model: ReviewModel) -> Iterator[Progress | Opinion]:
     """Read the staged change of ``repo`` and review it."""
 
+    return review_staged_with(repo, lambda: model)
+
+
+def review_staged_with(
+    repo: Path, choose_model: Callable[[], ReviewModel]
+) -> Iterator[Progress | Opinion]:
+    """Read the staged change of ``repo``, then choose the model and review it.
+
+    With nothing the model can read, no model is chosen, so a configuration
+    that cannot name one does not matter.
+    """
+
     change = read_staged_change(repo)
-    yield from OpinionReviewer(model).review(change, lambda: changed_since(repo, change))
+    if not change.parts:
+        yield nothing_to_review(change)
+        return
+    yield from OpinionReviewer(choose_model()).review(change, lambda: changed_since(repo, change))
+
+
+def nothing_to_review(change: Change) -> Opinion:
+    """The opinion for a change with no part to show a model: no model is named."""
+
+    return Opinion(
+        model="",
+        runs_on="",
+        changes=[],
+        problems=[],
+        excerpts={},
+        files=[],
+        left_out=list(change.left_out),
+        seconds=0.0,
+    )
 
 
 def _second_look_order(found: list[_Found]) -> list[tuple[int, int]]:

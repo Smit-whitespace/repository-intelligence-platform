@@ -147,15 +147,25 @@ def review_events(
     """
 
     try:
+        pattern_report = review_staged(
+            top,
+            block=False,
+            accept_reviewed=False,
+        )
         report = json.loads(
             render_json(
-                review_staged(
-                    top,
-                    block=False,
-                    accept_reviewed=False,
-                ),
+                pattern_report,
             ),
         )
+
+        # The page opens the file a finding names, so it must know when
+        # masking changed that name: a wrong path would open the wrong file.
+        for row, reviewed in zip(
+            report.get("findings", []),
+            pattern_report.findings,
+            strict=False,
+        ):
+            row["path_hidden"] = row["path"] != reviewed.finding.path
 
         yield named_event(
             "checks",

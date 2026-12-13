@@ -7,6 +7,7 @@ import subprocess
 import time
 from collections.abc import Iterator
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 from unittest.mock import MagicMock
 
@@ -55,7 +56,7 @@ def test_a_client_that_disconnects_through_asgi_gets_no_further_request(
         parts = [1]
         left_out: list[Any] = []
 
-    monkeypatch.setattr(review_route, "review_staged", lambda *a, **k: {})
+    monkeypatch.setattr(review_route, "review_staged", lambda *a, **k: SimpleNamespace(findings=()))
     monkeypatch.setattr(review_route, "render_json", lambda report: "{}")
     monkeypatch.setattr(review_route, "read_staged_change", lambda top: _Change())
     monkeypatch.setattr(review_route, "review_change", fake_review)

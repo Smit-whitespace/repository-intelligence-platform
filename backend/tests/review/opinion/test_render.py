@@ -122,21 +122,21 @@ def test_problems_are_hidden_by_default_and_counted() -> None:
     assert "Possible problems (" not in out
     assert HIDDEN in out
     assert (
-        "The model raised 2 possible problems; 1 survived its second look. "
+        "The model raised 2 possible problems: 1 confirmed by its second look, 1 rejected, 0 not checked. "
         "--all shows them.\n"
     ) in out
     assert "did not survive" not in out
     assert "The model reported no problem" not in out
 
 
-def test_one_rejected_problem_says_none_survived_its_second_look() -> None:
+def test_one_rejected_problem_is_counted_as_rejected() -> None:
     out = render_opinion(
         make(problems=[problem("Wrong.", SecondLook.REJECTED, "E1")]), show_all=False
     )
 
     assert HIDDEN in out
     assert (
-        "The model raised 1 possible problem; 0 survived its second look. "
+        "The model raised 1 possible problem: 0 confirmed by its second look, 1 rejected, 0 not checked. "
         "--all shows them.\n"
     ) in out
     assert "No possible problem survived" not in out
@@ -296,3 +296,49 @@ def test_the_footer_says_one_file_and_two_files() -> None:
 
     assert "Reviewed 1 file in " in one and "1 files" not in one
     assert "Reviewed 2 files in " in two
+
+
+def test_a_problem_never_checked_is_not_counted_as_confirmed() -> None:
+    out = render_opinion(
+        make(
+            problems=[
+                problem("Sure.", SecondLook.CONFIRMED, "E1"),
+                problem("Sure too.", SecondLook.CONFIRMED, "E1"),
+                problem("Wrong.", SecondLook.REJECTED, "E1"),
+                problem("Unknown.", SecondLook.NOT_CHECKED, "E1", explanation=""),
+                problem("Unknown too.", SecondLook.NOT_CHECKED, "E1", explanation=""),
+            ]
+        ),
+        show_all=False,
+    )
+
+    assert (
+        "The model raised 5 possible problems: 2 confirmed by its second look, "
+        "1 rejected, 2 not checked. --all shows them.\n"
+    ) in out
+    assert "survived" not in out
+
+
+def test_opinion_data_escapes_bidi_controls_c1_and_line_separators_like_the_terminal() -> None:
+    hostile = "ab\u202ecd\u2028ef\u2029gh\x85ij\x7fkl\u200bmn"
+    opinion = make(
+        changes=[cited(f"see {hostile}", "E1")],
+        problems=[problem(hostile, SecondLook.CONFIRMED, "E1", explanation=hostile)],
+        left_out=[LeftOut(path=f"dir\u202e/{hostile}.py", reason=LeftOutReason.LIMIT)],
+    )
+
+    data = opinion_data(opinion)
+    dumped = json.dumps(data, ensure_ascii=False)
+
+    for char in ("\u202e", "\u2028", "\u2029", "\x85", "\x7f", "\u200b"):
+        assert char not in dumped
+    escaped = "ab\\u{202e}cd\\u{2028}ef\\u{2029}gh\\x85ij\\x7fkl\\u{200b}mn"
+    assert data["changes"][0]["text"] == f"see {escaped}"  # type: ignore[index]
+    assert data["problems"][0]["explanation"] == escaped  # type: ignore[index]
+    assert data["left_out"][0]["path"].startswith("dir\\u{202e}/")  # type: ignore[index]
+
+
+def test_opinion_data_keeps_a_new_line_inside_a_text() -> None:
+    data = opinion_data(make(changes=[cited("first\nsecond", "E1")]))
+
+    assert data["changes"][0]["text"] == "first\nsecond"  # type: ignore[index]

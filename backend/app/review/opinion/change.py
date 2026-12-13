@@ -69,20 +69,27 @@ def build_change(
     where: dict[str, tuple[str, int]] = {}
     excerpts: dict[str, ChangeExcerpt] = {}
     shown: list[str] = []
+    spans_of: dict[str, tuple[int, int]] = {}
 
     for file in masked.values():
         blocks: list[_Block] = []
         for index, hunk in enumerate(file.hunks):
             # No label yet: the packer numbers an excerpt when it places it,
             # so a label never goes past what the citation pattern can read.
-            pieces = [_excerpt("", file.path, chunk) for chunk in _chunks(hunk.lines)]
-            blocks.append(_Block(pieces, index))
+            chunks = _chunks(hunk.lines)
+            pieces = [_excerpt("", file.path, chunk) for chunk in chunks]
+            spans, begin = [], 0
+            for chunk in chunks:
+                spans.append((begin, begin + len(chunk)))
+                begin += len(chunk)
+            blocks.append(_Block(pieces, index, spans))
         placed = packer.place_file(file, blocks)
         for block in blocks:
-            for piece in block.pieces:
+            for piece, span in zip(block.pieces, block.spans, strict=True):
                 if piece.label:
                     excerpts[piece.label] = piece
                     where[piece.label] = (file.path, block.index)
+                    spans_of[piece.label] = span
         if placed == 0:
             skipped.append(LeftOut(path=file.path, reason=LeftOutReason.LIMIT))
         else:
@@ -98,6 +105,7 @@ def build_change(
     )
     change._masked = masked
     change._where = {label: spot for label, spot in where.items() if label in excerpts}
+    change._spans = spans_of
     change._prints = {file.path: _fingerprint(file) for file in reviewed}
     return change
 
@@ -126,32 +134,62 @@ def mask_working_lines(path: str, lines: Sequence[tuple[int, str]]) -> list[str]
     return [_cut(line.text) for line in hunk]
 
 
-def versions(change: Change, labels: list[str]) -> tuple[str, str]:
-    """The code before and after, for the hunks holding these labels."""
+def versions(
+    change: Change, labels: list[str], margin: int | None = None
+) -> tuple[str, str]:
+    """The code before and after, for the hunks holding these labels.
 
-    wanted: dict[str, set[int]] = {}
+    With ``margin``, only the lines of those excerpts and ``margin`` lines on
+    each side of them, so a problem late in a large hunk is shown with its
+    code instead of with the start of the hunk.
+    """
+
+    wanted: dict[str, dict[int, list[tuple[int, int]]]] = {}
     for label in labels:
         spot = change._where.get(label)
         if spot is not None:
-            wanted.setdefault(spot[0], set()).add(spot[1])
+            wanted.setdefault(spot[0], {}).setdefault(spot[1], []).append(
+                change._spans.get(label, (0, 1 << 30))
+            )
 
     before: list[str] = []
     after: list[str] = []
     for path, file in change._masked.items():
-        indexes = wanted.get(path)
-        if not indexes:
+        hunks = wanted.get(path)
+        if not hunks:
             continue
         before.append(f"File: {mask_path(path)}")
         after.append(f"File: {mask_path(path)}")
-        for index in sorted(indexes):
-            for line in file.hunks[index].lines:
-                if line.side != "added":
-                    before.append(line.text)
-                if line.side != "removed":
-                    after.append(line.text)
-            before.append("...")
-            after.append("...")
+        for index in sorted(hunks):
+            lines = file.hunks[index].lines
+            for start, stop in _windows(hunks[index], len(lines), margin):
+                if start > 0:
+                    before.append("...")
+                    after.append("...")
+                for line in lines[start:stop]:
+                    if line.side != "added":
+                        before.append(line.text)
+                    if line.side != "removed":
+                        after.append(line.text)
+                before.append("...")
+                after.append("...")
     return "\n".join(before), "\n".join(after)
+
+
+def _windows(
+    spans: list[tuple[int, int]], size: int, margin: int | None
+) -> list[tuple[int, int]]:
+    """The line ranges to show: the whole hunk, or the spans with a margin, merged."""
+
+    if margin is None:
+        return [(0, size)]
+    merged: list[tuple[int, int]] = []
+    for start, stop in sorted((max(0, a - margin), min(size, b + margin)) for a, b in spans):
+        if merged and start <= merged[-1][1]:
+            merged[-1] = (merged[-1][0], max(merged[-1][1], stop))
+        else:
+            merged.append((start, stop))
+    return merged
 
 
 def _gather(repo: Path) -> tuple[list[FileDiff], list[LeftOut]]:
@@ -277,6 +315,9 @@ class _Block:
     pieces: list[ChangeExcerpt]
     index: int
     """Which hunk of the file the pieces come from."""
+
+    spans: list[tuple[int, int]]
+    """Where each piece lies in the hunk's lines: (first index, one past the last)."""
 
 
 @dataclass

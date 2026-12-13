@@ -40,6 +40,8 @@ MAX_LABELS_PER_LINE = 3
 """A line citing more than this points at no particular code."""
 
 MAX_VERSION_TOKENS = 5000
+_MAX_WINDOW_MARGIN = 400
+"""Most lines shown above and below a cited excerpt in a large hunk."""
 """Before and after together; more would crowd out the model's answer."""
 
 _NO_THINKING = "does not support thinking"
@@ -256,7 +258,8 @@ def _files_and_left_out(change: Change, found: list[_Found]) -> tuple[list[str],
 
 
 def _versions(change: Change, part: ChangePart, cited: list[str]) -> tuple[str, str]:
-    """The code the claim is about: the hunks of the labels it names in this part."""
+    """The code the claim is about: the hunks of the labels it names in this part,
+    or, when they are too big, the lines around the cited excerpts."""
 
     named = [label for label in cited if label in part.labels]
     labels = named or part.labels
@@ -266,6 +269,20 @@ def _versions(change: Change, part: ChangePart, cited: list[str]) -> tuple[str, 
     before, after = versions(change, labels[:1])
     if _tokens(before, after) <= MAX_VERSION_TOKENS:
         return before, after
+    # The hunk is too big. Show the cited lines and as much around them as
+    # fits, never the start of the hunk: a claim about the end of a large new
+    # file would otherwise be judged against code that does not contain it.
+    for window in (labels, labels[:1]):
+        before, after = versions(change, window, 0)
+        if _tokens(before, after) <= MAX_VERSION_TOKENS:
+            low, high = 0, _MAX_WINDOW_MARGIN
+            while low < high:
+                middle = (low + high + 1) // 2
+                if _tokens(*versions(change, window, middle)) <= MAX_VERSION_TOKENS:
+                    low = middle
+                else:
+                    high = middle - 1
+            return versions(change, window, low)
     half = MAX_VERSION_TOKENS // 2
     return _cut(before, half), _cut(after, half)
 

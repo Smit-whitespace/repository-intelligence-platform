@@ -68,6 +68,9 @@ class Change(BaseModel):
     _where: dict[str, tuple[str, int]] = PrivateAttr(default_factory=dict)
     """Label to (path, index of the hunk holding the excerpt)."""
 
+    _spans: dict[str, tuple[int, int]] = PrivateAttr(default_factory=dict)
+    """Label to the range of the hunk's lines the excerpt holds."""
+
     _prints: dict[str, str] = PrivateAttr(default_factory=dict)
     """Path to a hash of the staged diff as it was read."""
 

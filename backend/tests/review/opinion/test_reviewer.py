@@ -592,3 +592,49 @@ def test_a_problem_citing_its_own_part_and_another_sends_only_its_own_code() -> 
     assert change.excerpts[own].text.splitlines()[1][1:] in sent
     assert change.excerpts[other].text.splitlines()[1][1:] not in sent
     assert opinion.problems[0].reason is UnverifiedReason.UNKNOWN
+
+
+def _large_new_file(count: int) -> Change:
+    lines = tuple(
+        DiffLine("added", n, f"value_{n} = compute_value({n}, factor={n * 7})  # line {n}")
+        for n in range(1, count + 1)
+    )
+    return build_change([FileDiff("big.py", None, (Hunk(lines),), False, False, False, is_new=True)])
+
+
+def test_the_second_look_sees_the_lines_a_problem_cites_in_a_large_new_file() -> None:
+    change = _large_new_file(1200)
+    label = change.parts[-1].labels[-1]
+    cited = change.excerpts[label]
+    assert (cited.start_line, cited.end_line) == (1189, 1200)
+    setup = Setup(
+        ["BEHAVIOUR\n\nPROBLEMS\nNO PROBLEMS"] * (len(change.parts) - 1) + [_answer((f"It breaks [{label}]", "x"))],
+        [_verdict("CONFIRMED")],
+    )
+
+    _run(change, setup)
+
+    second = [prompt for kind, prompt in setup.log if kind == "second"]
+    assert len(second) == 1
+    content = second[0].messages[1].content
+    for number in range(1189, 1201):
+        assert f"value_{number} = compute_value({number}," in content
+    assert count_tokens(content) <= reviewer_module.MAX_VERSION_TOKENS + 400
+    assert "value_1 = " not in content
+
+
+def test_the_window_around_a_cited_excerpt_shows_both_sides_of_a_rewrite() -> None:
+    old = tuple(DiffLine("removed", n, f"old_{n} = {n}  # " + "w" * 60) for n in range(1, 401))
+    new = tuple(DiffLine("added", n, f"new_{n} = {n}  # " + "w" * 60) for n in range(1, 401))
+    change = build_change([FileDiff("big.py", None, (Hunk(old + new),), False, False, False)])
+    with_new_lines = [x for x in change.excerpts if change.excerpts[x].start_line is not None]
+    label = with_new_lines[len(with_new_lines) // 2]
+    cited = change.excerpts[label]
+    part = next(p for p in change.parts if label in p.labels)
+
+    before, after = reviewer_module._versions(change, part, [label])
+
+    assert cited.start_line is not None
+    assert f"new_{cited.start_line} = " in after
+    assert f"new_{cited.end_line} = " in after
+    assert "old_1 = " not in before

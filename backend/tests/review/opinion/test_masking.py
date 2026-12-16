@@ -249,6 +249,44 @@ def test_a_carried_line_is_judged_as_an_opener_too(lines: tuple[str, ...]) -> No
     assert SECRET not in _joined(path, *lines)
 
 
+PLAIN = "hunter2-correct-horse-battery"
+
+
+@pytest.mark.parametrize(
+    "lines",
+    [
+        ("credentials:", "  password: |", f"    {PLAIN}"),
+        ("secrets:", "  password:", f"    {PLAIN}"),
+    ],
+)
+def test_the_value_lines_of_a_carried_opener_are_masked(lines: tuple[str, ...]) -> None:
+    # The value is plain words, so only the carry can hide it.
+    assert PLAIN not in _joined("config.yml", *lines)
+
+
+def test_a_carried_bare_assignment_carries_the_line_after_it() -> None:
+    # ``SECRET =`` is carried as the value of ``TOKEN =``, and is itself a
+    # bare name whose value is the next line. Only the quotes show it.
+    out = _joined("a.ts", "const TOKEN =", "  SECRET =", f'    "{PLAIN}";')
+
+    assert PLAIN not in out
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        f"p={PLAIN}",
+        f"{PLAIN}= # rotated",
+        f"host=db user=app password={PLAIN} dbname=main",
+        f"Server=db;Database=main;User Id=app;Password={PLAIN};",
+        f"AccountName=store;AccountKey={PLAIN}==",
+    ],
+)
+def test_a_yaml_value_with_an_equals_sign_in_it_is_still_the_value(value: str) -> None:
+    for key in ("password:", "db_password:", "credentials:", "access_key:"):
+        assert PLAIN not in _joined("config.yml", key, f"  {value}"), key
+
+
 @pytest.mark.parametrize(
     ("path", "lines"),
     [

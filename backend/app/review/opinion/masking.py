@@ -77,6 +77,11 @@ _ENTRY = re.compile(
     r"""\s*(?:-\s+)*(?:"[\w.\-]{1,80}"|'[\w.\-]{1,80}'|[A-Za-z_][\w.\-]{0,79})"""
     r"""\s*(?:=(?!=)\s*\S|:(?:\s|$))"""
 )
+# Under a YAML ``:`` only ``name:`` is an entry: ``=`` there is part of a value
+# such as a connection string or base64 padding.
+_YAML_ENTRY = re.compile(
+    r"""\s*(?:"[\w.\-]{1,80}"|'[\w.\-]{1,80}'|[A-Za-z_][\w.\-]{0,79})\s*:(?:\s|$)"""
+)
 _TRAILING = " \t)],;\\"
 _BLOCK_MARK = re.compile(r"[|>][+\-]?\d*")
 # Languages whose unquoted expressions are code, not values. The pattern
@@ -296,12 +301,19 @@ def _opens_value(text: str) -> tuple[str, int] | None:
 
 
 def _is_entry(text: str, column: int) -> bool:
-    """Is the line a ``key: value`` or ``key = value`` entry, or (under a YAML
-    ``:``, which has a real column) a list item, rather than a wrapped value?"""
+    """Is the line an entry or list item rather than a wrapped value?
 
-    if _ENTRY.match(text, 0, _MAX_OPENER_LINE) is not None:
-        return True
-    return column >= 0 and text.lstrip().startswith("- ")
+    After ``NAME =`` (``column`` is -1) a ``key: value``, ``key = value`` or
+    ``KEY=value`` line is one. After a YAML ``NAME:`` only ``key:`` and a
+    ``- `` list item are, so a value with ``=`` in it is still the value.
+    """
+
+    if column < 0:
+        return _ENTRY.match(text, 0, _MAX_OPENER_LINE) is not None
+    return (
+        _YAML_ENTRY.match(text, 0, _MAX_OPENER_LINE) is not None
+        or text.lstrip().startswith("- ")
+    )
 
 
 def _indent(text: str) -> int:

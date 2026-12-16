@@ -40,9 +40,10 @@ MAX_LABELS_PER_LINE = 3
 """A line citing more than this points at no particular code."""
 
 MAX_VERSION_TOKENS = 5000
+"""Before and after together; more would crowd out the model's answer."""
+
 _MAX_WINDOW_MARGIN = 400
 """Most lines shown above and below a cited excerpt in a large hunk."""
-"""Before and after together; more would crowd out the model's answer."""
 
 _NO_THINKING = "does not support thinking"
 

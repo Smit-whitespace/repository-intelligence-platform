@@ -68,7 +68,7 @@ _URL_PASSWORD = re.compile(r"""://[^\s/:@'"`]{0,200}:(?P<password>[^\s/'"`]{1,50
 _OPENER = re.compile(
     r"""(?P<indent>\s*)(?:-\s+)*(?:(?i:export|env|arg|set|const|let|var|final|static)\s+)*"""
     r"""["']?(?P<name>[A-Za-z_][\w.\-]{0,79})["']?\s*(?::\s*[\w\[\], .|]{1,60})?"""
-    r"""(?P<op>=|:)\s*(?P<open>\(|\[|\\|[|>][+\-]?\d*)\s*(?:(?:\#|//).*)?"""
+    r"""(?P<op>=|:)\s*(?P<open>\(|\[|\\|[|>][+\-]?\d*)?\s*(?:(?:\#|//).*)?"""
 )
 _MAX_OPENER_LINE = 300
 _TRAILING = " \t)],;\\"
@@ -219,9 +219,12 @@ def _carried_lines(lines: Sequence[DiffLine]) -> dict[int, str]:
     """Lines that hold the value of a secret-like name written on an earlier line.
 
     The kind is ``bracket`` (``NAME = (`` or ``[``, up to the closing one),
-    ``backslash`` (a shell line continued with ``\\``) or ``block`` (the more
-    indented lines of a YAML ``|`` or ``>`` scalar). Read once as the code
-    before and once as the code after, like the key bodies.
+    ``backslash`` (a shell line continued with ``\\``), ``block`` (the more
+    indented lines of a YAML ``|`` or ``>`` scalar) or ``next`` (the one
+    non-blank line after a bare ``NAME =``, or after a bare ``NAME:`` when
+    that line is more indented, as a wrapped assignment or a YAML value is
+    written). Read once as the code before and once as the code after, like
+    the key bodies.
     """
 
     found: dict[int, str] = {}
@@ -233,7 +236,14 @@ def _carried_lines(lines: Sequence[DiffLine]) -> dict[int, str]:
             text = line.text
             if state is not None:
                 kind, column = state
-                if kind == "block":
+                if kind == "next":
+                    if not text.strip():
+                        continue
+                    state = None
+                    if _indent(text) > column:
+                        found[index] = kind
+                        continue
+                elif kind == "block":
                     if not text.strip():
                         continue
                     if _indent(text) > column:
@@ -262,6 +272,10 @@ def _opens_value(text: str) -> tuple[str, int] | None:
     if match is None or not is_secret_like_key(match.group("name")):
         return None
     opener = match.group("open")
+    if opener is None:
+        # Nothing after the operator: the value is on the next line. A ``=``
+        # value may sit at any indent; a YAML one must be more indented.
+        return "next", (-1 if match.group("op") == "=" else match.start("name"))
     if match.group("op") == "=" and opener in ("(", "[", "\\"):
         return ("backslash" if opener == "\\" else "bracket"), 0
     if match.group("op") == ":" and opener[0] in "|>":

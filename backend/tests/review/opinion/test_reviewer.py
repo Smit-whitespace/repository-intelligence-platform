@@ -623,7 +623,7 @@ def test_the_second_look_sees_the_lines_a_problem_cites_in_a_large_new_file() ->
     assert "value_1 = " not in content
 
 
-def test_the_window_around_a_cited_excerpt_shows_both_sides_of_a_rewrite() -> None:
+def test_the_window_around_a_cited_excerpt_keeps_the_cited_new_lines_of_a_rewrite() -> None:
     old = tuple(DiffLine("removed", n, f"old_{n} = {n}  # " + "w" * 60) for n in range(1, 401))
     new = tuple(DiffLine("added", n, f"new_{n} = {n}  # " + "w" * 60) for n in range(1, 401))
     change = build_change([FileDiff("big.py", None, (Hunk(old + new),), False, False, False)])

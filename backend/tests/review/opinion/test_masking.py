@@ -182,6 +182,65 @@ def test_the_carry_does_not_cross_from_added_to_removed_lines() -> None:
     assert out[2] == f'NAME = "{SECRET}x"'
 
 
+LONG_SECRET = "0123456789abcdef" * 4
+
+
+def test_a_value_wrapped_onto_the_line_after_a_bare_assignment_is_masked() -> None:
+    out = _mask("auth.ts", "export const JWT_SECRET =", f'  "{LONG_SECRET}";')
+
+    assert LONG_SECRET not in "\n".join(out)
+    assert out[0] == "export const JWT_SECRET ="
+
+
+def test_a_yaml_value_on_the_next_more_indented_line_is_masked() -> None:
+    out = _mask("config.yml", "password:", "  hunter2-correct-horse-battery")
+
+    assert "hunter2-correct-horse-battery" not in "\n".join(out)
+    assert out[0] == "password:"
+
+
+def test_a_bare_name_that_is_not_secret_like_carries_nothing() -> None:
+    lines = ["export const GREETING =", '  "hello there, friend";']
+
+    assert _mask("a.ts", *lines) == lines
+
+
+def test_a_bare_assignment_carries_only_one_line() -> None:
+    out = _mask(
+        "a.ts",
+        "export const API_KEY =",
+        '  "a1b2c3d4e5f6a7b8c9d0";',
+        'const label = "keep-this-visible";',
+    )
+
+    assert "a1b2c3d4e5f6a7b8c9d0" not in "\n".join(out)
+    assert out[2] == 'const label = "keep-this-visible";'
+
+
+def test_a_yaml_line_that_is_not_more_indented_is_not_carried() -> None:
+    out = _mask("config.yml", "password:", "other: visible-value")
+
+    assert out[1] == "other: visible-value"
+
+
+def test_a_wrapped_value_on_removed_lines_is_masked() -> None:
+    hunk = [
+        DiffLine("removed", 1, "export const JWT_SECRET ="),
+        DiffLine("removed", 2, f'  "{LONG_SECRET}";'),
+    ]
+
+    out = "\n".join(line.text for line in mask_hunk("auth.ts", hunk))
+
+    assert LONG_SECRET not in out
+
+
+@pytest.mark.parametrize("placeholder", ['"${JWT_SECRET}";', '"changeme";'])
+def test_a_placeholder_on_the_next_line_is_left_alone(placeholder: str) -> None:
+    lines = ["export const JWT_SECRET =", f"  {placeholder}"]
+
+    assert _mask("auth.ts", *lines) == lines
+
+
 @pytest.mark.parametrize(
     "line",
     [
@@ -258,6 +317,20 @@ def test_the_new_forms_are_linear_on_very_long_lines() -> None:
     ]
     for shape in shapes:
         _assert_linear(shape, 1.5)
+
+
+def test_a_long_run_of_bare_assignments_is_masked_in_linear_time() -> None:
+    count = _SIZE // 20
+    lines = []
+    for i in range(count):
+        lines += ["TOKEN =", f'  "v{i:017d}";']
+    hunk = [DiffLine("added", n, text) for n, text in enumerate(lines, 1)]
+
+    started = time.perf_counter()
+    out = mask_hunk("a.ts", hunk)
+
+    assert time.perf_counter() - started < 1.5 * (count * 2 * 12) / _SIZE
+    assert "v00000000000000001" not in out[3].text
 
 
 def test_many_long_bearer_and_basic_tokens_in_one_string_are_masked_in_linear_time() -> None:

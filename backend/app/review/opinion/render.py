@@ -82,7 +82,8 @@ def render_opinion(opinion: Opinion, *, show_all: bool) -> str:
 
 
 def opinion_data(opinion: Opinion) -> dict[str, object]:
-    """The whole opinion for the page and MCP, rejected problems included.
+    """The whole opinion for the page, MCP and ``rip review --ask-model --json``,
+    rejected problems included.
 
     Every text is masked, and bidi controls, C1 controls and line or paragraph
     separators are escaped as the terminal does, because a page shows the

@@ -68,9 +68,15 @@ _URL_PASSWORD = re.compile(r"""://[^\s/:@'"`]{0,200}:(?P<password>[^\s/'"`]{1,50
 _OPENER = re.compile(
     r"""(?P<indent>\s*)(?:-\s+)*(?:(?i:export|env|arg|set|const|let|var|final|static)\s+)*"""
     r"""["']?(?P<name>[A-Za-z_][\w.\-]{0,79})["']?\s*(?::\s*[\w\[\], .|]{1,60})?"""
-    r"""(?P<op>=|:)\s*(?P<open>\(|\[|\\|[|>][+\-]?\d*)?\s*(?:(?:\#|//).*)?"""
+    r"""(?P<op>=|:)(?:\s*(?P<open>\(|\[|\\|[|>][+\-]?\d*))?\s*(?:(?:\#|//).*)?"""
 )
 _MAX_OPENER_LINE = 300
+# A line that is itself an entry, ``name: ...``, ``name = ...`` or ``NAME=...``,
+# so it is not the wrapped value of the line above it.
+_ENTRY = re.compile(
+    r"""\s*(?:-\s+)*(?:"[\w.\-]{1,80}"|'[\w.\-]{1,80}'|[A-Za-z_][\w.\-]{0,79})"""
+    r"""\s*(?:=(?!=)\s*\S|:(?:\s|$))"""
+)
 _TRAILING = " \t)],;\\"
 _BLOCK_MARK = re.compile(r"[|>][+\-]?\d*")
 # Languages whose unquoted expressions are code, not values. The pattern
@@ -240,8 +246,10 @@ def _carried_lines(lines: Sequence[DiffLine]) -> dict[int, str]:
                     if not text.strip():
                         continue
                     state = None
-                    if _indent(text) > column:
+                    if _indent(text) > column and not _is_entry(text, column):
                         found[index] = kind
+                        # A carried line may itself open a value of its own.
+                        state = _opens_value(text)
                         continue
                 elif kind == "block":
                     if not text.strip():
@@ -273,14 +281,27 @@ def _opens_value(text: str) -> tuple[str, int] | None:
         return None
     opener = match.group("open")
     if opener is None:
-        # Nothing after the operator: the value is on the next line. A ``=``
-        # value may sit at any indent; a YAML one must be more indented.
-        return "next", (-1 if match.group("op") == "=" else match.start("name"))
+        # Nothing after the operator: the value may be wrapped onto the next
+        # line. ``NAME=`` with no space is an empty value (.env, Dockerfile),
+        # never a wrapped one. A ``=`` value may sit at any indent; a YAML
+        # one must be more indented.
+        if match.group("op") == "=":
+            return ("next", -1) if stripped[match.start("op") - 1].isspace() else None
+        return "next", match.start("name")
     if match.group("op") == "=" and opener in ("(", "[", "\\"):
         return ("backslash" if opener == "\\" else "bracket"), 0
     if match.group("op") == ":" and opener[0] in "|>":
         return "block", match.start("name")
     return None
+
+
+def _is_entry(text: str, column: int) -> bool:
+    """Is the line a ``key: value`` or ``key = value`` entry, or (under a YAML
+    ``:``, which has a real column) a list item, rather than a wrapped value?"""
+
+    if _ENTRY.match(text, 0, _MAX_OPENER_LINE) is not None:
+        return True
+    return column >= 0 and text.lstrip().startswith("- ")
 
 
 def _indent(text: str) -> int:

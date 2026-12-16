@@ -234,6 +234,46 @@ def test_a_wrapped_value_on_removed_lines_is_masked() -> None:
     assert LONG_SECRET not in out
 
 
+@pytest.mark.parametrize(
+    "lines",
+    [
+        ("credentials:", "  password: |", f"    {SECRET}"),
+        ("secrets:", "  api_key: >", f"    {SECRET}"),
+        ("export AWS_SESSION_TOKEN=", "SECRET_ARGS=(", f'  "--token" "{SECRET}"', ")"),
+        ("credentials:", "  password:", f"    {SECRET}"),
+    ],
+)
+def test_a_carried_line_is_judged_as_an_opener_too(lines: tuple[str, ...]) -> None:
+    path = "run.sh" if lines[0].startswith("export") else "config.yml"
+
+    assert SECRET not in _joined(path, *lines)
+
+
+@pytest.mark.parametrize(
+    ("path", "lines"),
+    [
+        (".env.example", ["SECRET_KEY=", "DATABASE_URL="]),
+        ("release.sh", ["export GITHUB_TOKEN=", "gh release create v1.0.0"]),
+        ("Dockerfile", ["ARG NPM_TOKEN=", "RUN npm ci"]),
+        ("settings.ini", ["password =", "user = admin"]),
+        ("ci.yml", ["secrets:", "  name: app-secrets"]),
+        ("pod.yml", ["secretKeyRef:", "  name: app-secrets"]),
+        ("ci.yml", ["secrets:", "  - db_password"]),
+    ],
+)
+def test_a_bare_name_does_not_swallow_an_entry_on_the_next_line(
+    path: str, lines: list[str]
+) -> None:
+    assert _mask(path, *lines)[1] == lines[1]
+
+
+def test_a_secret_like_parent_key_leaves_the_next_line_to_the_usual_rules() -> None:
+    line = "  NPM_TOKEN: ${{ secrets.NPM_TOKEN }}"
+    alone = _mask("ci.yml", line)[0]
+
+    assert _mask("ci.yml", "secrets:", line)[1] == alone
+
+
 @pytest.mark.parametrize("placeholder", ['"${JWT_SECRET}";', '"changeme";'])
 def test_a_placeholder_on_the_next_line_is_left_alone(placeholder: str) -> None:
     lines = ["export const JWT_SECRET =", f"  {placeholder}"]
@@ -331,6 +371,18 @@ def test_a_long_run_of_bare_assignments_is_masked_in_linear_time() -> None:
 
     assert time.perf_counter() - started < 1.5 * (count * 2 * 12) / _SIZE
     assert "v00000000000000001" not in out[3].text
+
+
+def test_a_long_gap_around_a_bare_operator_is_masked_in_linear_time() -> None:
+    line = "token:" + " " * 60 + "=" + " " * 230 + "x"
+    assert len(line) <= 300
+    count = _SIZE // len(line)
+    hunk = [DiffLine("added", n, line) for n in range(1, count + 1)]
+
+    started = time.perf_counter()
+    mask_hunk("a.ts", hunk)
+
+    assert time.perf_counter() - started < 1.5 * (count * len(line)) / _SIZE
 
 
 def test_many_long_bearer_and_basic_tokens_in_one_string_are_masked_in_linear_time() -> None:

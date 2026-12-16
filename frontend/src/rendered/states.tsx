@@ -12,8 +12,8 @@ import ReactDOM from "react-dom/client";
 import MonacoView from "@/features/code/MonacoView";
 import { editor } from "@/features/code/monacoSetup";
 import { DiffView } from "@/features/editing/DiffView";
-import { Opinion } from "@/features/review/Opinion";
 import { Checks } from "@/features/review/ReviewPage";
+import { StatefulOpinion } from "./StatefulOpinion";
 import type { ReviewChecks, ReviewOpinion } from "@/types/api";
 import { isThemeChoice } from "@/theme/resolveTheme";
 import "@/assets/styles.css";
@@ -124,13 +124,7 @@ ReactDOM.createRoot(document.getElementById("root") as HTMLElement).render(
         style={{ width: 800 }}
       >
         <Checks checks={REVIEW_CHECKS} root="A:/repo" />
-        <Opinion
-          opinion={REVIEW_OPINION}
-          checks={REVIEW_CHECKS}
-          root="A:/repo"
-          showProblems={false}
-          onShowProblems={() => {}}
-        />
+        <StatefulOpinion opinion={REVIEW_OPINION} checks={REVIEW_CHECKS} root="A:/repo" />
       </div>
     </React.StrictMode>
   ) : (

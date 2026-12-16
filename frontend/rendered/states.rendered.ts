@@ -683,6 +683,19 @@ for (const theme of THEMES) {
     });
 
     test("a possible problem reads", async ({ page }, info) => {
+      // Hidden first, as on the real page: the count line and the button read.
+      await textRatio(
+        page,
+        info,
+        "problem count line",
+        "The model raised 1 possible problem: 1 confirmed by its second look, 0 rejected, 0 not checked.",
+        true,
+      );
+      const show = page.getByRole("button", { name: "Show 1 possible problem" });
+      await expect(show).toBeVisible();
+      await textRatio(page, info, "show problems button", "Show 1 possible problem", true);
+      await show.click();
+
       await textRatio(page, info, "problem", "It breaks the lookup");
       await textRatio(page, info, "fails when", /Fails when/);
       await textRatio(page, info, "opinion sentence", /^Opinion of qwen3:8b/);

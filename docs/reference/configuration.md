@@ -1,7 +1,7 @@
 # Configuration Reference
 
 > **Status:** Complete
-> **Last Updated:** Sprint 14
+> **Last Updated:** Sprint 19
 
 ---
 
@@ -22,6 +22,8 @@ Configuration is managed by `app/core/config/models.py` (`ApplicationSettings` a
 | Setting | Type | Default | Description |
 |---------|------|---------|-------------|
 | `RIP_MODEL_CONFIG_PATH` | `str` | `~/.rip/models.json` | Model configuration file (providers, primary model, overrides, embedding). Until it exists, the `RIP_OLLAMA_*` settings below are the configuration. See [Model Configuration](../architecture/backend/models.md). |
+
+The model that gives `rip review --staged --ask-model`'s opinion is set in that file, not in an environment variable: `capabilities.review` (or the task `review.staged`). With neither, the primary model is used only if its server is on this machine, and otherwise the command stops and names the setting. There is no temperature setting for reviews. See [Which model reviews](../architecture/backend/review.md#which-model).
 
 ### Security
 

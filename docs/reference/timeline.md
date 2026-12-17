@@ -211,7 +211,7 @@ gantt
 
 ---
 
-### Sprint 18 — Line-Level Citations
+### Sprint 18 — Line-Level Citations (v1.5.0)
 
 **Objective:** Let a reader check any claim in an answer in one click, and say plainly when RIP cannot.
 
@@ -226,7 +226,7 @@ gantt
 
 ---
 
-### Sprint 19 — Model-Based Neutral Review
+### Sprint 19 — Model-Based Neutral Review (v1.5.0)
 
 **Objective:** A second reader that saw only the staged code, with each line cited or marked unverified.
 

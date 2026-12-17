@@ -26,7 +26,7 @@ class VectorStore(ABC):
         self,
         chunks: Sequence[IndexedChunk],
     ) -> None:
-        """Store indexed chunks."""
+        """Store indexed chunks; a chunk whose id is already stored replaces it."""
 
     @abstractmethod
     def search(

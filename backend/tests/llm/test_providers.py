@@ -20,7 +20,8 @@ from app.chat.models import (
 )
 from app.chat.ollama_provider import (
     MAX_OUTPUT_TOKENS,
-    TRUNCATION_NOTE,
+    REPETITION_NOTE,
+    truncation_note,
     OllamaChatProvider,
 )
 from app.core.config.models import OllamaSettings
@@ -680,7 +681,8 @@ def test_ollama_chat_caps_the_answer_length() -> None:
     provider.generate(PROMPT)
 
     assert client.chat.call_args.kwargs["options"] == {
-        "num_predict": MAX_OUTPUT_TOKENS,
+        "num_ctx": 8192,
+        "num_predict": 4096,
     }
 
 
@@ -704,8 +706,250 @@ def test_ollama_says_when_the_cap_cut_an_answer_short() -> None:
 
     content = provider.generate(PROMPT).content
 
-    assert content == "It loops and loops" + TRUNCATION_NOTE
-    assert "4,096-token limit" in TRUNCATION_NOTE
+    assert content == "It loops and loops" + truncation_note(MAX_OUTPUT_TOKENS)
+    assert "4,096-token limit" in truncation_note(MAX_OUTPUT_TOKENS)
+
+
+def _long_prompt(tokens: int) -> ChatPrompt:
+    """A prompt of about ``tokens`` tokens (" a" is one token each)."""
+
+    return ChatPrompt(
+        messages=[
+            ChatMessage(role=ChatRole.USER, content="a" + " a" * (tokens - 1)),
+        ],
+    )
+
+
+def test_cut_off_note_states_the_real_limit() -> None:
+    provider, client = _ollama_chat(
+        _ollama_part("It loops"),
+        _ollama_part("", done=True, done_reason="length"),
+    )
+
+    content = provider.generate(_long_prompt(4_700)).content
+
+    num_predict = client.chat.call_args.kwargs["options"]["num_predict"]
+
+    assert num_predict < MAX_OUTPUT_TOKENS
+    assert content.endswith(truncation_note(num_predict))
+    assert f"{num_predict:,}-token limit" in content
+
+
+def test_edit_planning_keeps_the_full_answer_room() -> None:
+    provider = OllamaChatProvider(OllamaSettings(), min_answer_tokens=4_096)
+
+    client = MagicMock()
+    client.chat.return_value = iter(
+        [_ollama_part("ok", done=True, done_reason="stop")],
+    )
+    provider._client = client  # noqa: SLF001
+
+    provider.generate(_long_prompt(4_700))
+
+    options = client.chat.call_args.kwargs["options"]
+
+    assert options["num_ctx"] == 16_384
+    assert options["num_predict"] == 4_096
+
+
+LOOP = "The retrieval service ranks chunks by similarity. "
+
+
+class _TrackedStream:
+    """A fake Ollama stream that records how much was read and if it was closed."""
+
+    def __init__(self, parts: list[SimpleNamespace]) -> None:
+        self._parts = iter(parts)
+        self.read = 0
+        self.closed = False
+
+    def __iter__(self) -> "_TrackedStream":
+        return self
+
+    def __next__(self) -> SimpleNamespace:
+        part = next(self._parts)
+        self.read += 1
+        return part
+
+    def close(self) -> None:
+        self.closed = True
+
+
+def _looping_provider(
+    stop_repeats: bool,
+    pieces: int = 40,
+) -> tuple[OllamaChatProvider, _TrackedStream]:
+    provider = OllamaChatProvider(OllamaSettings(), stop_repeats=stop_repeats)
+
+    stream = _TrackedStream(
+        [_ollama_part(LOOP) for _ in range(pieces)]
+        + [_ollama_part("", done=True, done_reason="length")],
+    )
+
+    client = MagicMock()
+    client.chat.return_value = stream
+    provider._client = client  # noqa: SLF001
+
+    return provider, stream
+
+
+def test_a_looping_stream_ends_with_the_repetition_note() -> None:
+    provider, stream = _looping_provider(stop_repeats=True)
+
+    chunks = [chunk.content for chunk in provider.stream(PROMPT)]
+
+    assert chunks[-1] == REPETITION_NOTE
+    assert "".join(chunks[:-1]).count(LOOP.strip()) == 4
+    assert truncation_note(MAX_OUTPUT_TOKENS) not in chunks
+
+
+def test_a_looping_stream_is_closed_and_no_more_of_it_is_read() -> None:
+    provider, stream = _looping_provider(stop_repeats=True)
+
+    list(provider.stream(PROMPT))
+
+    assert stream.closed
+    assert stream.read < 10
+
+
+def test_a_looping_stream_is_closed_before_the_kept_text_is_yielded() -> None:
+    """If the reader goes away at the first chunk, the model must still stop."""
+
+    provider, stream = _looping_provider(stop_repeats=True)
+
+    chunks = provider.stream(PROMPT)
+
+    for chunk in chunks:
+        if stream.closed:
+            break
+
+        assert chunk.content != REPETITION_NOTE
+
+    assert stream.closed
+
+
+def test_a_loop_is_passed_through_unchanged_when_stopping_is_off() -> None:
+    provider, stream = _looping_provider(stop_repeats=False, pieces=8)
+
+    chunks = [chunk.content for chunk in provider.stream(PROMPT)]
+
+    assert chunks[:8] == [LOOP] * 8
+    assert REPETITION_NOTE not in chunks
+    assert not stream.closed
+
+
+def test_generate_returns_the_stopped_text_with_the_note() -> None:
+    provider, _ = _looping_provider(stop_repeats=True)
+
+    content = provider.generate(PROMPT).content
+
+    assert content.endswith(REPETITION_NOTE)
+    assert content.count(LOOP.strip()) == 4
+
+
+def test_a_normal_answer_is_not_stopped() -> None:
+    provider = OllamaChatProvider(OllamaSettings(), stop_repeats=True)
+
+    stream = _TrackedStream(
+        [
+            _ollama_part("Edits are applied by the editing service. "),
+            _ollama_part("Edits are applied by the editing service. "),
+            _ollama_part("Done.", done=True, done_reason="stop"),
+        ],
+    )
+    client = MagicMock()
+    client.chat.return_value = stream
+    provider._client = client  # noqa: SLF001
+
+    assert REPETITION_NOTE not in provider.generate(PROMPT).content
+    assert not stream.closed
+
+
+def test_stopping_repeats_is_off_unless_asked_for() -> None:
+    provider, _ = _looping_provider(stop_repeats=False)
+
+    assert OllamaChatProvider(OllamaSettings())._stop_repeats is False  # noqa: SLF001
+    assert REPETITION_NOTE not in provider.generate(PROMPT).content
+
+
+def _ollama_configuration() -> ModelConfiguration:
+    return ModelConfiguration.model_validate(
+        {
+            "providers": {"local": {"type": "ollama"}},
+            "primary": {"provider": "local", "model": "qwen3:8b"},
+            "embedding": {"provider": "local", "model": "nomic-embed-text"},
+        },
+    )
+
+
+def test_build_chat_provider_passes_stop_repeats_to_ollama() -> None:
+    configuration = _ollama_configuration()
+    effective = ModelResolver(configuration).for_task(Task.CHAT_ANSWER)
+
+    for stop_repeats in (True, False):
+        chat = build_chat_provider(
+            configuration=configuration,
+            effective=effective,
+            ollama_settings=OllamaSettings(),
+            stop_repeats=stop_repeats,
+        )
+
+        assert isinstance(chat, OllamaChatProvider)
+        assert chat._stop_repeats is stop_repeats  # noqa: SLF001
+
+    default = build_chat_provider(
+        configuration=configuration,
+        effective=effective,
+        ollama_settings=OllamaSettings(),
+    )
+
+    assert isinstance(default, OllamaChatProvider)
+    assert default._stop_repeats is False  # noqa: SLF001
+
+
+def test_the_chat_provider_stops_repeats_and_the_edit_planner_does_not(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The planner's output is code, which repeats lines for good reasons."""
+
+    from app.dependencies import providers
+
+    calls: list[tuple[str, bool]] = []
+    factories: list[Any] = []
+
+    def record_build(**kwargs: Any) -> Any:
+        calls.append(
+            (
+                "chat" if kwargs["effective"].operation == Task.CHAT_ANSWER.value else "edit",
+                kwargs.get("stop_repeats", False),
+            ),
+        )
+
+        return MagicMock()
+
+    class RecordingPlanner:
+        def __init__(self, chat_provider_factory: Any) -> None:
+            factories.append(chat_provider_factory)
+
+    monkeypatch.setattr(providers, "build_chat_provider", record_build)
+    monkeypatch.setattr(providers, "EditPlanner", RecordingPlanner)
+    monkeypatch.setattr(
+        providers,
+        "get_model_resolver",
+        lambda: ModelResolver(_ollama_configuration()),
+    )
+    providers.get_chat_provider.cache_clear()
+    providers.get_proposal_service.cache_clear()
+
+    try:
+        providers.get_chat_provider()
+        providers.get_proposal_service()
+        factories[0]()
+    finally:
+        providers.get_chat_provider.cache_clear()
+        providers.get_proposal_service.cache_clear()
+
+    assert calls == [("chat", True), ("edit", False)]
 
 
 def test_ollama_finished_answer_gets_no_note() -> None:

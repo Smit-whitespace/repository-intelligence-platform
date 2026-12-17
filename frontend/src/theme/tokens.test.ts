@@ -51,9 +51,6 @@ const CONTRAST_PAIRS = [
   ["success", "success/10 surface-raised"],
   ["warning", "warning/10 surface-raised"],
   ["danger", "danger/10 surface-raised"],
-  // Selected text, in the app (`::selection`) and in the code panel, which
-  // draws selected code in the foreground colour (monacoTheme.ts).
-  ["foreground", "selection"],
   // The project switcher: an option under the pointer or keyboard focus.
   ["foreground", "muted"],
   // Editing: diffs on the code background. Added and removed lines keep
@@ -113,6 +110,34 @@ describe("theme tokens", () => {
         );
         if (ratio < 4.5) {
           failures.push(`${theme}: ${text} on ${background} is ${ratio.toFixed(2)}:1`);
+        }
+      }
+    }
+
+    expect(failures).toEqual([]);
+  });
+
+  // The selection is the accent. Besides the text on it (accent-foreground on
+  // accent, above), it has to be seen against what it is drawn over: plain
+  // code, the cited lines (raised surface) and the changed diff lines.
+  // rendered/states.rendered.ts checks the same in Chrome.
+  it("selection stands apart", () => {
+    const failures: string[] = [];
+
+    for (const theme of THEMES) {
+      const properties = themeProperties(theme);
+      for (const background of [
+        "code-background",
+        "surface-raised",
+        "diff-add/20 code-background",
+        "diff-remove/20 code-background",
+      ]) {
+        const ratio = contrastRatio(
+          properties.get("color-accent") ?? "",
+          paint(properties, background),
+        );
+        if (ratio < 3) {
+          failures.push(`${theme}: accent on ${background} is ${ratio.toFixed(2)}:1`);
         }
       }
     }

@@ -4,6 +4,7 @@ from enum import StrEnum
 
 from pydantic import BaseModel
 
+from app.citations.models import AnswerCitations
 from app.indexing.retrieval_models import SearchResult
 
 
@@ -42,6 +43,9 @@ class ChatResponse(BaseModel):
 
     content: str
 
+    # None means the answer was not checked (or was empty), not that it is uncited.
+    citations: AnswerCitations | None = None
+
 
 class ChatChunk(BaseModel):
     """Streaming chat response fragment."""
@@ -49,6 +53,9 @@ class ChatChunk(BaseModel):
     content: str
 
     is_final: bool
+
+    # Set only on the closing chunk, which carries no text.
+    citations: AnswerCitations | None = None
 
 
 class ContextAssemblyRequest(BaseModel):

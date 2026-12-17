@@ -3,6 +3,7 @@ import { createRequire } from "node:module";
 import { describe, expect, it } from "vitest";
 import { contrastRatio, RESOLVED_THEMES, themeProperties } from "@/test/themeTokens";
 import type { ResolvedTheme } from "@/theme/resolveTheme";
+import { tripletToHex } from "@/theme/tokenColor";
 import { buildMonacoTheme, selectedTextDecorations } from "./monacoTheme";
 
 /** A Monaco source file, read as text: Monaco itself never loads in tests. */
@@ -111,7 +112,7 @@ describe("buildMonacoTheme", () => {
     expect(failures).toEqual([]);
   });
 
-  it("draws selected text in the foreground colour, which keeps AA on the selection", () => {
+  it("draws the selection in the accent, and selected text in the accent's text colour", () => {
     const selection = { startLineNumber: 2, startColumn: 5, endLineNumber: 4, endColumn: 1 };
 
     const decorations = selectedTextDecorations([selection]);
@@ -123,14 +124,26 @@ describe("buildMonacoTheme", () => {
 
     const failures: string[] = [];
     for (const theme of RESOLVED_THEMES) {
-      const foreground = themeProperties(theme).get("color-foreground") ?? "";
+      const properties = themeProperties(theme);
+      const accent = tripletToHex(properties.get("color-accent") ?? "");
+      const onAccent = properties.get("color-accent-foreground") ?? "";
       const { colors } = themeFor(theme).data;
       for (const key of ["editor.selectionBackground", "editor.inactiveSelectionBackground"]) {
-        const ratio = contrastRatio(foreground, colors[key] ?? "");
-        if (ratio < 4.5) failures.push(`${theme}: foreground on ${key} is ${ratio.toFixed(2)}:1`);
+        if (colors[key] !== accent) failures.push(`${theme}: ${key} is ${colors[key]}, not the accent`);
+        const ratio = contrastRatio(onAccent, colors[key] ?? "");
+        if (ratio < 4.5) failures.push(`${theme}: accent-foreground on ${key} is ${ratio.toFixed(2)}:1`);
       }
     }
     expect(failures).toEqual([]);
+  });
+
+  it("draws other occurrences of the selected text in a fainter accent", () => {
+    for (const theme of RESOLVED_THEMES) {
+      const accent = tripletToHex(themeProperties(theme).get("color-accent") ?? "");
+      expect(themeFor(theme).data.colors["editor.selectionHighlightBackground"], theme).toBe(
+        `${accent}4D`,
+      );
+    }
   });
 
   it("marks nothing for a cursor that selects no text", () => {

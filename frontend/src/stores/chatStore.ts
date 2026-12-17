@@ -1,4 +1,5 @@
 import { create } from "zustand";
+import type { AnswerCitations } from "@/types/api";
 
 export type ChatRole = "user" | "assistant";
 
@@ -8,15 +9,23 @@ export type ChatMessage = {
   content: string;
   /** One-line index notice shown above this answer. */
   note?: string;
+  /** The project the answer was asked in; its citations open files there, whatever is active later. */
+  rootDirectory?: string | null;
+  /** How the answer's claims were checked; absent until the `citations` event. */
+  citations?: AnswerCitations;
+  /** The stream ended normally. Without `citations` that means the check itself failed. */
+  completed?: boolean;
 };
 
 type ChatState = {
   messages: ChatMessage[];
   isStreaming: boolean;
   addUserMessage: (content: string) => void;
-  startAssistantMessage: () => string;
+  startAssistantMessage: (rootDirectory: string | null) => string;
   appendAssistantChunk: (id: string, content: string) => void;
   setAssistantNote: (id: string, note: string) => void;
+  setAssistantCitations: (id: string, citations: AnswerCitations) => void;
+  completeAssistantMessage: (id: string) => void;
   finishStreaming: () => void;
   clearConversation: () => void;
 };
@@ -39,7 +48,7 @@ export const useChatStore = create<ChatState>((set) => ({
         },
       ],
     })),
-  startAssistantMessage: () => {
+  startAssistantMessage: (rootDirectory) => {
     const id = messageId();
 
     set((state) => ({
@@ -50,6 +59,7 @@ export const useChatStore = create<ChatState>((set) => ({
           id,
           role: "assistant",
           content: "",
+          rootDirectory,
         },
       ],
     }));
@@ -71,6 +81,18 @@ export const useChatStore = create<ChatState>((set) => ({
     set((state) => ({
       messages: state.messages.map((message) =>
         message.id === id ? { ...message, note } : message,
+      ),
+    })),
+  setAssistantCitations: (id, citations) =>
+    set((state) => ({
+      messages: state.messages.map((message) =>
+        message.id === id ? { ...message, citations } : message,
+      ),
+    })),
+  completeAssistantMessage: (id) =>
+    set((state) => ({
+      messages: state.messages.map((message) =>
+        message.id === id ? { ...message, completed: true } : message,
       ),
     })),
   finishStreaming: () =>

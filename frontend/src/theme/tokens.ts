@@ -21,7 +21,6 @@ export const COLOR_TOKENS = [
   "accent",
   "accent-foreground",
   "focus",
-  "selection",
   "success",
   "warning",
   "danger",

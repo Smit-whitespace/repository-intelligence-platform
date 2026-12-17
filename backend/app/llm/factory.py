@@ -8,7 +8,10 @@ or returned by the API.
 import os
 from collections.abc import Callable, Sequence
 
-from app.chat.ollama_provider import OllamaChatProvider
+from app.chat.ollama_provider import (
+    MIN_CHAT_ANSWER_TOKENS,
+    OllamaChatProvider,
+)
 from app.chat.providers import ChatProvider
 from app.core.config.models import OllamaSettings
 from app.indexing.models import EmbeddingVector
@@ -59,8 +62,15 @@ def build_chat_provider(
     configuration: ModelConfiguration,
     effective: EffectiveModel,
     ollama_settings: OllamaSettings,
+    min_answer_tokens: int = MIN_CHAT_ANSWER_TOKENS,
+    stop_repeats: bool = False,
 ) -> ChatProvider:
-    """Create the chat adapter for a resolved model."""
+    """Create the chat adapter for a resolved model.
+
+    ``min_answer_tokens`` only affects Ollama: it is the answer room the
+    context window must leave after the prompt. ``stop_repeats`` only
+    affects Ollama too: it ends an answer that keeps repeating a sentence.
+    """
 
     provider = configuration.providers[effective.provider]
 
@@ -76,6 +86,8 @@ def build_chat_provider(
             base_url=provider.base_url,
             think=effective.think,
             timeout_seconds=provider.timeout_seconds,
+            min_answer_tokens=min_answer_tokens,
+            stop_repeats=stop_repeats,
         )
 
     if provider.type is ProviderType.OPENAI_COMPATIBLE:

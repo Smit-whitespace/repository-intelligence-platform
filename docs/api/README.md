@@ -2,7 +2,7 @@
 
 > **Status:** Complete
 > **Sprint Introduced:** Sprint 4
-> **Last Updated:** Sprint 13
+> **Last Updated:** Sprint 18
 > **Reading Time:** 5 minutes
 > **Audience:** Backend and frontend contributors
 > **Prerequisites:** [Architecture Overview](../architecture/system-overview.md)
@@ -84,13 +84,63 @@ The scan is cached per resolved root and reused while the tree is unchanged (sam
 
 **Request:** `ChatRequest` — `query: str`, `root_directory: str | None` (optional; scopes retrieval to the opened project)
 
-**Response:** `ChatResponse` — `content: str`
+**Response:** `ChatResponse` — `content: str`, `index: FreshnessResult | null`, `citations: AnswerCitations | null`
+
+`content` is the answer as the model wrote it, citation labels such as `[E7]` included. `citations` says how the answer's claims checked out against the files as they are now. A `cited` claim means the cited lines were shown to the model and are still in the file; it does not mean the claim is true. `citations` is `null` when the answer was empty or the check could not run, which is not the same as uncited.
+
+```json
+{
+  "content": "`ChatService.chat` searches first [E7]. `RetrievalService` caches every query.",
+  "index": null,
+  "citations": {
+    "claims": [
+      {
+        "text": "`ChatService.chat` searches first [E7].",
+        "status": "cited",
+        "reason": null,
+        "labels": ["E7"]
+      },
+      {
+        "text": "`RetrievalService` caches every query.",
+        "status": "unverified",
+        "reason": "missing",
+        "labels": []
+      }
+    ],
+    "excerpts": {
+      "E7": {
+        "path": "backend/app/chat/service.py",
+        "start_line": 49,
+        "end_line": 60,
+        "status": "valid"
+      }
+    },
+    "shown": [
+      {"path": "backend/app/chat/service.py", "start_line": 40, "end_line": 120}
+    ]
+  }
+}
+```
+
+- `claims` are in answer order. Each `text` is an exact piece of `content`, so a client finds it by searching forward; there are no character offsets.
+- A claim's `status` is `cited` or `unverified`. An unverified claim has a `reason`: `missing` (no label), `too_broad` (more than three labels), `stale` (the cited lines changed) or `unknown` (only labels the model was not shown).
+- `excerpts` holds every label used outside code blocks. Its `status` is `valid`, `stale` or `unknown`; an unknown label has no path or lines.
+- `shown` lists every range of the files the model was given, whether or not it cited them.
 
 ### GET /chat/stream
 
 **Query:** `query: str`, `root_directory: str | None` (optional)
 
 **Response:** `text/event-stream` — `data: <content>\n\n`
+
+Named events come first (`index-progress`, `index`) and may come in the middle (`error`). After the last text event, one `citations` event carries the same JSON as the `citations` field above:
+
+```
+event: citations
+data: {"claims": [...], "excerpts": {...}, "shown": [...]}
+```
+
+It is left out when the answer was empty or the check could not run, and never arrives if the stream is cut short. The text events carry the labels as the model wrote them; a client turns them into links when `citations` arrives.
 
 > Retrieval is project-scoped: a chat request without `root_directory` (or for a project that has never been indexed) receives no repository context.
 

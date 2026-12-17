@@ -91,7 +91,11 @@ def create_store() -> tuple[
 
 
 def test_add_stores_indexed_chunks() -> None:
-    """Store indexed chunks."""
+    """Store indexed chunks, replacing a record that has the same id.
+
+    Chroma's ``add`` silently ignores an existing id, which would leave a
+    moved project's records under its old root.
+    """
 
     (
         store,
@@ -107,7 +111,7 @@ def test_add_stores_indexed_chunks() -> None:
         ],
     )
 
-    collection.add.assert_called_once_with(
+    collection.upsert.assert_called_once_with(
         ids=[
             "chunk-1",
         ],
@@ -149,7 +153,7 @@ def test_add_empty_chunks_is_no_op() -> None:
         [],
     )
 
-    collection.add.assert_not_called()
+    collection.upsert.assert_not_called()
 
 
 def test_search_returns_search_hits() -> None:

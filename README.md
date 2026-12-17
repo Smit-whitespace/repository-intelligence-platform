@@ -28,7 +28,9 @@ Instead of treating a repository as a collection of isolated text chunks, RIP pr
 
 - **🛡️ Checks Before Commit** — `rip review --staged` checks staged changes for what AI coding tools tend to get wrong: secrets copied into tests or example files, weakened tests, silenced errors. Patterns only, no model, no network; an optional pre-commit hook runs it on every commit.
 
-- **🤖 MCP Server for AI Agents** — `python -m app.mcp_server --root <repo>` gives Claude Code, Claude Desktop and other MCP clients read, search, symbol, semantic-search, reindex and (opt-in) editing tools for one repository. Settings shows the exact command to connect one.
+- **🔗 Cited Answers** — Each sentence in an answer that names code ends in a link to the few lines it came from, and a click opens them highlighted in the code panel. RIP checks that the model was shown those lines and that the file still has them; a sentence without a valid link is marked unverified, and the chat says how many claims are cited. "Cited" means the lines exist, not that the sentence is true: with `qwen3:8b`, about 3 claims in 4 are cited, and the share the code does not support is measured on a sample (see [Chat](docs/architecture/backend/chat.md#measuring-answer-quality)). The MCP tool `answer_question` returns the same checked citations to agents.
+
+- **🤖 MCP Server for AI Agents** — `python -m app.mcp_server --root <repo>` gives Claude Code, Claude Desktop and other MCP clients read, search, symbol, semantic-search, question-answering with checked citations, reindex and (opt-in) editing tools for one repository. Settings shows the exact command to connect one.
 
 - **🧩 Configurable Models** — A required primary model, optional per-capability and per-task overrides, and a separate embedding model; Ollama, any OpenAI-compatible API, or Anthropic. The Settings page shows which model each operation uses and why.
 
@@ -244,7 +246,7 @@ The repository contains detailed architecture, development, reference, and proje
 
 RIP is under active development.
 
-Repository scanning, indexing, retrieval, chat, reviewable editing, checks before commit, model configuration, the MCP server and the app's themes and code panel are functional and covered by tests:
+Repository scanning, indexing, retrieval, chat, reviewable editing, checks before commit, model configuration, the MCP server, cited answers and the app's themes and code panel are functional and covered by tests:
 
 ```text
 repository → indexing → retrieval → chat → editing
@@ -252,7 +254,7 @@ repository → indexing → retrieval → chat → editing
 staged changes → rip review → pre-commit hook
 ```
 
-Next on the [roadmap](docs/roadmap/README.md): line-level citations, where every claim in an answer cites code the model was shown and a click opens the code panel at that line.
+Next on the [roadmap](docs/roadmap/README.md): a model-based review of staged changes, with each finding cited (Sprint 19).
 
 See the [vision document](docs/vision/README.md) for the broader project direction.
 

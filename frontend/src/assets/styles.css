@@ -34,7 +34,6 @@
   --color-accent: 218 95% 66%;
   --color-accent-foreground: 224 45% 8%;
   --color-focus: 218 95% 66%;
-  --color-selection: 217 55% 30%;
   --color-success: 152 55% 50%;
   --color-warning: 38 92% 58%;
   --color-danger: 0 84% 67%;
@@ -64,7 +63,6 @@
   --color-accent: 218 80% 45%;
   --color-accent-foreground: 0 0% 100%;
   --color-focus: 218 80% 45%;
-  --color-selection: 214 90% 85%;
   --color-success: 152 70% 27%;
   --color-warning: 32 92% 31%;
   --color-danger: 0 72% 43%;
@@ -82,8 +80,7 @@
 
 /*
  * Paper: warm off-white and ink. Answers are set in an old-style serif, the
- * chrome in a humanist sans that sits well beside it; selection reads as a
- * highlighter.
+ * chrome in a humanist sans that sits well beside it.
  */
 [data-theme="paper"] {
   color-scheme: light;
@@ -98,7 +95,6 @@
   --color-accent: 213 52% 32%;
   --color-accent-foreground: 42 45% 97%;
   --color-focus: 213 60% 40%;
-  --color-selection: 46 90% 77%;
   --color-success: 140 45% 25%;
   --color-warning: 30 85% 29%;
   --color-danger: 356 62% 38%;
@@ -127,7 +123,6 @@
   --color-accent: 174 72% 45%;
   --color-accent-foreground: 218 55% 8%;
   --color-focus: 174 80% 50%;
-  --color-selection: 176 50% 24%;
   --color-success: 140 55% 55%;
   --color-warning: 40 95% 60%;
   --color-danger: 4 85% 67%;
@@ -159,19 +154,38 @@ body {
   -moz-osx-font-smoothing: grayscale;
 }
 
+/*
+ * The selection is the accent with the accent's own text colour: the accent
+ * is the one colour every theme keeps apart from the code, the cited lines
+ * and the diff tints (tokens.test.ts, and in Chrome the rendered checks).
+ */
 ::selection {
-  background: hsl(var(--color-selection));
-  color: hsl(var(--color-foreground));
+  background: hsl(var(--color-accent));
+  color: hsl(var(--color-accent-foreground));
 }
 
 /*
  * Selected text in the code panel (MonacoView marks it, see monacoTheme.ts)
- * takes the foreground colour too. Monaco colours tokens with
+ * takes the accent's text colour too. Monaco colours tokens with
  * `.monaco-editor .mtkN` and bracket pairs with
  * `.monaco-editor .bracket-highlighting-N`; this selector is more specific.
  */
 .monaco-editor .view-line span.selected-code {
-  color: hsl(var(--color-foreground));
+  color: hsl(var(--color-accent-foreground));
+}
+
+/*
+ * Monaco draws the selection (.cslr) before the line decorations in the same
+ * layer, so a highlighted line (the cited lines) paints over it and hides it.
+ * Lifting the selection above them inside an isolated layer keeps it under
+ * the text, which is a sibling layer of this one.
+ */
+.monaco-editor .lines-content .view-overlays {
+  isolation: isolate;
+}
+
+.monaco-editor .lines-content .view-overlays .cslr {
+  z-index: 1;
 }
 
 /*

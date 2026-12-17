@@ -22,11 +22,12 @@ from app.dependencies.providers import get_chat_service
 from app.dependencies.providers import get_model_resolver
 from app.llm.config import Task
 from eval.answer_quality import SCORER_FILES
+from eval.answer_quality import AnswerScore
 from eval.answer_quality import evaluate_answers
 from eval.answer_quality import load_repository
 from eval.answer_quality import summarize_scores
 from eval.benchmarks import BENCHMARKS
-from eval.holdout import HOLDOUT
+from eval.holdout import HOLDOUT, HOLDOUT_ORIGINAL_COUNT
 from eval.runs import default_run_path, run_record
 
 
@@ -34,6 +35,12 @@ def _percent(
     value: float | None,
 ) -> str:
     return "n/a" if value is None else f"{value:.0%}"
+
+
+def _mean_coverage(
+    scores: list[AnswerScore],
+) -> float | None:
+    return sum(s.coverage for s in scores) / len(scores) if scores else None
 
 
 def main() -> None:
@@ -100,6 +107,11 @@ def main() -> None:
 
     summary = summarize_scores(scores)
 
+    if args.set == "holdout":
+        # The first questions are the ones every earlier run answered, so
+        # their coverage stays comparable with those runs.
+        summary["coverage_original_15"] = _mean_coverage(scores[:HOLDOUT_ORIGINAL_COUNT])
+
     print()
     print(
         f"{summary['answers']} answers: coverage {_percent(summary['coverage'])} "
@@ -109,6 +121,28 @@ def main() -> None:
         f"invented names in {_percent(summary['answers_with_invented_names'])} "
         f"of answers, refusals {_percent(summary['refusals'])}, "
         f"{summary['words']:.0f} words, {summary['seconds']:.1f}s each",
+    )
+
+    print(
+        f"claims: {summary['claims_per_answer']:.1f} per answer "
+        f"(median {summary['claims_per_answer_median']:.1f}), "
+        f"{_percent(summary['claim_sentences'])} of sentences, "
+        f"coverage with citations {_percent(summary['coverage_with_citations'])}"
+        + (
+            f", cited {_percent(summary['cited_claims'])}, unverified: "
+            f"missing {_percent(summary['unverified_missing'])}, "
+            f"too broad {_percent(summary['unverified_too_broad'])}, "
+            f"stale {_percent(summary['unverified_stale'])}, "
+            f"unknown {_percent(summary['unverified_unknown'])}"
+            if "cited_claims" in summary
+            else ""
+        )
+        + (
+            f", first {HOLDOUT_ORIGINAL_COUNT} questions "
+            f"{_percent(summary['coverage_original_15'])}"
+            if "coverage_original_15" in summary
+            else ""
+        ),
     )
 
     path = args.json or default_run_path("answers")

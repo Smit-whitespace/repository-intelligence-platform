@@ -10,6 +10,7 @@ too: every run can write them to a JSON report.
 
 import os
 import re
+import statistics
 import time
 from collections.abc import Iterable
 from dataclasses import dataclass
@@ -18,6 +19,13 @@ from pathlib import Path
 
 from app.chat.models import ChatRequest
 from app.chat.service import ChatService
+from app.citations.claims import split_sentences, without_labels
+from app.citations.models import (
+    AnswerCitations,
+    CitationStatus,
+    ClaimStatus,
+    UnverifiedReason,
+)
 from eval.models import RetrievalTestCase
 
 # Folders that are never part of the repository's own code or docs.
@@ -283,6 +291,20 @@ class AnswerScore:
     concept_coverage: float | None
     invented_paths: list[str] = field(default_factory=list)
     invented_identifiers: list[str] = field(default_factory=list)
+    sentences: int = 0
+    """Every sentence of the answer, as ``split_sentences`` finds them."""
+
+    claim_count: int = 0
+    """The sentences among them that name code, so a reader can check them."""
+
+    claims: list[dict[str, object]] = field(default_factory=list)
+    """The claims with their status, as JSON; empty without citations."""
+
+    excerpts: dict[str, dict[str, object]] = field(default_factory=dict)
+    """What each label of the answer points at, as JSON; empty without citations."""
+
+    file_coverage_with_citations: float | None = None
+    """Like ``file_coverage``, but a valid excerpt also counts as citing its file."""
 
     @property
     def refused(self) -> bool:
@@ -290,7 +312,8 @@ class AnswerScore:
 
     @property
     def words(self) -> int:
-        return len(self.answer.split())
+        # Labels are not words the answer says.
+        return len(without_labels(self.answer).split())
 
     @property
     def coverage(self) -> float:
@@ -309,6 +332,22 @@ class AnswerScore:
         return sum(parts) / len(parts) if parts else 0.0
 
     @property
+    def coverage_with_citations(self) -> float:
+        """``coverage``, with ``file_coverage_with_citations`` in place of file coverage."""
+
+        parts = [
+            part
+            for part in (
+                self.file_coverage_with_citations,
+                self.symbol_coverage,
+                self.concept_coverage,
+            )
+            if part is not None
+        ]
+
+        return sum(parts) / len(parts) if parts else 0.0
+
+    @property
     def invented(self) -> int:
         return len(self.invented_paths) + len(self.invented_identifiers)
 
@@ -318,16 +357,29 @@ def score_answer(
     answer: str,
     repository: Repository,
     seconds: float = 0.0,
+    citations: AnswerCitations | None = None,
 ) -> AnswerScore:
-    """Score one answer against its question."""
+    """Score one answer against its question.
 
-    text = answer.replace("\\", "/")
+    Citation labels are not part of what the answer says, so every score
+    reads the answer without them; ``AnswerScore.answer`` keeps the original.
+    ``citations`` says how the answer's claims and labels checked out.
+    """
+
+    text = without_labels(answer).replace("\\", "/")
 
     answer_stems = {_stem(w) for w in _WORD.findall(text.lower())}
 
     files = case.expected_file_paths
     symbols = case.expected_symbols or []
     concepts = case.expected_concepts or []
+
+    sentences = split_sentences(answer)
+    valid_paths = [
+        excerpt.path
+        for excerpt in (citations.excerpts.values() if citations else ())
+        if excerpt.status is CitationStatus.VALID and excerpt.path is not None
+    ]
 
     return AnswerScore(
         query=case.query,
@@ -341,6 +393,24 @@ def score_answer(
         ),
         invented_paths=invented_paths(text, repository),
         invented_identifiers=invented_identifiers(text, repository),
+        sentences=len(sentences),
+        claim_count=sum(sentence.is_claim for sentence in sentences),
+        claims=[claim.model_dump(mode="json") for claim in citations.claims]
+        if citations
+        else [],
+        excerpts={
+            label: excerpt.model_dump(mode="json")
+            for label, excerpt in citations.excerpts.items()
+        }
+        if citations
+        else {},
+        file_coverage_with_citations=_share(
+            sum(
+                _cited(text, f) or any(_same_file(f, path) for path in valid_paths)
+                for f in files
+            ),
+            len(files),
+        ),
     )
 
 
@@ -359,7 +429,10 @@ def summarize_scores(
 
     total = max(len(scores), 1)
 
-    return {
+    sentences = sum(s.sentences for s in scores)
+    claims = [claim for s in scores for claim in s.claims]
+
+    summary: dict[str, float | None] = {
         "answers": len(scores),
         "coverage": _mean(s.coverage for s in scores),
         "file_coverage": _mean(s.file_coverage for s in scores),
@@ -370,7 +443,31 @@ def summarize_scores(
         "refusals": sum(1 for s in scores if s.refused) / total,
         "words": _mean(float(s.words) for s in scores),
         "seconds": _mean(s.seconds for s in scores),
+        "claims_per_answer": (
+            sum(s.claim_count for s in scores) / len(scores) if scores else None
+        ),
+        # One stuck answer can repeat itself dozens of times and drag the mean.
+        "claims_per_answer_median": (
+            float(statistics.median(s.claim_count for s in scores)) if scores else None
+        ),
+        "claim_sentences": _share(sum(s.claim_count for s in scores), sentences),
+        "coverage_with_citations": _mean(s.coverage_with_citations for s in scores),
     }
+
+    # Without citations nothing was checked, so there is nothing to report.
+    if claims or any(s.excerpts for s in scores):
+        summary["cited_claims"] = _share(
+            sum(claim["status"] == ClaimStatus.CITED for claim in claims),
+            len(claims),
+        )
+
+        for reason in UnverifiedReason:
+            summary[f"unverified_{reason.value}"] = _share(
+                sum(claim["reason"] == reason for claim in claims),
+                len(claims),
+            )
+
+    return summary
 
 
 def evaluate_answers(
@@ -401,6 +498,7 @@ def evaluate_answers(
                 response.content,
                 repository,
                 seconds=time.perf_counter() - started,
+                citations=response.citations,
             ),
         )
 

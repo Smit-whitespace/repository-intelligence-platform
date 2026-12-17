@@ -3,7 +3,7 @@
 from pathlib import Path
 
 from eval.benchmarks import BENCHMARKS
-from eval.holdout import HOLDOUT
+from eval.holdout import HOLDOUT, HOLDOUT_ORIGINAL_COUNT
 from eval.models import RetrievalTestCase
 
 
@@ -71,6 +71,27 @@ class TestBenchmarks:
         assert not {case.query for case in HOLDOUT} & {
             case.query for case in BENCHMARKS
         }
+
+    def test_holdout_has_40_questions(self) -> None:
+        """15 original questions plus 25 added in Sprint 18, none repeated."""
+
+        queries = [case.query for case in HOLDOUT]
+
+        assert HOLDOUT_ORIGINAL_COUNT == 15
+        assert len(HOLDOUT) == 40
+        assert len(set(queries)) == 40
+
+    def test_added_holdout_questions_use_files_no_tuning_question_expects(self) -> None:
+        tuned = {path for case in BENCHMARKS for path in case.expected_file_paths}
+
+        reused = [
+            path
+            for case in HOLDOUT[HOLDOUT_ORIGINAL_COUNT:]
+            for path in case.expected_file_paths
+            if path in tuned
+        ]
+
+        assert not reused
 
     def test_all_have_expected_concepts(self) -> None:
         """Every benchmark should have expected concepts."""

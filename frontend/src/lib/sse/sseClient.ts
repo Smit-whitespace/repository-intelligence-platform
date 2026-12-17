@@ -65,7 +65,11 @@ export function createSseClient(path: string, options: SseClientOptions) {
         }
       }
 
-      options.onDone?.();
+      // The reader may have closed the stream while its last events were read; what it
+      // did then (an error shown, a stop) must not be replaced by "ended normally".
+      if (!controller.signal.aborted) {
+        options.onDone?.();
+      }
     } catch (error) {
       if (!controller.signal.aborted) {
         options.onError?.(error instanceof Error ? error : new Error(String(error)));

@@ -93,3 +93,26 @@ def test_eval_runs_needs_token() -> None:
     client.headers.pop("Authorization")
 
     assert client.get(URL).status_code == 401
+
+
+def test_citations_kind_comes_last(runs_dir) -> None:
+    _valid(runs_dir)
+    _write(
+        runs_dir,
+        "citations-20261203T090507Z.json",
+        "citations",
+        "2026-12-03T09:05:07+00:00",
+        {"unsupported": 0.2, "labelled": 50, "owner_checked": 15, "owner_disagreed": 2},
+    )
+    _write(runs_dir, "review-1.json", "review", "2026-12-02T12:00:00+00:00", {"planted_recall": 1})
+
+    body = TestClient(create_application()).get(URL).json()
+
+    assert [run["kind"] for run in body["runs"]] == [
+        "retrieval",
+        "answers",
+        "review",
+        "citations",
+    ]
+    assert body["runs"][-1]["summary"]["unsupported"] == 0.2
+    assert body["runs"][-1]["file"] == "citations-20261203T090507Z.json"

@@ -4,10 +4,12 @@ from collections.abc import Callable
 from functools import lru_cache
 from pathlib import Path
 
+from app.chat.ollama_provider import MAX_OUTPUT_TOKENS
 from app.chat.providers import (
     ChatProvider,
 )
 from app.chat.service import ChatService
+from app.citations.checker import CitationChecker
 from app.context_assembly.providers import (
     ContextAssembly,
 )
@@ -242,6 +244,9 @@ def get_chat_provider() -> ChatProvider:
             Task.CHAT_ANSWER,
         ),
         ollama_settings=settings.ollama,
+        # Cited answers sometimes loop; a plan is code and may repeat lines,
+        # so only the chat answer is stopped.
+        stop_repeats=True,
     )
 
 
@@ -253,6 +258,7 @@ def get_chat_service() -> ChatService:
         retrieval_service=get_retrieval_service(),
         context_assembly=get_context_assembly(),
         chat_provider=get_chat_provider(),
+        citation_checker=CitationChecker(get_workspace_opener()),
     )
 
 
@@ -471,6 +477,8 @@ def get_proposal_service() -> ProposalService:
             configuration=resolver.configuration,
             effective=_edit_model(),
             ollama_settings=settings.ollama,
+            # A plan is a long answer; give it the full output room.
+            min_answer_tokens=MAX_OUTPUT_TOKENS,
         )
 
     def edit_model_label() -> str:

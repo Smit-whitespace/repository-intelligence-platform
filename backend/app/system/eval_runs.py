@@ -12,10 +12,10 @@ from app.core.config.provider import _PROJECT_ROOT
 
 EVAL_RUNS_DIR = _PROJECT_ROOT / ".eval-runs"
 
-KINDS = ("retrieval", "answers", "review")
+KINDS = ("retrieval", "answers", "review", "citations")
 
 # The name eval/runs.py gives a saved run; the time sorts as text.
-_RUN_FILE = re.compile(r"(?P<kind>retrieval|answers|review)-(?P<time>\d{8}T\d{6}Z)\.json")
+_RUN_FILE = re.compile(r"(?P<kind>retrieval|answers|review|citations)-(?P<time>\d{8}T\d{6}Z)\.json")
 
 
 class EvalRunView(BaseModel):
@@ -74,7 +74,7 @@ def _read_run(path: Path) -> EvalRunView | None:
 
 
 def latest_eval_runs(directory: Path) -> list[EvalRunView]:
-    """The newest run of each kind (retrieval, answers, review), skipping unreadable files.
+    """The newest run of each kind (retrieval, answers, review, citations), skipping unreadable files.
 
     The CLIs name their files ``<kind>-<UTC time>.json``, so those are read
     newest name first, stopping at the first valid run of that kind; a file

@@ -1,5 +1,6 @@
 """Tests for chat streaming API."""
 
+import json
 from collections.abc import Iterator
 
 from fastapi.testclient import TestClient
@@ -7,6 +8,14 @@ from fastapi.testclient import TestClient
 from app.chat.models import (
     ChatChunk,
     ChatRequest,
+)
+from app.citations.models import (
+    AnswerCitations,
+    CitationStatus,
+    CitedExcerpt,
+    Claim,
+    ClaimStatus,
+    ShownRange,
 )
 from app.dependencies.providers import (
     get_chat_service,
@@ -164,3 +173,64 @@ def test_multiline_chunks_round_trip_through_an_sse_parser() -> None:
     )
 
     assert _parse_sse(stream) == chunks
+
+class CitingChatService(FakeChatService):
+    """Fake chat service whose stream ends with a citations chunk."""
+
+    def stream(
+        self,
+        request: ChatRequest,
+    ) -> Iterator[ChatChunk]:
+        yield from super().stream(request)
+
+        yield ChatChunk(
+            content="",
+            is_final=True,
+            citations=AnswerCitations(
+                claims=[
+                    Claim(
+                        text="`run` starts it [E1].",
+                        status=ClaimStatus.CITED,
+                        labels=["E1"],
+                    ),
+                ],
+                excerpts={
+                    "E1": CitedExcerpt(
+                        path="a.py",
+                        start_line=4,
+                        end_line=5,
+                        status=CitationStatus.VALID,
+                    ),
+                },
+                shown=[ShownRange(path="a.py", start_line=1, end_line=9)],
+            ),
+        )
+
+
+def test_stream_sends_citations_event_last() -> None:
+    """The citations arrive as a named event after the text, with no text of their own."""
+
+    app.dependency_overrides[get_chat_service] = lambda: CitingChatService()
+
+    with TestClient(app).stream(
+        "GET",
+        "/api/v1/chat/stream",
+        params={"query": "Explain main.py"},
+    ) as response:
+        stream = "".join(response.iter_text())
+
+    app.dependency_overrides.clear()
+
+    text, _, event = stream.partition("event: citations\n")
+
+    assert text == "data: Hello\n\ndata: World\n\ndata: !\n\n"
+
+    assert event.startswith("data: {")
+    assert event.endswith("}\n\n")
+    assert "\n" not in event.removesuffix("\n\n")
+
+    payload = json.loads(event.removeprefix("data: "))
+
+    assert payload["claims"][0]["status"] == "cited"
+    assert payload["excerpts"]["E1"]["status"] == "valid"
+    assert payload["shown"] == [{"path": "a.py", "start_line": 1, "end_line": 9}]

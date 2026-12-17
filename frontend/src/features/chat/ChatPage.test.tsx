@@ -1,8 +1,10 @@
 import { act, fireEvent, render, screen } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { StrictMode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { useChatStore } from "@/stores/chatStore";
 import { useProjectStore } from "@/stores/projectStore";
+import { useUiStore } from "@/stores/uiStore";
 import { ChatPage } from "./ChatPage";
 
 type Options = {
@@ -201,5 +203,237 @@ describe("ChatPage layout", () => {
       expect(element?.className).not.toContain("bg-");
       expect(element?.className).not.toContain("rounded");
     }
+  });
+});
+
+describe("ChatPage citations", () => {
+  const SERVICE = "backend/app/chat/service.py";
+  const payload = (over: Record<string, unknown> = {}) =>
+    JSON.stringify({
+      claims: [
+        { text: "`run` starts it [E1].", status: "cited", reason: null, labels: ["E1"] },
+        { text: "`stop` ends it.", status: "unverified", reason: "missing", labels: [] },
+        { text: "`kill` is fast [E1].", status: "cited", reason: null, labels: ["E1"] },
+      ],
+      excerpts: { E1: { path: SERVICE, start_line: 49, end_line: 60, status: "valid" } },
+      shown: [{ path: "other.py", start_line: 1, end_line: 20 }],
+      ...over,
+    });
+  const ANSWER = "`run` starts it [E1]. `stop` ends it. `kill` is fast [E1].";
+
+  beforeEach(() => {
+    useUiStore.setState({ codePanel: null });
+  });
+
+  it("adds buttons, the marker and the summary when the citations event arrives", async () => {
+    renderPage();
+    await ask();
+    act(() => mocks.options!.onMessage(ANSWER));
+    act(() => mocks.options!.onEvent!("citations", payload()));
+    act(() => mocks.options!.onDone!());
+
+    expect(screen.getAllByRole("button", { name: /^Open backend\/app\/chat\/service\.py/ })).toHaveLength(2);
+    expect(screen.getByText("unverified")).toBeInTheDocument();
+    expect(screen.getByText("2 of 3 claims cite code")).toBeInTheDocument();
+    expect(screen.queryByText(/could not be checked/)).toBeNull();
+    expect(screen.queryByText(/did not finish/)).toBeNull();
+  });
+
+  it("opens the cited lines in the code panel", async () => {
+    renderPage();
+    await ask();
+    act(() => mocks.options!.onMessage(ANSWER));
+    act(() => mocks.options!.onEvent!("citations", payload()));
+
+    fireEvent.click(screen.getAllByRole("button", { name: /lines 49 to 60/ })[0]);
+
+    expect(useUiStore.getState().codePanel).toEqual({
+      rootDirectory: "A:/repo",
+      path: SERVICE,
+      line: 49,
+      endLine: 60,
+    });
+  });
+
+  it("opens a one-line excerpt at that line with no range", async () => {
+    renderPage();
+    await ask();
+    act(() => mocks.options!.onMessage(ANSWER));
+    act(() =>
+      mocks.options!.onEvent!(
+        "citations",
+        payload({
+          excerpts: { E1: { path: SERVICE, start_line: 49, end_line: 49, status: "valid" } },
+        }),
+      ),
+    );
+
+    fireEvent.click(screen.getAllByRole("button", { name: /line 49$/ })[0]);
+
+    expect(useUiStore.getState().codePanel).toEqual({
+      rootDirectory: "A:/repo",
+      path: SERVICE,
+      line: 49,
+      endLine: null,
+    });
+  });
+
+  it("shows no summary for an answer with no claims", async () => {
+    renderPage();
+    await ask();
+    act(() => mocks.options!.onMessage("Plain words."));
+    act(() => mocks.options!.onEvent!("citations", payload({ claims: [], excerpts: {} })));
+
+    expect(screen.queryByText(/claims cite code/)).toBeNull();
+    expect(screen.queryByText("Code the model was shown")).toBeNull();
+  });
+
+  it("says a stopped answer did not finish", async () => {
+    renderPage();
+    await ask();
+    act(() => mocks.options!.onMessage("Half an answ"));
+    expect(screen.queryByText(/did not finish/)).toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: "Stop generating" }));
+
+    expect(
+      screen.getByText("This answer did not finish, so its citations were not checked."),
+    ).toBeInTheDocument();
+  });
+
+  it("ends the answer when the page is left in the middle of it", async () => {
+    const client = new QueryClient();
+    const first = render(
+      <QueryClientProvider client={client}>
+        <ChatPage />
+      </QueryClientProvider>,
+    );
+    await ask();
+    act(() => mocks.options!.onMessage("Half an answ"));
+    expect(screen.getByText("Generating response")).toBeInTheDocument();
+
+    first.unmount();
+    renderPage(client);
+
+    expect(screen.queryByText("Generating response")).toBeNull();
+    expect(screen.getByLabelText("Chat query")).toBeEnabled();
+    expect(
+      screen.getByText("This answer did not finish, so its citations were not checked."),
+    ).toBeInTheDocument();
+  });
+
+  it("keeps streaming under StrictMode, whose extra cleanup runs before any stream exists", async () => {
+    render(
+      <StrictMode>
+        <QueryClientProvider client={new QueryClient()}>
+          <ChatPage />
+        </QueryClientProvider>
+      </StrictMode>,
+    );
+    await ask();
+    act(() => mocks.options!.onMessage("Half an answ"));
+
+    expect(screen.getByText("Generating response")).toBeInTheDocument();
+  });
+
+  it("leaves a finished answer alone when the page is left", async () => {
+    const first = render(
+      <QueryClientProvider client={new QueryClient()}>
+        <ChatPage />
+      </QueryClientProvider>,
+    );
+    await ask();
+    act(() => mocks.options!.onMessage("A whole answer."));
+    act(() => mocks.options!.onDone!());
+
+    first.unmount();
+
+    expect(useChatStore.getState().isStreaming).toBe(false);
+  });
+
+  it("says an answer that finished without a check could not be checked", async () => {
+    renderPage();
+    await ask();
+    act(() => mocks.options!.onMessage("A whole answer."));
+    act(() => mocks.options!.onDone!());
+
+    expect(
+      screen.getByText("The citations of this answer could not be checked."),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/did not finish/)).toBeNull();
+  });
+
+  it("copies the answer with paths instead of labels", async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
+    renderPage();
+    await ask();
+    act(() => mocks.options!.onMessage(ANSWER));
+    act(() => mocks.options!.onEvent!("citations", payload()));
+
+    const copies = screen.getAllByRole("button", { name: "Copy message" });
+    fireEvent.click(copies[copies.length - 1]);
+
+    expect(writeText).toHaveBeenCalledWith(
+      `\`run\` starts it (${SERVICE}:49-60). \`stop\` ends it. \`kill\` is fast (${SERVICE}:49-60).`,
+    );
+  });
+
+  it("lists what the model was shown only when fewer than half the claims are cited", async () => {
+    // 1 of 2 is exactly half: no list.
+    const claims = (cited: number, total: number) =>
+      Array.from({ length: total }, (_, index) => ({
+        text: `\`c${index}\` runs.`,
+        status: index < cited ? "cited" : "unverified",
+        reason: index < cited ? null : "missing",
+        labels: [],
+      }));
+    renderPage();
+    await ask();
+    act(() => mocks.options!.onMessage("`c0` runs. `c1` runs."));
+    act(() => mocks.options!.onEvent!("citations", payload({ claims: claims(1, 2) })));
+    expect(screen.queryByText("Code the model was shown")).toBeNull();
+
+    // 1 of 3 is fewer than half: list, and each entry opens its lines.
+    act(() => mocks.options!.onEvent!("citations", payload({ claims: claims(1, 3) })));
+    expect(screen.getByText("Code the model was shown")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Open other.py, lines 1 to 20" }));
+    expect(useUiStore.getState().codePanel).toMatchObject({ path: "other.py", line: 1, endLine: 20 });
+  });
+
+  it("opens each answer's own file when two answers both cite [E1]", async () => {
+    const one = payload();
+    const two = payload({
+      excerpts: { E1: { path: "second.py", start_line: 3, end_line: 3, status: "valid" } },
+    });
+    renderPage();
+    await ask();
+    act(() => mocks.options!.onMessage(ANSWER));
+    act(() => mocks.options!.onEvent!("citations", one));
+    act(() => mocks.options!.onDone!());
+    await ask();
+    act(() => mocks.options!.onMessage(ANSWER));
+    act(() => mocks.options!.onEvent!("citations", two));
+
+    fireEvent.click(screen.getAllByRole("button", { name: /Open second\.py/ })[0]);
+    expect(useUiStore.getState().codePanel?.path).toBe("second.py");
+    fireEvent.click(screen.getAllByRole("button", { name: /Open backend\/app\/chat\/service\.py/ })[0]);
+    expect(useUiStore.getState().codePanel?.path).toBe(SERVICE);
+  });
+
+  it("opens files in the project the answer was asked in, not the active one", async () => {
+    renderPage();
+    await ask();
+    act(() => mocks.options!.onMessage(ANSWER));
+    act(() => mocks.options!.onEvent!("citations", payload()));
+
+    act(() =>
+      useProjectStore.setState({
+        activeProject: { name: "q", root_directory: "A:/other" },
+      } as never),
+    );
+    fireEvent.click(screen.getAllByRole("button", { name: /lines 49 to 60/ })[0]);
+
+    expect(useUiStore.getState().codePanel?.rootDirectory).toBe("A:/repo");
   });
 });

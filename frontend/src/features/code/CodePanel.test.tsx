@@ -13,13 +13,21 @@ import type { MonacoViewProps } from "./MonacoView";
 const view = vi.hoisted(() => ({ fails: false }));
 
 vi.mock("./MonacoView", () => ({
-  default: ({ value, firstLineNumber, revealLine, language, onNearEdge }: MonacoViewProps) => {
+  default: ({
+    value,
+    firstLineNumber,
+    revealLine,
+    revealEndLine,
+    language,
+    onNearEdge,
+  }: MonacoViewProps) => {
     if (view.fails) throw new Error("editor.create failed");
     return (
       <div>
         <pre
           data-first-line={firstLineNumber}
           data-reveal={revealLine ?? ""}
+          data-reveal-end={revealEndLine ?? ""}
           data-language={language}
         >
           {value}
@@ -216,6 +224,33 @@ describe("CodePanel", () => {
       "href",
       "vscode://file/A:/repo/src/a.py:1",
     );
+  });
+
+  it("highlights a range of lines from the target line to its end line", async () => {
+    readFile.mockResolvedValue(lines(1, 2000, 9000));
+    renderPanel({ ...target, line: 40, endLine: 51 });
+
+    const code = await screen.findByText(/line 1/);
+    expect(code).toHaveAttribute("data-reveal", "40");
+    expect(code).toHaveAttribute("data-reveal-end", "51");
+    expect(screen.getByRole("link", { name: /Open in editor/ })).toHaveAttribute(
+      "href",
+      "vscode://file/A:/repo/src/a.py:40",
+    );
+  });
+
+  it("highlights no range when the target has no end line", async () => {
+    readFile.mockResolvedValue(lines(1, 2000, 9000));
+    renderPanel({ ...target, line: 40 });
+
+    expect(await screen.findByText(/line 1/)).toHaveAttribute("data-reveal-end", "");
+  });
+
+  it("highlights no range when the end line is before the line", async () => {
+    readFile.mockResolvedValue(lines(1, 2000, 9000));
+    renderPanel({ ...target, line: 40, endLine: 30 });
+
+    expect(await screen.findByText(/line 1/)).toHaveAttribute("data-reveal-end", "");
   });
 
   it("keeps a failing editor inside the panel", async () => {

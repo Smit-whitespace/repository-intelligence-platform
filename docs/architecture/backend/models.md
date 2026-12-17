@@ -1,9 +1,10 @@
 # Model Configuration
 
 > **Status:** Complete
+> **Last Updated:** Sprint 18
 > **Reading Time:** 5 minutes
 > **Audience:** Users choosing models, backend contributors
-> **Related ADRs:** ADR-0001, ADR-0016, ADR-0018
+> **Related ADRs:** ADR-0001, ADR-0016, ADR-0018, ADR-0024
 > **Related APIs:** `GET`/`PUT /models/configuration`, `GET /models/effective`, `GET`/`PUT /settings/model`
 
 ---
@@ -78,6 +79,12 @@ Reasoning models such as `qwen3` think before they answer, and RIP waits for tha
 
 `think` on a non-Ollama provider or on the embedding model is a configuration error rather than being ignored. The Settings page shows it next to the model.
 
+### Context window (Ollama)
+
+A context window is how many tokens (pieces of text) a model can read and write in one go. RIP does not leave it to the Ollama app's setting: for every Ollama chat request, `OllamaChatProvider` estimates the prompt (its token count plus 10%, because Qwen counts differently from the counter RIP uses), picks the smallest of 8,192, 16,384, 32,768, 65,536 and 131,072 tokens that holds the prompt plus room for the answer, and caps the answer at 4,096 tokens or the room left. The room reserved is at least 2,048 tokens for chat answers and 4,096 for edit planning (`min_answer_tokens`). This applies to the `chat.answer` and `edit.plan` tasks on an Ollama provider; hosted providers are unaffected.
+
+Why: measured with `qwen3:8b` on the reference laptop (RTX 4060, 8 GB), 40,960 (the Ollama app's setting) ran 46% on the CPU at about 9 tokens/s, 16,384 ran 20% on the CPU at about 21 tokens/s, and 8,192 ran fully on the GPU at about 40 tokens/s. Chat normally fits 8,192, so it runs on the GPU. A window that is too small is worse than a slow one, since Ollama drops the start of the prompt, instructions included, without an error; picking the window from the prompt avoids both. Edit planning can send about 30,000 tokens and gets a larger window, and switching between the two can make Ollama reload the model, which takes a few seconds. Ollama never goes above the model's own maximum, so a prompt larger than that is still cut. The speeds are for this laptop only; a machine with more video memory may run larger windows on the GPU.
+
 ### Operations
 
 | Name | Level | Used by |
@@ -116,7 +123,9 @@ Changing generation models never touches the index.
 | `app/llm/config.py` | Configuration schema and validation |
 | `app/llm/resolver.py` | Task → capability → primary resolution; effective-model table |
 | `app/llm/store.py` | Per-user file, atomic save, `RIP_OLLAMA_*` defaults |
-| `app/llm/factory.py` | Builds adapters; reads API keys from the environment |
+| `app/llm/factory.py` | Builds adapters; reads API keys from the environment; passes `min_answer_tokens` and `stop_repeats` to the Ollama adapter |
+| `app/chat/ollama_provider.py` | `choose_window`: picks the Ollama context window and answer cap |
+| `app/core/tokens.py` | `count_tokens`, shared by context assembly and the window estimate |
 | `app/llm/providers/` | OpenAI-compatible (`httpx`) and Anthropic (official SDK) adapters |
 | `app/dependencies/providers.py` | `apply_model_configuration` saves and rebuilds dependent services |
 
@@ -124,6 +133,7 @@ Changing generation models never touches the index.
 
 ## Known Limitations
 
+- The context window is chosen per request for Ollama only, from a fixed list of sizes, and it is an estimate: a prompt that is larger than the estimate says can still be cut by Ollama.
 - Each capability has one LLM call so far (`chat.answer`, `edit.plan`), so task overrides only matter once a capability has more than one.
 - No native Gemini adapter; use Gemini's OpenAI-compatible endpoint.
 - The Settings page shows the effective models and lets you pick the primary Ollama model. Editing hosted providers and overrides is done in the file or through the API.

@@ -1,4 +1,4 @@
-"""Proposal shapes returned to MCP clients.
+"""Shapes returned to MCP clients that are not plain service results.
 
 Agents pay for every token they read, so these differ from the REST
 views: the diff appears once (not once per file and again in full),
@@ -9,6 +9,7 @@ from datetime import datetime
 
 from pydantic import BaseModel, Field
 
+from app.citations.models import AnswerCitations
 from app.editing.proposals import (
     EditProposalView,
     FileChange,
@@ -16,6 +17,7 @@ from app.editing.proposals import (
     ProposalStatus,
 )
 from app.editing.validation import ValidationReport
+from app.indexing.models import FreshnessResult
 
 
 class ProposalFileSummary(BaseModel):
@@ -121,3 +123,22 @@ class ProposalList(BaseModel):
     """Recent proposals, newest first."""
 
     proposals: list[ProposalSummary]
+
+
+class AnsweredQuestion(BaseModel):
+    """An answer whose labels are written as file paths and line ranges."""
+
+    answer: str = Field(
+        description="The answer, with citations written as [path:start-end].",
+    )
+
+    citations: AnswerCitations | None = Field(
+        default=None,
+        description="Each claim and whether it is cited. Null when the answer "
+        "was empty or could not be checked, which is not the same as uncited.",
+    )
+
+    index: FreshnessResult | None = Field(
+        default=None,
+        description="How the index was brought up to date before answering.",
+    )

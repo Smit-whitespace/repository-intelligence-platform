@@ -3,6 +3,7 @@
 > **Status:** Complete (stdio transport)
 > **Reading Time:** 5 minutes
 > **Audience:** Users connecting AI agents, backend contributors
+> **Last Updated:** Sprint 18
 > **Prerequisites:** [Workspace](workspace.md)
 > **Next Reading:** [Indexing](indexing.md)
 
@@ -23,6 +24,7 @@ RIP can run as a [Model Context Protocol](https://modelcontextprotocol.io) serve
 | `search_text` | Literal or regex line search, optional `path_glob` | No |
 | `find_symbols` | Where Python classes, functions and methods are defined | No |
 | `search_semantic` | Code ranked by meaning ("where are edits applied?"); first updates the files changed since indexing (ADR-0022), within `RIP_INDEXING_REFRESH_SECONDS`, and reports in `index` how many it could not include | RIP's own index only, never repository files |
+| `answer_question` | Asks RIP's configured chat model a question about the repository. First updates changed files like `search_semantic`. Returns the answer with citations written as `[path:start-end]`, each claim as data (`cited` or `unverified`), and `index`. Can take a minute or more | RIP's own index only, never repository files |
 | `index_status` | Whether the repository is indexed, with which embedding model, and its `freshness` (files changed since indexing; read only, nothing is updated) | No |
 | `reindex` | Updates the semantic index (changed files only); needed to build the first index or after changing the embedding model, not after editing files | RIP's own index only, never repository files |
 | `propose_edit` | Stores search/replace edits as a reviewable proposal with a diff | No (a proposal in RIP's storage) |
@@ -39,13 +41,15 @@ RIP can run as a [Model Context Protocol](https://modelcontextprotocol.io) serve
 | `propose` | `propose_edit`, `get_proposal`, `list_proposals` | A person, in the RIP app's Editing page |
 | `apply` | all of the above, plus `apply_proposal`, `rollback_proposal` | The agent |
 
+**`answer_question`.** Use it when you want RIP's own answer to a question about the code, with its citations; use `search_semantic`, `read_file` and the other tools when you want to read the code yourself. A claim marked `cited` points at lines that were shown to the model and are still in the file now. That is not proof the sentence is true: read the lines before relying on them. A claim marked `unverified` has no such lines, or its lines changed. `citations` is null when the answer was empty or could not be checked, which is not the same as uncited. The tool takes the chat service from a function on every question, so a model changed in the RIP app applies without restarting the server, and RIP never switches to another model: if the chat model is not reachable or not configured, the tool fails with a message. Unlike in the RIP app, where a label becomes a button and copying an answer writes `(path:start-end)`, the text here reads `[path:start-end]`; a group of more than three labels is left as written, because such a claim is `unverified` as too broad.
+
 Tools a mode does not allow are not registered at all. `apply` is an explicit opt-in because applying runs the project's validation commands, which execute repository code (that is what tests do).
 
 **Reviewing an agent's proposal.** Proposals belong to a project. They appear on the Editing page, labeled "proposed by an agent (MCP)", when the repository the MCP server works on is the open project in the RIP app. The server's instructions tell the agent to give you the proposal id and that repository path.
 
 **Line endings.** An edit's `search` may use `\n` or `\r\n` regardless of the file's line endings, and `replace` is written with the line endings of the text it replaces, so an agent cannot accidentally mix them.
 
-Every tool returns structured JSON (with an output schema) and is annotated with MCP's read-only hints, so clients can approve read-only tools more freely. The server also sends usage instructions that tell the agent which tool fits which question.
+Every tool returns structured JSON (with an output schema) and is annotated with MCP's read-only hints, so clients can approve read-only tools more freely. `answer_question` is also marked open-world, because a hosted chat model receives the retrieved code; every other tool is closed-world. The server also sends usage instructions that tell the agent which tool fits which question.
 
 ---
 
@@ -53,7 +57,7 @@ Every tool returns structured JSON (with an output schema) and is annotated with
 
 Replace the paths with your own. `<RIP>` is where this repository is checked out, and `<REPO>` is the repository you want the agent to explore.
 
-**Prerequisites:** backend dependencies installed (`uv sync`), so `<RIP>\.venv\Scripts\python.exe` exists. For `search_semantic` and `reindex`, Ollama must be running with the embedding model (`ollama pull nomic-embed-text`). The other tools work without Ollama.
+**Prerequisites:** backend dependencies installed (`uv sync`), so `<RIP>\.venv\Scripts\python.exe` exists. For `search_semantic` and `reindex`, Ollama must be running with the embedding model (`ollama pull nomic-embed-text`); `answer_question` also needs the chat model. The other tools work without Ollama.
 
 ### Claude Code
 
@@ -170,6 +174,7 @@ RepositoryWorkspace (read tools)   IndexingService (index_status, reindex)
 
 - **Only the stdio transport.** That is what local agents use. A Streamable HTTP endpoint for remote agents would need authentication first.
 - **A large change is only partly indexed for the first search.** `search_semantic` updates changed files for at most `RIP_INDEXING_REFRESH_SECONDS` (default 15) and finishes the rest in a background thread, so agents do not need `reindex` after editing files; the result's `index.note` says when files are still pending. An unindexed project or an index built with another embedding model is never updated this way: call `reindex`.
+- **`answer_question` is slow and as good as the chat model.** It can take a minute or more, and with a small local model about one claim in four was not cited on the held-out questions ([Chat](chat.md#measuring-answer-quality)).
 - **Edits cannot delete or rename files.** Agents with their own file tools can still do so outside RIP.
 - **Concurrent reads of one ChromaDB directory from two processes** (the app and an MCP server) are expected to work, but only writes are locked.
 

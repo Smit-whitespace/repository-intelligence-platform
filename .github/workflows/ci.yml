@@ -71,5 +71,10 @@ jobs:
       - name: Vitest
         run: npm test
 
+      # Opens the code panel's states in the Chrome that ubuntu-latest has
+      # (no browser download) and reads the drawn pixels.
+      - name: Rendered checks
+        run: npm run test:rendered
+
       - name: Build
         run: npm run build

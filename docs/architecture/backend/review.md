@@ -16,7 +16,7 @@
 
 `rip review --staged` checks the changes you have staged in git for the weakenings AI coding tools tend to make: a secret carried into a test or an example file, a test switched off, assertions removed or made vacuous, an error silenced or swallowed, an expected value rewritten to match the output. It reads only the staged diff, uses patterns (no model, no network), and takes a few milliseconds for a typical commit. An optional git pre-commit hook runs the same checks.
 
-The checks are a floor, not a guarantee. A determined rewrite, such as `assert len(x) >= 0` instead of `assert True`, gets past them, and judging whether a changed expectation is right needs a model-based review (planned for Sprint 18). "0 findings" never means "safe". General secret scanning is left to gitleaks and detect-secrets.
+The checks are a floor, not a guarantee. A determined rewrite, such as `assert len(x) >= 0` instead of `assert True`, gets past them, and judging whether a changed expectation is right needs a model-based review (planned for Sprint 19). "0 findings" never means "safe". General secret scanning is left to gitleaks and detect-secrets.
 
 The code is in `backend/app/review/`; the command is `backend/app/cli.py`. Design: [AI Code Checks Before Commit](../../superpowers/specs/2026-11-29-ai-code-checks-design.md). Decisions: [ADR-0023](../../adr/adr-0023-ai-code-checks.md).
 

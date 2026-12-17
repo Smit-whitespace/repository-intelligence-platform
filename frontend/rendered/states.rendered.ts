@@ -627,3 +627,121 @@ for (const theme of THEMES) {
     });
   });
 }
+
+/**
+ * The Review page's parts (`?view=review` of the same page), drawn with the
+ * real components: text must read on what it sits on, a marker must not rest
+ * on colour alone, and a long path must not push the page sideways.
+ */
+for (const theme of THEMES) {
+  test.describe(`review page, ${theme}`, () => {
+    test.beforeEach(async ({ page }) => {
+      await page.goto(`/rendered.html?theme=${theme}&view=review`);
+      await page.waitForSelector("#review h2");
+      await page.evaluate(() => document.fonts.ready);
+      await page.mouse.move(890, 790);
+    });
+
+    /** The text of an element against the colour it is drawn on. */
+    async function textRatio(page: Page, info: TestInfo, what: string, text: string | RegExp, exact = false) {
+      const element = page.getByText(text, { exact }).first();
+      await element.scrollIntoViewIfNeeded();
+      const box = await element.boundingBox();
+      expect(box, `${what} is drawn`).not.toBeNull();
+      const letters = await element.evaluate((node): Rgb => {
+        const [red, green, blue] = getComputedStyle(node).color.match(/[\d.]+/g)?.map(Number) ?? [];
+        return [Math.round(red), Math.round(green), Math.round(blue)];
+      });
+      const background = await modalColour(page, box as Box);
+      const ratio = measured(info, `${what}: text on its background`, contrast(letters, background));
+      expect.soft(ratio, `${what}: text on its background`).toBeGreaterThanOrEqual(TEXT);
+    }
+
+    test("a pattern finding reads: rule id, place and message", async ({ page }, info) => {
+      await textRatio(page, info, "rule id", "debug-print", true);
+      await textRatio(page, info, "finding message", "A print call is left in.");
+      await textRatio(page, info, "finding place", "src/app.py:12", true);
+    });
+
+    test("a cited line reads, and its place is a button", async ({ page }, info) => {
+      await textRatio(page, info, "cited line", /Before: x was 1/);
+      await textRatio(page, info, "cited place", "src/app.py:10-13", true);
+      await expect(page.getByRole("button", { name: /Open src\/app\.py, lines 10 to 13/ }).first()).toBeVisible();
+    });
+
+    test("a line changed in the working copy says so in words, and reads", async ({ page }, info) => {
+      const button = page.getByRole("button", { name: /no longer match the file/ });
+      await expect(button).toContainText("changed");
+      await textRatio(page, info, "changed mark", "changed", true);
+    });
+
+    test("an unverified line has a marker with words, and reads", async ({ page }, info) => {
+      const mark = page.getByLabel(/^unverified: No citation/);
+      await expect(mark).toContainText("unverified");
+      await textRatio(page, info, "unverified marker", "unverified", true);
+      await textRatio(page, info, "unverified line", "Something else changed.");
+    });
+
+    test("a possible problem reads", async ({ page }, info) => {
+      // Hidden first, as on the real page: the count line and the button read.
+      await textRatio(
+        page,
+        info,
+        "problem count line",
+        "The model raised 1 possible problem: 1 confirmed by its second look, 0 rejected, 0 not checked.",
+        true,
+      );
+      const show = page.getByRole("button", { name: "Show 1 possible problem" });
+      await expect(show).toBeVisible();
+      await textRatio(page, info, "show problems button", "Show 1 possible problem", true);
+      await show.click();
+
+      await textRatio(page, info, "problem", "It breaks the lookup");
+      await textRatio(page, info, "fails when", /Fails when/);
+      await textRatio(page, info, "opinion sentence", /^Opinion of qwen3:8b/);
+    });
+
+    test("an open Show change marks added and removed lines with + and -, and reads", async ({ page }, info) => {
+      await page.getByRole("button", { name: "Show change" }).first().click();
+      const added = page.getByText("+new = 3", { exact: true });
+      const removed = page.getByText("-old = 2", { exact: true });
+      await expect(added).toBeVisible();
+      await expect(removed).toBeVisible();
+      await textRatio(page, info, "added line", "+new = 3", true);
+      await textRatio(page, info, "removed line", "-old = 2", true);
+      await textRatio(page, info, "unchanged line", "keep = 1", true);
+
+      // The tints differ from each other and from plain code: more than the mark tells them apart.
+      const colourOf = async (text: string) => {
+        const box = (await page.getByText(text, { exact: true }).boundingBox()) as Box;
+        return modalColour(page, box);
+      };
+      const [plain, add, remove] = [await colourOf("keep = 1"), await colourOf("+new = 3"), await colourOf("-old = 2")];
+      expect(distance(add, plain), "the added line is tinted").toBeGreaterThan(3);
+      expect(distance(remove, plain), "the removed line is tinted").toBeGreaterThan(3);
+      expect(distance(add, remove), "added and removed tints differ").toBeGreaterThan(3);
+    });
+
+    test("a 120-character path does not make the page scroll sideways at 800 px", async ({ page }) => {
+      await page.getByRole("button", { name: "Show change" }).nth(1).click();
+      const measure = await page.evaluate(() => {
+        const column = document.getElementById("review") as HTMLElement;
+        const long = [...document.querySelectorAll("button")].find((node) =>
+          node.textContent?.includes("directory_0/"),
+        );
+        return {
+          width: column.clientWidth,
+          scroll: column.scrollWidth,
+          page: document.documentElement.scrollWidth,
+          viewport: window.innerWidth,
+          pathLength: long?.textContent?.replace(/:.*$/, "").replace("changed", "").length ?? 0,
+        };
+      });
+
+      expect(measure.pathLength, "the long path is on the page").toBeGreaterThanOrEqual(120);
+      expect(measure.width).toBe(800);
+      expect(measure.scroll, "the column does not scroll sideways").toBeLessThanOrEqual(measure.width);
+      expect(measure.page, "the page does not scroll sideways").toBeLessThanOrEqual(measure.viewport);
+    });
+  });
+}

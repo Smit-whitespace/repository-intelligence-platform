@@ -25,6 +25,21 @@ Accepting a finding on purpose:
 These checks catch common forms only. A staged secret file (.env, keys) is
 never read, and always blocks the commit.
 
+Asking a model (never in the hook):
+  rip review --staged --ask-model also asks the configured review model to
+  describe the staged changes and to name possible problems. It sees only the
+  staged changes, and it can be wrong: each line points at the code it rests
+  on, so check that code. Its possible problems are hidden by default,
+  because in RIP's tests the model raised them on many correct changes too:
+  --all shows them all, each with its second look's verdict. If no review
+  model is set, the primary model is used only when it runs on this machine.
+  The opinion never blocks a commit.
+
+  With --json the report and the opinion are one document. If the model fails,
+  the process exits with 2 while the report's "exit_code" is still 0: the
+  failure is in "opinion_error", and the pattern findings stand.
+
 Exit codes: 0 nothing blocks, 1 something blocks, 2 an error (the hook then
-says RIP's check did not run and lets the commit through).
+says RIP's check did not run and lets the commit through), 130 stopped with
+Ctrl+C.
 """

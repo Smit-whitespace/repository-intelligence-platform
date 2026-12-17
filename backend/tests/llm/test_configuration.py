@@ -270,8 +270,10 @@ def test_effective_models_lists_every_operation() -> None:
     assert operations == [
         "chat",
         "edit",
+        "review",
         "chat.answer",
         "edit.plan",
+        "review.staged",
         "embedding",
     ]
 

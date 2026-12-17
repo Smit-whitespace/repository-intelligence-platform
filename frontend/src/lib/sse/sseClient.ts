@@ -11,6 +11,30 @@ type SseClientOptions = {
   onDone?: () => void;
 };
 
+/** A refused stream: the status, and the server's own message when it sent one as text. */
+export class StreamError extends Error {
+  constructor(
+    readonly status: number,
+    readonly detail: string | null,
+  ) {
+    super(`Stream failed with status ${status}`);
+  }
+}
+
+const MAX_DETAIL = 500;
+
+/** The `detail` of an error answer if it is text, cut to a short length; never anything else. */
+async function detailOf(response: Response): Promise<string | null> {
+  try {
+    const body: unknown = await response.json();
+    const detail = (body as { detail?: unknown } | null)?.detail;
+
+    return typeof detail === "string" && detail ? detail.slice(0, MAX_DETAIL) : null;
+  } catch {
+    return null;
+  }
+}
+
 /**
  * Read a `text/event-stream` response with fetch.
  *
@@ -32,7 +56,7 @@ export function createSseClient(path: string, options: SseClientOptions) {
           useAuthStore.getState().markRejected();
         }
 
-        throw new Error(`Stream failed with status ${response.status}`);
+        throw new StreamError(response.status, await detailOf(response));
       }
 
       const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();

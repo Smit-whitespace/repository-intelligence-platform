@@ -2,7 +2,7 @@
 
 > **Status:** Complete
 > **Sprint Introduced:** Sprint 12.1
-> **Last Updated:** Sprint 18
+> **Last Updated:** Sprint 19
 > **Reading Time:** 3 minutes
 > **Audience:** All contributors
 > **Prerequisites:** [System Overview](system-overview.md)
@@ -252,6 +252,23 @@ This document traces how the architecture evolved across major milestones. Each 
 
 ---
 
+## Sprint 19 — Model-Based Neutral Review
+
+**Objective:** Give the developer a second reader that saw only the staged code, with every line cited or marked unverified, and say plainly how often it is wrong.
+
+**Introduced:**
+- `app/review/opinion`: the staged change as masked, labelled excerpts in parts; a first look per part that describes the change and names possible problems; a second look per problem; citations judged at the end
+- `rip review --staged --ask-model [--all]`, the MCP tool `review_staged_changes`, `GET /review/staged/stream` and a Review page
+- A model setting of its own for review (capability `review`, task `review.staged`) that stays on this machine unless chosen; local model servers are never reached through a proxy
+- `python -m eval.review.opinion` with tuning, held-out, planted and external sets, judged by Claude on samples that hide the model and set
+
+**Key Decisions:**
+- Describe first, then show only problems that survive a second look, hidden by default for every model because two exit criteria were missed on `qwen3:8b` ([ADR-0025](../adr/adr-0025-model-review.md))
+
+**See:** [Sprint 19 freeze report](../sprints/sprint-19.md), [Review](backend/review.md)
+
+---
+
 ## Related Documents
 
 | Document | Link |
@@ -266,3 +283,4 @@ This document traces how the architecture evolved across major milestones. Each 
 | Sprint 16 | [sprints/sprint-16.md](../sprints/sprint-16.md) |
 | Sprint 17 | [sprints/sprint-17.md](../sprints/sprint-17.md) |
 | Sprint 18 | [sprints/sprint-18.md](../sprints/sprint-18.md) |
+| Sprint 19 | [sprints/sprint-19.md](../sprints/sprint-19.md) |

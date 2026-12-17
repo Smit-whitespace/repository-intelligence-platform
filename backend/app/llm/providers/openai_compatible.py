@@ -24,6 +24,7 @@ from app.chat.providers import ChatProvider
 from app.indexing.exceptions import EmbeddingError
 from app.indexing.models import EmbeddingVector
 from app.indexing.providers import EmbeddingProvider
+from app.llm.locality import trusts_proxy_settings
 
 _ERROR_BODY_LIMIT = 300
 
@@ -80,6 +81,7 @@ class OpenAICompatibleChatProvider(
 
         self._client = client or httpx.Client(
             timeout=timeout_seconds,
+            trust_env=trusts_proxy_settings(base_url),
             headers=_headers(
                 api_key,
             ),
@@ -235,6 +237,7 @@ class OpenAICompatibleEmbeddingProvider(
 
         self._client = client or httpx.Client(
             timeout=timeout_seconds,
+            trust_env=trusts_proxy_settings(base_url),
             headers=_headers(
                 api_key,
             ),

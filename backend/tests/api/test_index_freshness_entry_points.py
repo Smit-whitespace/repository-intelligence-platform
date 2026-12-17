@@ -18,6 +18,7 @@ from app.api.routes.health import router as health_router
 from app.api.routes.models import router as models_router
 from app.api.routes.projects import router as projects_router
 from app.api.routes.repository import router as repository_router
+from app.api.routes.review import router as review_router
 from app.api.routes.system import router as system_router
 from app.api.routes.workspace import router as workspace_router
 from app.chat.models import ChatChunk, ChatRequest, ChatResponse
@@ -45,6 +46,7 @@ API_ROUTERS = (
     models_router,
     projects_router,
     repository_router,
+    review_router,
     system_router,
     workspace_router,
 )
@@ -66,6 +68,9 @@ NO_SEMANTIC_SEARCH = {
     ("GET", "/api/v1/workspace/search/text"),
     ("GET", "/api/v1/workspace/symbols"),
     ("GET", "/api/v1/workspace/index-status"),
+    # The review reads the staged change with git and the working files through
+    # the workspace; it never searches the index.
+    ("GET", "/api/v1/review/staged/stream"),
     # The proposal service holds the edit planner, but only /plan plans:
     # these store explicit operations, list, show, apply, reject or roll
     # back proposals, or manage validation.

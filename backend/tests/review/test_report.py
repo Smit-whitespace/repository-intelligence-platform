@@ -196,3 +196,11 @@ def test_long_line_paths_are_escaped() -> None:
 
     assert "x\\x0a\\x1b[2Kforged.py:4" in text
     assert "\x1b" not in text
+
+
+def test_render_json_ends_with_one_new_line() -> None:
+    plain = render_json(_report())
+    extra = render_json(_report(), {"opinion": None})
+
+    assert plain.endswith("}\n") and not plain.endswith("\n\n")
+    assert extra.endswith("}\n") and not extra.endswith("\n\n")

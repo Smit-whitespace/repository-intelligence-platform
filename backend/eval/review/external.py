@@ -14,8 +14,9 @@ from pathlib import Path, PurePosixPath
 
 from app.core.security.secret_files import is_example_name
 from app.review.diff import FileDiff, parse_diff
-from app.review.engine import _secret_values, review_parsed
+from app.review.engine import review_parsed
 from app.review.git import StagedPath
+from app.review.values import secret_values
 from eval.review.history import CommitResult, HistoryFinding, HistoryResult, finding_key
 
 EXTERNAL_DIR = Path(__file__).with_name("external")
@@ -68,7 +69,7 @@ def example_values_in(files: list[FileDiff]) -> dict[str, str]:
             for line in hunk.lines:
                 if line.side == "removed":
                     continue
-                for value in _secret_values(line.text):
+                for value in secret_values(line.text):
                     values.setdefault(value, file.path)
     return values
 

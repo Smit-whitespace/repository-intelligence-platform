@@ -1,7 +1,7 @@
 # Project Timeline
 
 > **Status:** Complete
-> **Last Updated:** Sprint 13
+> **Last Updated:** Sprint 19
 > **Reading Time:** 3 minutes
 > **Audience:** All contributors
 
@@ -211,6 +211,36 @@ gantt
 
 ---
 
+### Sprint 18 — Line-Level Citations
+
+**Objective:** Let a reader check any claim in an answer in one click, and say plainly when RIP cannot.
+
+**Delivered:**
+- Answers cite labelled excerpts of at most 12 lines; RIP checks each citation against the file, and a sentence without a valid one is marked unverified
+- The MCP tool `answer_question`; chat citations that open the code panel on the range
+- A strict coverage criterion that was missed, reported in the freeze report
+
+**Key ADRs:** 0024
+
+**See:** [Sprint 18 freeze report](../sprints/sprint-18.md)
+
+---
+
+### Sprint 19 — Model-Based Neutral Review
+
+**Objective:** A second reader that saw only the staged code, with each line cited or marked unverified.
+
+**Delivered:**
+- `rip review --staged --ask-model [--all]`, the MCP tool `review_staged_changes` and a Review page: the model describes the change, names possible problems and checks each in a second look
+- A review model setting that stays on this machine unless chosen
+- Measured on `qwen3:8b`: "what changed" names the bug in 17 of 24 held-out buggy changes, but 38% of sampled lines are correct and 11 of 24 fine changes show a possible problem, so possible problems are hidden by default; `qwen3:14b` was stopped after 14 of 48 held-out changes and not judged
+
+**Key ADRs:** 0025
+
+**See:** [Sprint 19 freeze report](../sprints/sprint-19.md)
+
+---
+
 ## Next Sprints
 
 See [Roadmap](../roadmap/) for planned sprints.
@@ -230,4 +260,6 @@ See [Roadmap](../roadmap/) for planned sprints.
 | Sprint 15 | [../sprints/sprint-15.md](../sprints/sprint-15.md) |
 | Sprint 16 | [../sprints/sprint-16.md](../sprints/sprint-16.md) |
 | Sprint 17 | [../sprints/sprint-17.md](../sprints/sprint-17.md) |
+| Sprint 18 | [../sprints/sprint-18.md](../sprints/sprint-18.md) |
+| Sprint 19 | [../sprints/sprint-19.md](../sprints/sprint-19.md) |
 | ADR Index | [../adr/](../adr/README.md) |

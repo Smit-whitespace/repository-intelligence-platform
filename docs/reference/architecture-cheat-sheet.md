@@ -1,7 +1,7 @@
 # Architecture Cheat Sheet
 
 > **Status:** Complete
-> **Last Updated:** Sprint 13
+> **Last Updated:** Sprint 19
 > **Reading Time:** 2 minutes
 > **Audience:** All contributors
 
@@ -92,6 +92,20 @@ same store regardless of process CWD
 ```
 
 Retrieval is project-scoped: searches without `root_directory` (or for unindexed projects) return no results.
+
+### Model Review (Sprint 19)
+
+```
+rip review --staged --ask-model [--all]      MCP review_staged_changes      GET /review/staged/stream
+        └──────────────────────────────────────┬─────────────────────────────────────┘
+                              read_staged_change()   (index only, secrets masked, parts of 3,500 tokens)
+                                               ↓
+                    OpinionReviewer: first look per part → second look per problem (6 at most)
+                                               ↓
+                         Opinion: lines cited or unverified; problems hidden unless --all
+```
+
+The model is `capabilities.review` or the task `review.staged`; with neither, the primary model if it runs on this machine. Details: [Review](../architecture/backend/review.md#the-models-opinion).
 
 ### Validation Gates
 

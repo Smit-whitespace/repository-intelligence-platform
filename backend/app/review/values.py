@@ -72,6 +72,12 @@ def credential_tokens(text: str) -> list[str]:
     return [m.group(0) for shape in _CREDENTIAL_SHAPES for m in shape.finditer(text)]
 
 
+def credential_spans(text: str) -> list[tuple[int, int]]:
+    """Where each credential-shaped token starts and ends in ``text``."""
+
+    return [m.span() for shape in _CREDENTIAL_SHAPES for m in shape.finditer(text)]
+
+
 def is_secret_like_key(name: str) -> bool:
     folded = name.casefold().replace("-", "_")
     return any(word in folded for word in _SECRET_WORDS)
@@ -124,3 +130,15 @@ def mask_value(value: str) -> str:
     if len(value) < _MASK_FROM:
         return count
     return f"{value[:4]}…{count}"
+
+
+def secret_values(line: str) -> list[str]:
+    """Credential-shaped tokens, and the non-placeholder value of a secret-like name."""
+
+    found = [t for t in credential_tokens(line) if has_credential_shape(t)]
+    assignment = assignment_in(line)
+    if assignment is not None:
+        name, value = assignment
+        if is_secret_like_key(name) and not is_placeholder(value):
+            found.append(value)
+    return found

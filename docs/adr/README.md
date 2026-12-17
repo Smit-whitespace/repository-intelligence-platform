@@ -2,7 +2,7 @@
 
 > **Status:** Complete
 > **Sprint Introduced:** Sprint 4
-> **Last Updated:** Sprint 18
+> **Last Updated:** Sprint 19
 > **Reading Time:** Varies per ADR
 > **Prerequisites:** [Architecture Overview](../architecture/system-overview.md)
 
@@ -40,6 +40,7 @@ Architecture Decision Records document every significant architectural decision 
 | 0022 | [Index Freshness](adr-0022-index-freshness.md) | Adopted | 15 |
 | 0023 | [AI Code Checks Before Commit](adr-0023-ai-code-checks.md) | Adopted | 16 |
 | 0024 | [Line-Level Citations](adr-0024-line-citations.md) | Adopted | 18 |
+| 0025 | [Model Review of Staged Changes](adr-0025-model-review.md) | Adopted | 19 |
 
 ## Template
 

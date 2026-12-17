@@ -65,6 +65,12 @@ CHAT_TOOLS = {
 }
 
 
+# Present only when the server is given a review model (``__main__`` does).
+REVIEW_TOOLS = {
+    "review_staged_changes",
+}
+
+
 PROPOSE_TOOLS = {
     "propose_edit",
     "get_proposal",
@@ -729,6 +735,7 @@ async def test_answer_question_rejects_a_blank_question(
 
 def _server_parameters(
     root: Path,
+    extra_env: dict[str, str] | None = None,
 ) -> StdioServerParameters:
     return StdioServerParameters(
         command=sys.executable,
@@ -761,6 +768,7 @@ def _server_parameters(
             },
             "HOME": str(root.parent / "home"),
             "USERPROFILE": str(root.parent / "home"),
+            **(extra_env or {}),
         },
     )
 
@@ -807,7 +815,7 @@ async def test_stdio_server_registers_root_and_serves_tools(
         )
 
     # Started without --editing, the server is in "propose" mode.
-    assert tools == EXPECTED_TOOLS | CHAT_TOOLS | PROPOSE_TOOLS
+    assert tools == EXPECTED_TOOLS | CHAT_TOOLS | REVIEW_TOOLS | PROPOSE_TOOLS
 
     assert symbols.structured_content["symbols"][0]["path"] == "main.py"
 

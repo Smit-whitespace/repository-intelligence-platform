@@ -23,4 +23,14 @@ describe("Rail", () => {
     expect(useUiStore.getState().codePanelMaximized).toBe(false);
     expect(useUiStore.getState().codePanel).toEqual(target);
   });
+
+  it("has a Review item that goes to /review", () => {
+    render(
+      <MemoryRouter initialEntries={["/chat"]}>
+        <Rail />
+      </MemoryRouter>,
+    );
+
+    expect(screen.getByRole("link", { name: "Review" })).toHaveAttribute("href", "/review");
+  });
 });

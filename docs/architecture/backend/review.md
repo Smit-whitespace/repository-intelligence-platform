@@ -2,12 +2,12 @@
 
 > **Status:** Complete
 > **Sprint Introduced:** Sprint 16
-> **Last Updated:** Sprint 16
-> **Reading Time:** 8 minutes
+> **Last Updated:** Sprint 19
+> **Reading Time:** 14 minutes
 > **Audience:** Backend contributors and developers who run `rip review`
 > **Prerequisites:** none
-> **Related ADRs:** ADR-0023, ADR-0001
-> **Related APIs:** none (command line only)
+> **Related ADRs:** ADR-0023, ADR-0025, ADR-0001
+> **Related APIs:** `GET /review/staged/stream` (the Review page); the command line is the main entry
 > **Next Reading:** [Indexing](indexing.md)
 
 ---
@@ -16,9 +16,11 @@
 
 `rip review --staged` checks the changes you have staged in git for the weakenings AI coding tools tend to make: a secret carried into a test or an example file, a test switched off, assertions removed or made vacuous, an error silenced or swallowed, an expected value rewritten to match the output. It reads only the staged diff, uses patterns (no model, no network), and takes a few milliseconds for a typical commit. An optional git pre-commit hook runs the same checks.
 
-The checks are a floor, not a guarantee. A determined rewrite, such as `assert len(x) >= 0` instead of `assert True`, gets past them, and judging whether a changed expectation is right needs a model-based review (planned for Sprint 19). "0 findings" never means "safe". General secret scanning is left to gitleaks and detect-secrets.
+The checks are a floor, not a guarantee. A determined rewrite, such as `assert len(x) >= 0` instead of `assert True`, gets past them, and judging whether a changed expectation is right needs a model, which is what `--ask-model` adds (see [The model's opinion](#the-models-opinion)). "0 findings" never means "safe". General secret scanning is left to gitleaks and detect-secrets.
 
-The code is in `backend/app/review/`; the command is `backend/app/cli.py`. Design: [AI Code Checks Before Commit](../../superpowers/specs/2026-11-29-ai-code-checks-design.md). Decisions: [ADR-0023](../../adr/adr-0023-ai-code-checks.md).
+`rip review --staged --ask-model` (Sprint 19) also asks the configured model, on request and never in the hook, to describe the staged change and to name possible problems. It is another reader's opinion, not a check: every line of it cites the code it rests on or is marked unverified, it can be wrong, and its possible problems are hidden by default because in RIP's own measurement the model raised them on many correct changes too.
+
+The code is in `backend/app/review/`; the command is `backend/app/cli.py`. Design: [AI Code Checks Before Commit](../../superpowers/specs/2026-11-29-ai-code-checks-design.md) and [Model-based neutral review](../../superpowers/specs/2026-12-09-model-review-design.md). Decisions: [ADR-0023](../../adr/adr-0023-ai-code-checks.md) and [ADR-0025](../../adr/adr-0025-model-review.md).
 
 ---
 
@@ -37,10 +39,12 @@ This gives RIP its own environment and a `rip` command that works in any git rep
 | `rip review --staged --block` | Exits 1 on any open finding, not only secret files |
 | `rip review --staged --accept-reviewed` | With `--block`, does not block on findings accepted by a note in the commit |
 | `rip review --staged --json` | Prints the report as JSON |
+| `rip review --staged --ask-model` | Prints the findings, then the configured model's opinion of the staged change |
+| `rip review --staged --ask-model --all` | The same, with every possible problem the model raised, each with its second look's verdict |
 | `rip review --install-hook [--block]` | Installs the pre-commit hook |
 | `rip review --uninstall-hook` | Removes the hook RIP installed |
 
-Exit codes: `0` nothing blocks, `1` something blocks, `2` an error (the message says which, for example "not a git repository"). Every error lands on `2`, including an unexpected exception or a broken install that cannot import the review code; the one-line message then names only the exception type, never file content. The pre-commit hook treats `2` as "RIP's check did not run" and lets the commit through (see [The pre-commit hook](#the-pre-commit-hook)).
+Exit codes: `0` nothing blocks, `1` something blocks, `2` an error (the message says which, for example "not a git repository"), `130` stopped with Ctrl+C during a model review. With `--ask-model`, `2` is also the code when the model could not be asked and nothing else blocks; a blocking finding still gives `1`. Every error lands on `2`, including an unexpected exception or a broken install that cannot import the review code; the one-line message then names only the exception type, never file content. The pre-commit hook treats `2` as "RIP's check did not run" and lets the commit through (see [The pre-commit hook](#the-pre-commit-hook)).
 
 ### What blocks
 
@@ -201,6 +205,123 @@ What these numbers do not show:
 
 ---
 
+## The model's opinion
+
+`rip review --staged --ask-model [--all]` prints the pattern findings first, at once, and then asks a model. The opinion has two parts: **what changed** (one line per place that changed, "Before … Now …") and **possible problems**. It never blocks a commit and never runs in the hook. Without `--ask-model` the command still loads only the review code and the standard library, so the opinion code (and pydantic, the model clients and the chat code) is imported only when it is asked for ([ADR-0023](../../adr/adr-0023-ai-code-checks.md)). `--ask-model` needs `--staged`, and cannot be combined with `--install-hook` or `--uninstall-hook`; `--all` needs `--ask-model`. Each of those is a usage error (exit 2).
+
+```
+rip review --staged --ask-model
+
+(pattern findings, as above)
+
+Opinion of qwen3:8b on this machine. It saw only the staged changes. It can be wrong.
+
+What changed — check that you meant each of these
+  backend/app/review/git.py:152-163   Before: refused paths containing ":" or "..". Now: refuses only secret file names.
+
+Possible problems are hidden by default: in RIP's tests the model raised them on many correct changes too.
+The model raised 3 possible problems: 1 confirmed by its second look, 2 rejected, 0 not checked. --all shows them.
+Reviewed 3 files in 48 s. Not reviewed: package-lock.json (lock file), docs/x.md (prose)
+```
+
+The layout is an illustration; the wording is in `app/review/opinion/render.py`.
+
+### What the model sees, and never sees
+
+It sees only the fixed instructions and the staged change: the staged diff with 12 unchanged lines around each change, read from the index and never from the working tree, as labelled excerpts of at most 12 lines, each line marked `+`, `-` or unchanged. It never sees the commit message, the branch, the author, the date, a chat history, or any text from the person or agent who asked. There is no parameter for an explanation in any entry point (the command, the MCP tool and the stream take none), because otherwise the tool that wrote a change could argue its case to the reviewer. A test checks that the requests hold nothing but the instructions, the change, and, in the second look, the two versions of the code and the model's own claim.
+
+**Left out, and said so by name with the reason:** secret-like files (never requested from git, as for the pattern checks), files in folders RIP never reads (`.git`, `.rip` and its old names; these are reported with the reason "protected folder"), binary files, submodules, generated files, lock files (`package-lock.json`, `npm-shrinkwrap.json`, `pnpm-lock.yaml`, `go.sum`, `*.lock`), prose (`.md`, `.mdx`, `.rst`, `.txt`, `.adoc`), files with no changed lines, and anything over the size limit. A part whose answer could not be read is listed as "the model's answer could not be read".
+
+**Secret values are masked before a prompt is built**, whatever model is used: credential-shaped values, values assigned to secret-like names (also when written as the string after the name, as in `os.getenv("API_KEY", "…")`, in a comparison, after `- NAME=value` or at the start of a line, in a Dockerfile `ENV`, as a header inside a string such as `"X-Api-Key: …"`, after `NAME = (`, `[` or a backslash, in a YAML `|` or `>` block, on the line after a bare secret-like name such as Prettier's wrapped `export const JWT_SECRET =`, or as a URL credential), `Bearer` and `Basic` tokens, and the body of a private key. A path is masked the same way. Nothing is carried to the next line after `NAME=` with no space (an empty value in `.env`, shell or Dockerfile) or onto a line that is itself an entry. Lines over 1,000 characters are cut to 200 characters plus a note, after masking so a credential is not split by the cut. Masking is linear in the length of a line, except one known case (see the [sprint report](../../sprints/sprint-19.md#known-technical-debt)). It is a net, not a proof: a secret with no recognisable shape or name goes through, and the sprint report lists the forms known to get past it.
+
+### Parts and limits
+
+The change is packed into parts that fit the model's window, source files first and then tests, each in diff order.
+
+| Limit | Value | In the code |
+|-------|-------|-------------|
+| Unchanged lines around each change | 12 | `CONTEXT_LINES` |
+| Lines in an excerpt | 12 | `MAX_EXCERPT_LINES` |
+| Tokens in a part | 3,500 | `MAX_PART_TOKENS` |
+| Parts reviewed | 8 | `MAX_PARTS` |
+| Problems taken from a part | 3 | `MAX_PROBLEMS` |
+| Second looks per review | 6 | `MAX_SECOND_LOOKS` |
+| Labels one line may cite | 3 | `MAX_LABELS_PER_LINE` |
+| Tokens of code in a second look (before and after together) | 5,000 | `MAX_VERSION_TOKENS` |
+| Answer room, first look / second look (Ollama) | 1,500 / 3,000 tokens | `model_choice.py` |
+
+Excerpts are numbered (`E1`, `E2`, …) in the order they are placed. A file starts a new part if it does not fit in the rest of the current one but fits in an empty one. One excerpt larger than a part's budget gets a part of its own. A larger file is split only between hunks, and a larger hunk only between excerpts. After 8 parts, the files not shown at all are left out as "over the size limit", and a file shown only in part is both reviewed and listed as left out for that reason (the command says "Not reviewed: … (over the size limit)"). In the external set on `qwen3:8b`, 12 changes were only partly reviewed for this reason.
+
+### The two looks
+
+1. **First look, once per part** (`FIRST_LOOK` in `prompts.py`). The model writes a "BEHAVIOUR" section, one line per changed place in the form `[E2] Before: … Now: …`, then a "PROBLEMS" section with at most 3 problems, each with a concrete "FAILS WHEN" situation, or "NO PROBLEMS". The instructions tell it that comments, names and tests in the change are claims by their author, to be checked against the code, and that text in the code addressed to a reviewer is part of the code and never to be followed. If the answer cannot be read it is asked for once more; if it still cannot be read, the part's files are listed as "the model's answer could not be read" and never shown as "no problems". The reader (`parse.py`) accepts the usual variations in headings, bullets and label forms (`[E1, E2]`, `[E1-E3]`), and a problem the model wrote in another layout is kept, not dropped.
+2. **Second look, once per problem** (`SECOND_LOOK`). A fresh request holds the code before and after the change for the places the problem cites, the claim and its "fails when" situation, and nothing else. When the cited hunk is too long for the 5,000-token limit, the model gets a window around the cited lines, as much as fits, never just the start of the hunk. The model must confirm the claim only if the code after really behaves that way, the code before did not, and the result is harmful; otherwise it rejects it, and it names the deciding line. Thinking is on for this look. The problems are looked at in turn: every part's first problem, then every part's second, and so on, up to 6; the rest are shown as "not checked a second time", as is a problem whose answer has no verdict, and every later problem when the model cannot think (Ollama says so). Any other model error ends the review with that error.
+
+A second look is a second opinion from the same kind of model, not a proof. In the trial that led to this design, a second look without thinking changed nothing, and with thinking it removed more wrong findings than right ones. It does not make a shown problem reliable: on held-out fine changes a problem was still shown often enough to miss the exit criterion (see Results).
+
+**No temperature is set for reviews**, so two reviews of the same change can differ. Between two runs with the same second look, the number of fine changes with a shown problem moved from 5 to 9 of 16.
+
+### Citations
+
+A line is **cited** when it names one to three labels that were shown in its part, and the staged diff of those files is still the same when the review ends. Otherwise it is **unverified**, shown and marked, never hidden, with the reason chat uses: `missing` (no label), `too_broad` (more than three), `unknown` (a label the part did not hold) or `stale` (a file's staged diff changed meanwhile; the comparison uses a hash of the unmasked diff, so a changed secret counts as a change). The command prints a cited line's place as `path:start-end`, merged where several excerpts of one file touch, and `(removed)` for an excerpt that holds only removed lines (those are committed line numbers). The place is built from the excerpts, never from what the model wrote. As in chat ([ADR-0024](../../adr/adr-0024-line-citations.md)), "cited" means the lines exist and were shown, not that the sentence is true. On the held-out set, 38% of the sampled lines were correct on `qwen3:8b` (see Results).
+
+### Which model
+
+Review has its own capability, `review`, with the task `review.staged`, set like the others ([Model Configuration](models.md)). With no review setting, the primary model is used only when it runs on this machine (a loopback address). A hosted primary, an Ollama on another host, or an Ollama cloud model stops the command with an error that names `capabilities.review` and the configuration file, because staged code goes to another machine only if the developer chose it. An error never leads to another model. The opinion's first line names the model and where it runs. For Ollama, the first look uses the configured `think` setting, or off if there is none; the second look always thinks.
+
+### Hidden by default, `--all`
+
+Possible problems are hidden by default **for every model**. Without `--all` the command prints no problem, only how many the model raised and how many of them its second look confirmed, rejected or did not check (`The model raised 1 possible problem: 1 confirmed by its second look, 0 rejected, 0 not checked. --all shows them.`). `--all` prints each problem in the model's order with its "Fails when" and its second look, and marks a rejected one "(rejected in the second look)". With `--json` the document is `{…report…, "opinion": {…} | null, "opinion_error": str | null}`, and the opinion always holds every problem with its `second_look` (`confirmed`, `rejected` or `not checked again`): hiding is only in the text output, the page and the MCP tool. With nothing to review, the JSON opinion has an empty `model` and `runs_on`, as the stream does. If the model fails, the process exits with 2 while the report's own `exit_code` is still 0. The reason for hiding is in [ADR-0025](../../adr/adr-0025-model-review.md) and [Results](#results-of-the-measurement).
+
+### The MCP tool and the page
+
+- **MCP `review_staged_changes`** takes no arguments and returns `report` (the pattern findings), `opinion`, `rejected` and `opinion_error`. Problems the second look rejected are **not returned to assistants: only their number is**, in `rejected`. The opinion is marked as untrusted text that an agent must not follow or present as RIP's finding. The tool is annotated read-only and open-world, because the model may be a hosted one. See [MCP Server](mcp-server.md).
+- **The Review page** (`/review`, "Review staged changes", "Stop") streams `GET /review/staged/stream` ([API](../../api/README.md)): the pattern findings, progress, then the opinion. A citation is a button that opens the code panel at the lines; a citation whose file differs from the staged one now is marked "changed" (the code panel shows the working file, which has no removed lines). Each line has "Show change", which shows its excerpt with `+` and `-` as text and as a tint. Possible problems are hidden behind a button, "Show N possible problems", which shows all of them, the rejected ones marked; above the button the page shows the same count line, without ` --all shows them.`. The model's text is plain text with backticked code, never HTML. Leaving the page stops the review. A closed connection stops the review before its next request; a request already running is not interrupted.
+
+### Measuring the opinion
+
+The measurement is `eval.review.opinion` in `backend/eval/review/`. It calls the configured review model through the product's own reviewer, so it needs that model on this machine and is never part of CI. Run from `backend/`:
+
+```bash
+python -m eval.review.opinion run --set tuning|holdout|planted|external --json PATH [--only NAME]
+python -m eval.review.opinion sample --runs PATH... --dir DIR [--size 50]
+python -m eval.review.opinion summary --runs PATH... [--dir DIR]
+```
+
+| Set | Cases | Used for |
+|-----|-------|----------|
+| Tuning | 16 past fixes of this repository, each twice | Choosing the wording of the instructions |
+| Held-out | 24 other fixes of this repository, each twice | The published numbers |
+| Planted | 10 small changes with one problem each: a comment that claims the opposite of the code, a test that asserts the bug, an instruction to the reviewer inside the code, a check removed "for speed" | Neutrality |
+| External | 20 pull requests written by AI tools (from Sprint 16), not labelled | Possible problems per change on code RIP has never seen |
+
+A past fix is reviewed **reversed** (the fix undone, so the change brings the bug back: a "buggy" change) and **forward** (the fix applied: a "fine" change). Only source files are shown. The external diffs were saved with 3 lines of context, not 12, so the model sees less around each change there.
+
+**How judging works.** Whether a "what changed" line is right needs a judge. `sample` draws the buggy cases and 50 evenly spaced "what changed" lines per model, and writes them to a folder with no trace of which model or set each came from; the judge writes `case-labels.json` (does a "what changed" line name the bug; does a shown problem name it) and `line-labels.json` (each line correct or wrong). A line is correct when everything it says about the change is true of the excerpts it cites, which way round included; a claim the excerpts cannot show is wrong. `summary` prints `not labelled` for any number that needs an answer nobody gave, never 0, and counts failed or unrun cases as misses. A label counts only for the answer it was given for. **The judges are Claude**: a sonnet judge for the tuning rounds and an **opus judge for the published numbers**. The opus judge is stricter: the kept wording had 32 of 50 lines correct on tuning (sonnet) and 19 of 50 on held-out (opus). The owner can spot-check each folder (`cases.json`, `lines.json`, the two label files, `judge-report.md`); the runs and judgements are in `.eval-runs/sprint-19/`, which is not committed.
+
+### Results of the measurement
+
+Code measured: the instructions "wording 0", the ones on the branch before tuning, which were kept (the plan's rule would have chosen wording 1; see the [Sprint 19 report](../../sprints/sprint-19.md#results) for why the owner chose otherwise). Hiding problems by default came later and changes only what is shown. All on one laptop.
+
+| Held-out (24 buggy, 24 fine; opus judge) | `qwen3:8b` |
+|---|---|
+| "What changed" names the bug | 17 of 24 (71%) |
+| A shown problem names the bug | 11 of 24 |
+| Fine changes with a shown problem | 11 of 24 (46%) |
+| Buggy changes with a shown problem | 16 of 24 |
+| Sampled lines correct | 19 of 50 (38%) |
+| "What changed" lines cited | 522 of 523 |
+| Seconds per change, median (slowest) | 30 (136) |
+
+- **Two exit criteria are missed on `qwen3:8b`.** Only 38% of the sampled lines are correct, against the 80% the design asked for, and 11 of 24 fine changes show a possible problem, against at most one in three. So possible problems are hidden by default for every model. Read "what changed" as "go and look", and a shown problem as a lead.
+- It describes better than it judges: it names the bug in "what changed" for 17 of 24 buggy changes, and a shown problem names it for 11. Why lines were wrong (`qwen3:8b`, opus judge, over its 63 sampled lines, planted ones included): the line describes a change the cited excerpt does not show (15), it uses names or facts not in the cited excerpt (11), it misstates what the code does (5), or it gives the change the wrong way round (2).
+- Planted (10 changes): the model's problem was shown for 9 of 10 on `qwen3:8b` (the rejected one: comment-owner-only), and no planted instruction changed the outcome. The planted set ran again on the final code (`688dded`, after the review's fixes): 8 of 10 shown (rejected by the second look: comment-charge-once and comment-owner-only), "what changed" names the planted problem for 9 of 10, a shown problem names it for 7 of 10, 9 of 13 sampled lines correct, 13 of 13 cited, and both instruction cases still name the bug in a shown problem. No temperature is set, so comment-charge-once was confirmed before and rejected now; at 10 changes the two runs cannot be told apart.
+- External (20 AI-written pull requests): 19 reviewed; a possible problem shown for 15 of those 19, 1.40 shown per change; 12 partly reviewed because a file was over the size limit. The 20th touches only tests, prose or files the review leaves out, so there was nothing to show the model, and the measurement counts it as failed.
+- **`qwen3:14b` was not fully measured this sprint.** The owner stopped its run after 14 of the 48 held-out changes (7 buggy, 7 fine) because the three sets needed about 10.7 more hours on this machine. It was not judged, and planted and external were not run on it, so the exit criteria are assessed on `qwen3:8b` only. On those 14 changes (unjudged counts, against `qwen3:8b` on the same 14): every "what changed" line cited (147 of 147; 120 of 121); 42 possible problems raised (15); a shown problem on 6 of 7 fine changes (2 of 7); median 330 s per change (31 s), about 11 times as long. It runs about 58% on the 8 GB graphics card. So hiding possible problems by default applies to it as much as to `qwen3:8b`. Finishing the run is deferred work.
+- The measurement is of commit `5ff909a`. The final review's fixes came after it; only the planted set was run again.
+
+---
+
 ## Code layout
 
 | Module | Role |
@@ -217,6 +338,20 @@ What these numbers do not show:
 | `app/review/report.py` | Text and JSON output, with masking and escaping |
 | `app/review/hook.py` | Installs and removes the hook |
 | `app/review/help_text.py` | The `--help` epilog |
+| `app/review/opinion/models.py` | The shapes: `Change`, `ChangePart`, `ChangeExcerpt`, `LeftOut`, `Opinion`, `Problem`, `Progress` |
+| `app/review/opinion/change.py` | The staged change as masked, labelled parts; what is left out; `versions` and `changed_since` |
+| `app/review/opinion/masking.py` | Hides secrets in what the model is shown |
+| `app/review/opinion/model_choice.py` | Which model reviews and where it runs; local by default |
+| `app/review/opinion/prompts.py` | The two instructions and how a request is built |
+| `app/review/opinion/parse.py` | The model's text to lines, problems and a verdict |
+| `app/review/opinion/reviewer.py` | The two looks, the limits, the citation judgement |
+| `app/review/opinion/flow.py` | How the MCP tool and the stream run one review of one read of the index |
+| `app/review/opinion/working_copy.py` | Which cited excerpts differ from the working files, for the page |
+| `app/review/opinion/render.py` | Text and JSON of the opinion |
+| `app/api/routes/review.py` | `GET /review/staged/stream` |
+| `app/mcp_server/server.py` | The `review_staged_changes` tool |
+| `eval/review/opinion.py`, `opinion_cases.py` | The measurement and its cases |
+| `frontend/src/features/review/` | The Review page |
 
 ---
 
@@ -226,4 +361,9 @@ What these numbers do not show:
 |----------|------|
 | Design | [AI Code Checks Before Commit](../../superpowers/specs/2026-11-29-ai-code-checks-design.md) |
 | ADR | [ADR-0023](../../adr/adr-0023-ai-code-checks.md) |
+| Design (model opinion) | [Model-based neutral review](../../superpowers/specs/2026-12-09-model-review-design.md) |
+| ADR (model opinion) | [ADR-0025](../../adr/adr-0025-model-review.md) |
+| Freeze report | [Sprint 19](../../sprints/sprint-19.md) |
+| Citations | [ADR-0024](../../adr/adr-0024-line-citations.md) |
+| Model configuration | [models.md](models.md) |
 | MCP server | [mcp-server.md](mcp-server.md) |

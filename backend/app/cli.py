@@ -14,6 +14,12 @@ import io
 import os
 import sys
 from pathlib import Path
+from typing import TYPE_CHECKING, cast
+
+if TYPE_CHECKING:
+    from collections.abc import Generator
+
+    from app.review.opinion.model_choice import ReviewModel
 
 __all__ = ["ACCEPT_REVIEWED_ENV", "main"]
 
@@ -51,6 +57,16 @@ def _parser() -> argparse.ArgumentParser:
     )
     review.add_argument("--json", action="store_true", help="print the report as JSON")
     review.add_argument(
+        "--ask-model",
+        action="store_true",
+        help="with --staged, also ask the configured model for its opinion (can be wrong)",
+    )
+    review.add_argument(
+        "--all",
+        action="store_true",
+        help="show the model's possible problems, hidden by default, each with its second look's verdict",
+    )
+    review.add_argument(
         "--install-hook",
         action="store_true",
         help="install a git pre-commit hook (use --block if you commit from a GUI client)",
@@ -67,11 +83,78 @@ def _write(text: str) -> None:
     sys.stdout.buffer.flush()
 
 
+def _stderr_is_terminal() -> bool:
+    return sys.stderr.isatty()
+
+
+def _progress(text: str) -> None:
+    sys.stderr.write(text + "\n")
+    sys.stderr.flush()
+
+
+def _review_model() -> "ReviewModel":
+    """The model that gives the opinion, from the user's model configuration.
+
+    The one place that chooses it is ``get_review_model``; it is imported here so
+    that a review without ``--ask-model`` never loads the model code (ADR-0023).
+    """
+
+    from app.dependencies.providers import get_review_model
+
+    return get_review_model()
+
+
+def _ask_model(repo: Path, *, show_all: bool) -> tuple[dict[str, object] | None, str | None, str]:
+    """Ask the model about the staged changes.
+
+    Returns the opinion as data, the error to show (or ``None``), and the
+    opinion as text. Raises ``KeyboardInterrupt`` after closing the review.
+    """
+
+    from app.chat.exceptions import ChatProviderError
+    from app.llm.exceptions import ModelConfigurationError
+    from app.review.opinion import reviewer
+    from app.review.opinion.models import Opinion, Progress
+    from app.review.opinion.render import opinion_data, render_opinion
+
+    steps = {"reading": "Reading part", "checking": "Checking problem"}
+    show_progress = _stderr_is_terminal()
+    try:
+        # The change is read first and the model is chosen only if there is
+        # something to ask it, so a broken configuration cannot hide "nothing
+        # to review". It is a generator; closing it stops the review where it is.
+        stream = cast(
+            "Generator[Progress | Opinion]",
+            reviewer.review_staged_with(repo, _review_model),
+        )
+        try:
+            for item in stream:
+                if isinstance(item, Progress):
+                    if show_progress:
+                        _progress(f"{steps[item.step]} {item.number} of {item.total}…")
+                elif isinstance(item, Opinion):
+                    return opinion_data(item), None, render_opinion(item, show_all=show_all)
+        finally:
+            stream.close()
+        raise RuntimeError("the review gave no opinion")
+    except (ChatProviderError, ModelConfigurationError) as error:
+        return None, str(error), ""
+    except Exception as error:  # its text could quote code, so only the type is shown
+        return None, f"the model review did not work ({type(error).__name__}).", ""
+
+
 def _run(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
     from app.review.engine import review_staged
     from app.review.git import hooks_dir, repo_root
     from app.review.hook import install_hook, uninstall_hook
     from app.review.report import render_json, render_text
+
+    if args.all and not args.ask_model:
+        parser.error("--all only works with --ask-model")
+    if args.ask_model and (args.install_hook or args.uninstall_hook):
+        parser.error("--ask-model cannot be combined with --install-hook or --uninstall-hook")
+    if args.ask_model and not args.staged:
+        parser.error("--ask-model needs --staged")
 
     if args.install_hook:
         repo = repo_root(Path.cwd())
@@ -101,8 +184,32 @@ def _run(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
         args.accept_reviewed or os.environ.get(ACCEPT_REVIEWED_ENV) == "1"
     )
     report = review_staged(Path.cwd(), block=args.block, accept_reviewed=accept_reviewed)
-    _write(render_json(report) if args.json else render_text(report))
-    return report.exit_code
+    if not args.ask_model:
+        _write(render_json(report) if args.json else render_text(report))
+        return report.exit_code
+
+    from app.review.report import safe_text, terminal_text
+
+    if not args.json:
+        _write(render_text(report))  # the pattern report comes first, before the model is asked
+    try:
+        opinion, error, text = _ask_model(Path.cwd(), show_all=args.all)
+    except KeyboardInterrupt:
+        sys.stderr.write("Stopped.\n")
+        return 130
+    if args.json:
+        extra: dict[str, object] = {
+            "opinion": opinion,
+            "opinion_error": safe_text(error) if error is not None else None,
+        }
+        _write(render_json(report, extra))
+    elif error is not None:
+        sys.stderr.write(f"rip: {terminal_text(error)}\n")
+    else:
+        _write("\n" + text)
+    if report.exit_code:
+        return report.exit_code
+    return 2 if error is not None else 0
 
 
 def main(argv: list[str] | None = None) -> int:

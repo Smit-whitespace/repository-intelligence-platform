@@ -52,7 +52,7 @@ class ReviewReport:
         return 1 if any(item.blocks for item in self.findings) else 0
 
 
-def _safe(text: str) -> str:
+def safe_text(text: str) -> str:
     """Make ``text`` safe to print: no acceptance syntax, no credentials."""
 
     for token in sorted(set(credential_tokens(text)), key=len, reverse=True):
@@ -79,10 +79,10 @@ def printable(text: str) -> str:
     return "".join(out)
 
 
-def _text(text: str) -> str:
-    """``_safe`` for the text rendering: also escapes control characters."""
+def terminal_text(text: str) -> str:
+    """``safe_text`` for the text rendering: also escapes control characters."""
 
-    return printable(_safe(text))
+    return printable(safe_text(text))
 
 
 def _where(item: ReviewedFinding) -> str:
@@ -94,10 +94,10 @@ def _where(item: ReviewedFinding) -> str:
 
 
 def _row(item: ReviewedFinding, width: int) -> str:
-    where = _text(_where(item))
-    line = f"{item.finding.check_id:<8}{where:<{width}}  {_text(item.finding.message)}"
+    where = terminal_text(_where(item))
+    line = f"{item.finding.check_id:<8}{where:<{width}}  {terminal_text(item.finding.message)}"
     if item.self_accepted and item.reason:
-        line += f' — "{_text(item.reason)}"'
+        line += f' — "{terminal_text(item.reason)}"'
     return line
 
 
@@ -105,7 +105,7 @@ def render_text(report: ReviewReport) -> str:
     out = ["rip review --staged", ""]
     open_items = [i for i in report.findings if not i.self_accepted]
     accepted_items = [i for i in report.findings if i.self_accepted]
-    width = max((len(_text(_where(i))) for i in report.findings), default=0)
+    width = max((len(terminal_text(_where(i))) for i in report.findings), default=0)
 
     out.extend(_row(item, width) for item in open_items)
     if accepted_items:
@@ -131,15 +131,15 @@ def render_text(report: ReviewReport) -> str:
 
     skipped = sum(report.not_checked.values())
     if skipped:
-        kinds = ", ".join(_text(kind) for kind in sorted(report.not_checked))
+        kinds = ", ".join(terminal_text(kind) for kind in sorted(report.not_checked))
         out.append(
             f"Not checked: {skipped} files ({kinds}) — no rules for these languages."
         )
     if report.generated:
-        paths = ", ".join(_text(path) for path in report.generated)
+        paths = ", ".join(terminal_text(path) for path in report.generated)
         out.append(f"Not checked (generated or minified): {paths}")
     if report.long_lines:
-        places = ", ".join(f"{_text(path)}:{line}" for path, line in report.long_lines)
+        places = ", ".join(f"{terminal_text(path)}:{line}" for path, line in report.long_lines)
         out.append(f"Not checked (line over 1,000 characters): {places}")
 
     if any(i.finding.always_blocks for i in report.findings):
@@ -158,19 +158,21 @@ def render_text(report: ReviewReport) -> str:
     return "\n".join(out) + "\n"
 
 
-def render_json(report: ReviewReport) -> str:
-    data = {
+def render_json(report: ReviewReport, extra: dict[str, object] | None = None) -> str:
+    """The report as JSON; ``extra`` adds keys beside it (the model's opinion)."""
+
+    data: dict[str, object] = {
         "findings": [
             {
                 "check_id": item.finding.check_id,
-                "path": _safe(item.finding.path),
+                "path": safe_text(item.finding.path),
                 "line": item.finding.line,
                 "side": item.finding.side,
-                "message": _safe(item.finding.message),
+                "message": safe_text(item.finding.message),
                 "informational": item.finding.informational,
                 "accepted": item.accepted,
                 "self_accepted": item.self_accepted,
-                "reason": _safe(item.reason) if item.reason is not None else None,
+                "reason": safe_text(item.reason) if item.reason is not None else None,
                 "blocks": item.blocks,
             }
             for item in report.findings
@@ -178,22 +180,24 @@ def render_json(report: ReviewReport) -> str:
         "checked_files": report.checked_files,
         "changed_lines": report.changed_lines,
         "not_checked": dict(report.not_checked),
-        "generated": [_safe(path) for path in report.generated],
+        "generated": [safe_text(path) for path in report.generated],
         "long_lines": [
-            {"path": _safe(path), "line": line} for path, line in report.long_lines
+            {"path": safe_text(path), "line": line} for path, line in report.long_lines
         ],
         "long_lines_skipped": report.long_lines_skipped,
         "notes": report.notes,
         "seconds": round(report.seconds, 3),
         "blocking_requested": report.blocking_requested,
         "exit_code": report.exit_code,
+        **(extra or {}),
     }
     text = json.dumps(data, indent=2, ensure_ascii=False)
     # json escapes C0 itself; DEL, C1 and format characters (bidi overrides)
     # get standard \u escapes too, which decode back to the same strings.
-    return "".join(
+    escaped = "".join(
         json.dumps(ch)[1:-1]
         if ord(ch) >= 0x7F and unicodedata.category(ch) in _ESCAPED_CATEGORIES
         else ch
         for ch in text
     )
+    return escaped + "\n"

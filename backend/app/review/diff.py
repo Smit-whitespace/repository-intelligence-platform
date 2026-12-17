@@ -50,6 +50,7 @@ class FileDiff:
     is_binary: bool
     is_submodule: bool
     is_deleted: bool
+    is_new: bool = False
 
 
 @dataclass
@@ -61,6 +62,7 @@ class _Entry:
     rename_to: str | None = None
     is_binary: bool = False
     is_deleted: bool = False
+    is_new: bool = False
     is_submodule: bool = False
     hunks: list[Hunk] = field(default_factory=list)
 
@@ -82,6 +84,7 @@ class _Entry:
             is_binary=self.is_binary,
             is_submodule=self.is_submodule,
             is_deleted=self.is_deleted,
+            is_new=self.is_new,
         )
 
 
@@ -194,6 +197,8 @@ def _apply_header_line(entry: _Entry, line: str) -> None:
     else:
         if line.startswith("deleted file mode"):
             entry.is_deleted = True
+        if line.startswith("new file mode"):
+            entry.is_new = True
         if line.endswith(" 160000") and line.startswith(
             ("index ", "new file mode", "old mode", "new mode", "deleted file mode")
         ):

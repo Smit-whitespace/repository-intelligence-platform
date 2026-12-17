@@ -24,7 +24,7 @@ For a generation task, the first configured level wins:
 | Level | Setting | Example |
 |-------|---------|---------|
 | 3. Task | `tasks["chat.answer"]` | A specific model only for chat answers |
-| 2. Capability | `capabilities["chat"]`, `capabilities["edit"]` | A stronger model for code editing |
+| 2. Capability | `capabilities["chat"]`, `capabilities["edit"]`, `capabilities["review"]` | A stronger model for code editing |
 | 1. Primary | `primary` (required) | The default for everything |
 
 The embedding model is its own setting (`embedding`) and never follows the primary model.
@@ -93,9 +93,13 @@ Why: measured with `qwen3:8b` on the reference laptop (RTX 4060, 8 GB), 40,960 (
 | `edit` | Capability | Code editing |
 | `edit.plan` | Task (under `edit`) | Writing search/replace edits from an instruction |
 | `chat.answer` | Task (under `chat`) | Answering a chat question |
+| `review` | Capability | The model-based opinion on staged changes (`rip review --ask-model`) |
+| `review.staged` | Task (under `review`) | Reviewing the staged change |
 | `embedding` | Separate setting | Indexing and semantic search |
 
 Only tasks that exist in code are accepted, so the advanced level never offers settings that do nothing.
+
+**Review stays on this machine unless you choose otherwise.** Staged code is private. With no `capabilities.review` or `tasks["review.staged"]` setting, review uses the primary model only if it runs on this machine (a `localhost`, `127.0.0.1` or `::1` address, judged by the parsed host name). A hosted primary, an Ollama server on another host, or an Ollama cloud model (tag `cloud` or ending in `-cloud`) makes review stop with an error naming the setting to add. It never falls back to another model. A cloud model tag counts as Ollama's cloud even when the local Ollama is reached through its OpenAI-compatible address. Every RIP model client whose server is on this machine ignores proxy settings (`HTTP_PROXY` and the system proxy), so code sent to a local model never passes through a proxy; clients of other servers keep them.
 
 ---
 

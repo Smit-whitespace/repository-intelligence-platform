@@ -20,9 +20,9 @@ The frontend provides the user-facing interface for Repository Intelligence Plat
 
 `components/layout/AppShell.tsx` is an icon rail on the left, a top bar, and the page. The code panel opens beside the page when a file is chosen.
 
-- **Rail** (`Rail.tsx`): Chat, Editing, Dashboard and Projects, with Settings at the bottom. Each icon has a label and tooltip.
+- **Rail** (`Rail.tsx`): Chat, Editing, Review, Dashboard and Projects, with Settings at the bottom. Each icon has a label and tooltip.
 - **Top bar** (`TopBar.tsx`): the logo, the project switcher (`ProjectSwitcher.tsx`, shown only when signed in) and the backend connection state. The switcher lists recent projects (up to 10, kept in the browser by `recentProjectsStore`) and opens another one; opening a recent project (here or on the Projects screen) goes through `openRecentProject`. When the stored list is empty but a project is active, as after an upgrade from before the list existed, the list starts with the active project.
-- **Routes** (`app/router/router.tsx`): `/dashboard`, `/projects`, `/chat`, `/editing`, `/settings`. `/repository` redirects to `/dashboard`, which absorbed the old repository statistics page.
+- **Routes** (`app/router/router.tsx`): `/dashboard`, `/projects`, `/chat`, `/editing`, `/review`, `/settings`. `/repository` redirects to `/dashboard`, which absorbed the old repository statistics page.
 - **Scrolling:** `main` scrolls on its own and outlives the screens in it, so a change of path returns it to the top (a new query on the same screen keeps the position). A change of path also restores a maximized code panel, so the new screen is in view.
 - **Toasts** (`app/providers/AppToaster.tsx`): sonner with its own styles off, drawn with the theme's tokens; its light or dark mode follows the resolved theme (`useResolvedTheme`).
 
@@ -41,6 +41,10 @@ Text meets WCAG AA (4.5:1) in every theme. `src/theme/tokens.test.ts` checks the
 ## Code panel
 
 `features/code/CodePanel.tsx` shows a file read-only in Monaco, a window of lines at a time (`fileWindow.ts`), loading more as you scroll to an edge. Monaco loads lazily, in its own chunk, the first time a file is shown. Only the editor worker is configured; the TypeScript, JSON, CSS and HTML language services are left out, and colouring comes from Monaco's own grammars. Monaco's themes are built in `monacoTheme.ts` from the current theme's CSS tokens, which `monacoSetup.ts` reads from computed styles at run time and re-applies when `data-theme` changes, so the editor follows the theme with no colours of its own. The target is marked with the raised surface and an accent bar beside the line numbers; a target can be a range (`CodeTarget.endLine`, from the cited lines of an answer), and then the whole range is marked, with the view centred on its first line. The bar is the cue, because the raised surface alone is only 1.13 to 1.28:1 against the code. Monaco's grey highlight of other copies of the word under the cursor is off, since it painted over the selection's own colours; other occurrences of selected text use the accent at 30%. The panel reads its file when it opens, and again after an Apply or Rollback in Editing that changes it. "Open in editor" is a plain `vscode://file/<absolute path>:<line>` link; RIP starts no program. Files chosen on the Dashboard and changed files in Editing open here.
+
+## Review
+
+`features/review/ReviewPage.tsx` runs `GET /review/staged/stream` ([API](../../api/README.md#review)) with `createSseClient`. `checks` shows the pattern findings at once; `progress` goes to a polite live region; `opinion` ends the stream. The page keeps its result in component state only: leaving it closes the stream, and choosing another project stops and forgets the review. A citation is the chat's `RangeButton`, merged per file as `rip review --ask-model` prints it; a label in `changed_in_working_copy` carries the "changed" mark, an excerpt with a `null` path says "path hidden" and one of only removed lines has no button. "Show change" prints an excerpt's lines with their `+` and `-` marks in the diff tints. A line without a usable citation gets the chat's unverified mark. The model's text is plain text with backticked code, never HTML.
 
 ## Chat citations
 

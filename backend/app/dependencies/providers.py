@@ -80,6 +80,7 @@ from app.llm.store import (
     configuration_from_ollama_settings,
     default_config_path,
 )
+from app.review.opinion.model_choice import ReviewModel, choose_review_model
 from app.workspace.service import (
     RepositoryWorkspace,
     WorkspaceOpener,
@@ -371,6 +372,35 @@ def get_model_config_store() -> ModelConfigStore:
             settings.ollama,
         ),
     )
+
+
+def get_review_model() -> ReviewModel:
+    """Choose the model for a staged-change review from the current configuration.
+
+    Not cached: the configuration file can change between two reviews, and a
+    review must never use a model the person has since replaced. Raises
+    ``ModelConfigurationError`` when the only choice would send staged code to
+    another machine without the person having chosen that.
+    """
+
+    store = get_model_config_store()
+
+    return choose_review_model(
+        store.load(),
+        settings.ollama,
+        store.path,
+    )
+
+
+def get_review_model_factory() -> Callable[[], ReviewModel]:
+    """The function the review stream calls to choose its model.
+
+    A function and not a model, so the choice is made only when there is
+    something for the model to read, and a configuration error reaches the
+    page as a stream error after the pattern report, never before it.
+    """
+
+    return get_review_model
 
 
 @lru_cache(maxsize=1)

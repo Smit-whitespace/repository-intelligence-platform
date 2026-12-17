@@ -1,7 +1,7 @@
 # Glossary
 
 > **Status:** Complete
-> **Last Updated:** Sprint 13
+> **Last Updated:** Sprint 19
 
 ---
 
@@ -94,6 +94,18 @@ Abstract interface for resolving the `VectorStore` for a project root. Persisten
 ### ProjectChromaStoreResolver
 
 `VectorStoreResolver` implementation that maps a project root to a `ChromaVectorStore` at `<project root>/.rip/index/chroma`. Caches one store per project directory; `close_all()` stops all cached Chroma systems and releases their file handles. Defined in `app/indexing/store_resolver.py`.
+
+### Opinion
+
+The model's review of a staged change (`app/review/opinion/models.py`): `changes` (the "what changed" lines), `problems` (each with `fails_when`, `second_look` and `explanation`), the cited `excerpts`, the reviewed `files`, what was `left_out` and the `seconds` it took. Every line is cited or marked unverified. It is another model's opinion and can be wrong; it never blocks a commit.
+
+### Second look
+
+A separate request for one possible problem, with thinking on: the model sees the code before and after the change and the claim, and confirms or rejects it. Its result is `confirmed`, `rejected` or `not checked again`. Possible problems are hidden by default; `--all` shows them with their second look.
+
+### ChangePart and ChangeExcerpt
+
+A `ChangeExcerpt` is at most 12 lines of the staged change, each marked `+`, `-` or unchanged, with a label such as `E7`. A `ChangePart` is what one first-look request shows the model: excerpts packed up to 3,500 tokens.
 
 ### Project Storage Directory
 

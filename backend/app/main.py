@@ -12,6 +12,7 @@ from app.api import api_router
 from app.core.logging.factory import get_logger
 from app.core.config.settings import settings
 from app.core.version import APPLICATION_VERSION
+from app.review.git import forget_repository_variables
 from app.core.security.api_token import (
     SIGN_IN_CODE_TTL_SECONDS,
     api_token_path,
@@ -71,6 +72,9 @@ async def lifespan(
     application: FastAPI,
 ) -> AsyncIterator[None]:
     """Manage application startup and shutdown."""
+
+    # A server started from a git hook must not review that hook's repository.
+    forget_repository_variables()
 
     logger.info(
         "application_started",

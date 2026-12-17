@@ -28,6 +28,8 @@ Instead of treating a repository as a collection of isolated text chunks, RIP pr
 
 - **🛡️ Checks Before Commit** — `rip review --staged` checks staged changes for what AI coding tools tend to get wrong: secrets copied into tests or example files, weakened tests, silenced errors. Patterns only, no model, no network; an optional pre-commit hook runs it on every commit.
 
+- **🔍 A Second Reader (opinion)** — `rip review --staged --ask-model` asks your configured model, which sees only the staged change, to describe what changed and to name possible problems. Every line cites the code it rests on or is marked unverified, and it can be wrong: with `qwen3:8b`, 17 of 24 held-out buggy changes were described in a way that names the bug, but only 38% of sampled lines were correct, and 11 of 24 fine changes drew a possible problem. So possible problems are hidden by default (`--all` shows them). Staged code stays on your machine unless you choose a hosted review model. The same review is a Review page in the app and the MCP tool `review_staged_changes`. See [Review](docs/architecture/backend/review.md#the-models-opinion) and [ADR-0025](docs/adr/adr-0025-model-review.md).
+
 - **🔗 Cited Answers** — Each sentence in an answer that names code ends in a link to the few lines it came from, and a click opens them highlighted in the code panel. RIP checks that the model was shown those lines and that the file still has them; a sentence without a valid link is marked unverified, and the chat says how many claims are cited. "Cited" means the lines exist, not that the sentence is true: with `qwen3:8b`, about 3 claims in 4 are cited, and the share the code does not support is measured on a sample (see [Chat](docs/architecture/backend/chat.md#measuring-answer-quality)). The MCP tool `answer_question` returns the same checked citations to agents.
 
 - **🤖 MCP Server for AI Agents** — `python -m app.mcp_server --root <repo>` gives Claude Code, Claude Desktop and other MCP clients read, search, symbol, semantic-search, question-answering with checked citations, reindex and (opt-in) editing tools for one repository. Settings shows the exact command to connect one.
@@ -205,9 +207,13 @@ Then, in any repository:
 rip review --staged                  # check what you have staged
 rip review --install-hook            # run it on every commit; warns
 rip review --install-hook --block    # run it on every commit; blocks
+rip review --staged --ask-model      # also ask the configured model (never in the hook)
+rip review --staged --ask-model --all   # ... and show every possible problem it raised
 ```
 
 What blocks: a staged secret file (`.env`, keys) always blocks the commit, in every mode, and RIP never reads its content. With `--block`, every other open finding also blocks, except informational ones. Without it, they are only reported. If you commit from a GUI git client, use `--block`: those clients hide the output of a hook that succeeds. Accepting a finding on purpose, the checks and their measured noise are in [Review](docs/architecture/backend/review.md) and [ADR-0023](docs/adr/adr-0023-ai-code-checks.md).
+
+`--ask-model` adds a model's opinion after the findings, and it never blocks: it describes the staged change, cites each line, and hides its possible problems unless you pass `--all`. It uses a model set for review, or your primary model only if that runs on this machine; it never sends staged code to a hosted model you did not choose for review. It can be wrong, and the numbers are in [Review](docs/architecture/backend/review.md#results-of-the-measurement).
 
 The internal packages kept their names, so the MCP launch command is unchanged and `.mcp.json` users need no change.
 
@@ -246,15 +252,16 @@ The repository contains detailed architecture, development, reference, and proje
 
 RIP is under active development.
 
-Repository scanning, indexing, retrieval, chat, reviewable editing, checks before commit, model configuration, the MCP server, cited answers and the app's themes and code panel are functional and covered by tests:
+Repository scanning, indexing, retrieval, chat, reviewable editing, checks before commit, a model's opinion on staged changes, model configuration, the MCP server, cited answers and the app's themes and code panel are functional and covered by tests:
 
 ```text
 repository → indexing → retrieval → chat → editing
                                   ↘ MCP server for agents
 staged changes → rip review → pre-commit hook
+                ↘ --ask-model → model opinion (cited, never blocks)
 ```
 
-Next on the [roadmap](docs/roadmap/README.md): a model-based review of staged changes, with each finding cited (Sprint 19).
+Next on the [roadmap](docs/roadmap/README.md): a code graph, which code calls which and what a change affects (Sprint 20).
 
 See the [vision document](docs/vision/README.md) for the broader project direction.
 

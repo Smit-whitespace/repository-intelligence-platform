@@ -36,6 +36,7 @@ from app.llm.config import (
     ProviderType,
     Task,
 )
+from app.llm.locality import trusts_proxy_settings
 from app.llm.resolver import EffectiveModel
 
 router = APIRouter(
@@ -146,8 +147,11 @@ class EffectiveModelsResponse(BaseModel):
 def _ollama_client() -> Client:
     """Create an Ollama client from configured settings."""
 
+    host = runtime_settings.settings.ollama.base_url
+
     return Client(
-        host=runtime_settings.settings.ollama.base_url,
+        host=host,
+        trust_env=trusts_proxy_settings(host),
     )
 
 

@@ -3,6 +3,7 @@ import {
   LayoutDashboard,
   MessageSquare,
   PenTool,
+  SearchCheck,
   Settings,
   type LucideIcon,
 } from "lucide-react";
@@ -15,6 +16,7 @@ type RailItem = { to: string; label: string; icon: LucideIcon };
 const items: RailItem[] = [
   { to: "/chat", label: "Chat", icon: MessageSquare },
   { to: "/editing", label: "Editing", icon: PenTool },
+  { to: "/review", label: "Review", icon: SearchCheck },
   { to: "/dashboard", label: "Dashboard", icon: LayoutDashboard },
   { to: "/projects", label: "Projects", icon: FolderGit2 },
 ];

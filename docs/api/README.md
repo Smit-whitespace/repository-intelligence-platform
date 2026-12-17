@@ -148,6 +148,41 @@ It is left out when the answer was empty or the check could not run, and never a
 
 ---
 
+## Review
+
+| Method | Path | Operation ID | Description |
+|--------|------|-------------|-------------|
+| GET | `/review/staged/stream` | `streamStagedReview` | Review the staged git changes: pattern report, then another model's opinion (SSE) |
+
+### GET /review/staged/stream
+
+**Query:** `root_directory: str` (required): a registered project that is the top folder of its git repository.
+
+**Response:** `text/event-stream` of named events, in this order:
+
+| Event | Data |
+|-------|------|
+| `checks` | The pattern report as JSON (the `rip review --staged --json` report). Always first, and valid whatever happens next. Each finding also has `path_hidden`, true where masking changed its path, so the page opens nothing for it. |
+| `progress` | `{"phase": "reading" or "checking", "number": n, "total": n}`, before each request to the model. A part is read (once, or twice if the answer could not be read), then up to six reported problems get a second look ("checking"). |
+| `opinion` | The model's opinion, last: `model`, `runs_on`, `changes`, `problems`, `excerpts`, `files`, `left_out`, `seconds`, and `changed_in_working_copy`. |
+| `error` | `{"status": 500, "detail": "…"}`: the status and detail the same error would return as an HTTP response. The stream ends; `checks` stays valid. |
+
+```
+event: opinion
+data: {"model": "qwen3:8b", "runs_on": "this machine", "changes": [{"text": "Before: x was 1. Now: x is 2.", "labels": ["E1"], "status": "cited", "reason": null}], "problems": [{"text": "It breaks the lookup", "labels": ["E1"], "status": "cited", "reason": null, "fails_when": "x is empty", "second_look": "confirmed", "explanation": "It does."}], "excerpts": {"E1": {"label": "E1", "path": "a.py", "start_line": 1, "end_line": 10, "removed_start": null, "removed_end": null, "text": " line1 = 1\n-line5 = 5\n+x = 2"}}, "files": ["a.py"], "left_out": [], "seconds": 41.0, "changed_in_working_copy": ["E1"]}
+```
+
+- Unlike the MCP tool, `problems` holds the problems the second look rejected, with `second_look: "rejected"`, so the page can offer every problem on a button (none is shown until the reader asks). `second_look` is `confirmed`, `rejected` or `not checked again`.
+- `changed_in_working_copy` lists the labels of the cited excerpts whose added and kept lines differ from the same line numbers of the file as it is now (read through the workspace). A deleted or unreadable file counts as changed; an excerpt of only removed lines is never listed.
+- Every text is masked as in `rip review --ask-model`. An excerpt's `path` is the real path, so the page can open it; where masking would change a path, `path` is `null` and the excerpt cannot be opened.
+- When nothing is staged that the model can read (only secret files, lock files and the like), no model is chosen or asked: `opinion` follows `checks` with empty `model` and `runs_on`, no `changes` or `problems`, and the files in `left_out`.
+- The opinion is untrusted text written by a model that read the staged code. It can be wrong, and the staged code is sent to wherever that model runs (`runs_on`).
+- Closing the connection stops the review before its next request to the model. A request to the model that is already running is not interrupted: it finishes, and its answer is dropped.
+
+**Errors before the stream starts:** `403` for a folder that is not a registered project, `404` for a folder that does not exist, `400` for a folder that is not in a git repository or is not the top of its repository (the message names the top folder), `401` without the token.
+
+---
+
 ## Editing
 
 | Method | Path | Operation ID | Description |

@@ -11,6 +11,7 @@ from fastapi import Depends
 from fastapi import Query
 from fastapi.responses import StreamingResponse
 
+from app.api.events import named_event
 from app.api.exception_handlers import error_status_and_detail
 from app.api.response_docs import (
     SERVER_ERROR_RESPONSE,
@@ -207,7 +208,7 @@ def _stream_fresh_response(
     )
 
     if changes is not None and changes.total > 0:
-        yield _named_event(
+        yield named_event(
             "index-progress",
             json.dumps(
                 {
@@ -222,7 +223,7 @@ def _stream_fresh_response(
     )
 
     if result.state not in _QUIET_STATES:
-        yield _named_event(
+        yield named_event(
             "index",
             result.model_dump_json(),
         )
@@ -247,7 +248,7 @@ def _stream_fresh_response(
                 root,
             )
 
-        yield _named_event(
+        yield named_event(
             "error",
             json.dumps(
                 {
@@ -258,15 +259,6 @@ def _stream_fresh_response(
         )
 
 
-def _named_event(
-    name: str,
-    data: str,
-) -> str:
-    """Encode one named SSE event whose data is a single line of JSON."""
-
-    return f"event: {name}\ndata: {data}\n\n"
-
-
 def _stream_response(
     chunks: Iterator[models.ChatChunk],
 ) -> Iterator[str]:
@@ -275,7 +267,7 @@ def _stream_response(
     for chunk in chunks:
         # The closing chunk has no text: it becomes the citations event.
         if chunk.citations is not None:
-            yield _named_event(
+            yield named_event(
                 "citations",
                 chunk.citations.model_dump_json(),
             )

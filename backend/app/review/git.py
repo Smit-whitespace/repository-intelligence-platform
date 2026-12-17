@@ -28,7 +28,7 @@ _SAFE_OPTIONS = (
     "core.quotepath=off",
 )
 
-_DIFF_OPTIONS = (
+DIFF_OPTIONS = (
     "--no-ext-diff",
     "--no-textconv",
     "--no-color",
@@ -56,6 +56,32 @@ class StagedPath:
 
     old_path: str | None
     """Where a renamed or copied path came from, otherwise ``None``."""
+
+
+REPOSITORY_VARIABLES = (
+    "GIT_DIR",
+    "GIT_WORK_TREE",
+    "GIT_INDEX_FILE",
+    "GIT_COMMON_DIR",
+    "GIT_OBJECT_DIRECTORY",
+    "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+    "GIT_NAMESPACE",
+    "GIT_PREFIX",
+)
+
+
+def forget_repository_variables() -> None:
+    """Remove the variables that tell git which repository to use from this process.
+
+    ``run_git`` passes the environment on, because ``git commit -a`` hands a hook
+    its temporary index through ``GIT_INDEX_FILE``; the command and the hook keep
+    them. A long-running process (the MCP server, the API) is tied to one folder
+    and may be started from a hook or an editor's git shell: with ``GIT_DIR`` set
+    it would read another repository's staged files. It calls this at startup.
+    """
+
+    for name in REPOSITORY_VARIABLES:
+        os.environ.pop(name, None)
 
 
 def run_git(
@@ -133,14 +159,17 @@ def list_staged(
 def staged_diff(
     repo: Path,
     exclude: list[str],
+    context: int = 3,
 ) -> str:
     """Return the staged diff, leaving out the ``exclude`` paths.
+
+    ``context`` is the number of unchanged lines kept around each change.
 
     Callers pass every secret-like path, so their content is never
     requested from git.
     """
 
-    args = ["diff", "--cached", "-U3", "-M", "-C", *_DIFF_OPTIONS]
+    args = ["diff", "--cached", f"-U{int(context)}", "-M", "-C", *DIFF_OPTIONS]
 
     if exclude:
         args.extend(["--", *(f":(exclude,literal){path}" for path in exclude)])

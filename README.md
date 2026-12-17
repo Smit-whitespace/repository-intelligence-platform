@@ -261,7 +261,7 @@ staged changes → rip review → pre-commit hook
                 ↘ --ask-model → model opinion (cited, never blocks)
 ```
 
-Next on the [roadmap](docs/roadmap/README.md): a code graph, which code calls which and what a change affects (Sprint 20).
+Next on the [roadmap](docs/roadmap/README.md): a code graph, which code calls which and what a change affects (Sprint 20). Development pauses after it.
 
 See the [vision document](docs/vision/README.md) for the broader project direction.
 

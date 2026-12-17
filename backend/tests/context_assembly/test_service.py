@@ -713,14 +713,17 @@ class TestLabelledExcerpts:
         assert positions == sorted(positions)
 
     def test_paths_are_posix(self) -> None:
+        # The platform's own separator: a backslash on Windows. On Linux a
+        # backslash is part of a file name, so it must stay.
+        native = str(Path("src", "deep", "a.py"))
         response = DefaultContextAssembly().assemble(
             ContextAssemblyRequest(
                 query="test",
-                results=[create_result(relative_path="src\\deep\\a.py")],
+                results=[create_result(relative_path=native)],
             ),
         )
 
-        assert all("\\" not in e.path for e in response.excerpts)
+        assert [e.path for e in response.excerpts] == ["src/deep/a.py"]
 
     def test_labels_do_not_use_the_code_budget(self) -> None:
         results = [

@@ -1,0 +1,96 @@
+# Sprint 20 — Code Graph, Import Rules and Keys
+
+> **In progress.** This report grows with each task and holds only what is true so far (2026-12-22: tasks 1 and 2).
+
+## Sprint Objective
+
+A developer who lets AI tools write code needs to know, before the commit, what the change may have broken and whether it broke a rule. The sprint gives RIP a graph of the code, in Python and TypeScript, and uses it for impact in review, written import rules, and a list of what uses a file. It also flags keys of a known shape in ordinary files.
+
+A fifth use, adding code from the graph to chat answers, depended on an early test. **It failed, so that part is not built** (see [Results](#results)).
+
+Design: [Code graph, import rules and keys](../superpowers/specs/2026-12-22-code-graph-design.md). Plan: [Code Graph, Import Rules and Keys](../superpowers/plans/2026-12-22-code-graph.md).
+
+## Architecture Changes
+
+Nothing is added to the architecture yet. So far:
+
+- **A staged secret file always blocks the commit.** The review looks for secret files first and runs every later step on its own, so a step that fails is reported as "Did not run" and no longer hides the finding. Exit code of `rip review --staged`: 1 if anything blocks, else 2 if a check did not run, else 0.
+- **The dependency map matches the code.** It said that Context Assembly and Repository depend on nothing, and left out Workspace, Citations, Review and LLM. It now names the files chat may not import, `indexer.py` and `service.py`, and the three pairs of folders that import each other.
+
+## Files Changed
+
+| File | Action | Description |
+|------|--------|-------------|
+| `backend/app/review/engine.py`, `report.py`, `git.py`, `secrets.py`, `hook.py`, `help_text.py`, `opinion/change.py`, `backend/app/cli.py` | Modified | Secret files first; checks that did not run; exit codes; secret paths left out of every diff |
+| `backend/eval/review/` | Modified | The measurements stop if a check did not run |
+| `frontend/src/features/review/ReviewPage.tsx`, `types/api.ts`, `rendered/states.tsx` | Modified | The page lists checks that did not run |
+| `docs/reference/dependency-map.md` | Modified | Rewritten from the real imports |
+| `backend/eval/benchmarks.py`, `holdout.py` | Modified | 10 frontend tuning questions; 12 held-out questions, named in `HOLDOUT_SPRINT_20` |
+| `backend/tests/review/`, `backend/tests/eval/` | Modified | Tests for the above |
+| `docs/architecture/backend/review.md`, `retrieval.md`, `chat.md`, this report | Modified / Created | Documentation |
+
+## Vertical Slices
+
+| Slice | Scope | Status |
+|-------|-------|--------|
+| 1 — Secret files | A staged secret file blocks even when another check, a git call or printing fails | ✅ |
+| 2 — Questions, dependency map, early test for answers | Map corrected; 22 questions added; the test run and decided | ✅ (the answers part stops) |
+
+## Results
+
+### Early test for answers
+
+**The question:** if the space that search leaves in the 4,000-token context is filled with the definitions the shown code uses, does the model see more of the files a good answer needs?
+
+**The rule, set before the test:** go on only if the graph shows at least 3 more expected files than the best other version and loses at most 1.
+
+Measured on the 44 tuning questions (34 backend, 10 frontend), which expect 87 files. The code is the frozen copy from Sprint 18, the graph is a prototype, and no chat model was used. The held-out questions were not used.
+
+| What the model is shown | Expected files shown | Backend (of 66) | Frontend (of 21) | Lost against today |
+|---|---|---|---|---|
+| Today | 47 | 40 | 7 | – |
+| Budget of 5,000 tokens | 48 | 41 | 7 | 0 |
+| More search results in the space left | 53 | 46 | 7 | 0 |
+| **Graph definitions in the space left** | **54** | 45 | 9 | 0 |
+
+**Decision: stop.** The graph shows 1 file more than the best other version, not 3. The second part of the test, judged answers, was not run, and the answers part of the plan (Task 17) is dropped.
+
+**How firm that is.** The result depends on what is added first. The versions in the first table were fixed before the first run. The other rows below were not the test and only show what other choices give; the smallest-first order for search was added after seeing the first results, so that search had the same choice as the graph.
+
+| Order in which things are added | More search results | Graph |
+|---|---|---|
+| Best or first used first (the test) | 53 | 54 |
+| Smallest first | 57 | 56 |
+| First used first, only from files not shown yet | – | 56 |
+| Smallest first, only from files not shown yet | – | 57 |
+
+With the same order on both sides the graph is 1 ahead or 1 behind. Its best version is 4 ahead of the test's "more search results", but level with that version's smallest-first order. So filling the space left looks useful, and the graph is not needed for it.
+
+**What this does not show.** It counts files shown, not better answers. A file counts even if only a few of its lines are shown. Whether more search results in the space left give better answers is not measured, and nothing in chat has changed.
+
+**Checks on the numbers.** No question got zero search results. The test's copy of the context code matches the real one on all 44 questions at both budgets. Today's files match those saved by an earlier trial on all 34 older questions. A second script counted the files again and got the same totals. The first run showed some lines twice in the graph version; correcting that left its result at 54.
+
+## Validation Results
+
+| Gate | Result | Notes |
+|------|--------|-------|
+| Ruff | ✅ All checks passed | `ruff check .` |
+| MyPy | ✅ No issues | `mypy app eval`, 180 files |
+| Pytest | ✅ 1,726 passed, 8 skipped | After task 2 |
+| Frontend | ✅ 356 passed | After task 1; task 2 changes no frontend code |
+| Rendered checks (Playwright) | ✅ 96 passed | After task 1 |
+
+## Known Technical Debt
+
+- Hooks installed before this sprint keep the old wording until they are installed again. They still block on a secret file.
+- A rename or copy too long for one git command on Windows is reported as "Did not run".
+- Chat and Context Assembly, Chat and LLM, and LLM and Indexing import each other. They work, because each side imports a different file.
+
+## Deferred Work
+
+- **More search results in the space left:** 6 to 10 more expected files shown on the tuning questions. It would need its own measurement of answers.
+- **A larger budget:** a separate decision, as the design says. At 5,000 tokens it shows 1 more expected file.
+
+## Lessons Learned
+
+- Give every version the same freedom. The order in which code is added moved the result by as much as the difference being measured, so an order tried for one version must be tried for the others.

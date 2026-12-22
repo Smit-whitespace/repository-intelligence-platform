@@ -64,7 +64,7 @@ Measured on the 44 tuning questions (34 backend, 10 frontend), which expect 87 f
 | First used first, only from files not shown yet | – | 56 |
 | Smallest first, only from files not shown yet | – | 57 |
 
-With the same order on both sides the graph is 1 ahead or 1 behind. Its best version is 4 ahead of the test's "more search results", but level with that version's smallest-first order. So filling the space left looks useful, and the graph is not needed for it.
+**So the decision is close, not clear-cut.** Two graph versions would have passed against the test's "more search results" by 3 or 4 files if they had been chosen as the test: those that add code only from files not shown yet. Smallest first, from any file, would also have passed by 3. The version tested was fixed before the first run because the design adds used code from any file, and it was not swapped after the results were seen. When each side gets its best order, they are level at 57. Filling the space left looks useful; these numbers do not show that it takes a graph.
 
 **What this does not show.** It counts files shown, not better answers. A file counts even if only a few of its lines are shown. Whether more search results in the space left give better answers is not measured, and nothing in chat has changed.
 

@@ -468,6 +468,94 @@ BENCHMARKS: list[RetrievalTestCase] = [
         expected_concepts=["gitignore", "ignore rules", "pathspec"],
         expected_symbols=["RepositoryIgnoreRules"],
     ),
+    # ── Sprint 20: the frontend ─────────────────────────────────────────
+    RetrievalTestCase(
+        query="How does the code viewer take its colours from the app's theme?",
+        expected_file_paths=[
+            "frontend/src/features/code/monacoTheme.ts",
+            "frontend/src/features/code/monacoSetup.ts",
+            "frontend/src/theme/tokenColor.ts",
+        ],
+        expected_concepts=["Monaco", "colour token", "data theme"],
+        expected_symbols=["buildMonacoTheme", "followAppTheme", "tripletToHex"],
+    ),
+    RetrievalTestCase(
+        query="How does the Dashboard work out its language and largest file statistics?",
+        expected_file_paths=[
+            "frontend/src/features/dashboard/repositoryStats.ts",
+            "frontend/src/features/dashboard/DashboardPage.tsx",
+        ],
+        expected_concepts=["repository scan", "largest", "language"],
+        expected_symbols=["repositoryStats"],
+    ),
+    RetrievalTestCase(
+        query="How does the Dashboard know whether a project's index is up to date?",
+        expected_file_paths=[
+            "frontend/src/features/dashboard/indexingLabel.ts",
+            "frontend/src/features/dashboard/DashboardPage.tsx",
+            "frontend/src/lib/api/queries.ts",
+        ],
+        expected_concepts=["index state", "changed since indexing", "poll"],
+        expected_symbols=["indexingLabel", "useIndexStatus"],
+    ),
+    RetrievalTestCase(
+        query="How does the frontend send a request to the backend and handle the reply?",
+        expected_file_paths=[
+            "frontend/src/lib/api/httpClient.ts",
+            "frontend/src/lib/api/endpoints.ts",
+        ],
+        expected_concepts=["fetch", "authorization header", "401"],
+        expected_symbols=["request", "toApiError"],
+    ),
+    RetrievalTestCase(
+        query="How does a file open in the code panel show the new text after an edit is applied?",
+        expected_file_paths=[
+            "frontend/src/stores/uiStore.ts",
+            "frontend/src/lib/api/queries.ts",
+        ],
+        expected_concepts=["apply", "rollback", "read again"],
+        expected_symbols=["reloadIfShown", "useProposalAction"],
+    ),
+    RetrievalTestCase(
+        query="How is the Markdown in a chat answer turned into headings, lists and code blocks?",
+        expected_file_paths=["frontend/src/features/chat/MarkdownMessage.tsx"],
+        expected_concepts=["code block", "heading", "inline code"],
+        expected_symbols=["MarkdownMessage", "parseMarkdown"],
+    ),
+    RetrievalTestCase(
+        query="How does the code panel jump to the line it was opened at and mark it?",
+        expected_file_paths=[
+            "frontend/src/features/code/MonacoView.tsx",
+            "frontend/src/features/code/CodePanel.tsx",
+        ],
+        expected_concepts=["reveal", "decoration", "line number"],
+        expected_symbols=["MonacoView", "revealLine"],
+    ),
+    RetrievalTestCase(
+        query="How does the conversation on screen grow while an answer is still arriving?",
+        expected_file_paths=["frontend/src/stores/chatStore.ts"],
+        expected_concepts=["append", "streaming", "message"],
+        expected_symbols=["useChatStore", "appendAssistantChunk"],
+    ),
+    RetrievalTestCase(
+        query="What frame surrounds every page of the app, and how does it pick which page to show?",
+        expected_file_paths=[
+            "frontend/src/components/layout/AppShell.tsx",
+            "frontend/src/components/layout/Rail.tsx",
+            "frontend/src/app/router/router.tsx",
+        ],
+        expected_concepts=["route", "navigation", "sign in"],
+        expected_symbols=["AppShell", "Rail", "router"],
+    ),
+    RetrievalTestCase(
+        query="Why does the app wait for the sign-in link before it draws anything?",
+        expected_file_paths=[
+            "frontend/src/app/bootstrap.ts",
+            "frontend/src/app/main.tsx",
+        ],
+        expected_concepts=["first render", "token", "sign in"],
+        expected_symbols=["bootstrap", "signInFromUrl"],
+    ),
 ]
 
 __all__ = [

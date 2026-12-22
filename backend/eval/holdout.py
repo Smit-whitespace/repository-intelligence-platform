@@ -240,9 +240,92 @@ HOLDOUT: list[RetrievalTestCase] = [
         expected_file_paths=["frontend/src/features/editing/commandLine.ts"],
         expected_concepts=["quotes", "argument", "shell"],
     ),
+    RetrievalTestCase(
+        query="What does the user see instead of a blank page when a screen crashes?",
+        expected_file_paths=["frontend/src/components/common/ErrorBoundary.tsx"],
+        expected_concepts=["error", "refresh", "something went wrong"],
+    ),
+    RetrievalTestCase(
+        query="How do the pop-up notifications get the look of the current theme?",
+        expected_file_paths=["frontend/src/app/providers/AppToaster.tsx"],
+        expected_concepts=["toast", "unstyled", "dark"],
+    ),
+    RetrievalTestCase(
+        query="How does the Settings page let me copy the setup for connecting an agent to the open project?",
+        expected_file_paths=[
+            "frontend/src/features/settings/McpSection.tsx",
+            "frontend/src/components/ui/CopyBlock.tsx",
+        ],
+        expected_concepts=["clipboard", "command", "copied"],
+    ),
+    RetrievalTestCase(
+        query="How does the Settings page present the scores of saved accuracy runs?",
+        expected_file_paths=["frontend/src/features/settings/AccuracySection.tsx"],
+        expected_concepts=["metric", "percent", "retrieval"],
+    ),
+    RetrievalTestCase(
+        query="How does the app work out which line to open a changed file at from a proposal's diff?",
+        expected_file_paths=["frontend/src/features/editing/firstChangedLine.ts"],
+        expected_concepts=["hunk", "header", "first"],
+    ),
+    RetrievalTestCase(
+        query="What does the Projects page show for a recent project whose folder is gone?",
+        expected_file_paths=["frontend/src/features/projects/ProjectsPage.tsx"],
+        expected_concepts=["missing", "disabled", "remove"],
+    ),
+    RetrievalTestCase(
+        query="How does the API decide which HTTP status an error becomes?",
+        expected_file_paths=["backend/app/api/exception_handlers.py"],
+        expected_concepts=["exception", "subclass", "detail"],
+    ),
+    RetrievalTestCase(
+        query="How does an error reach the browser when an answer has already started streaming?",
+        expected_file_paths=["backend/app/api/routes/chat.py"],
+        expected_concepts=["error event", "status", "server sent"],
+    ),
+    RetrievalTestCase(
+        query="How are Python classes and functions found by name, and when is a file parsed again?",
+        expected_file_paths=["backend/app/workspace/symbols.py"],
+        expected_concepts=["ast", "cache", "modification time"],
+    ),
+    RetrievalTestCase(
+        query="How does the commit check tell a real key from a made-up placeholder?",
+        expected_file_paths=["backend/app/review/values.py"],
+        expected_concepts=["placeholder", "shape", "pattern"],
+    ),
+    RetrievalTestCase(
+        query="How does each project get its own vector database, and what happens before it is indexed?",
+        expected_file_paths=["backend/app/indexing/store_resolver.py"],
+        expected_concepts=["project root", "cached", "none"],
+    ),
+    RetrievalTestCase(
+        query="How does the commit check understand renamed, deleted and binary files in git's output?",
+        expected_file_paths=["backend/app/review/diff.py"],
+        expected_concepts=["hunk", "rename", "binary"],
+    ),
 ]
+
+HOLDOUT_SPRINT_20: frozenset[str] = frozenset(
+    {
+        "What does the user see instead of a blank page when a screen crashes?",
+        "How do the pop-up notifications get the look of the current theme?",
+        "How does the Settings page let me copy the setup for connecting an agent to the open project?",
+        "How does the Settings page present the scores of saved accuracy runs?",
+        "How does the app work out which line to open a changed file at from a proposal's diff?",
+        "What does the Projects page show for a recent project whose folder is gone?",
+        "How does the API decide which HTTP status an error becomes?",
+        "How does an error reach the browser when an answer has already started streaming?",
+        "How are Python classes and functions found by name, and when is a file parsed again?",
+        "How does the commit check tell a real key from a made-up placeholder?",
+        "How does each project get its own vector database, and what happens before it is indexed?",
+        "How does the commit check understand renamed, deleted and binary files in git's output?",
+    },
+)
+"""The questions added in Sprint 20, written before any search was run on
+them. Report them apart: the 40 before them have been looked at since."""
 
 __all__ = [
     "HOLDOUT",
     "HOLDOUT_ORIGINAL_COUNT",
+    "HOLDOUT_SPRINT_20",
 ]

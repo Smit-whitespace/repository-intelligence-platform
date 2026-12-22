@@ -16,7 +16,7 @@ from app.core.security.secret_files import is_secret_like_name
 from app.core.storage.locations import is_protected_path
 from app.core.tokens import count_tokens
 from app.review.diff import DiffLine, FileDiff, Hunk, parse_diff
-from app.review.git import list_staged, repo_root, staged_diff
+from app.review.git import StagedPath, is_secret_staged, list_staged, repo_root, staged_diff
 from app.review.opinion.masking import mask_hunk, mask_path
 from app.review.opinion.models import (
     Change,
@@ -26,7 +26,6 @@ from app.review.opinion.models import (
     LeftOutReason,
 )
 from app.review.paths import classify_path, is_generated_path
-from app.review.secrets import is_secret_staged
 
 CONTEXT_LINES = 12
 MAX_EXCERPT_LINES = 12
@@ -196,17 +195,16 @@ def _gather(repo: Path) -> tuple[list[FileDiff], list[LeftOut]]:
     """Read the staged diff. Secret-like paths are listed, never requested."""
 
     root = repo_root(repo)
-    exclude: list[str] = []
+    staged = list_staged(root)
+    protected: list[StagedPath] = []
     left_out: list[LeftOut] = []
-    for item in list_staged(root):
-        secret = is_secret_staged(item)
-        if secret or _is_protected(item.path, item.old_path):
-            exclude.append(item.path)
-            if item.old_path is not None:
-                exclude.append(item.old_path)
-            reason = LeftOutReason.SECRET if secret else LeftOutReason.PROTECTED
-            left_out.append(LeftOut(path=item.path, reason=reason))
-    files = parse_diff(staged_diff(root, exclude, CONTEXT_LINES))
+    for item in staged:
+        if is_secret_staged(item):
+            left_out.append(LeftOut(path=item.path, reason=LeftOutReason.SECRET))
+        elif _is_protected(item.path, item.old_path):
+            protected.append(item)
+            left_out.append(LeftOut(path=item.path, reason=LeftOutReason.PROTECTED))
+    files = parse_diff(staged_diff(root, staged, CONTEXT_LINES, leave_out=protected))
     return files, left_out
 
 

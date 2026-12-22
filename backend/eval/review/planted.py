@@ -14,6 +14,7 @@ from pathlib import Path
 
 from app.review.engine import review_staged
 from app.review.git import run_git
+from eval.review.history import require_complete
 
 _IDENTITY = ["-c", "user.name=planted", "-c", "user.email=planted@example.invalid"]
 _PLAIN = ["-c", "core.autocrlf=false", "-c", "commit.gpgsign=false"]
@@ -412,7 +413,7 @@ def _found_ids(case: PlantedCase) -> frozenset[str]:
             _git(root, ["add", "-A"])
             report = review_staged(root, block=False, accept_reviewed=False)
 
-    return frozenset(item.finding.check_id for item in report.findings)
+    return frozenset(item.finding.check_id for item in require_complete(report).findings)
 
 
 def run_planted(cases: tuple[PlantedCase, ...] = PLANTED) -> PlantedResult:

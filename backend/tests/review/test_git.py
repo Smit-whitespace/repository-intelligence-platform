@@ -7,6 +7,7 @@ from typing import Any
 import pytest
 
 from app.review import git as review_git
+from app.review.diff import parse_diff
 from app.review.git import (
     GitError,
     StagedPath,
@@ -38,7 +39,7 @@ def test_unborn_head_lists_and_diffs(git_repo: Path) -> None:
     _git(git_repo, "add", "a.py")
 
     assert list_staged(git_repo) == [StagedPath("a.py", "A", None)]
-    assert "+print(1)" in staged_diff(git_repo, [])
+    assert "+print(1)" in staged_diff(git_repo, list_staged(git_repo))
 
 
 def test_rename_carries_old_path(git_repo: Path) -> None:
@@ -71,7 +72,7 @@ def test_secret_content_never_requested(
     monkeypatch.setattr(review_git.subprocess, "run", recording)
 
     staged = list_staged(git_repo)
-    diff = staged_diff(git_repo, [".env"])
+    diff = staged_diff(git_repo, staged)
 
     assert ".env" in [entry.path for entry in staged]
     assert "+print(2)" in diff
@@ -118,8 +119,7 @@ def test_repo_config_cannot_run_commands(git_repo: Path, tmp_path: Path) -> None
     ext_marker.unlink(missing_ok=True)
     fsm_marker.unlink(missing_ok=True)
 
-    staged_diff(git_repo, [])
-    list_staged(git_repo)
+    staged_diff(git_repo, list_staged(git_repo))
 
     assert not ext_marker.exists()
     assert not fsm_marker.exists()
@@ -239,3 +239,181 @@ def test_the_command_still_honours_the_index_of_git_commit_a(
     assert main(["review", "--staged", "--json"]) == 0
 
     assert json.loads(capfd.readouterr().out)["checked_files"] == 1
+
+
+def test_a_command_that_is_too_long_is_not_a_missing_git(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def too_long(*args: Any, **kwargs: Any) -> Any:
+        error = FileNotFoundError("the filename or extension is too long")
+        setattr(error, "winerror", 206)
+        raise error
+
+    monkeypatch.setattr(review_git.subprocess, "run", too_long)
+
+    with pytest.raises(GitError, match="^the git command was too long$"):
+        run_git(tmp_path, ["status"])
+
+
+CANARY = "RIP_CANARY_" + "5c1e77"
+
+
+def _write(repo: Path, files: dict[str, str]) -> None:
+    for name, text in files.items():
+        (repo / name).parent.mkdir(parents=True, exist_ok=True)
+        (repo / name).write_text(text, encoding="utf-8")
+
+
+@pytest.fixture
+def recorded(monkeypatch: pytest.MonkeyPatch) -> list[tuple[list[str], bytes]]:
+    """Every command RIP gives to git, with its output."""
+
+    calls: list[tuple[list[str], bytes]] = []
+    real_run = subprocess.run
+
+    def recording(*args: Any, **kwargs: Any) -> Any:
+        result = real_run(*args, **kwargs)
+        if not any(value == "-C" for value in args[0][:2]):  # not the test's own git
+            calls.append((args[0], result.stdout))
+        return result
+
+    monkeypatch.setattr(review_git.subprocess, "run", recording)
+    return calls
+
+
+def _pathspec_length(command: list[str]) -> int:
+    return sum(len(argument) + 1 for argument in command[command.index("--") + 1 :])
+
+
+def test_batches_read_every_allowed_path_and_no_secret(
+    git_repo: Path, monkeypatch: pytest.MonkeyPatch, recorded: list[tuple[list[str], bytes]]
+) -> None:
+    monkeypatch.setattr(review_git, "MAX_PATHSPEC_CHARACTERS", 200)
+    names = [f"src/module{n:02}.py" for n in range(20)] + ["odd [a].py"]
+    secrets = {f"certs/area{n}/server.pem": CANARY for n in range(20)}
+    _write(git_repo, {**{name: f"x = '{name}'\n" for name in names}, **secrets})
+    _git(git_repo, "add", ".")
+    staged = list_staged(git_repo)
+    recorded.clear()
+
+    files = parse_diff(staged_diff(git_repo, staged))
+
+    assert sorted(file.path for file in files) == sorted(names)
+    assert len(recorded) > 1
+    assert all(_pathspec_length(command) <= 200 for command, _ in recorded)
+    assert all(CANARY.encode() not in output for _, output in recorded)
+
+
+def test_batches_keep_renames_together(
+    git_repo: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def body(name: str) -> str:
+        return "".join(f"{name}_{n} = {n}\n" for n in range(12))
+
+    _write(git_repo, {f"old{n}.py": body(f"v{n}") for n in range(8)})
+    _write(git_repo, {"source.py": body("source")})
+    _git(git_repo, "add", ".")
+    _git(git_repo, "commit", "-q", "-m", "base")
+    for n in range(8):
+        (git_repo / f"zone{n}").mkdir()
+        _git(git_repo, "mv", f"old{n}.py", f"zone{n}/new.py")
+    # Two copies of one changed file: all three belong in one batch.
+    _write(
+        git_repo,
+        {
+            "source.py": body("source") + "more = 1\n",
+            "a_copy.py": body("source") + "a = 1\n",
+            "z_copy.py": body("source") + "z = 1\n",
+            **{f"keys/{n}.pem": CANARY for n in range(20)},
+        },
+    )
+    _git(git_repo, "add", ".")
+    staged = list_staged(git_repo)
+    expected = {item.path: item.old_path for item in staged if not item.path.endswith(".pem")}
+    assert [old for old in expected.values()].count("source.py") == 2
+    monkeypatch.setattr(review_git, "MAX_PATHSPEC_CHARACTERS", 120)
+
+    files = parse_diff(staged_diff(git_repo, staged))
+
+    renamed = {file.path: file.old_path for file in files if file.path.startswith("zone")}
+    assert renamed == {f"zone{n}/new.py": f"old{n}.py" for n in range(8)}
+    assert {file.path for file in files} == set(expected)
+    # A copy adds nothing but its own changes: git still saw where it came from.
+    added = {
+        file.path: sum(line.side == "added" for hunk in file.hunks for line in hunk.lines)
+        for file in files
+    }
+    assert added["a_copy.py"] == added["z_copy.py"] == 1
+
+
+def test_only_secret_files_in_batches_asks_git_for_nothing(
+    git_repo: Path, monkeypatch: pytest.MonkeyPatch, recorded: list[tuple[list[str], bytes]]
+) -> None:
+    monkeypatch.setattr(review_git, "MAX_PATHSPEC_CHARACTERS", 50)
+    _write(git_repo, {f"certs/{n}.pem": CANARY for n in range(5)})
+    _git(git_repo, "add", ".")
+    staged = list_staged(git_repo)
+    recorded.clear()
+
+    assert staged_diff(git_repo, staged) == ""
+    assert recorded == []
+
+
+@pytest.mark.parametrize("secret_first", [True, False])
+def test_batches_never_read_a_secret_below_a_path_that_was_or_is_a_file(
+    git_repo: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    recorded: list[tuple[list[str], bytes]],
+    secret_first: bool,
+) -> None:
+    # git reads a path as a folder too: ``conf`` also names ``conf/.env``.
+    folder = {"conf/.env": f"TOKEN={CANARY}\n"}
+    file = {"conf": "plain text\n"}
+    before, after = (folder, file) if secret_first else (file, folder)
+    _write(git_repo, before)
+    _git(git_repo, "add", ".")
+    _git(git_repo, "commit", "-q", "-m", "base")
+    _git(git_repo, "rm", "-r", "-q", "conf")
+    _write(git_repo, after)
+    _git(git_repo, "add", ".")
+    staged = list_staged(git_repo)
+    monkeypatch.setattr(review_git, "MAX_PATHSPEC_CHARACTERS", 10)
+    recorded.clear()
+
+    files = parse_diff(staged_diff(git_repo, staged))
+
+    assert [item.path for item in files] == ["conf"]
+    assert recorded and all(CANARY.encode() not in output for _, output in recorded)
+
+
+def test_batches_leave_out_the_old_name_of_a_file_renamed_to_a_secret(
+    git_repo: Path, monkeypatch: pytest.MonkeyPatch, recorded: list[tuple[list[str], bytes]]
+) -> None:
+    monkeypatch.setattr(review_git, "MAX_PATHSPEC_CHARACTERS", 10)
+    _write(git_repo, {"a.py": "x = 1\n"})
+    _git(git_repo, "add", "a.py")
+    staged = [
+        *list_staged(git_repo),
+        StagedPath(".env", "R100", "config.txt"),
+        StagedPath("b.txt", "C100", "config.txt"),
+    ]
+    recorded.clear()
+
+    staged_diff(git_repo, staged)
+
+    asked = [command[command.index("--") + 1 :] for command, _ in recorded]
+    assert asked == [[":(literal)a.py"], [":(literal)b.txt"]]
+
+
+def test_leave_out_is_honoured_with_and_without_batches(
+    git_repo: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _write(git_repo, {"a.py": "x = 1\n", "b.py": "y = 1\n"})
+    _git(git_repo, "add", ".")
+    staged = list_staged(git_repo)
+    left = [item for item in staged if item.path == "b.py"]
+
+    for limit in (20_000, 10):
+        monkeypatch.setattr(review_git, "MAX_PATHSPEC_CHARACTERS", limit)
+        files = parse_diff(staged_diff(git_repo, staged, leave_out=left))
+        assert [file.path for file in files] == ["a.py"]

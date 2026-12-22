@@ -28,6 +28,16 @@ class ReviewedFinding:
 
 
 @dataclass(frozen=True)
+class NotRun:
+    """A check that could not finish."""
+
+    check: str
+    reason: str
+    """The exception's type name or a fixed sentence, never the exception's
+    message: that could quote the staged code."""
+
+
+@dataclass(frozen=True)
 class ReviewReport:
     findings: tuple[ReviewedFinding, ...]
     checked_files: int
@@ -42,6 +52,8 @@ class ReviewReport:
     """Added lines over 1,000 characters that the code checks skipped, as
     (path, staged line number). Listed by location only: the content could
     hold anything, a secret included, so it is never printed."""
+    not_run: tuple[NotRun, ...] = ()
+    """The checks that could not finish, so "0 findings" is never a pass."""
 
     @property
     def long_lines_skipped(self) -> int:
@@ -49,7 +61,11 @@ class ReviewReport:
 
     @property
     def exit_code(self) -> int:
-        return 1 if any(item.blocks for item in self.findings) else 0
+        """1 if anything blocks, else 2 if a check did not run, else 0."""
+
+        if any(item.blocks for item in self.findings):
+            return 1
+        return 2 if self.not_run else 0
 
 
 def safe_text(text: str) -> str:
@@ -114,6 +130,12 @@ def render_text(report: ReviewReport) -> str:
         out.append("Self-accepted in this commit")
         out.extend(_row(item, width) for item in accepted_items)
     if report.findings:
+        out.append("")
+    if report.not_run:
+        out.extend(
+            f"Did not run: {terminal_text(item.check)} ({terminal_text(item.reason)})"
+            for item in report.not_run
+        )
         out.append("")
 
     total = len(report.findings)
@@ -185,6 +207,10 @@ def render_json(report: ReviewReport, extra: dict[str, object] | None = None) ->
             {"path": safe_text(path), "line": line} for path, line in report.long_lines
         ],
         "long_lines_skipped": report.long_lines_skipped,
+        "not_run": [
+            {"check": safe_text(item.check), "reason": safe_text(item.reason)}
+            for item in report.not_run
+        ],
         "notes": report.notes,
         "seconds": round(report.seconds, 3),
         "blocking_requested": report.blocking_requested,

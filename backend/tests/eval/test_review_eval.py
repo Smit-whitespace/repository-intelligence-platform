@@ -215,3 +215,15 @@ def test_unlabelled_findings_are_detected() -> None:
 
     assert missing == [("aaa", "k2"), ("bbb", "k1")]
     assert unlabelled(result, {"aaa": {"k1": "real", "k2": "false"}, "bbb": {"k1": "real"}}) == []
+
+
+def test_a_crashed_check_stops_the_measurement(monkeypatch: pytest.MonkeyPatch) -> None:
+    from app.review import engine
+
+    def explode(*args: object, **kwargs: object) -> None:
+        raise ValueError("boom")
+
+    monkeypatch.setattr(engine, "check_weakening", explode)
+
+    with pytest.raises(RuntimeError, match=r"weakened tests and errors \(ValueError\)"):
+        run_planted(PLANTED[:1])

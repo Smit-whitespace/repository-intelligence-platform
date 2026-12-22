@@ -5,7 +5,7 @@ from pathlib import PurePosixPath
 
 from app.core.security.secret_files import is_secret_like_name
 from app.review.diff import DiffLine, FileDiff
-from app.review.git import StagedPath
+from app.review.git import StagedPath, is_secret_staged
 from app.review.models import Finding
 from app.review.paths import classify_path
 from app.review.values import (
@@ -26,15 +26,6 @@ def _added_lines(file: FileDiff) -> Iterator[DiffLine]:
         for line in hunk.lines:
             if line.side == "added":
                 yield line
-
-
-def is_secret_staged(item: StagedPath) -> bool:
-    """True when the path, or the path a rename or copy came from, is secret-like."""
-
-    return is_secret_like_name(PurePosixPath(item.path).name) or (
-        item.old_path is not None
-        and is_secret_like_name(PurePosixPath(item.old_path).name)
-    )
 
 
 def check_secret_files(staged: list[StagedPath]) -> list[Finding]:

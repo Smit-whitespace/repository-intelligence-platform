@@ -204,3 +204,37 @@ def test_render_json_ends_with_one_new_line() -> None:
 
     assert plain.endswith("}\n") and not plain.endswith("\n\n")
     assert extra.endswith("}\n") and not extra.endswith("\n\n")
+
+
+def test_checks_that_did_not_run_are_shown_after_the_findings_and_in_json() -> None:
+    from dataclasses import replace
+
+    from app.review.report import NotRun
+
+    report = replace(
+        _report(), not_run=(NotRun("example files", "ValueError"), NotRun("file\x1b[2K", "x"))
+    )
+
+    text = render_text(report)
+
+    assert "Did not run: example files (ValueError)\n" in text
+    assert text.index("RIP-") < text.index("Did not run: example files")
+    assert "\x1b" not in text
+    assert json.loads(render_json(report))["not_run"][0] == {
+        "check": "example files",
+        "reason": "ValueError",
+    }
+    assert json.loads(render_json(_report()))["not_run"] == []
+
+
+def test_exit_code_when_a_check_did_not_run() -> None:
+    from app.review.report import NotRun
+
+    not_run = (NotRun("file counts", "ValueError"),)
+    report = ReviewReport(
+        findings=(), checked_files=0, changed_lines=0, not_checked={}, notes=0, seconds=0.0,
+        not_run=not_run,
+    )
+
+    assert report.exit_code == 2
+    assert "nothing was blocked" not in render_text(report)

@@ -284,6 +284,13 @@ export function Checks({ checks, root }: { checks: ReviewChecks; root: string })
       <h2 id="review-findings" className="text-sm font-semibold text-foreground">
         Pattern findings
       </h2>
+      {checks.not_run.length ? (
+        <ul className="space-y-1 rounded-[var(--radius-sm)] border border-warning/40 bg-warning/10 px-4 py-3 text-sm text-warning">
+          {checks.not_run.map((item) => (
+            <li key={item.check}>{`Did not run: ${item.check} (${item.reason})`}</li>
+          ))}
+        </ul>
+      ) : null}
       <p className="text-xs text-muted-foreground">
         {`${formatCount(checks.findings.length, "finding")}. Checked ${formatCount(checks.checked_files, "file")}, ${formatCount(checks.changed_lines, "changed line")}.`}
       </p>

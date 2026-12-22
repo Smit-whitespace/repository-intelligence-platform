@@ -202,8 +202,12 @@ def test_hook_fails_open_when_rip_errors(
     result = _run_hook(hook, repo)
 
     assert result.returncode == 0
-    assert "RIP's check did not run" in result.stderr
-    assert f"exit status {status}" in result.stderr
+    if status == 3:
+        assert "RIP's check did not run" in result.stderr
+        assert "(exit status 3)" in result.stderr
+    else:
+        assert f"RIP could not finish every check (exit status {status})" in result.stderr
+        assert "did not run" not in result.stderr
     assert "--install-hook" in result.stderr
     assert "allowed to continue" in result.stderr
 
@@ -231,8 +235,7 @@ def test_hook_fails_open_on_real_git_error(
     result = _run_hook(hook, repo, GIT_INDEX_FILE=str(broken_index))
 
     assert result.returncode == 0
-    assert "RIP's check did not run" in result.stderr
-    assert "exit status 2" in result.stderr
+    assert "RIP could not finish every check (exit status 2)" in result.stderr
 
 
 @needs_sh
@@ -244,7 +247,7 @@ def test_git_commit_through_hook(
     stage({"a.py": "x = 1\n"})
     passed = _commit(repo)
     assert passed.returncode == 0, passed.stderr
-    assert "RIP's check did not run" in passed.stderr
+    assert "RIP could not finish every check (exit status 2)" in passed.stderr
 
     # The real RIP blocks a staged secret file.
     install_hook(repo, block=True, python=Path(sys.executable))
@@ -325,3 +328,54 @@ def test_launcher_exits_3_even_with_repository_app_cli(
     assert result.returncode == 0
     assert "SHADOW-MARKER" not in result.stdout + result.stderr
     assert "could not be imported" in result.stderr
+
+
+def _python_with_a_crashing_check(tmp_path: Path) -> Path:
+    """An ``sh`` wrapper around this interpreter: it takes the hook's own
+    arguments and runs its launcher after replacing ``check_weakening``."""
+
+    driver = tmp_path / "crashing.py"
+    driver.write_text(
+        "import sys\n"
+        "from app.review import engine\n"
+        "def crash(*args, **kwargs):\n"
+        "    raise RuntimeError('boom')\n"
+        "engine.check_weakening = crash\n"
+        "launcher = sys.argv[3]\n"  # -I -c <launcher> review --staged
+        "sys.argv = ['-c', *sys.argv[4:]]\n"
+        "exec(launcher)\n",
+        encoding="utf-8",
+    )
+    wrapper = tmp_path / "crashing bin" / "python"
+    wrapper.parent.mkdir()
+    wrapper.write_text(
+        "#!/bin/sh\n"
+        f'exec "{Path(sys.executable).as_posix()}" -I "{driver.as_posix()}" "$@"\n',
+        encoding="utf-8",
+        newline="\n",
+    )
+    wrapper.chmod(0o755)
+    return wrapper
+
+
+@needs_sh
+@pytest.mark.parametrize("block", [False, True])
+def test_commit_with_a_secret_file_is_refused_when_a_check_crashes(
+    repo: Path, stage: Callable[[dict[str, str]], None], tmp_path: Path, block: bool
+) -> None:
+    install_hook(repo, block=block, python=_python_with_a_crashing_check(tmp_path))
+    stage({"a.py": "x = 1\n"})
+    passed = _commit(repo)
+    assert passed.returncode == 0, passed.stderr  # it still fails open without one
+    assert "RIP could not finish every check (exit status 2)" in passed.stderr
+    assert "Did not run: weakened tests and errors (RuntimeError)" in passed.stdout + passed.stderr
+
+    stage({".env": _fake_secret()})
+    refused = _commit(repo)
+
+    assert refused.returncode != 0
+    assert "RIP-S3" in refused.stdout + refused.stderr
+    head = subprocess.run(
+        ["git", "log", "--format=%s"], cwd=repo, capture_output=True, text=True, check=True
+    )
+    assert head.stdout.splitlines() == ["change"]

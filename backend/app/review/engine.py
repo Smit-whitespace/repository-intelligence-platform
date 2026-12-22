@@ -5,7 +5,9 @@
 """
 
 import time
+from collections.abc import Callable
 from pathlib import Path, PurePosixPath
+from typing import NamedTuple
 
 from app.core.security.secret_files import is_example_name, is_secret_like_name
 from app.review.acceptance import AcceptanceNote, parse_notes
@@ -26,33 +28,63 @@ from app.review.paths import (
     is_long_line,
     long_added_lines,
 )
-from app.review.report import ReviewedFinding, ReviewReport
+from app.review.report import NotRun, ReviewedFinding, ReviewReport
 from app.review.secrets import (
     check_example_values,
     check_secret_files,
     check_test_secrets,
-    is_secret_staged,
 )
 from app.review.values import secret_values
 from app.review.weakening import check_weakening
 
 
+SKIPPED_FOR_SECRET = "a staged secret file already blocks this commit"
+"""Why a check that loads a parser is skipped when a secret file is staged."""
+
+
+def run_check[T](
+    name: str, check: Callable[[], T], not_run: list[NotRun], default: T
+) -> T:
+    """Run one check. If it fails, note that under ``name`` and return ``default``.
+
+    Only the exception's type is kept: its message could quote the staged code.
+    """
+
+    try:
+        return check()
+    except Exception as error:
+        if all(item.check != name for item in not_run):
+            not_run.append(NotRun(name, type(error).__name__))
+        return default
+
+
 def review_staged(repo: Path, *, block: bool, accept_reviewed: bool) -> ReviewReport:
+    """Review the staged changes.
+
+    Staged secret files are found from the paths alone, before git is asked for
+    anything else. From then on no failure leaves this function: a check that
+    fails is listed in ``not_run``, so it can never hide a secret file.
+    """
+
     started = time.perf_counter()
     root = repo_root(repo)
     staged = list_staged(root)
-    exclude: list[str] = []
-    for item in staged:
-        if is_secret_staged(item):
-            exclude.append(item.path)
-            if item.old_path is not None:
-                exclude.append(item.old_path)
-    files = parse_diff(staged_diff(root, exclude))
-    example_values = _example_values(root)
-    return review_parsed(
-        files,
-        staged,
+    secret_files = check_secret_files(staged)
+
+    not_run: list[NotRun] = []
+    files = run_check(
+        "reading the change", lambda: parse_diff(staged_diff(root, staged)), not_run, None
+    )
+    example_values: dict[str, str] = run_check(
+        "secrets in tests", lambda: _example_values(root), not_run, {}
+    )
+    return _review(
+        secret_files,
+        files or [],
+        # Nothing was checked if the change could not be read.
+        staged if files is not None else [],
         example_values,
+        not_run,
         block=block,
         accept_reviewed=accept_reviewed,
         seconds=time.perf_counter() - started,
@@ -68,36 +100,104 @@ def review_parsed(
     accept_reviewed: bool,
     seconds: float = 0.0,
 ) -> ReviewReport:
-    findings: list[Finding] = check_secret_files(staged)
-    findings += check_example_values(files)
-    findings += check_test_secrets(files, example_values)
-    findings += check_weakening(
-        files, commit_changes_non_test_code=_changes_non_test_code(files)
+    return _review(
+        check_secret_files(staged),
+        files,
+        staged,
+        example_values,
+        [],
+        block=block,
+        accept_reviewed=accept_reviewed,
+        seconds=seconds,
     )
 
+
+def _review(
+    secret_files: list[Finding],
+    files: list[FileDiff],
+    staged: list[StagedPath],
+    example_values: dict[str, str],
+    not_run: list[NotRun],
+    *,
+    block: bool,
+    accept_reviewed: bool,
+    seconds: float,
+) -> ReviewReport:
+    nothing: list[Finding] = []
+    findings = [
+        *secret_files,
+        *run_check(
+            "example files", lambda: check_example_values(files), not_run, nothing
+        ),
+        *run_check(
+            "secrets in tests",
+            lambda: check_test_secrets(files, example_values),
+            not_run,
+            nothing,
+        ),
+        *run_check(
+            "weakened tests and errors",
+            lambda: check_weakening(
+                files, commit_changes_non_test_code=_changes_non_test_code(files)
+            ),
+            not_run,
+            nothing,
+        ),
+    ]
+    # If the notes cannot be read, nothing counts as accepted.
+    reviewed, valid_notes = run_check(
+        "acceptance notes",
+        lambda: _apply_notes(findings, files, block=block, accept_reviewed=accept_reviewed),
+        not_run,
+        ([_reviewed(finding, None, block, accept_reviewed) for finding in findings], 0),
+    )
+    counts = run_check(
+        "file counts", lambda: _count(files, staged), not_run, _Counts(0, {}, (), 0, ())
+    )
+    return ReviewReport(
+        findings=tuple(reviewed),
+        checked_files=counts.checked,
+        changed_lines=counts.changed_lines,
+        not_checked=counts.not_checked,
+        generated=counts.generated,
+        long_lines=counts.long_lines,
+        not_run=tuple(not_run),
+        notes=valid_notes,
+        seconds=seconds,
+        blocking_requested=block,
+    )
+
+
+def _apply_notes(
+    findings: list[Finding], files: list[FileDiff], *, block: bool, accept_reviewed: bool
+) -> tuple[list[ReviewedFinding], int]:
+    """Match findings to acceptance notes; also returns the number of valid notes.
+
+    Invalid notes, and notes that match nothing, are added as findings."""
+
+    findings = list(findings)
     notes_by_path: dict[str, list[AcceptanceNote]] = {}
-    valid_notes = 0
     for file in files:
         if not _checks_examine(file):
             continue
         notes, invalid = parse_notes(file)
         notes_by_path[file.path] = notes
-        valid_notes += len(notes)
         findings += invalid
 
     by_path = {file.path: file for file in files}
     used: set[tuple[str, int]] = set()
-    reviewed_list: list[ReviewedFinding] = []
+    reviewed: list[ReviewedFinding] = []
     for finding in findings:
-        item = _review_finding(
-            finding,
-            by_path.get(finding.path),
-            notes_by_path.get(finding.path, []),
-            used,
-            block=block,
-            accept_reviewed=accept_reviewed,
+        note = (
+            _matching_note(
+                finding, by_path.get(finding.path), notes_by_path.get(finding.path, [])
+            )
+            if finding.can_accept
+            else None
         )
-        reviewed_list.append(item)
+        if note is not None:
+            used.add((finding.path, note.line))
+        reviewed.append(_reviewed(finding, note, block, accept_reviewed))
     for path, notes in notes_by_path.items():
         for note in notes:
             if (path, note.line) not in used:
@@ -110,49 +210,13 @@ def review_parsed(
                     informational=True,
                     can_accept=False,
                 )
-                reviewed_list.append(
-                    _review_finding(
-                        stray, None, [], used, block=block, accept_reviewed=accept_reviewed
-                    )
-                )
-    reviewed = tuple(reviewed_list)
-    checked, not_checked, generated = _file_counts(files, staged)
-    return ReviewReport(
-        findings=reviewed,
-        checked_files=checked,
-        changed_lines=sum(
-            1
-            for file in files
-            for hunk in file.hunks
-            for line in hunk.lines
-            if line.side != "context"
-        ),
-        not_checked=not_checked,
-        generated=generated,
-        long_lines=tuple(
-            (file.path, number)
-            for file in files
-            if _code_checks_examine(file)
-            for number in long_added_lines(file)
-        ),
-        notes=valid_notes,
-        seconds=seconds,
-        blocking_requested=block,
-    )
+                reviewed.append(_reviewed(stray, None, block, accept_reviewed))
+    return reviewed, sum(len(notes) for notes in notes_by_path.values())
 
 
-def _review_finding(
-    finding: Finding,
-    file: FileDiff | None,
-    notes: list[AcceptanceNote],
-    used: set[tuple[str, int]],
-    *,
-    block: bool,
-    accept_reviewed: bool,
+def _reviewed(
+    finding: Finding, note: AcceptanceNote | None, block: bool, accept_reviewed: bool
 ) -> ReviewedFinding:
-    note = _matching_note(finding, file, notes) if finding.can_accept else None
-    if note is not None:
-        used.add((finding.path, note.line))
     accepted = note is not None
     self_accepted = accepted  # every note is on an added line in this sprint
     blocks = finding.always_blocks or (
@@ -227,6 +291,36 @@ def _changes_non_test_code(files: list[FileDiff]) -> bool:
         ):
             return True
     return False
+
+
+class _Counts(NamedTuple):
+    checked: int
+    not_checked: dict[str, int]
+    generated: tuple[str, ...]
+    changed_lines: int
+    long_lines: tuple[tuple[str, int], ...]
+
+
+def _count(files: list[FileDiff], staged: list[StagedPath]) -> _Counts:
+    checked, not_checked, generated = _file_counts(files, staged)
+    return _Counts(
+        checked,
+        not_checked,
+        generated,
+        changed_lines=sum(
+            1
+            for file in files
+            for hunk in file.hunks
+            for line in hunk.lines
+            if line.side != "context"
+        ),
+        long_lines=tuple(
+            (file.path, number)
+            for file in files
+            if _code_checks_examine(file)
+            for number in long_added_lines(file)
+        ),
+    )
 
 
 def _file_counts(

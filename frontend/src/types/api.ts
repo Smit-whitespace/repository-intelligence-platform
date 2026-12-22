@@ -281,6 +281,8 @@ export type ReviewChecks = {
   generated: string[];
   long_lines: { path: string; line: number }[];
   long_lines_skipped: number;
+  /** Checks that could not finish; `reason` never quotes the staged code. */
+  not_run: { check: string; reason: string }[];
   seconds: number;
 };
 

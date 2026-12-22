@@ -7,13 +7,14 @@ environment is kept on purpose: ``GIT_INDEX_FILE`` is how
 ``git commit <path>`` points git at its temporary index.
 
 Content is requested in two steps. First the staged paths are listed by
-name only. Then the diff is requested with a pathspec excluding every
-secret-like path, so a secret file's content never reaches RIP.
+name only. Then the diff is requested with a pathspec that leaves out
+every secret-like path, so a secret file's content never reaches RIP.
 """
 
 import logging
 import os
 import subprocess
+from collections.abc import Collection, Iterable
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 
@@ -37,6 +38,13 @@ DIFF_OPTIONS = (
 )
 
 
+MAX_PATHSPEC_CHARACTERS = 20_000
+"""The most characters of paths on one git command line. Windows allows
+32,767 for the whole command."""
+
+_WINDOWS_COMMAND_TOO_LONG = 206
+
+
 class GitError(Exception):
     """Raised when git is missing or a git command fails.
 
@@ -56,6 +64,18 @@ class StagedPath:
 
     old_path: str | None
     """Where a renamed or copied path came from, otherwise ``None``."""
+
+    @property
+    def paths(self) -> tuple[str, ...]:
+        """Every path the change touches."""
+
+        return (self.path,) if self.old_path is None else (self.path, self.old_path)
+
+
+def is_secret_staged(item: StagedPath) -> bool:
+    """True when the path, or the path a rename or copy came from, is secret-like."""
+
+    return any(is_secret_like_name(PurePosixPath(path).name) for path in item.paths)
 
 
 REPOSITORY_VARIABLES = (
@@ -104,13 +124,18 @@ def run_git(
             capture_output=True,
             check=False,
         )
-    except FileNotFoundError:
+    except FileNotFoundError as error:
+        # Windows reports a command line that is too long as a missing file.
+        if getattr(error, "winerror", None) == _WINDOWS_COMMAND_TOO_LONG:
+            raise GitError("the git command was too long") from None
+
         if not repo.is_dir():
             raise GitError(f"{repo} is not a directory") from None
 
         raise GitError("git was not found on PATH") from None
     except OSError as error:
-        # PermissionError, a too-long command line, ...: name it, never crash.
+        # PermissionError, a too-long command line outside Windows, ...: name it,
+        # never crash.
         raise GitError(
             f"git could not be started ({type(error).__name__}: {error.strerror or 'unknown'})"
         ) from None
@@ -158,23 +183,112 @@ def list_staged(
 
 def staged_diff(
     repo: Path,
-    exclude: list[str],
+    staged: list[StagedPath],
     context: int = 3,
+    *,
+    leave_out: Collection[StagedPath] = (),
 ) -> str:
-    """Return the staged diff, leaving out the ``exclude`` paths.
+    """Return the diff of ``staged``, which is what ``list_staged`` returned.
 
-    ``context`` is the number of unchanged lines kept around each change.
-
-    Callers pass every secret-like path, so their content is never
-    requested from git.
+    Every secret-like path is left out, with the path a rename or copy came
+    from, so its content is never requested from git; ``leave_out`` names more
+    changes to treat the same way. ``context`` is the number of unchanged lines
+    kept around each change.
     """
 
+    left_out = {
+        path
+        for item in staged
+        if is_secret_staged(item) or item in leave_out
+        for path in item.paths
+    }
     args = ["diff", "--cached", f"-U{int(context)}", "-M", "-C", *DIFF_OPTIONS]
 
-    if exclude:
-        args.extend(["--", *(f":(exclude,literal){path}" for path in exclude)])
+    excluded = [_exclude(path) for path in sorted(left_out)]
 
-    return run_git(repo, args)
+    if not excluded:
+        return run_git(repo, args)
+
+    if _length(excluded) <= MAX_PATHSPEC_CHARACTERS:
+        return run_git(repo, [*args, "--", *excluded])
+
+    # Too many paths to leave out in one command: ask for the others by name.
+    return "".join(
+        run_git(repo, [*args, "--", *batch])
+        for batch in _batches(_allowed_pathspecs(staged, left_out))
+    )
+
+
+def _exclude(path: str) -> str:
+    return f":(exclude,literal){path}"
+
+
+def _length(arguments: Iterable[str]) -> int:
+    return sum(len(argument) + 1 for argument in arguments)
+
+
+def _allowed_pathspecs(
+    staged: list[StagedPath],
+    left_out: set[str],
+) -> list[list[str]]:
+    """The pathspecs that ask for each change that is not left out.
+
+    Changes joined by a rename or copy are one group: git only finds where a
+    file came from if both paths are in the same command.
+    """
+
+    # git reads a path as a folder too, so ``conf`` would also ask for
+    # ``conf/.env`` when a file was replaced by a folder or the other way round.
+    below: dict[str, list[str]] = {}
+
+    for path in sorted(left_out):
+        for parent in PurePosixPath(path).parents:
+            below.setdefault(str(parent), []).append(path)
+
+    groups: dict[str, list[str]] = {}
+
+    for item in staged:
+        if item.path in left_out:
+            continue
+
+        joined: list[str] = []
+
+        for path in item.paths:
+            if path not in left_out:
+                joined += [known for known in groups.get(path, [path]) if known not in joined]
+
+        for path in joined:
+            groups[path] = joined
+
+    unique = {id(group): group for group in groups.values()}
+
+    return [
+        [
+            *(f":(literal){path}" for path in group),
+            *(_exclude(path) for parent in group for path in below.get(parent, [])),
+        ]
+        for group in unique.values()
+    ]
+
+
+def _batches(groups: list[list[str]]) -> list[list[str]]:
+    """Join groups into batches of at most ``MAX_PATHSPEC_CHARACTERS``. A group
+    is never split, so one that is longer than that is a batch of its own."""
+
+    batches: list[list[str]] = []
+    length = 0
+
+    for group in groups:
+        added = _length(group)
+
+        if not batches or length + added > MAX_PATHSPEC_CHARACTERS:
+            batches.append([])
+            length = 0
+
+        batches[-1].extend(group)
+        length += added
+
+    return batches
 
 
 def read_staged_file(

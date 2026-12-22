@@ -17,7 +17,13 @@ from app.review.diff import FileDiff, parse_diff
 from app.review.engine import review_parsed
 from app.review.git import StagedPath
 from app.review.values import secret_values
-from eval.review.history import CommitResult, HistoryFinding, HistoryResult, finding_key
+from eval.review.history import (
+    CommitResult,
+    HistoryFinding,
+    HistoryResult,
+    finding_key,
+    require_complete,
+)
 
 EXTERNAL_DIR = Path(__file__).with_name("external")
 LABELS_NAME = "labels.json"
@@ -87,6 +93,7 @@ def _review_diff(path: Path) -> CommitResult:
         seconds=0.0,
     )
     seconds = time.perf_counter() - started
+    require_complete(report)
     findings = tuple(
         HistoryFinding(
             finding_key(f.check_id, f.path, f.line, f.side),

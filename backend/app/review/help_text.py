@@ -39,7 +39,8 @@ Asking a model (never in the hook):
   the process exits with 2 while the report's "exit_code" is still 0: the
   failure is in "opinion_error", and the pattern findings stand.
 
-Exit codes: 0 nothing blocks, 1 something blocks, 2 an error (the hook then
-says RIP's check did not run and lets the commit through), 130 stopped with
-Ctrl+C.
+Exit codes: 0 nothing blocks, 1 something blocks, 2 an error or a check that
+did not run while nothing blocks (the hook then says so and lets the commit
+through), 130 stopped with Ctrl+C. A staged secret file gives 1 even when
+another check fails.
 """

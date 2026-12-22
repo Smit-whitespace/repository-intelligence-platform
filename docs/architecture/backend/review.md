@@ -2,7 +2,7 @@
 
 > **Status:** Complete
 > **Sprint Introduced:** Sprint 16
-> **Last Updated:** Sprint 19
+> **Last Updated:** Sprint 20
 > **Reading Time:** 14 minutes
 > **Audience:** Backend contributors and developers who run `rip review`
 > **Prerequisites:** none
@@ -44,7 +44,13 @@ This gives RIP its own environment and a `rip` command that works in any git rep
 | `rip review --install-hook [--block]` | Installs the pre-commit hook |
 | `rip review --uninstall-hook` | Removes the hook RIP installed |
 
-Exit codes: `0` nothing blocks, `1` something blocks, `2` an error (the message says which, for example "not a git repository"), `130` stopped with Ctrl+C during a model review. With `--ask-model`, `2` is also the code when the model could not be asked and nothing else blocks; a blocking finding still gives `1`. Every error lands on `2`, including an unexpected exception or a broken install that cannot import the review code; the one-line message then names only the exception type, never file content. The pre-commit hook treats `2` as "RIP's check did not run" and lets the commit through (see [The pre-commit hook](#the-pre-commit-hook)).
+Exit codes: `0` nothing blocks, `1` something blocks, `2` an error (the message says which, for example "not a git repository") or a check that did not run while nothing blocks, `130` stopped with Ctrl+C during a model review. With `--ask-model`, `2` is also the code when the model could not be asked and nothing else blocks; a blocking finding still gives `1`. Every error lands on `2`, including an unexpected exception or a broken install that cannot import the review code; the one-line message then names only the exception type, never file content. The pre-commit hook treats `2` as "RIP could not finish every check" and lets the commit through (see [The pre-commit hook](#the-pre-commit-hook)).
+
+### When a check fails
+
+RIP looks for staged secret files right after listing the staged paths, before it asks git for anything else. **If one is staged the exit code is 1, whatever fails after that.** Every other check runs in its own error handler. One that fails is named in the output, `Did not run: weakened tests and errors (RuntimeError)`, with the error's type only, since its message could quote your code; the other checks still run. If the report itself cannot be shown and something blocks, RIP names each staged secret file on standard error and still exits with 1.
+
+If RIP cannot start, or git cannot list the staged paths, RIP does not know what is staged: it exits with `2` or `3` and the hook lets the commit through.
 
 ### What blocks
 
@@ -135,8 +141,9 @@ The lines above are an illustration of the layout; the exact message wording is 
 - **Line numbers.** Added lines cite the staged file. Removed lines cite the committed file and are marked "(removed)".
 - **Not checked.** Files with no rules (other languages, binary files) are counted with their extension, and generated or minified files are listed by path on their own line, "Not checked (generated or minified): …". Skipped long lines are listed by `path:line` on a line of their own, "Not checked (line over 1,000 characters): …", without their content. So "0 findings" is never shown for files RIP did not look at.
 - **Escaping.** A staged path is text anyone can choose. In the text output, control and format characters in paths, messages and reasons (C0, DEL and C1 controls, and Unicode categories Cc and Cf, including bidi overrides, plus line and paragraph separators) are shown as `\xNN` (up to U+00FF) or `\u{XXXX}`, so a file name cannot add, move or erase rows in a terminal. The JSON output gives them standard `\u` escapes.
+- **Did not run.** Each check that failed has a line `Did not run: <check> (<reason>)` after the findings. The Review page shows them above the finding count.
 - **Warn mode** says in its last lines that it only warned, because GUI git clients hide the output of a hook that succeeds.
-- **`--json`** gives the same data: for each finding `check_id`, `path`, `line`, `side`, `message`, `informational`, `accepted`, `self_accepted`, `reason` and `blocks`, plus `checked_files`, `changed_lines`, `not_checked`, `generated` (the generated files' paths), `long_lines` (`path` and `line` of each skipped long line), `long_lines_skipped` (their count), `notes`, `seconds`, `blocking_requested` and `exit_code`.
+- **`--json`** gives the same data: for each finding `check_id`, `path`, `line`, `side`, `message`, `informational`, `accepted`, `self_accepted`, `reason` and `blocks`, plus `checked_files`, `changed_lines`, `not_checked`, `generated` (the generated files' paths), `long_lines` (`path` and `line` of each skipped long line), `long_lines_skipped` (their count), `not_run` (`check` and `reason` of each check that failed), `notes`, `seconds`, `blocking_requested` and `exit_code`.
 
 ---
 
@@ -145,7 +152,7 @@ The lines above are an illustration of the layout; the exact message wording is 
 - **Subprocess only.** Git runs with an argument list, no shell, and `GIT_OPTIONAL_LOCKS=0`. The inherited environment is kept, including `GIT_INDEX_FILE`, which `git commit <path>` uses for its temporary index. Nothing in the repository or the index is modified.
 - **Repository settings cannot run commands or change the output format.** Every call passes `-c core.fsmonitor=false` and `-c core.quotepath=off`, and the diff calls pass `--no-ext-diff`, `--no-textconv`, `--no-color`, `--src-prefix=a/` and `--dst-prefix=b/`.
 - **Output is read as bytes** and decoded as UTF-8, replacing invalid bytes.
-- **Two steps.** First `git diff --cached --name-status -z -M -C` lists staged paths without any content. Then `git diff --cached -M -C` requests content, with a `:(exclude,literal)` pathspec for every secret-like path (and the old path of a rename or copy from one). A staged `.env` is reported by name, and its content never enters RIP; a test proves it.
+- **Two steps.** First `git diff --cached --name-status -z -M -C` lists staged paths without any content. Then `git diff --cached -M -C` requests content, with a `:(exclude,literal)` pathspec for every secret-like path (and the old path of a rename or copy from one). If those take more than 20,000 characters, too many for one Windows command line, RIP asks for the other paths by name (`:(literal)`) in several commands instead, keeping both paths of a rename or copy in the same one. A staged `.env` is reported by name, and its content never enters RIP; a test proves it.
 - **Example files** are read from the index with `git show :<path>`, only for example files, never for secret-like paths.
 - **Binary files and submodules** are skipped and counted as not checked.
 
@@ -166,8 +173,8 @@ rip review --uninstall-hook
 - It is installed where git looks for hooks (`git rev-parse --git-path hooks`), which handles worktrees and `core.hooksPath`.
 - The hook is a POSIX `sh` script, which git runs on every platform (Git for Windows bundles its own `sh`). It calls RIP's interpreter by the absolute path written in at install time, so it works from git's shell and from GUI clients that have no `PATH` set up. It runs `<python> -I -c '<launcher>' review --staged` (with `--block` if installed that way). The launcher is six lines of Python written into the hook: it imports `main` from `app.cli`, exits 3 if that raises `ImportError`, and otherwise exits with RIP's own code. The `-I` (isolated mode) matters: git runs hooks from the repository root, and without it Python would put that directory first on `sys.path`, so a repository with its own top-level `app/` package would shadow RIP, either failing to import or running the repository's code in place of RIP. Isolated mode ignores the current directory, `PYTHONPATH` and the user site-packages, so RIP must live in its own environment (`uv tool`, `pipx`, or a checkout's virtual environment), not in a `pip install --user`.
 - It never overwrites a hook it did not install: it refuses and prints the line to add to the existing hook. Uninstall removes only a hook carrying RIP's marker.
-- **It fails open.** Exit codes 0 and 1 pass through. If RIP's interpreter is gone (uninstalled, moved, upgraded), or RIP exits with any other code (an error is always 2), the hook prints that RIP's check did not run, with the exit status and how to reinstall, then lets the commit through, in warn and block mode alike. A broken tool must not stop every commit. That includes an interpreter whose `app` package is gone (a deleted checkout behind an editable install, a half-removed environment): the launcher exits 3 and the hook says RIP's package could not be imported. The cost is that such a commit goes unchecked; the message says so each time.
-- A staged secret file blocks in both modes. No GUI git client was tested.
+- **It fails open.** Exit codes 0 and 1 pass through. If RIP's interpreter is gone (uninstalled, moved, upgraded), or RIP exits with any other code (an error is always 2), the hook prints that RIP's check did not run or that RIP could not finish every check, with the exit status and how to reinstall, then lets the commit through, in warn and block mode alike. A broken tool must not stop every commit. That includes an interpreter whose `app` package is gone (a deleted checkout behind an editable install, a half-removed environment): the launcher exits 3 and the hook says RIP's package could not be imported. The cost is that such a commit goes unchecked; the message says so each time.
+- A staged secret file blocks in both modes, even when another check fails (see [When a check fails](#when-a-check-fails)). No GUI git client was tested.
 
 If you move RIP (reinstall the tool, recreate its environment), reinstall the hook so it points at the new interpreter.
 

@@ -50,6 +50,7 @@ const CHECKS = {
   generated: [],
   long_lines: [],
   long_lines_skipped: 0,
+  not_run: [],
   seconds: 0.1,
 };
 
@@ -173,6 +174,32 @@ describe("ReviewPage while it runs", () => {
 
     send("progress", { phase: "checking", number: 1, total: 2 });
     expect(screen.getByRole("status")).toHaveTextContent("Checking problem 1 of 2…");
+  });
+
+  it("names the checks that did not run, above the finding count", () => {
+    render(<ReviewPage />);
+    start();
+    send("checks", {
+      ...CHECKS,
+      findings: [],
+      not_run: [
+        { check: "weakened tests and errors", reason: "RuntimeError" },
+        { check: "file counts", reason: "ValueError" },
+      ],
+    });
+
+    const first = screen.getByText("Did not run: weakened tests and errors (RuntimeError)");
+    const count = screen.getByText(/^0 findings\. Checked/);
+    expect(screen.getByText("Did not run: file counts (ValueError)")).toBeInTheDocument();
+    expect(first.compareDocumentPosition(count) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
+  it("says nothing about checks that did not run when all of them ran", () => {
+    render(<ReviewPage />);
+    start();
+    send("checks", CHECKS);
+
+    expect(screen.queryByText(/Did not run/)).toBeNull();
   });
 
   it("opens the code panel at a finding's place", () => {

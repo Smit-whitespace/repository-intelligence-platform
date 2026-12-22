@@ -5,8 +5,9 @@ never loads the index, models or web server.
 
 The review code is imported inside ``main``: an import failure in a broken
 install is then caught like any other error and reported as exit code 2,
-which the pre-commit hook treats as "RIP did not run" and lets the commit
-through. Exit code 1 always means a real finding blocks.
+which the pre-commit hook treats as "RIP did not finish" and lets the commit
+through. Exit code 1 always means a real finding blocks, and it is kept when
+the report cannot be shown.
 """
 
 import argparse
@@ -20,6 +21,7 @@ if TYPE_CHECKING:
     from collections.abc import Generator
 
     from app.review.opinion.model_choice import ReviewModel
+    from app.review.report import ReviewReport
 
 __all__ = ["ACCEPT_REVIEWED_ENV", "main"]
 
@@ -147,7 +149,6 @@ def _run(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
     from app.review.engine import review_staged
     from app.review.git import hooks_dir, repo_root
     from app.review.hook import install_hook, uninstall_hook
-    from app.review.report import render_json, render_text
 
     if args.all and not args.ask_model:
         parser.error("--all only works with --ask-model")
@@ -184,11 +185,61 @@ def _run(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
         args.accept_reviewed or os.environ.get(ACCEPT_REVIEWED_ENV) == "1"
     )
     report = review_staged(Path.cwd(), block=args.block, accept_reviewed=accept_reviewed)
+    try:
+        return _show(args, report)
+    except Exception as error:
+        if report.exit_code != 1:
+            raise
+        _say_what_blocks(report, error)
+        return 1
+
+
+def _say_what_blocks(report: "ReviewReport", error: Exception) -> None:
+    """The report could not be shown, but the commit is blocked all the same:
+    name the staged secret files on stderr, if that still works."""
+
+    try:
+        from app.review.report import terminal_text
+
+        lines = [f"rip: the report could not be shown ({type(error).__name__})."]
+        lines += [
+            f"RIP-S3  {terminal_text(item.finding.path)}"
+            for item in report.findings
+            if item.finding.check_id == "RIP-S3"
+        ]
+        lines.append("The commit is blocked.")
+        sys.stderr.write("\n".join(lines) + "\n")
+        sys.stderr.flush()
+    except Exception:  # nothing more can be said; the exit code still blocks
+        pass
+    _drop_broken_streams()
+
+
+def _drop_broken_streams() -> None:
+    """Replace a standard stream that cannot be written to.
+
+    Python flushes both when it ends, and exits with 120 instead of our code if
+    that fails; the hook would then let the commit through.
+    """
+
+    try:
+        sys.stdout.flush()
+    except Exception:
+        sys.stdout = io.StringIO()
+    try:
+        sys.stderr.flush()
+    except Exception:
+        sys.stderr = io.StringIO()
+
+
+def _show(args: argparse.Namespace, report: "ReviewReport") -> int:
+    """Print the report, and the model's opinion if asked; returns the exit code."""
+
+    from app.review.report import render_json, render_text, safe_text, terminal_text
+
     if not args.ask_model:
         _write(render_json(report) if args.json else render_text(report))
         return report.exit_code
-
-    from app.review.report import safe_text, terminal_text
 
     if not args.json:
         _write(render_text(report))  # the pattern report comes first, before the model is asked

@@ -18,8 +18,8 @@ from pathlib import Path
 
 from app.review.diff import parse_diff
 from app.review.engine import review_parsed
-from app.review.git import StagedPath, run_git
-from app.review.secrets import is_secret_staged
+from app.review.git import StagedPath, is_secret_staged, run_git
+from app.review.report import ReviewReport
 
 EMPTY_TREE = "4b825dc642cb6eb9a060e54bf8d69288fbca4dd8"
 """Git's empty tree. A repository may not store this object, so the root
@@ -128,6 +128,16 @@ def _first_parent(repo: Path, commit: str) -> str:
     return fields[1] if len(fields) > 1 else EMPTY_TREE
 
 
+def require_complete(report: ReviewReport) -> ReviewReport:
+    """Stop the measurement if a check crashed: its findings would be missing,
+    which would look like a clean result."""
+
+    if report.not_run:
+        names = ", ".join(f"{item.check} ({item.reason})" for item in report.not_run)
+        raise RuntimeError(f"checks did not run: {names}")
+    return report
+
+
 def _review_commit(repo: Path, commit: str) -> CommitResult:
     parent = _first_parent(repo, commit)
     entries = _name_status(repo, parent, commit)
@@ -139,8 +149,8 @@ def _review_commit(repo: Path, commit: str) -> CommitResult:
 
     started = time.perf_counter()
     files = parse_diff(text)
-    report = review_parsed(
-        files, entries, {}, block=False, accept_reviewed=False, seconds=0.0
+    report = require_complete(
+        review_parsed(files, entries, {}, block=False, accept_reviewed=False, seconds=0.0)
     )
     seconds = time.perf_counter() - started
 

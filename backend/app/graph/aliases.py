@@ -4,14 +4,17 @@
 ``jsconfig.json``, with the files it extends and the projects it
 references. Where several projects have an alias, ``files`` and
 ``include`` say which one is for a file. ``tsconfig.py`` reads the files.
+The repository's own packages are told from installed ones by the names in
+its package.json files.
 No path leads out of the repository.
 
 Light: the commit hook loads this file.
 
 Known limits:
 
-- ``rootDirs``, ``imports`` in package.json and the packages of a
-  workspace are not looked at.
+- Which file an import of the repository's own package or of a ``#name``
+  means is not worked out, so it is listed as not followed. So is a
+  relative import that needs ``rootDirs``.
 - A path with a backslash is a problem, though TypeScript accepts it.
 - An alias that only a referenced project has is followed, though
   TypeScript would not. Bundlers often know such an alias.
@@ -22,7 +25,8 @@ from collections.abc import Callable, Collection, Iterable, Iterator, Mapping
 from dataclasses import dataclass
 
 from app.graph.edges import NotFollowed
-from app.graph.rules import matches
+from app.graph.packages import Packages, load_packages
+from app.graph.rules import compiled
 from app.graph.tsconfig import (
     CONFIG_DIR,
     ConfigFiles,
@@ -37,6 +41,10 @@ from app.graph.tsconfig import (
 _CONFIG_NAMES = ("tsconfig.json", "jsconfig.json")
 # In the last part of an ``include`` pattern, says that it is no folder.
 _NOT_A_FOLDER = re.compile(r"[.*?]")
+# In one ``include`` or ``exclude``.
+_MAX_PATTERNS = 1_000
+# A wildcard in ``include`` does not stand for these.
+_INSTALLED = {"node_modules", "bower_components", "jspm_packages"}
 
 
 class _PathMap:
@@ -111,17 +119,68 @@ def _put_in(
     return [path for path in paths if path is not None]
 
 
+class _FilePatterns:
+    """An ``include`` or ``exclude``, with patterns from the repository's root."""
+
+    def __init__(
+        self,
+        patterns: Iterable[str],
+    ) -> None:
+        self._patterns = tuple(patterns)
+        # Made when a file is first asked about, and then kept.
+        self._expressions: list[re.Pattern[str]] | None = None
+
+    def match(
+        self,
+        path: str,
+    ) -> bool:
+        return next(self._matching(path), None) is not None
+
+    def include(
+        self,
+        path: str,
+    ) -> bool:
+        """The same, but wildcards leave out what TypeScript never means."""
+
+        unusual = {
+            part
+            for part in path.split("/")
+            if part in _INSTALLED or part.startswith(".")
+        }
+
+        return any(
+            unusual.issubset(pattern.split("/")) for pattern in self._matching(path)
+        )
+
+    def _matching(
+        self,
+        path: str,
+    ) -> Iterator[str]:
+        if self._expressions is None:
+            self._expressions = [compiled(pattern) for pattern in self._patterns]
+
+        return (
+            pattern
+            for pattern, expression in zip(
+                self._patterns,
+                self._expressions,
+                strict=True,
+            )
+            if expression.fullmatch(path)
+        )
+
+
 @dataclass(frozen=True)
 class _Project:
     """One configuration, with what it takes from the files it extends."""
 
-    folder: str
     paths: _PathMap | None
     base: str | None
-    # Patterns from the repository's root; None if the setting is absent.
-    files: tuple[str, ...] | None
-    include: tuple[str, ...] | None
-    exclude: tuple[str, ...]
+    # Without either of these, a project is for its whole folder.
+    names_files: bool
+    files: frozenset[str]
+    include: _FilePatterns
+    exclude: _FilePatterns
     references: tuple[str, ...]
 
     def covers(
@@ -130,16 +189,12 @@ class _Project:
     ) -> bool:
         """Whether the configuration is meant for this file."""
 
-        if self.files is None and self.include is None:
-            # It is for its whole folder. One without any alias may only
-            # list references, and those are then asked.
-            return (self.paths is not None or self.base is not None) and (
-                path.startswith(f"{self.folder}/" if self.folder else "")
-            )
+        if not self.names_files and self.paths is None and self.base is None:
+            # It may only list references, and those are then asked.
+            return False
 
-        return path in (self.files or ()) or (
-            any(matches(pattern, path) for pattern in self.include or ())
-            and not any(matches(pattern, path) for pattern in self.exclude)
+        return path in self.files or (
+            self.include.include(path) and not self.exclude.match(path)
         )
 
 
@@ -160,9 +215,11 @@ class Aliases:
         self,
         projects: Mapping[str, _Project],
         problems: tuple[NotFollowed, ...] = (),
+        packages: Packages | None = None,
     ) -> None:
         self.problems = problems
 
+        self._packages = packages or Packages()
         self._projects = projects
         # The projects each nearest configuration leads to, itself first.
         self._groups: dict[str, tuple[_Project, ...]] = {}
@@ -186,10 +243,11 @@ class Aliases:
         importing: str,
         module: str,
     ) -> bool:
-        """Whether a pattern other than ``*`` is meant for ``module``.
+        """Whether ``module`` means code of the repository, found or not.
 
-        Such a name is a file of the project, even if there is none. Any
-        other name may be an installed package.
+        So does a name that a pattern other than ``*`` is meant for, and
+        one of the repository's own packages. Any other name may be an
+        installed package.
         """
 
         return self._find(importing, module)[1]
@@ -219,7 +277,7 @@ class Aliases:
             if found is not None:
                 return [*paths, *found], True
 
-        return paths, False
+        return paths, self._packages.has(importing, module)
 
     def _scope(
         self,
@@ -309,7 +367,7 @@ def load_aliases(
     paths: Collection[str],
     read: Callable[[str], str | None],
 ) -> Aliases:
-    """Read every configuration of the repository that ``paths`` lists.
+    """Read every tsconfig.json, jsconfig.json and package.json in ``paths``.
 
     ``read`` gives a file's text, or None if it cannot be read. It is
     asked once for each file, and only for files in ``paths``.
@@ -329,7 +387,9 @@ def load_aliases(
             projects[path] = loader.project(files.document(path))
             waiting.extend(projects[path].references)
 
-    return Aliases(projects, tuple(files.problems))
+    packages = load_packages(paths, files)
+
+    return Aliases(projects, files.problems, packages)
 
 
 class _Loader:
@@ -350,15 +410,61 @@ class _Loader:
         folder = document.folder
         base = self._base(settings, folder)
 
+        files = self._listed(settings, "files", folder)
+        include = self._listed(settings, "include", folder)
+        exclude = self._listed(settings, "exclude", folder)
+
+        if files is None and include is None:
+            include = [folder]
+
+        if exclude is None:
+            # What TypeScript writes is not its source.
+            exclude = [
+                place
+                for key in ("outDir", "declarationDir")
+                if (place := _place(settings.get(key), folder)) is not None
+            ]
+
         return _Project(
-            folder=folder,
             paths=self._path_map(settings, folder, base),
             base=base,
-            files=_patterns(settings, "files", folder),
-            include=_patterns(settings, "include", folder),
-            exclude=_patterns(settings, "exclude", folder) or (),
+            names_files="files" in settings or "include" in settings,
+            files=frozenset(files or ()),
+            include=_FilePatterns(
+                place
+                if _NOT_A_FOLDER.search(place.rpartition("/")[2])
+                and place != folder
+                else join(place, "**")
+                for place in include or ()
+            ),
+            exclude=_FilePatterns(
+                pattern
+                for place in exclude
+                for pattern in (place, join(place, "**"))
+            ),
             references=tuple(self._files.references(document)),
         )
+
+    def _listed(
+        self,
+        settings: Settings,
+        key: str,
+        config_dir: str,
+    ) -> list[str] | None:
+        """The paths in ``files``, ``include`` or ``exclude``."""
+
+        written, document = settings.get(key, (None, None))
+
+        if document is None or not isinstance(written, list):
+            return None
+
+        if key != "files" and len(written) > _MAX_PATTERNS:
+            self._files.too_many(document, key, _MAX_PATTERNS)
+            written = written[:_MAX_PATTERNS]
+
+        places = (_place((item, document), config_dir) for item in written)
+
+        return [place for place in places if place is not None]
 
     def _base(
         self,
@@ -473,40 +579,17 @@ class _Loader:
                 yield place
 
 
-def _patterns(
-    settings: Settings,
-    key: str,
+def _place(
+    setting: tuple[object, Document] | None,
     config_dir: str,
-) -> tuple[str, ...] | None:
-    """``files``, ``include`` or ``exclude``, as ``rules.matches`` takes them."""
+) -> str | None:
+    """The path a setting names, if it is one in the repository."""
 
-    written, document = settings.get(key, (None, None))
+    written, document = setting or (None, None)
 
-    if document is None or not isinstance(written, list):
+    if document is None or not isinstance(written, str):
         return None
 
-    patterns: list[str] = []
+    place = inside(*anchored(written, document.folder, config_dir))
 
-    for item in written:
-        place = (
-            inside(*anchored(item, document.folder, config_dir))
-            if isinstance(item, str)
-            else None
-        )
-
-        if place is None:
-            continue
-
-        place = place.rstrip("/")
-        last = place.rpartition("/")[2]
-
-        if key != "include" or _NOT_A_FOLDER.search(last):
-            patterns.append(place)
-
-        # A folder stands for all that is in it.
-        if key == "exclude" or (
-            key == "include" and not _NOT_A_FOLDER.search(last)
-        ):
-            patterns.append(join(place, "**"))
-
-    return tuple(patterns)
+    return None if place is None else place.rstrip("/")

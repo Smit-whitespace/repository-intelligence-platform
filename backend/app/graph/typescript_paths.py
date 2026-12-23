@@ -8,10 +8,11 @@ Known limits:
 
 - A name that an ordinary file imports and then exports is not followed
   beyond that file. In an ``index`` file it is.
-- Members of ``import * as ns`` and of ``require()`` are not followed
-  beyond the module.
 - ``main`` and ``types`` in the package.json of a folder are not read.
-- An import that starts with ``/`` or ``#`` counts as a package.
+- An import that starts with ``/`` is listed as not followed: which
+  folder it starts from depends on the server.
+- ``import * as ns`` or ``require()`` of an ``index`` file gives an edge
+  to that file only, also for the names used of it.
 """
 
 from collections.abc import Callable, Collection, Iterator
@@ -67,6 +68,8 @@ class _Exports:
     passed_on: dict[str, tuple[str, str | None]]
     # The files of ``export * from``.
     stars: tuple[str, ...]
+    # Whether there is an ``export * from`` a file that is missing.
+    has_lost_star: bool
 
 
 class TypeScriptImports:
@@ -83,7 +86,7 @@ class TypeScriptImports:
         self._aliases = aliases
 
         self._exports: dict[str, _Exports | None] = {}
-        self._origins: dict[tuple[str, str], str | _Miss] = {}
+        self._origins: dict[tuple[str, str], tuple[str | _Miss, ...]] = {}
 
     def resolve(
         self,
@@ -132,7 +135,7 @@ class TypeScriptImports:
             if place not in self._origins:
                 self._origins[place] = self._origin(file, ref.name)
 
-            yield self._origins[place]
+            yield from self._origins[place]
 
     def _file(
         self,
@@ -149,7 +152,11 @@ class TypeScriptImports:
 
             else:
                 places = self._aliases.expand(importing, name)
-                is_ours = is_ours or self._aliases.is_alias(importing, name)
+                is_ours = (
+                    is_ours
+                    or (name.startswith("/") and not name.startswith("//"))
+                    or self._aliases.is_alias(importing, name)
+                )
 
             for place in places:
                 file = self._at(place)
@@ -171,14 +178,14 @@ class TypeScriptImports:
         self,
         file: str,
         name: str,
-    ) -> str | _Miss:
-        """The file that defines a name imported from ``file``.
+    ) -> tuple[str | _Miss, ...]:
+        """The file that defines a name, or the last one known to have it.
 
-        The last file known to have the name, where the trail is lost. If
-        the name only goes round in a circle, that is ``file`` itself.
+        A miss comes with it if a missing or unreadable file may have it.
         """
 
         found = file
+        is_lost = False
         passed: set[tuple[str, str]] = set()
         seen: set[tuple[str, str]] = set()
         waiting = [(file, name)]
@@ -187,44 +194,46 @@ class TypeScriptImports:
             place = waiting.pop()
 
             if place in passed:
-                return file
+                found = file
+                break
 
             if place in seen:
                 continue
 
             if len(seen) == _MAX_STEPS:
-                return _Miss.TOO_FAR
+                return (_Miss.TOO_FAR,)
 
             seen.add(place)
             here, wanted = place
             exports = self._exports_of(here)
 
             if exports is None:
-                continue
+                # An import names ``found`` itself, so that is an answer.
+                is_lost = is_lost or here != found
 
-            if wanted in exports.own:
-                return here
+            elif wanted in exports.own:
+                return (here,)
 
-            if wanted in exports.passed_on:
+            elif wanted in exports.passed_on:
                 module, original = exports.passed_on[wanted]
                 target = self._file(here, module)
 
                 if isinstance(target, _Miss):
-                    return here
+                    return (here, target)
 
                 if original is None:
-                    return target
+                    return (target,)
 
-                # The file says where the name is from, so no other
-                # ``export *`` matters any more.
+                # No other ``export *`` matters any more.
                 passed.add(place)
-                found = target
+                found, is_lost = target, False
                 waiting = [(target, original)]
 
             elif wanted != "default":
+                is_lost = is_lost or exports.has_lost_star
                 waiting.extend((star, wanted) for star in reversed(exports.stars))
 
-        return found
+        return (found, _Miss.MISSING) if is_lost else (found,)
 
     def _exports_of(
         self,
@@ -249,6 +258,7 @@ class TypeScriptImports:
         syntax: FileSyntax,
     ) -> _Exports:
         stars: dict[str, None] = {}
+        has_lost_star = False
         passed_on: dict[str, tuple[str, str | None]] = {}
         imported: dict[str, tuple[str, str | None]] = {}
 
@@ -263,6 +273,9 @@ class TypeScriptImports:
 
                 if isinstance(file, str):
                     stars[file] = None
+
+                elif file is _Miss.MISSING:
+                    has_lost_star = True
 
                 continue
 
@@ -279,7 +292,7 @@ class TypeScriptImports:
                     passed_on[exported] = imported[local]
                     del own[exported]
 
-        return _Exports(frozenset(own), passed_on, tuple(stars))
+        return _Exports(frozenset(own), passed_on, tuple(stars), has_lost_star)
 
 
 def _names(

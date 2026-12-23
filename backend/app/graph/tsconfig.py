@@ -1,4 +1,4 @@
-"""Read tsconfig.json files, the files they extend and what they refer to.
+"""Read tsconfig.json files and the like, and the files they extend.
 
 The files are only read as data: nothing in them is run, no package is
 looked at, and no path leads out of the repository. Whatever is wrong
@@ -16,6 +16,8 @@ from app.graph.edges import NotFollowed
 
 _MAX_CHARACTERS = 1_000_000
 _SHOWN_CHARACTERS = 100
+# For each file; the others are only counted.
+_MAX_PROBLEMS = 20
 
 # The folder of the configuration that is used, in a file it extends.
 CONFIG_DIR = "${configDir}"
@@ -96,8 +98,31 @@ class ConfigFiles:
         self._documents: dict[str, Document] = {}
         self._extends: dict[str, list[Document]] = {}
 
-        # A dict keeps the order and drops repeats.
-        self.problems: dict[NotFollowed, None] = {}
+        # What is wrong with each file, with its line. A dict keeps the
+        # order and drops repeats.
+        self._problems: dict[str, dict[str, int]] = {}
+
+    @property
+    def problems(
+        self,
+    ) -> tuple[NotFollowed, ...]:
+        """What is wrong with the files read so far."""
+
+        listed: list[NotFollowed] = []
+
+        for path, problems in self._problems.items():
+            shown = list(problems.items())[:_MAX_PROBLEMS]
+            more = len(problems) - len(shown)
+
+            listed.extend(NotFollowed(path, line, what) for what, line in shown)
+
+            if more:
+                what = f"and {more} more problem{'s' if more > 1 else ''}"
+                last = max(line for _, line in shown)
+
+                listed.append(NotFollowed(path, last, what))
+
+        return tuple(listed)
 
     def document(
         self,
@@ -107,7 +132,7 @@ class ConfigFiles:
             text = self._read(path)
 
             if text is None:
-                self._report(path, 1, "could not be read")
+                self._report(path, "could not be read")
 
             self._documents[path] = (
                 Document(path)
@@ -142,7 +167,7 @@ class ConfigFiles:
             options = current.content.get("compilerOptions")
 
             if isinstance(options, dict):
-                for key in ("baseUrl", "paths"):
+                for key in ("baseUrl", "paths", "outDir", "declarationDir"):
                     if key in options:
                         settings.setdefault(key, (options[key], current))
 
@@ -243,7 +268,7 @@ class ConfigFiles:
         text: str,
     ) -> dict[str, object]:
         if len(text) > _MAX_CHARACTERS:
-            self._report(path, 1, "too large to read")
+            self._report(path, "too large to read")
             return {}
 
         plain = _plain_json(text)
@@ -254,19 +279,17 @@ class ConfigFiles:
                 content = json.loads(plain)
 
             except RecursionError:
-                self._report(path, 1, "too deeply nested to read")
+                self._report(path, "too deeply nested to read")
 
             # Wider than JSONDecodeError: a number of thousands of digits
             # raises a plain ValueError.
             except ValueError as error:
-                self._report(
-                    path,
-                    getattr(error, "lineno", 1),
-                    "not valid JSON",
-                )
+                line = getattr(error, "lineno", 1)
+
+                self._report(path, "not valid JSON", lambda: line)
 
         if not isinstance(content, dict):
-            self._report(path, 1, "not a JSON object")
+            self._report(path, "not a JSON object")
             return {}
 
         options = content.get("compilerOptions")
@@ -283,8 +306,8 @@ class ConfigFiles:
     ) -> None:
         self._report(
             document.path,
-            _line_of(document.text, key),
             f'"{key}" has the wrong form',
+            lambda: _line_of(document.text, key),
         )
 
     def problem(
@@ -298,17 +321,34 @@ class ConfigFiles:
 
         self._report(
             document.path,
-            _line_of(document.text, written),
             f'{key} "{shown}", which {why}',
+            lambda: _line_of(document.text, written),
+        )
+
+    def too_many(
+        self,
+        document: Document,
+        key: str,
+        limit: int,
+    ) -> None:
+        self._report(
+            document.path,
+            f'"{key}" has more than {limit} patterns, and the rest is left out',
+            lambda: _line_of(document.text, key),
         )
 
     def _report(
         self,
         path: str,
-        line: int,
         what: str,
+        line: Callable[[], int] = lambda: 1,
     ) -> None:
-        self.problems[NotFollowed(path, line, what)] = None
+        """``line`` is only asked for a problem that will be listed."""
+
+        problems = self._problems.setdefault(path, {})
+
+        if what not in problems:
+            problems[what] = line() if len(problems) < _MAX_PROBLEMS else 0
 
 
 def _plain_json(

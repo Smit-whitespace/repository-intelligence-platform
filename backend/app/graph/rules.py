@@ -177,7 +177,7 @@ def matches(
     if _is_exact(pattern):
         return pattern == path
 
-    return _compiled(pattern).fullmatch(path) is not None
+    return compiled(pattern).fullmatch(path) is not None
 
 
 def _is_exact(pattern: str) -> bool:
@@ -185,7 +185,7 @@ def _is_exact(pattern: str) -> bool:
 
 
 @lru_cache(maxsize=1024)
-def _compiled(pattern: str) -> re.Pattern[str]:
+def compiled(pattern: str) -> re.Pattern[str]:
     """Turn a pattern into a regular expression that cannot hang.
 
     Between two wildcards, the first place that fits is as good as any
@@ -431,7 +431,7 @@ class _Paths:
             if _is_exact(pattern):
                 found = self._paths & {pattern}
             else:
-                fits = _compiled(pattern).fullmatch
+                fits = compiled(pattern).fullmatch
                 found = frozenset(path for path in self._paths if fits(path))
 
             self._matching[pattern] = found

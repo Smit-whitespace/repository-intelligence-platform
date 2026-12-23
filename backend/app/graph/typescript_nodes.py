@@ -178,6 +178,66 @@ def unwrapped(
     return node
 
 
+def split_chain(
+    node: "Node",
+) -> "tuple[Node | None, str | None]":
+    """``a.b`` is a and "b"."""
+
+    left = node.child_by_field_name("object")
+
+    if left is None:
+        left = node.child_by_field_name("module")
+
+    index = node.child_by_field_name("index")
+
+    if index is not None:
+        # ``a[b]`` says nothing, unlike ``a["b"]``.
+        return left, fixed_string(index)
+
+    return left, fixed_name(member_name(node))
+
+
+def member_name(
+    chain: "Node",
+) -> "Node | None":
+    """The b of ``a.b``.
+
+    It is the last part. The parser's own answer for the field
+    "property" of ``typeof a.b.c`` is b.
+    """
+
+    last = chain.named_child(chain.named_child_count - 1)
+
+    return last if chain.named_child_count > 1 else None
+
+
+def reference_path(
+    node: "Node",
+) -> tuple[str, ...] | None:
+    """The names of ``a.b.c``; None for anything else."""
+
+    names: list[str] = []
+
+    for _ in range(MAX_STEPS):
+        node = unwrapped(node)
+
+        if node.type in {"identifier", "this"}:
+            return text_of(node), *reversed(names)
+
+        if node.type not in {"member_expression", "subscript_expression"}:
+            break
+
+        left, name = split_chain(node)
+
+        if left is None or name is None:
+            break
+
+        names.append(name)
+        node = left
+
+    return None
+
+
 def value_inside(
     wrapper: "Node",
 ) -> "Node | None":
@@ -233,7 +293,12 @@ def named_type(
     """The one name a stated type comes down to: ``C<T> | null`` is C."""
 
     for _ in range(MAX_STEPS):
-        if node.type in {"type_identifier", "nested_type_identifier"}:
+        if node.type in {
+            "type_identifier",
+            "nested_type_identifier",
+            # import("m").Type
+            "member_expression",
+        }:
             return node
 
         parts = parts_of(node)

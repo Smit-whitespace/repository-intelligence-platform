@@ -90,40 +90,36 @@ def _member(
     noted: NotedClass,
     listed: str | None,
 ) -> None:
-    """One member of a class; ``listed`` is the class's definition."""
+    """One member of a class; ``listed`` is the class's definition.
+
+    ``this`` in ``place`` is that of the code around the class. A class
+    that is no definition has a ``this`` too, of which nothing is known.
+    """
+
+    if member.type == "decorator":
+        walk.visit([member], place)
+
+        return
 
     if member.type == "class_static_block":
-        this = None if listed is None else This(listed, True)
-        body = member.child_by_field_name("body")
-        scope = Scope(place.scope, is_function=True)
-        walk.visit(
-            [] if body is None else body.named_children,
-            replace(place, scope=scope, this=this),
-        )
+        _static_block(walk, member, place, listed)
 
         return
 
     name_node = member.child_by_field_name("name")
     name = fixed_name(name_node)
     is_static = has_word(member, "static")
-    inner = place
+    inner = replace(
+        place,
+        this=None if listed is None else This(listed, is_static),
+    )
 
-    if listed is not None:
-        inner = replace(place, this=This(listed, is_static))
-
-        if name is not None:
-            inner = replace(inner, inside=f"{listed}.{name}")
+    if listed is not None and name is not None:
+        inner = replace(inner, inside=f"{listed}.{name}")
 
     if member.type == "public_field_definition":
-        value = member.child_by_field_name("value")
-        is_method = value is not None and unwrapped(value).type in FUNCTIONS
-
         if name is not None:
-            noted.members[name, is_static] = NotedMember(
-                is_method,
-                member.child_by_field_name("type"),
-                value,
-            )
+            noted.members[name, is_static] = _field(member)
 
         for child in member.named_children:
             is_name = name_node is not None and child.id == name_node.id
@@ -138,7 +134,39 @@ def _member(
         if name == "constructor":
             _parameter_fields(member, noted)
 
+    elif name_node is not None:
+        walk.names_visited.add(name_node.id)
+        walk.visit([name_node], place)
+
     walk.visit([member], inner)
+
+
+def _field(
+    field: "Node",
+) -> NotedMember:
+    value = field.child_by_field_name("value")
+
+    return NotedMember(
+        value is not None and unwrapped(value).type in FUNCTIONS,
+        field.child_by_field_name("type"),
+        value,
+    )
+
+
+def _static_block(
+    walk: Walk,
+    block: "Node",
+    place: Place,
+    listed: str | None,
+) -> None:
+    this = None if listed is None else This(listed, True)
+    body = block.child_by_field_name("body")
+    scope = Scope(place.scope, is_function=True)
+
+    walk.visit(
+        [] if body is None else body.named_children,
+        replace(place, scope=scope, this=this),
+    )
 
 
 def _parameter_fields(

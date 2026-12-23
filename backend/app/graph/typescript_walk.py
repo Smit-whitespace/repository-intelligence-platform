@@ -4,16 +4,21 @@ What a name means can only be said when every declaration has been seen,
 so the walk notes each place with its scope, and ``typescript_names``
 explains them afterwards. The walk keeps its own stack, so deeply nested
 code costs no recursion. The handlers of the single kinds of code are in
-``typescript_declarations``, ``typescript_classes`` and
-``typescript_expressions``.
+``typescript_declarations``, ``typescript_classes``,
+``typescript_branches`` and ``typescript_expressions``.
 """
 
 from collections.abc import Callable, Collection, Iterable, Mapping
 from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING
 
-from app.graph.typescript_nodes import end_line_of, line_of, text_of
-from app.graph.typescript_scopes import EVERY, Binding, Scope, Space
+from app.graph.typescript_nodes import (
+    end_line_of,
+    line_of,
+    parts_of,
+    text_of,
+)
+from app.graph.typescript_scopes import EVERY, VALUE, Binding, Scope, Space
 from app.graph.uses import UseKind
 
 if TYPE_CHECKING:
@@ -29,6 +34,33 @@ _LOOSE_NAMES = frozenset(
         "shorthand_property_identifier_pattern",
     },
 )
+# In these, ``import("m").Name`` is a type and not a promise's member.
+_TYPE_PLACES = frozenset(
+    {
+        "array_type",
+        "conditional_type",
+        "constraint",
+        "default_type",
+        "function_type",
+        "implements_clause",
+        "index_type_query",
+        "intersection_type",
+        "lookup_type",
+        "mapped_type_clause",
+        "optional_type",
+        "parenthesized_type",
+        "readonly_type",
+        "rest_type",
+        "tuple_type",
+        "type_alias_declaration",
+        "type_annotation",
+        "type_arguments",
+        "type_predicate",
+        "type_query",
+        "union_type",
+    },
+)
+_TYPE_COMES_SECOND = frozenset({"as_expression", "satisfies_expression"})
 
 
 @dataclass(frozen=True, slots=True)
@@ -95,6 +127,8 @@ class ModuleUsed:
     role: Role
     # The function that uses it, where only React's own is meant.
     by: str | None = None
+    members: tuple[str, ...] = ()
+    spaces: Collection[Space] = VALUE
 
 
 @dataclass(frozen=True, slots=True)
@@ -146,6 +180,12 @@ class Walk:
         self.roles: dict[int, Role] = {}
         # The definition that a function, class or object is.
         self.defined: dict[int, str] = {}
+        # Members of an object that a later ``...x`` may replace.
+        self.replaced: set[str] = set()
+        # Computed names of methods. They are code outside the class.
+        self.names_visited: set[int] = set()
+        # Nodes that look like values but are types: ``import("m").T``.
+        self.types: set[int] = set()
         # Functions that are given a module: ``import("m").then(f)``.
         self.given_module: dict[int, str] = {}
 
@@ -170,6 +210,12 @@ class Walk:
                     self._declare_unsure(node, place)
 
                 continue
+
+            if node.type in _TYPE_PLACES:
+                self.types.update(child.id for child in node.named_children)
+
+            elif node.type in _TYPE_COMES_SECOND:
+                self.types.update(child.id for child in parts_of(node)[1:])
 
             handler = self._handlers.get(node.type)
 

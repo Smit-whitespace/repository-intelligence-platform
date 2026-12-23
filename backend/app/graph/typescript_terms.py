@@ -5,10 +5,11 @@ A ``Term`` is a name as far as its own file explains it: "the member
 out which definition that is. Standard library only.
 """
 
-from collections.abc import Mapping
+from collections.abc import Collection, Mapping
 from dataclasses import dataclass
 
 from app.graph.syntax import FileSyntax
+from app.graph.typescript_scopes import EVERY, Space
 from app.graph.uses import UseKind
 
 
@@ -34,6 +35,8 @@ class InstanceOf:
     of: "Term"
     # Built with ``new``, so it belongs to no class below this one.
     is_exact: bool = False
+    # A stated type names a type, ``new`` and ``this`` a value.
+    named_as: Space = "type"
 
 
 @dataclass(frozen=True, slots=True)
@@ -61,6 +64,8 @@ class Site:
     kind: UseKind
     # ``new X()``, which also calls the constructor.
     builds: bool = False
+    # It only uses a definition that is one of these.
+    spaces: Collection[Space] = EVERY
 
 
 @dataclass(frozen=True, slots=True)
@@ -91,5 +96,12 @@ class TypeScriptFile:
     exports: Mapping[str, Term]
     stars: tuple[str, ...]
     classes: Mapping[str, ClassFacts]
-    # Top-level variables that hold an object of a class.
+    # Top-level variables that hold an object of a class, and those of
+    # them that always hold the same one.
     values: Mapping[str, InstanceOf]
+    constants: frozenset[str]
+    # What the top-level definitions are; one that is left out may be
+    # anything.
+    spaces: Mapping[str, Collection[Space]]
+    # Members of objects that a later ``...x`` may replace.
+    replaced: frozenset[str]

@@ -9,9 +9,15 @@ Known limits:
 
 - An object belongs to a class only if a type says so or it was built
   with ``new``: not if a function returned it. For an object that another
-  file built and exports, the type has to be stated there.
+  file built and exports, the type has to be stated there, or the
+  variable has to be a ``const``.
+- Of the checks that tell more of an object's class, only ``instanceof``
+  is known: the object's members are not followed after it.
+- A static member and one of the objects have the same key if they have
+  the same name, so each has the uses of both.
 - The use of an interface's member is not followed to the classes that
-  implement it, and ``this`` in an object is not followed.
+  implement it, and ``this`` in an object is not followed. Neither are
+  the members of an object before a ``...x`` in it.
 - What ``module.exports``, ``export =`` and ``require()`` pass on is not
   known, but for ``import x = require("m")``.
 - ``vi.mock("m")`` and ``jest.mock("m")`` are no uses.
@@ -101,7 +107,10 @@ def _add_uses(
     meaning = names.meaning(path, site.term)
     target = meaning.value
 
-    if not isinstance(target, tuple) or target not in names.definitions:
+    if not isinstance(target, tuple) or not names.is_one_of(
+        target,
+        site.spaces,
+    ):
         return
 
     use = _use(target, path, site)

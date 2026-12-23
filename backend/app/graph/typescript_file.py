@@ -1,12 +1,22 @@
 """Read one TypeScript or JavaScript file into what it says of its names."""
 
+from collections.abc import Collection
+
 from app.graph.syntax import FileSyntax
+from app.graph.typescript_branches import BRANCHES
 from app.graph.typescript_declarations import DECLARATIONS
 from app.graph.typescript_expressions import EXPRESSIONS
 from app.graph.typescript_names import held_by, path_term, term_of, type_term
 from app.graph.typescript_nodes import maker_of
 from app.graph.typescript_reader import read_typescript_tree, syntax_tree
-from app.graph.typescript_scopes import EVERY, VALUE, Binding, Scope
+from app.graph.typescript_scopes import (
+    CLASS,
+    EVERY,
+    VALUE,
+    Binding,
+    Scope,
+    Space,
+)
 from app.graph.typescript_terms import (
     ClassFacts,
     Imported,
@@ -25,7 +35,7 @@ from app.graph.typescript_walk import (
     Walk,
 )
 
-_HANDLERS = {**EXPRESSIONS, **DECLARATIONS}
+_HANDLERS = {**EXPRESSIONS, **BRANCHES, **DECLARATIONS}
 
 # Whose ``lazy`` renders the default export of the module it is given.
 _LAZY_MODULES = frozenset({"react", "preact/compat", "solid-js"})
@@ -65,6 +75,13 @@ def read_typescript_file(
             if len(noted) == 1
         },
         values=_values(walk.module),
+        constants=frozenset(
+            binding.own
+            for binding in walk.module.declared().values()
+            if binding.own is not None and binding.is_constant
+        ),
+        spaces=_spaces(syntax, walk.module),
+        replaced=frozenset(walk.replaced),
     )
 
 
@@ -119,6 +136,28 @@ def _values(
     return found
 
 
+def _spaces(
+    syntax: FileSyntax,
+    module: Scope,
+) -> dict[str, Collection[Space]]:
+    """Whether the definitions are values, types or namespaces."""
+
+    found: dict[str, Collection[Space]] = {}
+
+    for item in syntax.definitions:
+        if "." in item.qualified_name:
+            found[item.qualified_name] = VALUE
+
+        elif item.name == "default":
+            found["default"] = CLASS if item.kind == "class" else VALUE
+
+    for (space, _), binding in module.declared().items():
+        if binding.own is not None:
+            found[binding.own] = (*found.get(binding.own, ()), space)
+
+    return found
+
+
 def _import_sites(
     syntax: FileSyntax,
 ) -> list[Site]:
@@ -151,7 +190,9 @@ def _sites(
         )
 
         if term is not None:
-            sites.append(_site(term, noted.place, noted.role, defined))
+            sites.append(
+                _site(term, noted.place, noted.role, noted.spaces, defined),
+            )
 
     for used in walk.modules_used:
         if used.by is not None:
@@ -161,8 +202,10 @@ def _sites(
             if binding is not None and binding.module not in _LAZY_MODULES:
                 continue
 
-        term = Term(Imported(used.module, used.name))
-        sites.append(_site(term, used.place, used.role, defined))
+        term = Term(Imported(used.module, used.name), used.members)
+        sites.append(
+            _site(term, used.place, used.role, used.spaces, defined),
+        )
 
     return sites
 
@@ -171,6 +214,7 @@ def _site(
     term: Term,
     place: Place,
     role: Role,
+    spaces: Collection[Space],
     defined: set[str],
 ) -> Site:
     inside = place.inside
@@ -186,6 +230,7 @@ def _site(
         inside,
         role.kind,
         role.builds,
+        spaces,
     )
 
 
@@ -246,4 +291,8 @@ def _held_by_field(
         of = path_term(built, scope)
 
     # A field may be given another object later, so it is never exact.
-    return None if of is None else InstanceOf(of)
+    return (
+        None
+        if of is None
+        else InstanceOf(of, named_as="type" if built is None else "value")
+    )

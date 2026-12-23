@@ -50,9 +50,11 @@ def _variables(
     if node.type == "variable_declaration":
         scope = scope.function
 
+    is_constant = has_word(node, "const")
+
     for child in node.named_children:
         if child.type == "variable_declarator":
-            _variable(walk, child, place, scope)
+            _variable(walk, child, place, scope, is_constant=is_constant)
 
         else:
             walk.visit([child], replace(place, is_top=False))
@@ -63,6 +65,8 @@ def _variable(
     declarator: "Node",
     place: Place,
     scope: Scope,
+    *,
+    is_constant: bool,
 ) -> None:
     target = declarator.child_by_field_name("name")
     stated = declarator.child_by_field_name("type")
@@ -76,11 +80,10 @@ def _variable(
 
     if target.type == "identifier":
         name = text_of(target)
-        scope.declare(
-            name,
-            VALUE,
-            _holding(place, stated, value, name if place.is_top else None),
-        )
+        own = name if place.is_top else None
+        binding = _holding(place, stated, value, own)
+        binding.is_constant = is_constant
+        scope.declare(name, VALUE, binding)
 
         if place.is_top:
             inner = replace(inner, inside=name)
@@ -151,7 +154,7 @@ def _function(
             if place.is_top:
                 inner = replace(inner, inside=text_of(name))
 
-    else:
+    elif name.id not in walk.names_visited:
         # A computed name is code outside the function.
         walk.visit([name], inner)
 
@@ -396,11 +399,24 @@ def _object(
     place: Place,
 ) -> None:
     owner = walk.defined.get(node.id)
+    before: set[str] = set()
     # What ``this`` is in an object is not followed.
 
     for child in node.named_children:
         key = child.child_by_field_name("key")
         name = fixed_name(key or child.child_by_field_name("name"))
+
+        if child.type == "shorthand_property_identifier":
+            name = text_of(child)
+
+        if owner is not None and name is not None:
+            before.add(f"{owner}.{name}")
+            walk.replaced.discard(f"{owner}.{name}")
+
+        elif child.type == "spread_element":
+            walk.replaced |= before
+            before = set()
+
         inner = place
 
         if owner is not None and name is not None:

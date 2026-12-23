@@ -4,11 +4,13 @@ from collections.abc import Mapping
 from dataclasses import replace
 from typing import TYPE_CHECKING
 
+from app.graph.typescript_names import module_member
 from app.graph.typescript_nodes import (
     FUNCTIONS,
     SAME_VALUE,
     fixed_string,
     imported_module,
+    member_name,
     parts_of,
     split_pattern,
     text_of,
@@ -60,18 +62,60 @@ def _member(
 ) -> None:
     """``a.b``, or ``a["b"]``."""
 
-    member = node.child_by_field_name("property")
+    if node.id in walk.types and _module_type(walk, node, place):
+        return
 
-    if member is None:
-        member = node.child_by_field_name("index")
+    index = node.child_by_field_name("index")
+    member = index or member_name(node)
 
-        if member is None or fixed_string(member) is None:
-            walk.visit(node.named_children, place)
+    if member is None or (index is not None and fixed_string(index) is None):
+        walk.visit(node.named_children, place)
 
-            return
+        return
 
     walk.note(node, place, VALUE, at=member)
     walk.visit([node.child_by_field_name("object")], place)
+
+
+def _module_type(
+    walk: Walk,
+    node: "Node",
+    place: Place,
+) -> bool:
+    """``import("m").Type``, or ``typeof import("m").value``."""
+
+    module, names = module_member(node)
+
+    if module is None or place.is_loose:
+        return False
+
+    is_value = place.kind == "type"
+    spaces = VALUE if is_value else TYPE
+    part: Node | None = node
+
+    # From the last name to the first: those before it are namespaces.
+    for count in range(len(names), 0, -1):
+        if part is None:
+            break
+
+        written = member_name(part) or part
+        role = walk.roles.get(part.id) or name_role(written, "type")
+        walk.modules_used.append(
+            ModuleUsed(
+                module,
+                names[0],
+                place,
+                role,
+                members=names[1:count],
+                spaces=spaces,
+            ),
+        )
+        spaces = spaces if is_value else NAMESPACE_ONLY
+        part = part.child_by_field_name("object")
+
+    walk.visit([part], place)
+
+    return True
 
 
 def _qualified(
@@ -92,7 +136,8 @@ def _qualified(
     kind: UseKind = (
         "type" if node.type == "nested_type_identifier" else place.kind
     )
-    walk.note(node, place, EVERY, at=node.named_children[-1], kind=kind)
+    spaces = TYPE if node.type == "nested_type_identifier" else EVERY
+    walk.note(node, place, spaces, at=node.named_children[-1], kind=kind)
 
     if left.type == "identifier":
         walk.note(left, place, NAMESPACE_ONLY, kind=kind)

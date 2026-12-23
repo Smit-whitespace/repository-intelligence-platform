@@ -1,10 +1,11 @@
 """What the names in TypeScript files mean, across all files."""
 
-from collections.abc import Iterator, Mapping
+from collections.abc import Collection, Iterator, Mapping
 from dataclasses import dataclass
 
 from app.graph.resolver import Resolver
 from app.graph.syntax import FileSyntax, ImportRef
+from app.graph.typescript_scopes import EVERY, Space
 from app.graph.typescript_terms import (
     Above,
     ClassFacts,
@@ -57,6 +58,10 @@ class _Exports:
         self._resolver = resolver
         self._modules: dict[tuple[str, str], str | None] = {}
         self._known: dict[tuple[str, str], Value | None] = {}
+        # For each file with ``export *``: where it leads, and the names
+        # behind it with the files that have them.
+        self._targets: dict[str, frozenset[str]] = {}
+        self._starred: dict[str, dict[str, list[str]]] = {}
 
     def module(
         self,
@@ -113,12 +118,10 @@ class _Exports:
             term = file.exports.get(wanted)
 
             if term is None:
-                # ``export *`` leaves out the default export.
-                for module in file.stars if wanted != "default" else ():
-                    target = self.module(here, module)
-
-                    if target is not None:
-                        waiting.append((target, wanted))
+                waiting.extend(
+                    (file_with_it, wanted)
+                    for file_with_it in self._behind_stars(here, wanted)
+                )
 
             elif isinstance(term.start, Own):
                 found.add((here, term.start.name))
@@ -137,6 +140,90 @@ class _Exports:
 
         # Two files give ``export *`` the same name: neither counts.
         return found.pop() if len(found) == 1 else None
+
+    def _behind_stars(
+        self,
+        path: str,
+        name: str,
+    ) -> list[str]:
+        """The files whose own export ``export *`` passes on by a name."""
+
+        if name == "default":
+            # ``export *`` leaves it out.
+            return []
+
+        if path not in self._starred:
+            self._starred[path] = self._all_behind_stars(path)
+
+        found = self._starred[path].get(name, [])
+
+        if len(found) < 2 or self._star_targets(path).issuperset(found):
+            return found
+
+        # One of them may hide another that is behind it.
+        return [
+            other
+            for other in self._reached(path, hidden_behind=set(found))
+            if other in found
+        ]
+
+    def _all_behind_stars(
+        self,
+        path: str,
+    ) -> dict[str, list[str]]:
+        """The same for every name, so that a file is read through once."""
+
+        found: dict[str, list[str]] = {}
+
+        for other in self._reached(path):
+            file = self._files.get(other)
+
+            for name in () if file is None else file.exports:
+                found.setdefault(name, []).append(other)
+
+        return found
+
+    def _reached(
+        self,
+        path: str,
+        hidden_behind: Collection[str] = (),
+    ) -> list[str]:
+        """The files that ``export *`` leads to, one after the other."""
+
+        # A dict keeps the order.
+        seen = {path: None}
+        waiting = [path]
+
+        while waiting:
+            here = waiting.pop()
+
+            if here in hidden_behind:
+                continue
+
+            for target in self._star_targets(here):
+                if target not in seen:
+                    seen[target] = None
+                    waiting.append(target)
+
+        del seen[path]
+
+        return list(seen)
+
+    def _star_targets(
+        self,
+        path: str,
+    ) -> frozenset[str]:
+        if path not in self._targets:
+            file = self._files.get(path)
+            found = [
+                self.module(path, module)
+                for module in (() if file is None else file.stars)
+            ]
+            self._targets[path] = frozenset(
+                target for target in found if target is not None
+            )
+
+        return self._targets[path]
 
 
 class JoinedNames:
@@ -160,9 +247,29 @@ class JoinedNames:
                 if item.kind == "class":
                     self._classes.add((path, item.qualified_name))
 
+        self._replaced = {
+            (path, name)
+            for path, file in files.items()
+            for name in file.replaced
+        }
+
         # Answers that are asked for again and again.
         self._bases: dict[DefinitionKey, DefinitionKey | None] = {}
         self._meanings: dict[tuple[str, Term], Meaning] = {}
+
+    def is_one_of(
+        self,
+        key: DefinitionKey,
+        spaces: Collection[Space],
+    ) -> bool:
+        """Whether this is a definition, and a type if a type is asked for."""
+
+        if key not in self.definitions:
+            return False
+
+        filled = self._files[key[0]].spaces.get(key[1], EVERY)
+
+        return any(space in filled for space in spaces)
 
     def meaning(
         self,
@@ -220,7 +327,10 @@ class JoinedNames:
         if isinstance(start, InstanceOf):
             owner = self._class(path, start.of)
 
-            return None if owner is None else Instance(owner, start.is_exact)
+            if owner is None or not self.is_one_of(owner, (start.named_as,)):
+                return None
+
+            return Instance(owner, start.is_exact)
 
         target = self._exports.module(path, start.module)
 
@@ -266,6 +376,11 @@ class JoinedNames:
             return Meaning(self._exports.exported(value.path, name))
 
         if isinstance(value, Instance):
+            if name == "constructor":
+                # The property, which is the class. Only ``new`` and
+                # ``super()`` lead to the constructor that is written.
+                return _UNKNOWN
+
             return self._class_member(
                 value.of,
                 name,
@@ -277,14 +392,22 @@ class JoinedNames:
 
         key = (value[0], f"{value[1]}.{name}")
 
-        if key in self.definitions:
+        if key in self.definitions and key not in self._replaced:
             return Meaning(key)
 
         file = self._files.get(value[0])
         held = None if file is None else file.values.get(value[1])
 
-        # For what another file built, its type has to be stated there.
-        if held is None or (held.is_exact and path != value[0]):
+        if file is None or held is None:
+            return _UNKNOWN
+
+        # What another file sees in a ``let`` or ``var`` may be a later
+        # object, unlike the one it was built with.
+        if (
+            held.is_exact
+            and path != value[0]
+            and value[1] not in file.constants
+        ):
             return _UNKNOWN
 
         instance = self._value(value[0], held)

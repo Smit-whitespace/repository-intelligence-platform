@@ -9,9 +9,9 @@ from app.graph.typescript_nodes import (
     SAME_VALUE,
     awaited_module,
     cast_type,
-    fixed_name,
-    fixed_string,
+    imported_module,
     named_type,
+    split_chain,
     text_of,
     value_inside,
 )
@@ -70,7 +70,7 @@ def term_of(
     # Longer chains lead nowhere, and would take time for each link.
     for _ in range(MAX_STEPS):
         if node.type in _CHAINS:
-            left, member = _split_chain(node)
+            left, member = split_chain(node)
 
             if left is None or member is None:
                 return None
@@ -101,31 +101,16 @@ def term_of(
         else:
             break
 
-    return _start(node, scope, this, spaces, tuple(reversed(members)))
+    taken = tuple(reversed(members))
 
+    if (
+        taken
+        and (node.type in _NAMES or node.type == "this")
+        and scope.is_narrowed((text_of(node), *taken))
+    ):
+        return None
 
-def _split_chain(
-    node: "Node",
-) -> "tuple[Node | None, str | None]":
-    """``a.b`` is a and "b"."""
-
-    left = node.child_by_field_name("object")
-
-    if left is None:
-        left = node.child_by_field_name("module")
-
-    index = node.child_by_field_name("index")
-
-    if index is not None:
-        # ``a[b]`` says nothing, unlike ``a["b"]``.
-        return left, fixed_string(index)
-
-    member = node.child_by_field_name("property")
-
-    if member is None:
-        member = node.child_by_field_name("name")
-
-    return left, fixed_name(member)
+    return _start(node, scope, this, spaces, taken)
 
 
 def _start(
@@ -143,6 +128,10 @@ def _start(
         return None if binding is None else _bound(binding, members)
 
     if node.type == "super" and this is not None:
+        if members[:1] == ("constructor",) and not this.is_static:
+            # The property, which is the class.
+            return None
+
         # ``super()`` runs the constructor.
         return Term(
             Above(this.class_name, this.is_static),
@@ -155,7 +144,10 @@ def _start(
     if node.type == "this" and this is not None:
         of = Term(Own(this.class_name))
 
-        return Term(of.start if this.is_static else InstanceOf(of), members)
+        if this.is_static:
+            return Term(of.start, members)
+
+        return Term(InstanceOf(of, named_as="value"), members)
 
     if node.type == "new_expression":
         built = node.child_by_field_name("constructor")
@@ -202,7 +194,7 @@ def _built(
 ) -> InstanceOf | None:
     of = path_term(constructor, scope)
 
-    return None if of is None else InstanceOf(of, is_exact=True)
+    return None if of is None else InstanceOf(of, is_exact=True, named_as="value")
 
 
 def type_term(
@@ -213,7 +205,39 @@ def type_term(
 
     name = named_type(stated)
 
-    return None if name is None else path_term(name, scope)
+    if name is None:
+        return None
+
+    if name.type == "member_expression":
+        module, members = module_member(name)
+
+        return (
+            None if module is None else Term(Imported(module, None), members)
+        )
+
+    return path_term(name, scope)
+
+
+def module_member(
+    node: "Node",
+) -> tuple[str | None, tuple[str, ...]]:
+    """What the type ``import("m").a.b`` names: "m", and "a" and "b"."""
+
+    members: list[str] = []
+
+    for _ in range(MAX_STEPS):
+        if node.type != "member_expression":
+            break
+
+        left, member = split_chain(node)
+
+        if left is None or member is None:
+            break
+
+        members.append(member)
+        node = left
+
+    return imported_module(node), tuple(reversed(members))
 
 
 def path_term(
@@ -239,7 +263,7 @@ def path_term(
         if node.type not in _CHAINS:
             break
 
-        left, member = _split_chain(node)
+        left, member = split_chain(node)
 
         if left is None or member is None:
             return None

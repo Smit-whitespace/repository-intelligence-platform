@@ -4,6 +4,7 @@ import time
 
 import pytest
 
+from app.graph import typescript_joined
 from app.graph.snapshot import Readings, Snapshot, build_snapshot
 
 LIB = """\
@@ -139,6 +140,68 @@ def test_two_stars_with_one_name_are_not_followed() -> None:
         barrel_ts='export * from "./lib"\nexport * from "./other"\n',
         other_ts="export function run() {}\n",
     ) == []
+
+
+def test_a_nearer_export_goes_before_a_star() -> None:
+    uses = in_main(
+        """\
+import { run, go } from "./top"
+run()
+go()
+""",
+        top_ts='export * from "./a"\nexport * from "./b"\n',
+        a_ts='export * from "./deep"\nexport function run() {}\n',
+        b_ts='export * from "./a"\nexport * from "./deep"\n',
+        deep_ts='export * from "./top"\nexport function go() {}\n',
+    )
+
+    assert uses == ["2 call run", "3 call go"]
+
+
+def test_a_nearer_export_hides_only_what_is_behind_it() -> None:
+    files = {
+        "main.ts": 'import { run } from "./top"\nrun()\n',
+        "top.ts": 'export * from "./a"\n',
+        "a.ts": 'export * from "./b"\nexport function run() {}\n',
+        "b.ts": "export function run() {}\n",
+    }
+    snapshot = build_snapshot(files, Readings())
+
+    assert [use.target for use in snapshot.uses_in("main.ts")] == [
+        ("a.ts", "run"),
+        ("a.ts", "run"),
+    ]
+
+    files["top.ts"] += 'export * from "./b"\n'
+
+    assert build_snapshot(files, Readings()).uses_in("main.ts") == ()
+
+
+def test_a_barrel_of_many_stars_takes_little_work(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    asked = 0
+    module = typescript_joined._Exports.module
+
+    def counting(self: object, path: str, name: str) -> str | None:
+        nonlocal asked
+        asked += 1
+
+        return module(self, path, name)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(typescript_joined._Exports, "module", counting)
+    many = 300
+    files = {f"m{n}.ts": f"export const v{n} = 1\n" for n in range(many)}
+    files["all.ts"] = "".join(
+        f'export * from "./m{n}"\n' for n in range(many)
+    )
+    names = ", ".join(f"v{n}" for n in range(many))
+    files["main.ts"] = f'import {{ {names} }} from "./all"\n'
+
+    snapshot = build_snapshot(files, Readings())
+
+    assert len(snapshot.uses_in("main.ts")) == many
+    assert asked < 10 * many
 
 
 def test_a_star_does_not_pass_on_the_default() -> None:
@@ -282,6 +345,165 @@ const a: Size = Size.parse()
         "4 call Size.parse",
         "4 name Size",
     ]
+
+
+KINDS = """\
+export function Image() {}
+export const Text = () => null
+export interface Request { url: string }
+export type Alias = string
+export class Both { go() {} }
+export enum Color { Red }
+export namespace Space { export type T = 1 }
+export const Made = class { go() {} }
+export default () => 1
+"""
+
+
+def test_a_type_is_no_use_of_a_value_and_the_other_way_round() -> None:
+    uses = in_main(
+        """\
+import main, { Image, Text, Request, Alias } from "./kinds"
+import * as kinds from "./kinds"
+import type { Text as Again } from "./kinds"
+function f(a: Image, b: Text, c: kinds.Image, d: main, e: Again) {}
+new Request(); Alias(); kinds.Request()
+class A extends Request implements Image {}
+let a = <Request />, b: Array<Image>
+""",
+        kinds_ts=KINDS,
+    )
+
+    assert uses == []
+
+
+def test_names_that_are_types_and_values() -> None:
+    uses = in_main(
+        """\
+import { Image, Request, Both, Color, Space } from "./kinds"
+let a: Request, b: Both, c: Color, d: Space.T, e: Color.Red
+Image(); new Both(); Color.Red; Space
+let f: typeof Image, g: typeof Both
+let h: typeof Request
+class A extends Both implements Request {}
+""",
+        kinds_ts=KINDS,
+    )
+
+    assert uses == [
+        "2 type Both",
+        "2 type Color",
+        "2 type Color",
+        "2 type Request",
+        "2 type Space",
+        "3 call Both",
+        "3 call Image",
+        "3 name Color",
+        "3 name Space",
+        "4 type Both",
+        "4 type Image",
+        "6 base Both",
+        "6 base Request",
+    ]
+
+
+def test_a_class_in_a_constant_is_no_type() -> None:
+    uses = in_main(
+        """\
+import { Made } from "./kinds"
+function f(a: Made) { a.go() }
+new Made().go()
+""",
+        kinds_ts=KINDS,
+    )
+
+    assert uses == ["3 call Made", "3 call Made.go"]
+
+
+def test_specifiers_may_name_a_type_or_a_value() -> None:
+    snapshot = graph(
+        """\
+import type { Image, Request } from "./kinds"
+export { Image, Request }
+export { Text, type Alias } from "./kinds"
+""",
+        kinds_ts=KINDS,
+    )
+
+    assert [
+        f"{use.line} {use.kind} {use.target[1]}"
+        for use in snapshot.uses_in("main.tsx")
+    ] == [
+        "1 import Image",
+        "1 import Request",
+        "2 name Image",
+        "2 name Request",
+        "3 import Alias",
+        "3 import Text",
+    ]
+
+
+def test_types_of_an_imported_module() -> None:
+    uses = in_main("""\
+let a: import("./lib").Props
+let b: import("./lib").Id | null, c: Array<import("./lib").Props>
+type T = import("./lib").Props
+type R = typeof import("./lib").run
+type L = typeof import("./lib").api.list
+class A implements import("./lib").Props {}
+const d = x as import("./lib").Props
+function f(s: import("./lib").Store): import("./lib").Id { s.get() }
+let e: import("./lib").run
+type Q = [import("./lib").Id, import("./lib").Props]
+type C = string extends import("./lib").Id ? import("./lib").Props : 1
+""")
+
+    assert uses == [
+        "1 type Props",
+        "2 type Id",
+        "2 type Props",
+        "3 type Props",
+        "4 type run",
+        "5 type api",
+        "5 type api.list",
+        "6 base Props",
+        "7 type Props",
+        "8 call Store.get",
+        "8 type Id",
+        "8 type Store",
+        "10 type Id",
+        "10 type Props",
+        "11 type Id",
+        "11 type Props",
+    ]
+
+
+def test_typeof_a_member_of_a_member() -> None:
+    uses = in_main("""\
+import * as lib from "./lib"
+type A = typeof lib.api.list
+type B = typeof lib.api.list.length
+""")
+
+    assert uses == [
+        "2 type api",
+        "2 type api.list",
+        "3 type api",
+        "3 type api.list",
+    ]
+
+
+def test_a_module_that_is_not_awaited_is_a_promise() -> None:
+    uses = in_main(
+        """\
+import("./odd").then()
+const { then } = import("./odd")
+;(import("./odd")).then()
+""",
+        odd_ts="export function then() {}\n",
+    )
+
+    assert uses == []
 
 
 def test_uses_above_the_declaration_and_in_defaults() -> None:
@@ -498,22 +720,173 @@ new A(
 def test_an_exported_object_with_a_stated_type() -> None:
     uses = in_main(
         """\
-import { stated, built } from "./made"
+import { stated, built, open, old } from "./made"
 stated.get()
 built.get()
+open.get()
+old.get()
 """,
         made_ts="""\
 import { Store } from "./lib"
 export const stated: Store = make()
 export const built = new Store()
-built.get()
+export let open = new Store()
+export var old = new Store()
 """,
     )
 
+    # Another file may see what ``let`` and ``var`` hold later.
     assert uses == [
         "2 call Store.get",
         "2 name stated",
+        "3 call Store.get",
         "3 name built",
+        "4 name open",
+        "5 name old",
+    ]
+
+
+NESTED = """\
+class Z {{ constructor() {{}} go() {{}} }}
+class A extends Z {{ go() {{}}
+  {code}
+}}
+"""
+
+
+@pytest.mark.parametrize(
+    "code",
+    [
+        "m() { return class { go() {} k() { this.go() } } }",
+        "m() { class B { go() {} k() { this.go() } } }",
+        "m() { return class { go() {} f = this.go } }",
+        "m() { return class { go() {} f = () => this.go() } }",
+        "m() { return class { static go() {} static { this.go() } } }",
+        "k = class { go() {} q() { this.go() } }",
+        "static { class B { go() {} q() { this.go() } } }",
+        "m() { class E extends Error { constructor() { super() } } }",
+        "m() { class E extends Error { q() { super.go() } } }",
+    ],
+)
+def test_this_and_super_of_a_nested_class(code: str) -> None:
+    uses = in_main(NESTED.format(code=code))
+
+    assert [use for use in uses if "." in use] == []
+
+
+@pytest.mark.parametrize(
+    "code",
+    [
+        "m() { return class extends this.go() {} }",
+        "m() { return class { [this.go()]() {} } }",
+        "m() { return class { [this.go()] = 1 } }",
+        "m() { return class { k() {} static [this.go()]() {} } }",
+    ],
+)
+def test_this_around_a_nested_class(code: str) -> None:
+    uses = in_main(NESTED.format(code=code))
+
+    # A.go replaces Z.go, so it counts as used too.
+    assert [use for use in uses if "." in use] == [
+        "3 call A.go",
+        "3 call Z.go",
+    ]
+
+
+def test_a_computed_name_does_not_see_its_own_class() -> None:
+    assert in_main("class A { static go() {} static [this.go()]() {} }") == []
+
+
+@pytest.mark.parametrize(
+    "code",
+    [
+        "function f(a: A) { return a.constructor }",
+        "function f(a: A) { const { constructor } = a }",
+        "class B extends A { m() { return super.constructor } }",
+        "class B extends A { m() { return this.constructor } }",
+    ],
+)
+def test_the_property_constructor_is_not_the_written_one(code: str) -> None:
+    uses = in_main(f"class A {{ constructor() {{}} }}\n{code}\n")
+
+    assert [use for use in uses if "." in use] == []
+
+
+GUARDED = """\
+class A {{ go() {{}} s: A }}
+class B {{ go() {{}} }}
+function f(a: A, x: any) {{
+  {code}
+}}
+"""
+
+
+@pytest.mark.parametrize(
+    "code",
+    [
+        "if (a instanceof B) a.go()",
+        "if (x && a instanceof B) { a.go() }",
+        "if (!(a instanceof B)) {} else a.go()",
+        "if (!(a instanceof B)) return; a.go()",
+        "if (!(a instanceof B)) { throw x } a.go()",
+        "if (a instanceof B) {} else { return } a.go()",
+        "return a instanceof B ? a.go() : 1",
+        "return a instanceof B && a.go()",
+        "while (a instanceof B) a.go()",
+        "while (!(a instanceof B)) {} a.go()",
+        "const is = a instanceof B; if (is) a.go()",
+        "assert(a instanceof B); a.go()",
+        "if (a.s instanceof B) a.s.go()",
+        "if (a instanceof B) { const { go } = a }",
+        "if (a instanceof B) x(() => a.go())",
+    ],
+)
+def test_after_instanceof_an_object_is_unknown(code: str) -> None:
+    uses = in_main(GUARDED.format(code=code))
+
+    assert [use for use in uses if "." in use] == []
+
+
+@pytest.mark.parametrize(
+    "code",
+    [
+        "if (x instanceof B) a.go()",
+        "if (a instanceof B) {} a.go()",
+        "if (a instanceof B) return; a.go()",
+        "if (a.s instanceof B) a.go()",
+        "if (a instanceof B) { const a = new A(); a.go() }",
+        "x(a instanceof B ? 1 : 2); { a.go() }",
+    ],
+)
+def test_instanceof_says_nothing_of_other_places(code: str) -> None:
+    uses = in_main(GUARDED.format(code=code))
+
+    assert [use for use in uses if "." in use] == ["4 call A.go"]
+
+
+def test_a_name_is_used_after_instanceof_too() -> None:
+    uses = in_main("""\
+import { Store, api } from "./lib"
+if (api instanceof Store) api.list()
+""")
+
+    assert uses == ["2 name Store", "2 name api"]
+
+
+def test_a_spread_may_replace_the_members_before_it() -> None:
+    uses = in_main("""\
+const o = { go() {}, stop() {}, ...x, stop() {}, end() {} }
+o.go()
+o.stop()
+o.end()
+""")
+
+    assert uses == [
+        "2 name o",
+        "3 call o.stop",
+        "3 name o",
+        "4 call o.end",
+        "4 name o",
     ]
 
 
@@ -769,10 +1142,11 @@ def test_a_long_line_of_base_classes_never_raises() -> None:
     )
 
     assert snapshot.missing == 0
-    assert (
-        snapshot.uses_of(("main.tsx", "C3000.go"))
-        or "main.tsx" in snapshot.partly_read
-    )
+    assert [
+        (use.line, use.kind)
+        for use in snapshot.uses_of(("main.tsx", "C3000.go"))
+    ] == [(3002, "call")]
+    assert snapshot.partly_read == ()
 
 
 def test_a_class_that_extends_itself() -> None:

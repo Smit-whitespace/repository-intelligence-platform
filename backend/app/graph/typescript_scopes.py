@@ -40,6 +40,7 @@ class Binding:
     # the scope to look its names up in.
     stated: "tuple[Node, Scope] | None" = None
     built: "tuple[Node, Scope] | None" = None
+    is_constant: bool = False
 
 
 class Scope:
@@ -48,6 +49,7 @@ class Scope:
     __slots__ = (
         "_bodies",
         "_names",
+        "_narrowed",
         "_parent",
         "conditional",
         "function",
@@ -64,6 +66,8 @@ class Scope:
     ) -> None:
         self._parent = parent
         self._names: dict[tuple[Space, str], Binding] = {}
+        # What ``instanceof`` was asked of: ``a.b`` is ("a", "b").
+        self._narrowed: set[tuple[str, ...]] = set()
         # The insides of namespaces and enums; those of one name share one.
         self._bodies: dict[str, Scope] = {}
         # Inside ``with``, any name may be a property of the object.
@@ -120,21 +124,54 @@ class Scope:
 
         return None
 
+    def narrow(
+        self,
+        path: tuple[str, ...],
+    ) -> None:
+        """Here an object may be of a class below the one it is said to be."""
+
+        self._narrowed.add(path)
+
+    def is_narrowed(
+        self,
+        path: tuple[str, ...],
+    ) -> bool:
+        """Whether that is so for an object that ``path`` goes through."""
+
+        scope: Scope | None = self
+
+        for _ in range(_MAX_LOOKUPS):
+            if scope is None or scope.hides_all:
+                break
+
+            if scope._narrowed and any(
+                path[:length] in scope._narrowed
+                for length in range(1, len(path))
+            ):
+                return True
+
+            if ("value", path[0]) in scope._names:
+                break
+
+            scope = scope._next()
+
+        return False
+
     def _next(
         self,
     ) -> "Scope | None":
-        """The next scope out that has any names."""
+        """The next scope out that says anything."""
 
         found = self._parent
         passed = [self]
 
-        while (
-            found is not None and not found._names and not found.hides_all
+        while found is not None and not (
+            found._names or found._narrowed or found.hides_all
         ):
             passed.append(found)
             found = found._parent
 
-        # The next lookup skips the scopes without names.
+        # The next lookup skips the scopes in between.
         for scope in passed:
             scope._parent = found
 

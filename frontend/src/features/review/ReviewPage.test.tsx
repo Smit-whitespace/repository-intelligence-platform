@@ -48,6 +48,7 @@ const CHECKS = {
   changed_lines: 9,
   not_checked: {},
   not_read: {},
+  keys_only_tests: 0,
   generated: [],
   long_lines: [],
   long_lines_skipped: 0,
@@ -825,6 +826,17 @@ describe("ReviewPage states", () => {
     ]) {
       expect(screen.getByText(text)).toBeInTheDocument();
     }
+  });
+
+  it("says what is checked in test files only when there are some", () => {
+    const text = "In test files, only quoted or assigned values are checked for keys.";
+    render(<ReviewPage />);
+    start();
+    send("checks", { ...CHECKS, not_checked: { ".txt": 1 } });
+    expect(screen.queryByText(text)).not.toBeInTheDocument();
+
+    send("checks", { ...CHECKS, not_checked: { ".txt": 1 }, keys_only_tests: 1 });
+    expect(screen.getByText(text)).toBeInTheDocument();
   });
 
   it("lists each finding with its rule id, place and message", () => {

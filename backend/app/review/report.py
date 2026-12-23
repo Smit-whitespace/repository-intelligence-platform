@@ -55,6 +55,9 @@ class ReviewReport:
     not_read: dict[str, int] = field(default_factory=dict)
     """The part of ``not_checked`` that no check reads, not even the one for
     keys: binary files, submodules and RIP's own check rules."""
+    keys_only_tests: int = 0
+    """How many files checked for keys only, whole or for one long line, are
+    test files. There RIP-S1 looks, and only at quoted or assigned values."""
     not_run: tuple[NotRun, ...] = ()
     """The checks that could not finish, so "0 findings" is never a pass."""
 
@@ -179,6 +182,8 @@ def render_text(report: ReviewReport) -> str:
     if report.long_lines:
         places = ", ".join(f"{terminal_text(path)}:{line}" for path, line in report.long_lines)
         out.append(f"Checked for keys only (line over 1,000 characters): {places}")
+    if report.keys_only_tests:
+        out.append("In test files, only quoted or assigned values are checked for keys.")
 
     if any(i.finding.always_blocks for i in report.findings):
         out.append("A staged secret file blocks the commit in every mode.")
@@ -224,6 +229,7 @@ def render_json(report: ReviewReport, extra: dict[str, object] | None = None) ->
             {"path": safe_text(path), "line": line} for path, line in report.long_lines
         ],
         "long_lines_skipped": report.long_lines_skipped,
+        "keys_only_tests": report.keys_only_tests,
         "not_run": [
             {"check": safe_text(item.check), "reason": safe_text(item.reason)}
             for item in report.not_run

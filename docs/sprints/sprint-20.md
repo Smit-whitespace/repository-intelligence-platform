@@ -54,7 +54,7 @@ The limits, set before the measurement: every planted case caught, no false alar
 
 Keys in the external diffs were masked before they were saved, so this shows no false alarm on look-alikes, not how many real keys RIP-S4 finds.
 
-**Speed.** One added line of 5 MB takes about 27 ms and a 5 MB change of ordinary lines about 55 ms. The first version took 620 ms and 710 ms; the patterns now begin with their fixed text, which Python skips to quickly. 200,000 random texts gave the same matches with the old and the new form.
+**Speed.** One added line of 5 MB takes about 30 ms and a 5 MB change of ordinary lines about 55 ms. The first version took 620 ms and 710 ms; the patterns now begin with their fixed text, which Python skips to quickly. 200,000 random texts gave the same matches with the old and the new form. A line made to be slow can no longer hang the hook: the time grows in step with its length, and the slowest found takes under 0.3 s for 5 MB. Before, 200 KB of `-eyJ` took 5.5 s, and four times that for twice the length.
 
 ### Early test for answers
 
@@ -94,13 +94,12 @@ Measured on the 44 tuning questions (34 backend, 10 frontend), which expect 87 f
 |------|--------|-------|
 | Ruff | ✅ All checks passed | `ruff check .` |
 | MyPy | ✅ No issues | `mypy app eval`, 181 files |
-| Pytest | ✅ 1,778 passed, 8 skipped | After task 3 |
-| Frontend | ✅ 357 passed | After task 3 |
+| Pytest | ✅ 1,812 passed, 8 skipped | After task 3 |
+| Frontend | ✅ 358 passed | After task 3 |
 | Rendered checks (Playwright) | ✅ 96 passed | After task 3 |
 
 ## Known Technical Debt
 
-- One long line made of `-eyJ` repeated, with no dots, makes the search for JWTs slow: 1.4 s for 100 KB, and four times that for twice the length. The key check now looks at such lines in every file. No real file with this was seen.
 - Hooks installed before this sprint keep the old wording until they are installed again. They still block on a secret file.
 - A rename or copy too long for one git command on Windows is reported as "Did not run".
 - Chat and Context Assembly, Chat and LLM, and LLM and Indexing import each other. They work, because each side imports a different file.

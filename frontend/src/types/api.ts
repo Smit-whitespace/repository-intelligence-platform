@@ -283,6 +283,8 @@ export type ReviewChecks = {
   generated: string[];
   long_lines: { path: string; line: number }[];
   long_lines_skipped: number;
+  /** How many files checked for keys only are test files, where only quoted or assigned values are checked. */
+  keys_only_tests: number;
   /** Checks that could not finish; `reason` never quotes the staged code. */
   not_run: { check: string; reason: string }[];
   seconds: number;

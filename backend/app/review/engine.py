@@ -162,7 +162,7 @@ def _review(
         ([_reviewed(finding, None, block, accept_reviewed) for finding in findings], 0),
     )
     counts = run_check(
-        "file counts", lambda: _count(files, staged), not_run, _Counts(0, {}, {}, (), 0, ())
+        "file counts", lambda: _count(files, staged), not_run, _Counts(0, {}, {}, (), 0, (), 0)
     )
     return ReviewReport(
         findings=tuple(reviewed),
@@ -172,6 +172,7 @@ def _review(
         not_read=counts.not_read,
         generated=counts.generated,
         long_lines=counts.long_lines,
+        keys_only_tests=counts.keys_only_tests,
         not_run=tuple(not_run),
         notes=valid_notes,
         seconds=seconds,
@@ -322,10 +323,18 @@ class _Counts(NamedTuple):
     generated: tuple[str, ...]
     changed_lines: int
     long_lines: tuple[tuple[str, int], ...]
+    keys_only_tests: int
 
 
 def _count(files: list[FileDiff], staged: list[StagedPath]) -> _Counts:
-    checked, not_checked, not_read, generated = _file_counts(files, staged)
+    checked, not_checked, not_read, generated, tests = _file_counts(files, staged)
+    long_lines = tuple(
+        (file.path, number)
+        for file in files
+        if _code_checks_examine(file)
+        for number in long_added_lines(file)
+    )
+    tests |= {path for path, _ in long_lines if classify_path(path).is_test}
     return _Counts(
         checked,
         not_checked,
@@ -338,20 +347,17 @@ def _count(files: list[FileDiff], staged: list[StagedPath]) -> _Counts:
             for line in hunk.lines
             if line.side != "context"
         ),
-        long_lines=tuple(
-            (file.path, number)
-            for file in files
-            if _code_checks_examine(file)
-            for number in long_added_lines(file)
-        ),
+        long_lines=long_lines,
+        keys_only_tests=len(tests),
     )
 
 
 def _file_counts(
     files: list[FileDiff], staged: list[StagedPath]
-) -> tuple[int, dict[str, int], dict[str, int], tuple[str, ...]]:
+) -> tuple[int, dict[str, int], dict[str, int], tuple[str, ...], set[str]]:
     """Checked files, not-checked files by extension, those of them that no
-    check reads at all, and generated paths.
+    check reads at all, generated paths, and the test files among the files
+    checked for keys only.
 
     Generated (minified or build-output) code files are listed by path, not
     counted by extension, so a skipped file can always be seen by name."""
@@ -362,6 +368,7 @@ def _file_counts(
     not_checked: dict[str, int] = {}
     not_read: dict[str, int] = {}
     generated: list[str] = []
+    tests: set[str] = set()
     for item in staged:
         if is_secret_like_name(PurePosixPath(item.path).name):
             continue
@@ -377,6 +384,8 @@ def _file_counts(
             ):
                 if not kind.is_excluded:
                     generated.append(item.path)
+                    if kind.is_test:
+                        tests.add(item.path)
                 continue
             if kind.is_code:
                 if not kind.is_excluded:
@@ -388,11 +397,14 @@ def _file_counts(
         not_checked[key] = not_checked.get(key, 0) + 1
         if item.path in skipped or kind.is_excluded:
             not_read[key] = not_read.get(key, 0) + 1
+        elif kind.is_test:
+            tests.add(item.path)
     return (
         checked,
         dict(sorted(not_checked.items())),
         dict(sorted(not_read.items())),
         tuple(sorted(generated)),
+        tests,
     )
 
 

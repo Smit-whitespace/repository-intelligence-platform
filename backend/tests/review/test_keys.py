@@ -4,6 +4,7 @@ Every fake key is built at run time, so none is written whole here.
 """
 
 import json
+import time
 from collections.abc import Callable
 from pathlib import Path
 
@@ -13,6 +14,7 @@ from app.review.diff import DiffLine, FileDiff, Hunk
 from app.review.engine import review_staged
 from app.review.keys import check_ordinary_keys
 from app.review.opinion.masking import mask_hunk
+from app.review.values import credential_spans, credential_tokens, has_credential_shape
 from app.review.report import ReviewedFinding, ReviewReport, render_json, render_text, safe_text
 
 from .conftest import git
@@ -172,6 +174,67 @@ def test_a_private_key_header_alone_is_skipped(lines: tuple[str, ...]) -> None:
     assert _found(*lines) == []
 
 
+def test_key_material_belongs_to_the_last_header_before_it() -> None:
+    assert _found(f"{HEADER} {HEADER}", BODY) == [1]
+    assert _found(f"{HEADER} x {HEADER}") == []
+
+
+SHAPES = {**KEYS, "private-key": HEADER}
+
+
+@pytest.mark.parametrize("key", SHAPES.values(), ids=SHAPES.keys())
+def test_where_a_shape_counts_on_a_line(key: str) -> None:
+    for before in ("", " ", '"', "'", "=", "(", ":", "/", ".", "-", "_"):
+        for after in ("", " ", '"', "'", ")", ",", ";", "\\n"):
+            text = before + key + after
+            assert credential_spans(text) == [(len(before), len(before) + len(key))], text
+            assert credential_tokens(text) == [key]
+            assert has_credential_shape(text)
+    for before in ("a", "Z", "0"):
+        assert credential_spans(before + key) == []
+        assert not has_credential_shape(before + key)
+    assert credential_tokens(f"{key} {key}") == [key, key]
+
+
+@pytest.mark.parametrize("text", ["eyJ" + BODY, f"eyJ{BODY}.{BODY}", f"eyJ{BODY}..{BODY}"])
+def test_a_token_without_its_three_parts_is_no_credential(text: str) -> None:
+    assert not has_credential_shape(text)
+    assert credential_tokens(text) == [] and credential_spans(text) == []
+    jwt = KEYS["jwt"]
+    assert credential_tokens(f"{text} {jwt}") == [jwt]
+
+
+@pytest.mark.parametrize(
+    "piece",
+    [
+        "-eyJ",
+        "eyJ-",
+        "eyJa.",
+        "-----BEGIN ",
+        HEADER,
+        HEADER + " " * 45,
+        "AKIA-",
+        "ghp_-",
+        "github_pat_-",
+        "sk-a ",
+        "sk-folding-cube-container-large ",
+        "xoxb- ",
+        "AIza ",
+        "sk_live_-",
+        "rk_live_-",
+        "glpat- ",
+    ],
+)
+def test_repeated_starts_of_a_shape_cannot_hang_the_check(piece: str) -> None:
+    text = piece * (400_000 // len(piece))
+
+    started = time.perf_counter()
+    _found(text, text)
+
+    # Linear time is well under a second; quadratic time is over 20 seconds.
+    assert time.perf_counter() - started < 5
+
+
 def test_text_far_after_a_header_is_not_its_key() -> None:
     assert _found(f'f("{HEADER}");' + "g();" * 300 + BODY) == []
 
@@ -285,7 +348,27 @@ def test_files_nothing_reads_are_told_apart(repo: Path, stage: Callable) -> None
     assert report.generated == ()
     assert json.loads(render_json(report))["not_read"] == report.not_read
     assert "Checked for keys only: 1 files (.go) — no other rules for these files." in text
+    assert "In test files" not in text
     assert (
         "Not checked: 4 files (.diff, .js, .png) — not text, or part of RIP's own check rules."
         in text
+    )
+
+
+@pytest.mark.parametrize(
+    "name", ["tests/data/a.txt", "tests/vendor.min.js", "tests/test_long.py"]
+)
+def test_the_report_says_what_is_checked_in_test_files(
+    repo: Path, stage: Callable, name: str
+) -> None:
+    github = KEYS["github"]
+    stage({name: f"{github}\n# {'x ' * 600}\n", "main.go": "package main\n"})
+
+    report = _review(repo)
+
+    assert report.findings == ()  # RIP-S1 looks at quoted and assigned values only
+    assert report.keys_only_tests == 1
+    assert json.loads(render_json(report))["keys_only_tests"] == 1
+    assert "In test files, only quoted or assigned values are checked for keys." in render_text(
+        report
     )

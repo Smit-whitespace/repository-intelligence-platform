@@ -1,6 +1,7 @@
 """Judge literal values: placeholders, credential shapes, secret-like names."""
 
 import re
+from collections.abc import Iterator
 
 _PLACEHOLDER_WORDS = (
     "changeme",
@@ -41,7 +42,10 @@ _CREDENTIAL_SHAPES = tuple(
         ("sk-", r"[A-Za-z0-9_-]{20,}"),
         ("xox", r"[abprs]-[A-Za-z0-9-]{10,}"),
         ("-----BEGIN ", r"[A-Z ]*PRIVATE KEY-----"),
-        ("eyJ", r"[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+"),
+        # The second choice is no token (see ``_credential_matches``): it takes
+        # in a long run without the other two parts, so that the run is read
+        # once and not again from every "eyJ" in it.
+        ("eyJ", r"(?:[A-Za-z0-9_-]++(\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+)|[A-Za-z0-9_-]{20,})"),
         ("AIza", r"[0-9A-Za-z_-]{35}"),
         ("sk_live_", r"[A-Za-z0-9]{20,}"),
         ("rk_live_", r"[A-Za-z0-9]{20,}"),
@@ -69,20 +73,27 @@ def is_placeholder(value: str) -> bool:
     return any(word in folded for word in _PLACEHOLDER_WORDS)
 
 
+def _credential_matches(text: str) -> Iterator[re.Match[str]]:
+    for shape in _CREDENTIAL_SHAPES:
+        matches = shape.finditer(text)
+        # Only a JWT has a group, which is empty where its parts are missing.
+        yield from (m for m in matches if m.group(1)) if shape.groups else matches
+
+
 def has_credential_shape(value: str) -> bool:
-    return any(shape.search(value) for shape in _CREDENTIAL_SHAPES)
+    return any(True for _ in _credential_matches(value))
 
 
 def credential_tokens(text: str) -> list[str]:
     """Every credential-shaped token found anywhere in ``text``."""
 
-    return [m.group(0) for shape in _CREDENTIAL_SHAPES for m in shape.finditer(text)]
+    return [m.group(0) for m in _credential_matches(text)]
 
 
 def credential_spans(text: str) -> list[tuple[int, int]]:
     """Where each credential-shaped token starts and ends in ``text``."""
 
-    return [m.span() for shape in _CREDENTIAL_SHAPES for m in shape.finditer(text)]
+    return [m.span() for m in _credential_matches(text)]
 
 
 def is_secret_like_key(name: str) -> bool:

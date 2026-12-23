@@ -63,6 +63,7 @@ const REVIEW_CHECKS: ReviewChecks = {
   changed_lines: 9,
   not_checked: {},
   not_read: {},
+  keys_only_tests: 0,
   generated: [],
   long_lines: [],
   long_lines_skipped: 0,

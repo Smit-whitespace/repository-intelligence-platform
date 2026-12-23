@@ -333,6 +333,11 @@ export function Checks({ checks, root }: { checks: ReviewChecks; root: string })
           {`Checked for keys only (generated or minified): ${checks.generated.join(", ")}`}
         </p>
       ) : null}
+      {checks.keys_only_tests ? (
+        <p className="text-xs text-muted-foreground">
+          In test files, only quoted or assigned values are checked for keys.
+        </p>
+      ) : null}
     </section>
   );
 }

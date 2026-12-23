@@ -439,6 +439,41 @@ def test_a_renamed_file_that_imports_itself_is_silent() -> None:
     )
 
 
+def test_a_new_file_at_the_old_path_of_its_target_is_reported() -> None:
+    old = rules(rule("core/**", "core/db.py"))
+    new = rules(rule("core/**", "core/store.py", ("core/db.py",)))
+    added = edge("core/db.py", "core/store.py")
+
+    assert new_violations([], [added], old, new, {"core/db.py": "core/store.py"}) == [
+        (old.rules[0], added)
+    ]
+
+
+def test_an_old_import_whose_target_took_the_importers_path_is_silent() -> None:
+    assert (
+        new_violations(
+            [edge("a.py", "b.py")],
+            [edge("c.py", "a.py")],
+            rules(),
+            rules(rule("*.py", "a.py")),
+            {"a.py": "c.py", "b.py": "a.py"},
+        )
+        == []
+    )
+
+
+def test_an_old_import_between_two_files_that_swap_names_is_silent() -> None:
+    old = rules(rule("*.py", "b.py"))
+    new = rules(rule("*.py", "a.py"))
+    swap = {"a.py": "b.py", "b.py": "a.py"}
+    kept = edge("b.py", "a.py")
+    added = edge("b.py", "a.py", "y")
+
+    assert new_violations([edge("a.py", "b.py")], [kept, added], old, new, swap) == [
+        (new.rules[0], added)
+    ]
+
+
 # Rules that were loosened
 
 HEAD = ["chat/a.py", "chat/b.py", "index/a.py", "index/b.py", "web/a.py"]
@@ -520,3 +555,12 @@ def test_a_file_that_may_now_import_only_itself_is_not_loosened() -> None:
     new = rules(rule("**", "index/a.py", ("index/a.py",)))
 
     assert loosened(old, new, HEAD, {}, []) == []
+
+
+def test_two_swapped_names_are_followed_when_rules_are_compared() -> None:
+    old = rules(rule(cannot_import="index/a.py"))
+    new = rules(rule(cannot_import="index/b.py"))
+    swap = {"index/a.py": "index/b.py", "index/b.py": "index/a.py"}
+
+    assert loosened(old, new, HEAD, swap, []) == []
+    assert loosened(old, old, HEAD, swap, []) == ["R"]

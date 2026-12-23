@@ -271,8 +271,15 @@ def broken(
     itself, as ``from . import x`` in an ``__init__.py`` does.
     """
 
-    if path == target:
-        return []
+    return [] if path == target else _forbidding(rules, path, target)
+
+
+def _forbidding(
+    rules: Rules,
+    path: str,
+    target: str,
+) -> list[Rule]:
+    """The rules whose patterns cover the two paths, even if they are equal."""
 
     return [
         rule
@@ -320,11 +327,14 @@ def new_violations(
         old_target: str,
         new_target: str,
     ) -> list[Rule]:
-        # Checked here too: a renamed target no longer equals its path.
+        # Only the real edge says whether a file imports itself. The target's
+        # name in the other version may be the importer's path by chance.
         if edge.path == edge.target:
             return []
 
-        return broken(new, edge.path, new_target) or broken(old, edge.path, old_target)
+        return _forbidding(new, edge.path, new_target) or _forbidding(
+            old, edge.path, old_target
+        )
 
     already_broken = {
         (forward(edge.path), forward(edge.target), edge.name)

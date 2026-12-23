@@ -239,6 +239,125 @@ def test_own_project_is_tried_before_the_others() -> None:
     ]
 
 
+def test_a_package_ends_the_search() -> None:
+    project = Project(
+        [
+            "one/pyproject.toml",
+            "one/app/__init__.py",
+            "one/app/m.py",
+            "two/pyproject.toml",
+            "two/app/__init__.py",
+            "two/app/version.py",
+        ],
+    )
+
+    assert project.resolve("one/app/m.py", "from app.version import X") == (
+        Resolved(
+            (),
+            (NotFollowed("one/app/m.py", 1, "from app.version import X"),),
+        )
+    )
+
+
+@pytest.mark.parametrize("own", ["one/app/db.py", "one/app/db/__init__.py"])
+def test_a_package_further_down_ends_the_search_too(own: str) -> None:
+    project = Project(
+        ["one/setup.py", own, "two/setup.py", "two/app/db/version.py"],
+    )
+
+    resolved = project.resolve("one/m.py", "import app.db.version")
+
+    assert resolved.edges == ()
+    assert len(resolved.not_followed) == 1
+
+
+def test_a_nested_project_comes_before_the_repository_root() -> None:
+    project = Project(
+        [
+            "pyproject.toml",
+            "app/__init__.py",
+            "app/db.py",
+            "svc/pyproject.toml",
+            "svc/app/__init__.py",
+            "svc/app/db.py",
+        ],
+    )
+
+    for path in ("svc/app/m.py", "svc/tests/t.py"):
+        assert project.targets(path, "import app.db") == ["svc/app/db.py"]
+
+
+def test_the_repository_root_is_searched_even_with_an_init_file() -> None:
+    project = Project(["__init__.py", "app/x.py", "svc/setup.py"])
+
+    for path in ("app/m.py", "svc/m.py"):
+        assert project.targets(path, "import app.x") == ["app/x.py"]
+
+
+def test_folders_between_the_root_and_the_project() -> None:
+    project = Project(["libs/shared/x.py", "libs/svc/setup.py"])
+
+    assert project.targets("libs/svc/m.py", "import shared.x") == [
+        "libs/shared/x.py",
+    ]
+
+
+def test_a_single_file_of_another_project_is_not_reached() -> None:
+    project = Project(
+        [
+            "one/pyproject.toml",
+            "two/pyproject.toml",
+            "two/yaml.py",
+            "two/src/toml.py",
+            "two/src/shop/cart.py",
+        ],
+    )
+
+    assert project.resolve("one/m.py", "import yaml, toml") == NOTHING
+    assert project.targets("one/m.py", "import shop.cart") == [
+        "two/src/shop/cart.py",
+    ]
+
+
+def test_a_folder_shared_by_two_projects() -> None:
+    project = Project(
+        [
+            "one/setup.py",
+            "one/acme/a.py",
+            "two/setup.py",
+            "two/acme/b.py",
+        ],
+    )
+
+    assert project.targets(
+        "one/m.py",
+        "from acme import a\nfrom acme import b\nimport acme.b",
+    ) == ["one/acme/a.py", "two/acme/b.py", "two/acme/b.py"]
+
+
+def test_the_own_project_is_not_searched_a_second_time() -> None:
+    # From a/m.py, ``a.a`` is the module a/a/a.py, so it has no submodule.
+    project = Project(["setup.py", "a/m.py", "a/a/a.py"])
+
+    assert project.resolve("a/m.py", "import a.a.a").edges == ()
+
+
+def test_a_package_further_on_wins_over_a_bare_folder() -> None:
+    project = Project(
+        {
+            "setup.py": "",
+            "shop/cart.py": "",
+            "src/shop/__init__.py": "",
+            "src/shop/cart.py": "",
+        },
+    )
+
+    assert project.targets("m.py", "import shop\nimport shop.cart") == [
+        "src/shop/__init__.py",
+        "src/shop/cart.py",
+    ]
+
+
 # What a dotted name is
 
 
@@ -268,11 +387,56 @@ def test_folder_without_init_has_only_its_submodules_as_targets() -> None:
     ]
 
 
-def test_submodule_wins_over_the_package_file() -> None:
+def test_submodule_is_meant_if_the_package_does_not_bind_the_name() -> None:
     project = Project(["app/__init__.py", "app/chat.py"])
 
     assert project.targets("m.py", "from app import chat") == ["app/chat.py"]
-    assert project.reads == []
+    assert project.reads == ["app/__init__.py"]
+
+
+@pytest.mark.parametrize(
+    ("init", "expected"),
+    [
+        ("from .settings import config", ["a/__init__.py", "a/settings.py"]),
+        ("from .settings import *", ["a/__init__.py", "a/settings.py"]),
+        ("config = 1", ["a/__init__.py"]),
+        ("from . import config", ["a/__init__.py", "a/config.py"]),
+        ("from .config import config", ["a/__init__.py", "a/config.py"]),
+        ("from .config import other", ["a/config.py"]),
+    ],
+)
+def test_name_bound_by_the_package_wins_over_its_submodule(
+    init: str,
+    expected: list[str],
+) -> None:
+    project = Project(
+        {
+            "a/__init__.py": init,
+            "a/config.py": "",
+            "a/settings.py": "config = 1",
+        },
+    )
+
+    assert project.targets("m.py", "from a import config") == expected
+
+
+def test_package_that_imports_its_own_submodule() -> None:
+    project = Project({"a/__init__.py": "from . import b", "a/b.py": ""})
+
+    assert project.targets("a/__init__.py", "from . import b") == ["a/b.py"]
+
+
+def test_module_beside_a_folder_of_the_same_name() -> None:
+    project = Project(["a.py", "a/b.py"])
+
+    assert project.targets("m.py", "import a\nfrom a import b") == [
+        "a.py",
+        "a.py",
+    ]
+    assert project.resolve("m.py", "from a.b import x") == Resolved(
+        (),
+        (NotFollowed("m.py", 1, "from a.b import x"),),
+    )
 
 
 def test_star_import_reaches_the_file_of_the_module() -> None:
@@ -677,6 +841,64 @@ def test_dotted_use_of_a_name_passed_on() -> None:
     )
 
 
+@pytest.mark.parametrize(
+    "package",
+    [{}, {"lib/pkg/__init__.py": ""}],
+)
+@pytest.mark.parametrize(
+    "source",
+    ["import a\na.pkg.d.X", "from a import pkg\npkg.d.X"],
+)
+def test_dotted_use_through_a_module_passed_on(
+    package: dict[str, str],
+    source: str,
+) -> None:
+    project = Project(
+        {"a/__init__.py": "from lib import pkg", "lib/pkg/d.py": "", **package},
+    )
+
+    assert project.resolve("m.py", source).edges[-1] == ImportEdge(
+        "m.py",
+        "lib/pkg/d.py",
+        "X",
+        2,
+        2,
+    )
+
+
+def test_dotted_use_of_a_name_passed_on_by_a_module_passed_on() -> None:
+    project = Project(
+        {
+            "a/__init__.py": "from lib import pkg",
+            "lib/pkg/__init__.py": "from .impl import X",
+            "lib/pkg/impl.py": "",
+        },
+    )
+
+    for source in ("import a\na.pkg.X", "from a import pkg\npkg.X"):
+        assert (
+            ImportEdge("m.py", "lib/pkg/impl.py", "X", 2, 2)
+            in project.resolve("m.py", source).edges
+        )
+
+
+def test_dotted_use_of_the_submodule_that_was_imported() -> None:
+    project = Project(
+        {
+            "a/__init__.py": "from .other import b",
+            "a/other.py": "",
+            "a/b/__init__.py": "from .impl import X",
+            "a/b/impl.py": "",
+        },
+    )
+
+    # Importing a.b makes it the ``b`` of ``a``, whatever a/__init__.py did.
+    assert project.targets("m.py", "import a.b\na.b.X") == [
+        "a/b/__init__.py",
+        "a/b/impl.py",
+    ]
+
+
 def test_use_that_only_repeats_the_import_gives_no_second_edge() -> None:
     project = Project(["app/models.py"])
 
@@ -741,3 +963,10 @@ def test_a_file_that_imports_itself_gives_nothing() -> None:
     project = Project(["app/x.py"])
 
     assert project.resolve("app/x.py", "import app.x\napp.x.y") == NOTHING
+
+
+def test_only_python_is_followed_yet() -> None:
+    syntax = FileSyntax("a.ts", "typescript", (), (), ())
+
+    with pytest.raises(ValueError, match="typescript"):
+        Project(["a.ts"]).resolver.resolve(syntax)

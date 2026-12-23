@@ -18,7 +18,9 @@ from dataclasses import dataclass, field
 from app.graph.call_change import (
     Parameters,
     call_fits,
+    call_fits_by_place,
     change_for_callers,
+    taken_by_rest,
 )
 from app.graph.impact_project import Affected, Project
 from app.graph.syntax import Definition, FileSyntax
@@ -43,6 +45,10 @@ class _Changed:
     # Before, and each definition now; empty if they don't matter.
     old: Parameters = ()
     new: tuple[Parameters, ...] = ()
+    # As in TypeScript, where callers write no names.
+    is_by_place: bool = False
+    # There, nothing says which of its signatures a call means.
+    is_overloaded: bool = False
 
     def suits(
         self,
@@ -50,6 +56,13 @@ class _Changed:
         written_for: Parameters,
     ) -> bool:
         """Whether a call can stay as it is."""
+
+        if self.is_by_place:
+            return not self.is_overloaded and call_fits_by_place(
+                use.call,
+                written_for,
+                self.new[-1],
+            )
 
         return any(call_fits(use.call, written_for, item) for item in self.new)
 
@@ -221,7 +234,15 @@ def _changed(
     if what is None or project.python.is_fixture(path, name):
         return None
 
-    return _Changed(what, called_by, _CALLS, old[-1], tuple(new))
+    return _Changed(
+        what,
+        called_by,
+        _CALLS,
+        old[-1],
+        tuple(new),
+        is_by_place=pair.new.language == "typescript",
+        is_overloaded=len(old) > 1 or len(new) > 1,
+    )
 
 
 def _signatures(
@@ -272,7 +293,13 @@ def _call_change(
         change_for_callers(old[-1], item, syntax.language) for item in new
     ]
 
-    return None if None in changes else changes[-1]
+    if None not in changes:
+        return changes[-1]
+
+    if syntax.language == "typescript" and len(old) == len(new) == 1:
+        return taken_by_rest(old[0], new[0])
+
+    return None
 
 
 def _lines(
@@ -357,7 +384,10 @@ def _related(
                     use
                     for use in _calls_of(project, *key, changed.kinds)
                     if _place(use) in reaching
-                    and not changed.suits(use, other.parameters or ())
+                    and (
+                        _is_overloaded(project, key)
+                        or not changed.suits(use, other.parameters or ())
+                    )
                 ),
             ]
             known = result.get((key, changed.what))
@@ -434,6 +464,21 @@ def _definition(
     items = {} if syntax is None else _by_name(syntax)
 
     return items[key[1]][-1] if key[1] in items else None
+
+
+def _is_overloaded(
+    project: Project,
+    key: DefinitionKey,
+) -> bool:
+    """Whether a TypeScript method has several signatures."""
+
+    syntax = project.syntax(key[0])
+
+    return (
+        syntax is not None
+        and syntax.language == "typescript"
+        and len(_by_name(syntax).get(key[1], ())) > 1
+    )
 
 
 def _classes_above(

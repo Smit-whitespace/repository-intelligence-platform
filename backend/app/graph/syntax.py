@@ -5,7 +5,7 @@ light. Every reader (Python, TypeScript) fills the same types, and the
 import resolver, the rules and the impact check work on them.
 """
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Literal
 
 
@@ -16,6 +16,9 @@ class Parameter:
     required: bool
     # Before ``/``: a Python caller can't use its name.
     is_positional_only: bool = False
+    # TypeScript: the type as it is written, or a default that gives it.
+    # It is only good for telling whether it changed.
+    stated_type: str = field(default="", compare=False)
 
 
 @dataclass(frozen=True)

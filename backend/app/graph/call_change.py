@@ -109,6 +109,100 @@ def call_fits(
     )
 
 
+def call_fits_by_place(
+    shape: CallShape | None,
+    old: Parameters,
+    new: Parameters,
+) -> bool:
+    """``call_fits`` for a language in which callers write no names.
+
+    A value fits if its place has the same name and type as before, or a
+    new name as the only change. False if that can't be seen, as with
+    ``...values`` or ``{ a, b }``, whose parts a caller has to know.
+    """
+
+    if (
+        shape is None
+        or shape.has_star
+        or any(item.required for item in new[shape.positional :])
+    ):
+        return False
+
+    is_new_name_only = _only_names_changed(old, new)
+    # All that come later go where the last one goes.
+    count = min(shape.positional, max(len(old), len(new)) + 1)
+
+    for index in range(count):
+        before, after = _at(old, index), _at(new, index)
+
+        if before is None or after is None:
+            return False
+
+        is_same_name = before.name == after.name or before.kind == "args"
+
+        if (
+            before.kind != after.kind
+            or before.stated_type != after.stated_type
+            or not (is_same_name or is_new_name_only)
+            or before.name.startswith("{")
+            or after.name.startswith("{")
+        ):
+            return False
+
+    return True
+
+
+def taken_by_rest(
+    old: Parameters,
+    new: Parameters,
+) -> str | None:
+    """Whether ``...rest`` takes values that had their own parameter."""
+
+    for index, item in enumerate(new):
+        if (
+            item.kind == "args"
+            and index < len(old)
+            and old[index].kind == "positional"
+        ):
+            return f'"...{item.name}" now takes "{old[index].name}"'
+
+    return None
+
+
+def _only_names_changed(
+    old: Parameters,
+    new: Parameters,
+) -> bool:
+    """Whether the names that changed are all new ones."""
+
+    names = {item.name for item in old} & {item.name for item in new}
+
+    return len(old) == len(new) and all(
+        replace(before, name=after.name) == after
+        and before.stated_type == after.stated_type
+        and (
+            before.name == after.name
+            or names.isdisjoint((before.name, after.name))
+        )
+        for before, after in zip(old, new, strict=True)
+    )
+
+
+def _at(
+    parameters: Parameters,
+    index: int,
+) -> Parameter | None:
+    """The parameter that takes the value in this place."""
+
+    if index < len(parameters):
+        return parameters[index]
+
+    if parameters and parameters[-1].kind == "args":
+        return parameters[-1]
+
+    return None
+
+
 def _bound(
     shape: CallShape,
     parameters: Parameters,

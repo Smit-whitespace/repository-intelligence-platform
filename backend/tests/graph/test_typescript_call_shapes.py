@@ -1,9 +1,14 @@
-"""Tests for what a TypeScript call gives."""
+"""Tests for what a TypeScript call gives, and when it still fits."""
 
 import pytest
 
+from app.graph.call_change import call_fits_by_place, taken_by_rest
+from app.graph.impact import Impact
 from app.graph.snapshot import Readings, build_snapshot
+from app.graph.syntax import Parameter
+from app.graph.typescript_reader import read_typescript
 from app.graph.uses import CallShape
+from tests.graph.test_impact import impact_of, shown
 
 LIB = """\
 export function run(a?: any, b?: any) {}
@@ -94,3 +99,270 @@ def test_only_calls_have_a_shape() -> None:
     )
 
     assert [use.call for use in snapshot.uses_in("b.ts")] == [None, None]
+
+
+def parameters(text: str) -> tuple[Parameter, ...]:
+    [item] = read_typescript("a.ts", f"function f({text}) {{}}").definitions
+
+    return item.parameters or ()
+
+
+@pytest.mark.parametrize(
+    ("old", "new", "given", "fits"),
+    [
+        # One more at the end, or one less that was not given.
+        ("a: A", "a: A, b?: B", 1, True),
+        ("a: A", "a: A, b = 1", 1, True),
+        ("a: A", "a: A, ...b: B[]", 1, True),
+        ("a: A, b?: B", "a: A", 1, True),
+        ("a: A, b?: B", "a: A", 2, False),
+        ("a: A, ...b: B[]", "a: A", 1, True),
+        ("a: A, ...b: B[]", "a: A", 2, False),
+        # A new name only.
+        ("a: A, b: B", "a: A, c: B", 2, True),
+        ("a: A, b: B", "c: A, d: B", 2, True),
+        ("a, b", "c, d", 2, True),
+        ("...a: A[]", "...b: A[]", 3, True),
+        # A new name and something else: it may be another parameter.
+        ("a: A, b?: B", "c: A", 1, False),
+        ("a: A, b?: B", "a: A, c?: B, d?: D", 2, False),
+        ("a: A, b?: B", "a: A, c: B", 2, False),
+        # Required.
+        ("a: A", "a: A, b: B", 1, False),
+        ("a: A, b?: B", "a: A, b: B", 1, False),
+        ("a: A, b?: B", "a: A, b: B", 2, True),
+        ("a: A, b: B, c?: C", "a: A, b?: B", 1, True),
+        # Another order, or one before a given one.
+        ("a: A, b: A", "b: A, a: A", 2, False),
+        ("a: A", "x: A, a?: A", 1, False),
+        ("a: A, b?: B", "a: A, x?: B, b?: B", 1, True),
+        ("a: A, b?: B", "a: A, x?: B, b?: B", 2, False),
+        # Into a rest parameter, or out of one.
+        ("a: A, b: A", "a: A, ...b: A[]", 2, False),
+        ("a: A, b?: A", "a: A, ...rest: A[]", 1, True),
+        ("a: A, ...b: A[]", "a: A, b?: A, ...c: A[]", 2, False),
+        ("a: A, ...b: A[]", "a: A, b?: A, ...c: A[]", 1, True),
+        ("a: A, ...b: B[]", "a: A, ...b: C[]", 2, False),
+        # Another type.
+        ("a: A, b?: B", "a: C", 1, False),
+        ("a, b?: B", "a: A", 1, False),
+        ("a = 1, b?: B", "a = '1'", 1, False),
+        ("a: A = 1, b?: B", "a: A = 2", 1, True),
+        ("a: { b: 1 }, b?: B", "a: {\n  b: 1\n}", 1, True),
+        # What is taken out of an object can't be seen.
+        ("{ a }: P, b?: B", "{ a }: P", 1, False),
+        ("a: P, b?: B", "{ a }: P", 1, False),
+        ("a: A, { b }?: P", "a: A", 1, True),
+        # More than there was a parameter for.
+        ("a: A", "a: A, b: B", 2, False),
+        ("a: A", "b: A", 2, False),
+    ],
+)
+def test_a_call_that_means_the_same(
+    old: str,
+    new: str,
+    given: int,
+    fits: bool,
+) -> None:
+    shape = CallShape(given)
+
+    assert call_fits_by_place(shape, parameters(old), parameters(new)) is fits
+
+
+def test_a_type_parameter_may_be_another_type() -> None:
+    def of(text: str) -> tuple[Parameter, ...]:
+        [item] = read_typescript("a.ts", text).definitions
+
+        return item.parameters or ()
+
+    old = of("function f<T extends A>(a: T, b?: B) {}")
+
+    assert call_fits_by_place(
+        CallShape(1),
+        old,
+        of("function f<T extends A>(a: T) {}"),
+    )
+    assert not call_fits_by_place(
+        CallShape(1),
+        old,
+        of("function f<T extends C>(a: T) {}"),
+    )
+
+
+@pytest.mark.parametrize("shape", [None, CallShape(1, has_star=True)])
+def test_a_call_that_hides_something_is_never_sure(
+    shape: CallShape | None,
+) -> None:
+    same = parameters("a: A")
+
+    assert not call_fits_by_place(shape, same, same)
+
+
+@pytest.mark.parametrize(
+    ("old", "new", "change"),
+    [
+        ("a, b", "a, ...c", '"...c" now takes "b"'),
+        ("a, b, c?", "...all", '"...all" now takes "a"'),
+        ("a", "a, ...b", None),
+        ("a, ...b", "a, ...c", None),
+        ("a, b", "a, c", None),
+    ],
+)
+def test_what_a_rest_parameter_takes_over(
+    old: str,
+    new: str,
+    change: str | None,
+) -> None:
+    assert taken_by_rest(parameters(old), parameters(new)) == change
+
+
+CALLS = """\
+import { run } from "./a"
+run(1)
+run(1, 2)
+run(1, 2, 3)
+run(...x)
+"""
+
+
+def change_of(old: str, new: str, calls: str = CALLS) -> Impact:
+    return impact_of(
+        {"src/a.ts": old, "src/b.ts": calls},
+        {"src/a.ts": new},
+    )
+
+
+def listed(impact: Impact) -> list[tuple[str, str, list[int]]]:
+    return [
+        (item.name, item.what, [place.line for place in item.places])
+        for item in impact.items
+    ]
+
+
+FUNCTION = "export function run({}) {{}}\n"
+
+
+@pytest.mark.parametrize(
+    ("old", "new", "expected"),
+    [
+        (
+            "a: A, b?: B, c?: C",
+            "a: A, b?: B",
+            [("run", 'no longer takes "c"', [4, 5])],
+        ),
+        (
+            "a: A, b?: B, c?: C",
+            "a: A, b: B, c?: C",
+            [("run", 'now requires "b"', [2, 5])],
+        ),
+        (
+            "a: A, b?: B, c?: C",
+            "a: A, ...rest: B[]",
+            [("run", '"...rest" now takes "b"', [3, 4, 5])],
+        ),
+        ("a: A, b?: B, c?: C", "x: A, y?: B, z?: C", []),
+        ("a: A, b?: B, c?: C", "a: A, b?: B, c?: C, d = 1", []),
+    ],
+)
+def test_only_calls_that_may_break_are_listed(
+    old: str,
+    new: str,
+    expected: list[tuple[str, str, list[int]]],
+) -> None:
+    impact = change_of(FUNCTION.format(old), FUNCTION.format(new))
+
+    assert listed(impact) == expected
+
+
+def test_an_overloaded_function_can_not_be_told() -> None:
+    first = "export function run(a: string): void\n"
+    second = "export function run(a: number, b: B): void\n"
+    old = first + second + FUNCTION.format("a: any, b?: B, c?: C")
+    new = first + FUNCTION.format("a: any")
+
+    [(_, _, lines)] = listed(change_of(old, new))
+
+    assert lines == [2, 3, 4, 5]
+
+
+def test_a_constructor() -> None:
+    impact = change_of(
+        "export class S { constructor(a: A, b?: B) {} }\n",
+        "export class S { constructor(a: A) {} }\n",
+        'import { S } from "./a"\nnew S(1)\nnew S(1, 2)\n',
+    )
+
+    assert listed(impact) == [
+        ("S.constructor", 'no longer takes "b"', [3]),
+    ]
+
+
+def test_an_element_is_always_listed() -> None:
+    impact = impact_of(
+        {
+            "src/a.tsx": FUNCTION.format("a: A, b?: B"),
+            "src/b.tsx": 'import * as a from "./a"\nconst x = <a.run />\n',
+        },
+        {"src/a.tsx": FUNCTION.format("a: A")},
+    )
+
+    assert shown(impact.items) == [
+        ("run", 'no longer takes "b"', ["src/b.tsx:2"]),
+    ]
+
+
+def test_a_method_above_that_did_not_change() -> None:
+    base = "export class A { go(a: A, b?: B) {} }\n"
+    below = (
+        'import {{ A }} from "./base"\n'
+        "export class C extends A {{ go({}) {{}} }}\n"
+    )
+    impact = impact_of(
+        {
+            "src/base.ts": base,
+            "src/a.ts": below.format("a: A, b?: B"),
+            "src/b.ts": 'import { A } from "./base"\n'
+            "function f(x: A) {\n  x.go(1)\n  x.go(1, 2)\n}\n",
+        },
+        {"src/a.ts": below.format("a: A")},
+    )
+
+    assert shown(impact.items) == [
+        ("A.go", 'no longer takes "b"', ["src/b.ts:4", "src/base.ts:1"]),
+    ]
+
+
+def test_an_overloaded_method_above_can_not_be_told() -> None:
+    below = (
+        'import {{ A }} from "./base"\n'
+        "export class C extends A {{ go({}) {{}} }}\n"
+    )
+    impact = impact_of(
+        {
+            "src/base.ts": "export class A {\n  go(a: A): void\n"
+            "  go(a: A, b?: B) {}\n}\n",
+            "src/a.ts": below.format("a: A, b?: B"),
+            "src/b.ts": 'import { A } from "./base"\n'
+            "function f(x: A) {\n  x.go(1)\n}\n",
+        },
+        {"src/a.ts": below.format("a: A")},
+    )
+
+    [item] = impact.items
+
+    assert "src/b.ts:3" in [f"{p.path}:{p.line}" for p in item.places]
+
+
+def test_a_call_this_change_wrote_counts_as_updated() -> None:
+    before = {"src/a.ts": FUNCTION.format("a: A"), "src/b.ts": CALLS}
+    impact = impact_of(
+        before,
+        {
+            "src/a.ts": FUNCTION.format("a: A, b: B"),
+            "src/b.ts": CALLS.replace("run(1)\n", "run(1, 9)\n"),
+        },
+    )
+    [item] = impact.items
+
+    assert [place.line for place in item.places] == [3, 4, 5]
+    assert item.already_updated == 1

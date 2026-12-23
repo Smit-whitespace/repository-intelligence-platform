@@ -419,6 +419,8 @@ def _parameters(
         return (Parameter(text_of(only), "positional", True),)
 
     listed = function.child_by_field_name("parameters")
+    # ``<T extends A>`` is a part of the type that uses T.
+    generic = _in_one_line(function.child_by_field_name("type_parameters"))
 
     result: list[Parameter] = []
 
@@ -445,10 +447,23 @@ def _parameters(
                 required=not is_rest
                 and node.type == "required_parameter"
                 and node.child_by_field_name("value") is None,
+                stated_type=generic
+                + _in_one_line(
+                    node.child_by_field_name("type")
+                    or node.child_by_field_name("value"),
+                ),
             ),
         )
 
     return tuple(result)
+
+
+def _in_one_line(
+    node: "Node | None",
+) -> str:
+    text = b"" if node is None else node.text or b""
+
+    return " ".join(text.decode("utf-8").split())
 
 
 def _specifiers(

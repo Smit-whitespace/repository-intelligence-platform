@@ -20,6 +20,7 @@ from app.graph.python_terms import (
     Term,
     part_of,
 )
+from app.graph.uses import CallShape
 
 _ComprehensionNode = (
     ast.ListComp | ast.SetComp | ast.GeneratorExp | ast.DictComp
@@ -82,6 +83,13 @@ class ExpressionReader(AnnotationReader):
                 "call",
                 node.end_lineno,
             )
+
+        if function is not None and isinstance(
+            node.func,
+            (ast.Name, ast.Attribute, ast.Call),
+        ):
+            # The last thing noted is this call.
+            self.sites[-1].call = _call_shape(node)
 
         arguments = tuple(self._visit(argument) for argument in node.args)
         self._visit_all(keyword.value for keyword in node.keywords)
@@ -267,3 +275,18 @@ class ExpressionReader(AnnotationReader):
         self._scopes.pop()
 
         return result
+
+
+def _call_shape(
+    node: ast.Call,
+) -> CallShape:
+    stars = sum(isinstance(item, ast.Starred) for item in node.args)
+
+    return CallShape(
+        positional=len(node.args) - stars,
+        keywords=frozenset(
+            item.arg for item in node.keywords if item.arg is not None
+        ),
+        has_star=stars > 0,
+        has_double_star=any(item.arg is None for item in node.keywords),
+    )

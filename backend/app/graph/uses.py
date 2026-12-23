@@ -18,6 +18,17 @@ UseKind = Literal["call", "name", "import", "base", "type", "test"]
 
 
 @dataclass(frozen=True, slots=True)
+class CallShape:
+    """What a call gives, without the values."""
+
+    positional: int  # those written out, and not ``self``
+    keywords: frozenset[str] = frozenset()
+    # ``*values`` or ``**values``, which hide how many or which there are.
+    has_star: bool = False
+    has_double_star: bool = False
+
+
+@dataclass(frozen=True, slots=True)
 class Use:
     """A place where a definition is used."""
 
@@ -29,6 +40,9 @@ class Use:
     kind: UseKind
     # The base class, when only an override or its base is named here.
     through: str | None = None
+    # For a call, if it is sure what the definition is given. Two calls
+    # on the same lines are one use, with a shape if they share it.
+    call: CallShape | None = field(default=None, compare=False)
 
 
 class Reading(Protocol):

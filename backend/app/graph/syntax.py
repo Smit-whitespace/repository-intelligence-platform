@@ -14,6 +14,8 @@ class Parameter:
     name: str
     kind: Literal["positional", "keyword", "args", "kwargs"]
     required: bool
+    # Before ``/``: a Python caller can't use its name.
+    is_positional_only: bool = False
 
 
 @dataclass(frozen=True)
@@ -40,6 +42,8 @@ class ImportRef:
     line: int
     end_line: int
     is_reexport: bool = False  # TypeScript `export ... from`
+    # Python: the code goes on without it, by `except ImportError`.
+    may_fail: bool = False
 
 
 @dataclass(frozen=True)
@@ -53,6 +57,9 @@ class FileSyntax:
     # TypeScript: (exported name, name in this file).
     exports: tuple[tuple[str, str], ...] = ()
     partly_read: bool = False
+    # Python: names of the file that neither a definition nor an import
+    # gives it, such as the ``x`` of ``for x in y``.
+    other_names: frozenset[str] = frozenset()
 
 
 class Unreadable(Exception):

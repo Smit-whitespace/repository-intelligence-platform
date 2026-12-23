@@ -397,7 +397,7 @@ class Members(Classes):
         """By the outermost decorator that may change the function."""
 
         for decorator in facts.decorators:
-            if not self._keeps(decorator):
+            if not self.keeps(decorator):
                 made = self._called(self.meaning(decorator).value)
 
                 return self._called(made)

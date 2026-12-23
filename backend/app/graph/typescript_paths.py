@@ -26,7 +26,8 @@ from app.graph.syntax import FileSyntax, ImportRef
 from app.graph.tsconfig import inside, is_relative
 
 _PYTHON = (".py", ".pyi")
-_ENDINGS = (
+# Of the files that TypeScript and JavaScript imports reach.
+ENDINGS = (
     ".ts",
     ".tsx",
     ".d.ts",
@@ -37,7 +38,7 @@ _ENDINGS = (
     ".mjs",
     ".cjs",
 )
-_INDEX_NAMES = frozenset(f"index{ending}" for ending in _ENDINGS)
+_INDEX_NAMES = frozenset(f"index{ending}" for ending in ENDINGS)
 
 # TypeScript names the file it will write: ``./x.js`` means x.ts.
 _WRITTEN_FROM = {
@@ -242,7 +243,7 @@ class TypeScriptImports:
         """What a file exports; None if it holds no code or can't be read."""
 
         if path not in self._exports:
-            is_code = path.endswith(_ENDINGS) and not is_secret_like_name(
+            is_code = path.endswith(ENDINGS) and not is_secret_like_name(
                 path.rpartition("/")[2],
             )
             syntax = self._read(path) if is_code else None
@@ -318,8 +319,8 @@ def _choices(
                 yield from (f"{stem}{source}" for source in sources)
 
         yield place
-        yield from (f"{place}{ending}" for ending in _ENDINGS)
+        yield from (f"{place}{ending}" for ending in ENDINGS)
 
         place += "/"
 
-    yield from (f"{place}index{ending}" for ending in _ENDINGS)
+    yield from (f"{place}index{ending}" for ending in ENDINGS)

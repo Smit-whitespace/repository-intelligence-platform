@@ -234,7 +234,7 @@ class Types(Imports):
 
         return result
 
-    def _keeps(
+    def keeps(
         self,
         decorator: Term | None,
     ) -> bool:

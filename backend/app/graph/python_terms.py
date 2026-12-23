@@ -9,7 +9,7 @@ from dataclasses import dataclass, field
 from typing import Literal
 
 from app.graph.syntax import FileSyntax, ImportRef
-from app.graph.uses import DefinitionKey, UseKind
+from app.graph.uses import CallShape, DefinitionKey, UseKind
 
 How = Literal["item", "slice", "element", "entered", "raised", "values"]
 
@@ -159,6 +159,8 @@ class ClassFacts:
     members: dict[str, Variable] = field(default_factory=dict)
     # A dataclass: Python writes its __init__.
     has_made_init: bool = False
+    # A decorator or metaclass may have added to it or changed it.
+    is_remade: bool = False
 
 
 Term = (
@@ -191,6 +193,7 @@ class Site:
     end_line: int
     inside: str
     kind: UseKind
+    call: CallShape | None = None
 
 
 @dataclass(frozen=True)

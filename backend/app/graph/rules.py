@@ -13,7 +13,7 @@ from dataclasses import dataclass
 from functools import lru_cache
 from typing import Any
 
-from app.graph.resolver import ImportEdge
+from app.graph.edges import ImportEdge
 
 RULES_FILE = "rip-rules.toml"
 

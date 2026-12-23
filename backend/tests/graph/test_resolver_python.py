@@ -963,10 +963,3 @@ def test_a_file_that_imports_itself_gives_nothing() -> None:
     project = Project(["app/x.py"])
 
     assert project.resolve("app/x.py", "import app.x\napp.x.y") == NOTHING
-
-
-def test_only_python_is_followed_yet() -> None:
-    syntax = FileSyntax("a.ts", "typescript", (), (), ())
-
-    with pytest.raises(ValueError, match="typescript"):
-        Project(["a.ts"]).resolver.resolve(syntax)

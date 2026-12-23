@@ -213,54 +213,38 @@ def build_snapshot(
 
     ``extra_paths`` are files an import may lead to although their text
     is not here, and ``not_read`` those that should have had one.
-    ``deadline`` is a ``time.monotonic()``: past it, files
-    that are not in ``readings`` yet, and those whose imports or uses
-    were not followed, count as missing.
+    ``deadline`` is a ``time.monotonic()``: past it, files that are not
+    in ``readings`` yet, and those whose imports or uses were not
+    followed, count as missing.
     """
 
     paths = frozenset(files).union(extra_paths, not_read)
-    read = _read_all(
-        files,
-        readings,
-        deadline,
-    )
+    read = _read_all(files, readings, deadline)
     syntax = {
         path: reading.syntax
         for found in read.by_language
         for path, reading in found.items()
     }
-    resolver = Resolver(
-        paths,
-        syntax.get,
-    )
-    edges: list[ImportEdge] = []
-    not_followed = list(read.unreadable)
-
-    not_reached: set[str] = set()
-
-    for item in syntax.values():
-        if deadline is not None and time.monotonic() > deadline:
-            not_reached.add(item.path)
-
-            continue
-
-        resolved = resolver.resolve(item)
-        edges.extend(resolved.edges)
-        not_followed.extend(resolved.not_followed)
-
+    resolver = Resolver(paths, syntax.get)
+    imports = _follow_imports(syntax.values(), resolver, deadline)
     results = [
         language.find_uses(found, resolver, deadline)
         for language, found in zip(LANGUAGES, read.by_language, strict=True)
     ]
 
-    not_reached.update(*(item.not_reached for item in results))
+    not_reached = imports.not_reached.union(
+        *(item.not_reached for item in results),
+    )
 
     return Snapshot(
         paths=paths,
         missing=read.missing + len(not_reached),
         not_read=tuple(sorted(not_read)),
         not_followed=tuple(
-            sorted(not_followed, key=lambda item: (item.path, item.line)),
+            sorted(
+                [*read.unreadable, *imports.not_followed],
+                key=lambda item: (item.path, item.line),
+            ),
         ),
         partly_read=tuple(
             sorted(
@@ -272,8 +256,38 @@ def build_snapshot(
         _uses_of=_by_target(results),
         _uses_in=_by_file(results),
         _overrides=Overrides(results),
-        _tests=_importing_tests(edges),
+        _tests=_importing_tests(imports.edges),
     )
+
+
+@dataclass(frozen=True)
+class _Followed:
+    """Where the imports of all files lead."""
+
+    edges: list[ImportEdge] = field(default_factory=list)
+    not_followed: list[NotFollowed] = field(default_factory=list)
+    # Files the time ran out for.
+    not_reached: set[str] = field(default_factory=set)
+
+
+def _follow_imports(
+    files: Iterable[FileSyntax],
+    resolver: Resolver,
+    deadline: float | None,
+) -> _Followed:
+    found = _Followed()
+
+    for item in files:
+        if deadline is not None and time.monotonic() > deadline:
+            found.not_reached.add(item.path)
+
+            continue
+
+        resolved = resolver.resolve(item)
+        found.edges.extend(resolved.edges)
+        found.not_followed.extend(resolved.not_followed)
+
+    return found
 
 
 @dataclass(frozen=True)

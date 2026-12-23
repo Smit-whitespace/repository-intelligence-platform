@@ -33,9 +33,10 @@ RIP-S4 looks for keys of a known shape in every text file. In a file with no
 other rules, a note counts only if it matches a finding, so documentation can
 quote it.
 
-If the repository has a rip-rules.toml, imports in changed Python files are
-checked against it: RIP-B1 is an import that a rule forbids and that is new in
-this commit, RIP-B2 a rule that was loosened, RIP-B3 a rule that does not work.
+If the repository has a rip-rules.toml, imports in changed Python, TypeScript
+and JavaScript files are checked against it: RIP-B1 is an import that a rule
+forbids and that is new in this commit, RIP-B2 a rule that was loosened, RIP-B3
+a rule that does not work.
 See `rip boundaries --help`.
 
 These checks catch common forms only. A staged secret file (.env, keys) is
@@ -67,12 +68,13 @@ which others. `rip boundaries --init` writes one that explains itself.
 
 The rules file is read as it is on disk, so you can try a change before you
 stage it. Everything else is read as staged. Files that git does not track are
-not looked at. Only Python files are checked.
+not looked at. Only Python, TypeScript and JavaScript files are checked.
 
 Acceptance notes do not count here. For a lasting exception, add the file to
 the rule's "except" list.
 
 Exit codes: 0 every rule holds, 1 a rule is broken, 2 there is no rules file, it
-has a problem or no active rule, or a file that a rule is about could not be
-read. An import that cannot be followed is listed and changes nothing.
+has a problem or no active rule, a file that a rule is about could not be read,
+or the TypeScript parser could not load. An import that cannot be followed, and
+a file that was read only in part, are listed and change nothing.
 """

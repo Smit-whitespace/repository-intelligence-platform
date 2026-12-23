@@ -87,7 +87,7 @@ Which files each check looks at:
 | RIP-T4 | Expected value changed | In a test file, a hunk removes an assertion and adds one with the same subject but a different expected value or a weaker comparison, in a commit that also changes non-test code. It asks a person to confirm the new expectation is right | never (informational) |
 | RIP-E1 | Error check silenced, blanket form | An added line in a code file adds a suppression that names no rule: bare `# noqa`, `# type: ignore` without a code, `# pyright: ignore` without a rule, `eslint-disable` without a rule, `@ts-ignore`, `@ts-nocheck`. Specific forms such as `# noqa: SLF001` do not fire | yes |
 | RIP-E2 | Error swallowed broadly | An added line in a code file starts a broad handler (bare `except:`, `except Exception`, `except BaseException`, or a JavaScript or TypeScript `catch`) whose body is empty or only `pass` / `...`, judged within the hunk | yes |
-| RIP-B1 | Import a rule forbids | An import in a changed Python file breaks a rule of `rip-rules.toml` now and did not before (see [Import rules](#import-rules)) | yes |
+| RIP-B1 | Import a rule forbids | An import in a changed Python, TypeScript or JavaScript file breaks a rule of `rip-rules.toml` now and did not before (see [Import rules](#import-rules)) | yes |
 | RIP-B2 | Rule loosened | The commit changes `rip-rules.toml` so that an import the old rules forbade is allowed. One finding for each such rule | yes, until `--accept-reviewed` |
 | RIP-B3 | Rule that does not work | `rip-rules.toml` can't be read, has a missing or unknown key, or names a path that matches no staged file. Informational if the file only has no active rule | yes; cannot be accepted |
 
@@ -122,7 +122,7 @@ except = []
 reason = "ADR-0012"
 ```
 
-`except` and `reason` are optional. `**` stands for any number of folders, `*` and `?` for characters inside one name. Only Python files are checked so far.
+`except` and `reason` are optional. `**` stands for any number of folders, `*` and `?` for characters inside one name. Checked are Python files (`.py`) and TypeScript and JavaScript files (`.ts`, `.tsx`, `.js`, `.jsx`, `.mjs`, `.cjs`, `.mts`, `.cts`).
 
 **In a review,** RIP compares each changed file before and after, following renames, and reports an import only if it did not break a rule before. So a file moved into a restricted folder is reported, on a line the commit did not touch (`side` is `current`), and reformatting an old import is not. Both versions are judged by the old and the new rules together, so a rule loosened in the same commit can't hide the import it was loosened for. Adding a rule does not report imports that were already there.
 
@@ -136,21 +136,38 @@ reason = "ADR-0012"
   backend/app/main.py:5  from .gone import x
 ```
 
+It also names files that were read only in part, and problems in the TypeScript configuration. Neither changes the exit code.
+
 | Exit | When |
 |---|---|
 | 0 | Every rule holds |
 | 1 | A rule is broken |
-| 2 | No rules file, a problem in it, a path that matches nothing, no active rule, or a file a rule is about that could not be read |
+| 2 | No rules file, a problem in it, a path that matches nothing, no active rule, a file a rule is about that could not be read, or a TypeScript parser that could not load |
 
-What counts as an import: any import statement, also inside a function or under `TYPE_CHECKING`; `importlib.import_module("…")` with a fixed string; `from app import indexing` and then `indexing.indexer.X`; and a name passed on by an `__init__.py`, followed to its real file. What does not: a name passed on by an ordinary third file, a name built at run time, and `exec`.
+What counts as an import in Python: any import statement, also inside a function or under `TYPE_CHECKING`; `importlib.import_module("…")` with a fixed string; `from app import indexing` and then `indexing.indexer.X`; and a name passed on by an `__init__.py`, followed to its real file. What does not: a name passed on by an ordinary third file, a name built at run time, and `exec`.
+
+In TypeScript and JavaScript: `import` in every form, `import type` included; `export … from`; `require("…")` and `import("…")` with a fixed string; and a name passed on by an `index` file, or by any file with `export … from`, followed to the file that defines it. Both files count as imported. Aliases come from `paths` and `baseUrl` of the nearest `tsconfig.json` or `jsconfig.json`, with the files it extends and the projects it references, in the version that is judged: staged or `HEAD`.
 
 An import that can't be followed and a file that can't be read are listed, with the reason, at most 10 in a review's text, and never block. If a secret file is staged the check is skipped, because the commit is blocked already.
 
-The review can't see an unchanged file that starts to break a rule because an `__init__.py` changed. `rip boundaries` does.
+The review can't see an unchanged file that starts to break a rule because an `__init__.py`, an `index.ts` or a `tsconfig.json` changed. `rip boundaries` does.
 
-**Files RIP doesn't read.** Secret-like files, files that came from one in this change, links, submodules and files in a merge conflict are known to the check by name only. A rule may name them, and an import of one is reported, but their own imports are not seen. `rip boundaries` therefore exits with 2 if a rule is about such a Python file; `except` takes it out. A rules file that is a link or over 1 MB is not read either. If the rules file as it was before the change could not be read, the review can't tell whether a rule was loosened, and reports the check as "Did not run".
+**Limits for TypeScript and JavaScript:**
 
-The rules file is read with Python's own TOML parser and the code with its own `ast`; nothing of the project is run. The hook loads both only when there is a rules file. The code is in `backend/app/review/import_rules.py` and `backend/app/graph/`.
+- A name that an ordinary file imports and then exports in a second statement is not followed further. In an `index` file it is.
+- `import * as ui from "./ui"` and `require("./ui")` of an `index` file count as an import of that file only, whatever is used of it.
+- An import of one of the repository's own packages by name, a `#name`, a path that starts with `/`, and one that needs `rootDirs` are listed as not followed. So is an `extends` that names a package: aliases written there are not known.
+- The parser can't read some valid code, `f<typeof import("x")>()` for example. It skips that part, and RIP judges the rest and names the file as read only in part. An import in the skipped part can be missed, and in a badly damaged file text can be taken for an import.
+- Vue, Svelte and other files with code inside are not read.
+- Very large files take time: about 1 second for 1 MB of minified code, and the review reads the version before and after.
+
+**Files RIP doesn't read.** Secret-like files, files that came from one in this change, links, submodules and files in a merge conflict are known to the check by name only. A rule may name them, and an import of one is reported, but their own imports are not seen. `rip boundaries` therefore exits with 2 if a rule is about such a source file; `except` takes it out. A rules file that is a link or over 1 MB is not read either. If the rules file as it was before the change could not be read, the review can't tell whether a rule was loosened, and reports the check as "Did not run".
+
+The rules file is read with Python's own TOML parser and Python code with its own `ast`; TypeScript and JavaScript are read with [tree-sitter](https://tree-sitter.github.io/). Nothing of the project is run. The hook loads these only when there is a rules file, and tree-sitter only when a changed file is TypeScript or JavaScript.
+
+**If tree-sitter can't load,** Python files are still judged, and the report says `Did not run: import rules for TypeScript (the parser could not load)`. The exit code is then 2, or 1 if something blocks. A parser that crashes the whole process can't let a staged secret file through, because with one staged this check never starts. Other findings of that commit are lost, and the hook says that RIP did not finish.
+
+The code is in `backend/app/review/import_rules.py` and `backend/app/graph/`.
 
 ### Limits to know about
 
@@ -211,7 +228,7 @@ The lines above are an illustration of the layout; the exact message wording is 
 - **Escaping.** A staged path is text anyone can choose. In the text output, control and format characters in paths, messages and reasons (C0, DEL and C1 controls, and Unicode categories Cc and Cf, including bidi overrides, plus line and paragraph separators) are shown as `\xNN` (up to U+00FF) or `\u{XXXX}`, so a file name cannot add, move or erase rows in a terminal. The JSON output gives them standard `\u` escapes.
 - **Did not run.** Each check that failed has a line `Did not run: <check> (<reason>)` after the findings. The Review page shows them above the finding count.
 - **Warn mode** says in its last lines that it only warned, because GUI git clients hide the output of a hook that succeeds.
-- **`--json`** gives the same data: for each finding `check_id`, `path`, `line`, `side`, `message`, `informational`, `accepted`, `self_accepted`, `reason` and `blocks`, plus `checked_files`, `changed_lines`, `not_checked` (files with no rules but the key check, and files nothing reads, by extension), `not_read` (the part of `not_checked` that nothing reads), `generated` (the generated files' paths), `long_lines` (`path` and `line` of each skipped long line), `long_lines_skipped` (their count), `keys_only_tests` (how many files checked for keys only are test files), `not_run` (`check` and `reason` of each check that failed), `not_followed` (`path`, `line` and `what` of each import the import rules could not follow; `line` is null for a file they could not read), `notes`, `seconds`, `blocking_requested` and `exit_code`.
+- **`--json`** gives the same data: for each finding `check_id`, `path`, `line`, `side`, `message`, `informational`, `accepted`, `self_accepted`, `reason` and `blocks`, plus `checked_files`, `changed_lines`, `not_checked` (files with no rules but the key check, and files nothing reads, by extension), `not_read` (the part of `not_checked` that nothing reads), `generated` (the generated files' paths), `long_lines` (`path` and `line` of each skipped long line), `long_lines_skipped` (their count), `keys_only_tests` (how many files checked for keys only are test files), `not_run` (`check` and `reason` of each check that failed), `not_followed` (`path`, `line` and `what` of each import the import rules could not follow; `line` is null for a file they could not read, or only in part), `notes`, `seconds`, `blocking_requested` and `exit_code`.
 
 ---
 
@@ -279,9 +296,11 @@ RIP-S4 (2026-12-23, Sprint 20):
 | This repository's history | 249 non-merge commits; 0 RIP-S4 findings |
 | External AI-written diffs | 119 diffs; 0 RIP-S4 findings |
 
-The counts of the other checks are the same before and after RIP-S4 was added. It takes about 55 ms for a 5 MB change, and about 30 ms for one line of 5 MB. The time grows in step with the length, also on a line made to be slow; the slowest found, 5 MB of tiny JWTs or of private key headers and spaces, takes under 0.3 s.
+RIP-B1 to B3 (2026-12-23, Sprint 20): 14 more planted cases, in Python and TypeScript, 6 of them clean. All 80 cases are as expected: recall 1.000, 0 false alarms on 19 clean cases. The history and the external diffs are measured without a rules file, so they say nothing about these checks.
 
-**Time of the hook** (2026-12-23), the whole command on 20 staged Python files, in a clone of this repository on Windows, median of 20 runs each: 323 ms before RIP-S4 and the import rules, 335 ms now without a rules file, 616 ms with this repository's six rules. Most of the last step is starting git several times. More runs are in the [Sprint 20 report](../../sprints/sprint-20.md). To repeat it: `python -m eval.review.timing --baseline PATH`, where `PATH` holds an older version.
+The counts of the other checks are the same before and after RIP-S4 and the import rules were added. It takes about 55 ms for a 5 MB change, and about 30 ms for one line of 5 MB. The time grows in step with the length, also on a line made to be slow; the slowest found, 5 MB of tiny JWTs or of private key headers and spaces, takes under 0.3 s.
+
+**Time of the hook** (2026-12-23), the whole command on 20 staged Python files, in a clone of this repository on Windows, median of 20 runs each: 323 ms before RIP-S4 and the import rules, 335 ms now without a rules file, 616 ms with this repository's six rules. Most of the last step is starting git several times. With 10 Python and 10 TypeScript files and seven rules: 319 ms before, 335 ms now without a rules file, 748 ms with the rules. More runs are in the [Sprint 20 report](../../sprints/sprint-20.md). To repeat it: `python -m eval.review.timing --baseline PATH`, where `PATH` holds an older version.
 
 What these numbers do not show:
 

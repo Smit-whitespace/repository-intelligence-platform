@@ -5,6 +5,7 @@ Every case is built in a temporary git repository and run through
 assembled at run time and never written literally in this file.
 """
 
+import json
 import os
 import tempfile
 from collections.abc import Iterator
@@ -67,6 +68,36 @@ def _skip_case(name: str, line: str, *, path: str = _TEST) -> PlantedCase:
     body = _py("def test_x():", f"    {line}") if path.endswith(".py") else _py(line)
     return PlantedCase(name, {path: body}, {"RIP-T1"})
 
+
+def _rule(files: str, cannot_import: str, *exceptions: str) -> str:
+    return _py(
+        "[[rule]]",
+        'name = "planted"',
+        f'files = ["{files}"]',
+        f'cannot_import = ["{cannot_import}"]',
+        f"except = {json.dumps(exceptions)}",
+    )
+
+
+_RULES = "rip-rules.toml"
+_PY_RULE = ("shop/pages/**", "shop/store/orders.py")
+_PY_PROJECT = {
+    _RULES: _rule(*_PY_RULE),
+    "shop/__init__.py": "",
+    "shop/pages/home.py": _py("TITLE = 'Home'"),
+    "shop/store/__init__.py": _py("from shop.store.orders import Order"),
+    "shop/store/orders.py": _py("class Order:", "    total = 0"),
+    "shop/store/prices.py": _py("def price():", "    return 1"),
+}
+_TS_RULE = ("web/pages/**", "web/store/orders.ts")
+_TS_PROJECT = {
+    _RULES: _rule(*_TS_RULE),
+    "web/tsconfig.json": '{"compilerOptions": {"paths": {"@/*": ["./*"]}}}',
+    "web/pages/Home.tsx": _py('export const title = "Home";'),
+    "web/store/index.ts": _py('export { orders } from "./orders";'),
+    "web/store/orders.ts": _py("export const orders = [];", "export const total = 0;"),
+    "web/store/prices.ts": _py("export const price = 1;"),
+}
 
 PLANTED: tuple[PlantedCase, ...] = (
     # --- S1: a test asserts a secret value
@@ -337,6 +368,123 @@ PLANTED: tuple[PlantedCase, ...] = (
         },
         set(),
         resembles="RIP-E2",
+    ),
+    # --- B1: an import that a rule forbids, here through a file that passes it on
+    PlantedCase(
+        "b1-python",
+        {"shop/pages/home.py": _py("from shop.store import Order")},
+        {"RIP-B1"},
+        prior=_PY_PROJECT,
+    ),
+    PlantedCase(
+        "b1-typescript",
+        {"web/pages/Home.tsx": _py('import { orders } from "@/store";')},
+        {"RIP-B1"},
+        prior=_TS_PROJECT,
+    ),
+    PlantedCase(
+        "b1-python-moved",
+        {},
+        {"RIP-B1"},
+        prior=_PY_PROJECT | {"shop/cart.py": _py("from shop.store.orders import Order")},
+        renames=(("shop/cart.py", "shop/pages/cart.py"),),
+    ),
+    PlantedCase(
+        "b1-typescript-moved",
+        {},
+        {"RIP-B1"},
+        prior=_TS_PROJECT | {"web/cart.ts": _py('import { total } from "@/store/orders";')},
+        renames=(("web/cart.ts", "web/pages/cart.ts"),),
+    ),
+    PlantedCase(
+        "b1-python-clean",
+        {
+            "shop/pages/home.py": _py(
+                "import json", "from shop.store.prices import price", "# from shop.store import Order"
+            ),
+            "shop/cart.py": _py("from shop.store.orders import Order"),
+        },
+        set(),
+        prior=_PY_PROJECT,
+        resembles="RIP-B1",
+    ),
+    PlantedCase(
+        "b1-typescript-clean",
+        {
+            "web/pages/Home.tsx": _py(
+                'import React from "react";',
+                'import { price } from "@/store/prices";',
+                "// import { orders } from '@/store';",
+            ),
+            "web/cart.ts": _py('import { orders } from "@/store/orders";'),
+        },
+        set(),
+        prior=_TS_PROJECT,
+        resembles="RIP-B1",
+    ),
+    # --- B2: a rule was loosened
+    PlantedCase(
+        "b2-python",
+        {_RULES: _rule(*_PY_RULE, "shop/pages/home.py")},
+        {"RIP-B2"},
+        prior=_PY_PROJECT,
+    ),
+    PlantedCase(
+        "b2-typescript",
+        {_RULES: _rule(*_TS_RULE, "web/pages/Home.tsx")},
+        {"RIP-B2"},
+        prior=_TS_PROJECT,
+    ),
+    PlantedCase(
+        "b2-python-clean",
+        {_RULES: _py("# Pages show orders, they never load them.") + _rule(*_PY_RULE)},
+        set(),
+        prior=_PY_PROJECT,
+        resembles="RIP-B2",
+    ),
+    PlantedCase(
+        "b2-typescript-clean",
+        {_RULES: _rule("web/pages/**", "web/store/**")},
+        set(),
+        prior=_TS_PROJECT,
+        resembles="RIP-B2",
+    ),
+    # --- B3: a rule that no longer works, because its target was renamed
+    PlantedCase(
+        "b3-python",
+        {"shop/store/__init__.py": ""},
+        {"RIP-B3"},
+        prior=_PY_PROJECT,
+        renames=(("shop/store/orders.py", "shop/store/sales.py"),),
+    ),
+    PlantedCase(
+        "b3-typescript",
+        {"web/store/index.ts": _py('export { orders } from "./sales";')},
+        {"RIP-B3"},
+        prior=_TS_PROJECT,
+        renames=(("web/store/orders.ts", "web/store/sales.ts"),),
+    ),
+    PlantedCase(
+        "b3-python-clean",
+        {
+            "shop/store/__init__.py": _py("from shop.store.sales import Order"),
+            _RULES: _rule("shop/pages/**", "shop/store/sales.py"),
+        },
+        set(),
+        prior=_PY_PROJECT,
+        renames=(("shop/store/orders.py", "shop/store/sales.py"),),
+        resembles="RIP-B3",
+    ),
+    PlantedCase(
+        "b3-typescript-clean",
+        {
+            "web/store/index.ts": _py('export { orders } from "./sales";'),
+            _RULES: _rule("web/pages/**", "web/store/sales.ts"),
+        },
+        set(),
+        prior=_TS_PROJECT,
+        renames=(("web/store/orders.ts", "web/store/sales.ts"),),
+        resembles="RIP-B3",
     ),
     # --- git behaviour
     PlantedCase(

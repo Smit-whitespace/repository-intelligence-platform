@@ -1,6 +1,6 @@
 # Sprint 20 — Code Graph, Import Rules and Keys
 
-> **In progress.** This report grows with each task and holds only what is true so far (2026-12-23: tasks 1 to 8, with the corrections to task 6 still to come).
+> **In progress.** This report grows with each task and holds only what is true so far (2026-12-23: tasks 1 to 10).
 
 ## Sprint Objective
 
@@ -17,7 +17,7 @@ So far:
 - **A staged secret file always blocks the commit.** The review looks for secret files first and runs every later step on its own, so a step that fails is reported as "Did not run" and no longer hides the finding. Exit code of `rip review --staged`: 1 if anything blocks, else 2 if a check did not run, else 0.
 - **Keys in ordinary files are flagged (RIP-S4).** A key of a known shape on an added line is found in any text file, generated files and very long lines included. Google, Stripe live and GitLab keys are new shapes, which RIP-S1, RIP-S2 and the masking for the review model know too. The report now says "Checked for keys only" for files without other rules, and "Not checked" only for files nothing reads.
 - **The dependency map matches the code.** It said that Context Assembly and Repository depend on nothing, and left out Workspace, Citations, Review and LLM. It now names the files chat may not import, `indexer.py` and `service.py`, and the three pairs of folders that import each other.
-- **Import rules are enforced for Python (RIP-B1 to B3).** `rip-rules.toml` says which files may not import which. The review reports an import that breaks a rule only if it is new, a rule that was loosened, and a rule that does not work. `rip boundaries` checks every tracked file and runs in CI. This repository has six rules, and today's code keeps all of them.
+- **Import rules are enforced for Python, TypeScript and JavaScript (RIP-B1 to B3).** `rip-rules.toml` says which files may not import which. The review reports an import that breaks a rule only if it is new, a rule that was loosened, and a rule that does not work. `rip boundaries` checks every tracked file and runs in CI. This repository has seven rules, and today's code keeps all of them. TypeScript is read with `tree-sitter`, which the hook loads only when a changed file is TypeScript or JavaScript. If it can't load, Python files are still judged and the check is reported as "Did not run".
 
 ## Files Changed
 
@@ -36,7 +36,9 @@ So far:
 | `backend/app/graph/resolver.py` | Created | Task 6: follows a Python import to the project file it reaches, also through an `__init__.py` |
 | `backend/app/graph/rules.py` | Created | Task 7: reads `rip-rules.toml`, matches paths, and finds new violations and loosened rules |
 | `backend/app/review/import_rules.py`, `backend/app/cli.py`, `rip-rules.toml`, `.github/workflows/ci.yml` | Created / Modified | Task 8: RIP-B1 to B3 in the review, `rip boundaries`, this repository's rules, the CI step |
-| `backend/eval/review/timing.py` | Created | Times the whole command against an older version |
+| `backend/app/graph/typescript_reader.py`, `pyproject.toml` | Created / Modified | Task 9: a reader that turns TypeScript and JavaScript text into definitions and imports, with `tree-sitter` |
+| `backend/app/graph/aliases.py`, `tsconfig.py`, `packages.py`, `typescript_paths.py`, `backend/app/review/import_rules.py`, `rip-rules.toml`, `backend/eval/review/planted.py` | Created / Modified | Task 10: follows TypeScript imports, aliases and `index` files included, and applies the import rules to them; 14 planted cases for RIP-B1 to B3 |
+| `backend/eval/review/timing.py` | Created | Times the whole command against an older version, on Python and TypeScript files |
 | `docs/architecture/backend/review.md`, `retrieval.md`, `chat.md`, this report | Modified / Created | Documentation |
 
 ## Vertical Slices
@@ -46,7 +48,7 @@ So far:
 | 1 — Secret files | A staged secret file blocks even when another check, a git call or printing fails | ✅ |
 | 2 — Questions, dependency map, early test for answers | Map corrected; 22 questions added; the test run and decided | ✅ (the answers part stops) |
 | 3 — Key check | A key of a known shape in an ordinary file is flagged | ✅ |
-| 4 — Import rules | A forbidden import in Python is reported before the commit, and `rip boundaries` checks all files | ✅ (TypeScript follows) |
+| 4 — Import rules | A forbidden import in Python, TypeScript or JavaScript is reported before the commit, and `rip boundaries` checks all files | ✅ |
 
 ## Results
 
@@ -75,6 +77,18 @@ The limits, both against the code before tasks 3 to 8: at most 30 ms more withou
 | Now, with six rules | 616 ms | 608-625 ms | +293 ms |
 
 The change holds an import the rules forbid, so each run proves that they were applied. Earlier runs, with other work on the computer, gave 4 to 39 ms and 334 to 472 ms. The first version listed the files again before each read and once went over the second limit; now each version of the project is listed once.
+
+With TypeScript (after task 10), on 10 Python and 10 TypeScript files, both limits are **still met**. The change holds a forbidden import in each language:
+
+| Version | Median | Middle half | Against before |
+|---|---|---|---|
+| Before tasks 3 to 8, no rules file | 319 ms | 311-324 ms | – |
+| Now, no rules file | 335 ms | 328-339 ms | +17 ms |
+| Now, with seven rules | 748 ms | 740-754 ms | +429 ms |
+
+One very large file costs more: 1 MB of minified JavaScript takes about 1 second to read, and the version before the change is read too.
+
+**Planted cases.** 14 for RIP-B1 to B3, in both languages: all 8 problems found, no false alarm on the 6 clean ones. The 66 older cases, the last 200 commits and the external diffs give the same results as before.
 
 ### Early test for answers
 
@@ -113,9 +127,9 @@ Measured on the 44 tuning questions (34 backend, 10 frontend), which expect 87 f
 | Gate | Result | Notes |
 |------|--------|-------|
 | Ruff | ✅ All checks passed | `ruff check .` |
-| MyPy | ✅ No issues | `mypy app eval`, 189 files |
-| Pytest | ✅ 2,130 passed, 10 skipped | After task 8 |
-| Import rules | ✅ 6 rules, 0 broken | `rip boundaries` |
+| MyPy | ✅ No issues | `mypy app eval`, 195 files |
+| Pytest | ✅ 2,640 passed, 10 skipped | After task 10 |
+| Import rules | ✅ 7 rules, 0 broken | `rip boundaries` |
 | Frontend | ✅ 358 passed | After task 8 |
 | Rendered checks (Playwright) | ✅ 96 passed | After task 3 |
 
@@ -126,7 +140,8 @@ Measured on the 44 tuning questions (34 backend, 10 frontend), which expect 87 f
 - Chat and Context Assembly, Chat and LLM, and LLM and Indexing import each other. They work, because each side imports a different file.
 
 - A new folder in `backend/app/` is not covered by the rules for Repository and Graph until it is added to their lists in `rip-rules.toml`.
-- A rule about files RIP can't read, such as Go, holds without checking anything. `rip boundaries` says "checked no Python file" but exits with 0.
+- A rule about files RIP can't read, such as Go, holds without checking anything. `rip boundaries` says "checked no Python, TypeScript or JavaScript file" but exits with 0.
+- If the TypeScript parser crashes the whole process, the findings of that commit are lost, except that a staged secret file still blocks.
 
 ## Deferred Work
 

@@ -332,7 +332,7 @@ def test_a_rules_file_that_may_not_be_opened_says_why(
 def test_a_rule_about_files_rip_cannot_read_says_so(stage: Stage, run: Run) -> None:
     stage(PROJECT | {"web/a.go": "package a\n", RULES: rule(files=("web/**",))})
 
-    assert "  Chat never indexes  checked no Python file\n" in run()[1]
+    assert "  Chat never indexes  checked no Python, TypeScript or JavaScript file\n" in run()[1]
 
 
 def test_a_rules_file_that_is_a_link_is_not_followed(

@@ -72,3 +72,4 @@ graph TD
 - Repository → anything but Core (repository is foundational)
 - Storage (`core/storage/`) → anything outside Core (storage never interprets data)
 - Graph → anything but Repository and Core (planned)
+- Frontend `components/ui/` → `features/` (features use the UI components, never the other way round)

@@ -21,6 +21,7 @@ from app.graph.python_nodes import (
     exported_names,
     first_argument,
     import_name,
+    is_remade,
     last_name,
     makes_init,
     only_functions,
@@ -479,6 +480,7 @@ class Walk(StatementReader):
             f"{self._place.prefix}{node.name}",
             node.lineno,
             has_made_init=any(map(makes_init, node.decorator_list)),
+            is_remade=is_remade(node),
         )
         self.classes.append(facts)
         self._put(node.name, facts)

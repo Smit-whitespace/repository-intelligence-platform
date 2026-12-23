@@ -15,6 +15,14 @@ _INIT_MAKERS = frozenset(
 )
 
 
+# Class decorators that add nothing a caller could use unseen.
+_PLAIN_CLASS_DECORATORS = frozenset(
+    {"dataclass_transform", "final", "runtime_checkable", "total_ordering"},
+)
+
+_PLAIN_METACLASSES = frozenset({"ABCMeta", "type"})
+
+
 def bound_names(
     body: Sequence[ast.AST],
 ) -> Iterator[tuple[str, Literal["global", "nonlocal"] | None]]:
@@ -160,6 +168,21 @@ def makes_init(
             and item.value.value is False
             for item in decorator.keywords
         )
+    )
+
+
+def is_remade(
+    node: ast.ClassDef,
+) -> bool:
+    """Whether a decorator or metaclass may give a class more than it has."""
+
+    return any(
+        last_name(item) not in _INIT_MAKERS | _PLAIN_CLASS_DECORATORS
+        for item in node.decorator_list
+    ) or any(
+        item.arg == "metaclass"
+        and last_name(item.value) not in _PLAIN_METACLASSES
+        for item in node.keywords
     )
 
 

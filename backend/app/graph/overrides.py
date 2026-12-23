@@ -175,4 +175,5 @@ def _through(
         use.inside,
         use.kind,
         through[1],
+        use.call,
     )

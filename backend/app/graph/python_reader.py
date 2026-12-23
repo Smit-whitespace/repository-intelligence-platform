@@ -9,8 +9,9 @@ import ast
 import itertools
 import threading
 import warnings
-from collections.abc import Iterator
+from collections.abc import Iterator, Sequence
 
+from app.graph.python_nodes import bound_names, last_name
 from app.graph.syntax import (
     Definition,
     FileSyntax,
@@ -25,6 +26,16 @@ _TOO_DEEP = "this file is too deeply nested to read"
 _PARSE_LOCK = threading.Lock()
 
 _FUNCTIONS = (ast.FunctionDef, ast.AsyncFunctionDef)
+_LOOKED_AT = (
+    ast.AsyncWith,
+    ast.Call,
+    ast.Global,
+    ast.Import,
+    ast.ImportFrom,
+    ast.Try,
+    ast.TryStar,
+    ast.With,
+)
 _SCOPES = (
     ast.FunctionDef,
     ast.AsyncFunctionDef,
@@ -94,8 +105,11 @@ def read_python_tree(
         tree.body,
     )
 
+    # One walk for all that looks at every node, since it takes a while.
+    nodes = [node for node in ast.walk(tree) if isinstance(node, _LOOKED_AT)]
+
     imports = _collect_imports(
-        tree,
+        nodes,
     )
 
     uses = _ModuleUses()
@@ -119,7 +133,37 @@ def read_python_tree(
         imports=imports,
         module_uses=tuple(sorted(uses.found, key=lambda item: item[1])),
         partly_read=partly_read,
+        other_names=_other_names(
+            tree,
+            nodes,
+            definitions,
+            imports,
+        ),
     )
+
+
+def _other_names(
+    tree: ast.Module,
+    nodes: Sequence[ast.AST],
+    definitions: list[Definition],
+    imports: tuple[ImportRef, ...],
+) -> frozenset[str]:
+    """Names of the module that neither of the other two lists has."""
+
+    known = {
+        *(item.qualified_name for item in definitions),
+        *(
+            item.alias or item.name or item.module.partition(".")[0]
+            for item in imports
+        ),
+    }
+    bound = {name for name, _ in bound_names(tree.body)}
+
+    for node in nodes:
+        if isinstance(node, ast.Global):
+            bound.update(node.names)
+
+    return frozenset(bound - known)
 
 
 def _blocks(
@@ -365,6 +409,7 @@ def _parameters(
             name=argument.arg,
             kind="positional",
             required=index < defaults_start,
+            is_positional_only=index < len(arguments.posonlyargs),
         )
         for index, argument in enumerate(positional)
     ]
@@ -400,13 +445,14 @@ def _parameters(
 
 
 def _collect_imports(
-    tree: ast.Module,
+    nodes: Sequence[ast.AST],
 ) -> tuple[ImportRef, ...]:
     """Every import in the file, and ``import_module("a.b")`` with a string."""
 
     found: list[ImportRef] = []
+    may_fail = _imports_that_may_fail(nodes)
 
-    for node in ast.walk(tree):
+    for node in nodes:
         end_line = getattr(node, "end_lineno", None)
 
         if isinstance(node, ast.Import):
@@ -418,6 +464,7 @@ def _collect_imports(
                     alias=alias.asname,
                     line=alias.lineno,
                     end_line=end_line or alias.lineno,
+                    may_fail=node in may_fail,
                 )
                 for alias in node.names
             )
@@ -431,6 +478,7 @@ def _collect_imports(
                     alias=alias.asname,
                     line=alias.lineno,
                     end_line=end_line or alias.lineno,
+                    may_fail=node in may_fail,
                 )
                 for alias in node.names
             )
@@ -447,6 +495,7 @@ def _collect_imports(
                         alias=None,
                         line=node.lineno,
                         end_line=end_line or node.lineno,
+                        may_fail=node in may_fail,
                     ),
                 )
 
@@ -455,6 +504,64 @@ def _collect_imports(
     )
 
     return tuple(found)
+
+
+def _imports_that_may_fail(
+    nodes: Sequence[ast.AST],
+) -> set[ast.AST]:
+    """What is under ``except ImportError`` or ``suppress(ImportError)``."""
+
+    stack: list[ast.AST] = []
+
+    for node in nodes:
+        if (
+            isinstance(node, (ast.Try, ast.TryStar))
+            and any(
+                handler.type is None or _catches_imports(handler.type)
+                for handler in node.handlers
+            )
+        ) or (
+            isinstance(node, (ast.With, ast.AsyncWith))
+            and any(
+                isinstance(item.context_expr, ast.Call)
+                and last_name(item.context_expr) == "suppress"
+                and any(map(_catches_imports, item.context_expr.args))
+                for item in node.items
+            )
+        ):
+            stack.extend(node.body)
+
+    found: set[ast.AST] = set()
+
+    while stack:
+        node = stack.pop()
+
+        # A function's body runs later.
+        if node not in found and not isinstance(
+            node,
+            (*_FUNCTIONS, ast.Lambda),
+        ):
+            found.add(node)
+            stack.extend(ast.iter_child_nodes(node))
+
+    return found
+
+
+def _catches_imports(
+    caught: ast.expr,
+) -> bool:
+    types = caught.elts if isinstance(caught, ast.Tuple) else [caught]
+
+    return any(
+        last_name(item)
+        in {
+            "BaseException",
+            "Exception",
+            "ImportError",
+            "ModuleNotFoundError",
+        }
+        for item in types
+    )
 
 
 def _dynamic_module(

@@ -42,7 +42,7 @@ def test_parameters_of_every_kind() -> None:
     )
 
     assert definition(syntax, "f").parameters == (
-        Parameter("a", "positional", True),
+        Parameter("a", "positional", True, is_positional_only=True),
         Parameter("b", "positional", False),
         Parameter("c", "keyword", True),
         Parameter("d", "keyword", False),

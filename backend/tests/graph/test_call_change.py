@@ -122,6 +122,13 @@ def test_names_mean_nothing_to_a_typescript_caller(
         ("a, b", "a, c", 2, "", True),
         ("a, b", "a, c", 1, "b", False),
         ("a, b", "a, c", 1, "c", True),
+        # Another one in its place: nothing says that it means the same.
+        ("a, b", "a, c, d=1, *, e=1", 2, "", False),
+        ("a, b=1", "a, c", 2, "", False),
+        ("a, b", "c, d", 2, "", False),
+        ("a, b", "a, c, d=1, *, e=1", 1, "c", True),
+        # Nobody could name these.
+        ("a, b, /", "c, d, /, *, e=1", 2, "", True),
         # Another order.
         ("a, b", "b, a", 0, "a b", True),
         ("a, b", "b, a", 1, "b", False),

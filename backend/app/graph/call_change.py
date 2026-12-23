@@ -72,7 +72,8 @@ def call_fits(
     """Whether a call surely means the same under the new signature.
 
     Each value has to go where it went before, and nothing required may
-    be left out. False if that can't be seen, as with ``*`` and ``**``.
+    be left out. False if that can't be seen, as with ``*`` and ``**``,
+    or when another parameter is in the place of an old one.
     """
 
     if shape is None or shape.has_star or shape.has_double_star:
@@ -83,9 +84,9 @@ def call_fits(
     if after is None:
         return False
 
+    old = _with_new_names(old, new, every=False)
     before = _bound(shape, old) or {}
-    old_names = _named(old)
-    new_names = _named(new)
+    is_new_name_only = _renamed(old, new) is not None
 
     for argument, name in after.items():
         known = before.get(argument, name)
@@ -93,18 +94,17 @@ def call_fits(
         if known == name:
             continue
 
-        # Given by its place, and only the name there is another one.
+        # Given by its place, and all else about the parameters stayed.
         if (
             isinstance(argument, str)
             or _REST in {known, name}
-            or known in new_names
-            or name in old_names
+            or not is_new_name_only
         ):
             return False
 
     return all(
         name in after.values()
-        for name, item in new_names.items()
+        for name, item in _named(new).items()
         if item.required
     )
 

@@ -13,7 +13,7 @@ from dataclasses import dataclass
 from functools import lru_cache
 from typing import Any
 
-from app.graph.resolver import ImportEdge
+from app.graph.edges import ImportEdge
 
 RULES_FILE = "rip-rules.toml"
 
@@ -274,6 +274,15 @@ def broken(
     return [] if path == target else _forbidding(rules, path, target)
 
 
+def is_about(
+    rule: Rule,
+    path: str,
+) -> bool:
+    """Whether the rule restricts what ``path`` may import."""
+
+    return _any_matches(rule.files, path) and not _any_matches(rule.exceptions, path)
+
+
 def _forbidding(
     rules: Rules,
     path: str,
@@ -284,9 +293,7 @@ def _forbidding(
     return [
         rule
         for rule in rules.rules
-        if _any_matches(rule.files, path)
-        and _any_matches(rule.cannot_import, target)
-        and not _any_matches(rule.exceptions, path)
+        if is_about(rule, path) and _any_matches(rule.cannot_import, target)
     ]
 
 

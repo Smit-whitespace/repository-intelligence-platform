@@ -8,9 +8,11 @@ reaches git, and no path is ever parsed as git revision syntax.
 
 import os
 from collections.abc import Iterable, Mapping
+from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from typing import Literal
 
+from app.core.security.secret_files import is_secret_like_name
 from app.review.diff import parse_diff
 from app.review.git import (
     DIFF_OPTIONS,
@@ -31,6 +33,27 @@ MAX_SOURCE_BYTES = 1_000_000
 
 _BINARY_PROBE_BYTES = 8_000
 
+TOO_LARGE = "larger than 1 MB"
+NOT_TEXT = "not text"
+A_LINK = "a link"
+
+
+@dataclass(frozen=True)
+class Tracked:
+    """Everything git tracks in one version. Only ``blobs`` may be read."""
+
+    blobs: dict[str, str]
+    """The blob id of each file that RIP may read."""
+    refused: dict[str, str]
+    """The other paths, each with the reason. Their content is never requested."""
+
+
+@dataclass(frozen=True)
+class Contents:
+    texts: dict[str, str]
+    left_out: dict[str, str]
+    """The paths without a text, each with the reason."""
+
 _WORKING_COPY_DIFF = (
     "-c",
     # Refreshing compares files nobody asked about, and could run their filters.
@@ -48,7 +71,7 @@ def tracked_paths(repo: Path, version: Version) -> list[str]:
     conflict are left out. ``HEAD`` has no files before the first commit.
     """
 
-    return list(tracked_blobs(repo, version))
+    return list(list_tracked(repo, version).blobs)
 
 
 def read_many(repo: Path, paths: Iterable[str], version: Version) -> dict[str, str]:
@@ -59,23 +82,33 @@ def read_many(repo: Path, paths: Iterable[str], version: Version) -> dict[str, s
     become replacement characters.
     """
 
-    return read_blobs(repo, _tracked(repo, paths, version))
+    return read_blobs(repo, _tracked(repo, paths, version)).texts
 
 
-def read_blobs(repo: Path, wanted: Mapping[str, str]) -> dict[str, str]:
-    """As ``read_many``, for paths and blob ids taken from ``tracked_blobs``.
+def read_blobs(repo: Path, wanted: Mapping[str, str]) -> Contents:
+    """As ``read_many``, for paths and blob ids taken from ``Tracked.blobs``.
 
     To read several times from one version, list it once and use this: listing
     takes as many git calls as reading.
     """
 
-    contents = _contents(repo, _small_blobs(repo, set(wanted.values())))
+    sizes = _sizes(repo, set(wanted.values()))
+    contents = _contents(repo, [blob for blob, size in sizes.items() if size <= MAX_SOURCE_BYTES])
+    found = Contents({}, {})
 
-    return {
-        path: contents[blob].decode("utf-8", errors="replace")
-        for path, blob in wanted.items()
-        if blob in contents and b"\0" not in contents[blob][:_BINARY_PROBE_BYTES]
-    }
+    for path, blob in wanted.items():
+        if blob not in contents:
+            found.left_out[path] = TOO_LARGE if blob in sizes else "git does not have its content"
+        elif is_text(contents[blob]):
+            found.texts[path] = contents[blob].decode("utf-8", errors="replace")
+        else:
+            found.left_out[path] = NOT_TEXT
+
+    return found
+
+
+def is_text(content: bytes) -> bool:
+    return b"\0" not in content[:_BINARY_PROBE_BYTES]
 
 
 def unstaged_removed_lines(repo: Path, paths: list[str]) -> dict[str, set[int]]:
@@ -158,24 +191,24 @@ def _tracked(repo: Path, paths: Iterable[str], version: Version) -> dict[str, st
     if not allowed:
         return {}
 
-    blobs = tracked_blobs(repo, version)
+    blobs = list_tracked(repo, version).blobs
 
     return {path: blobs[path] for path in allowed if path in blobs}
 
 
-def tracked_blobs(repo: Path, version: Version) -> dict[str, str]:
-    """The blob id of each of the ``tracked_paths`` of one version."""
+def list_tracked(repo: Path, version: Version) -> Tracked:
+    """Every path of one version. Only names are listed: no content is read."""
 
     if version == "index":
         listing = run_git(repo, ["ls-files", "-s", "-z"])
     elif has_head(repo):
         listing = run_git(repo, ["ls-tree", "-r", "-z", "HEAD"])
     else:
-        return {}
+        return Tracked({}, {})
 
     # Staged content can come from a secret file under another name.
-    refused = paths_of_secret_changes(list_staged(repo)) if version == "index" else set()
-    blobs: dict[str, str] = {}
+    from_secret = paths_of_secret_changes(list_staged(repo)) if version == "index" else set()
+    tracked = Tracked({}, {})
 
     for entry in filter(None, listing.split("\0")):
         details, _, path = entry.partition("\t")
@@ -186,34 +219,53 @@ def tracked_blobs(repo: Path, version: Version) -> dict[str, str]:
 
         if version == "index":
             mode, blob, stage = fields
-            if stage != "0":  # one side of a merge conflict
-                continue
         else:
             mode, _, blob = fields
+            stage = "0"
 
-        # 100644 and 100755 are files; 120000 is a link and 160000 a submodule.
-        if mode.startswith("100") and path not in refused and _may_read(path):
-            blobs[path] = blob
+        reason = _why_refused(path, mode, stage, from_secret)
 
-    return blobs
+        if reason is None:
+            tracked.blobs[path] = blob
+        else:
+            tracked.refused[path] = reason
+
+    return tracked
 
 
-def _small_blobs(repo: Path, blobs: set[str]) -> list[str]:
-    """The blobs that exist and are not too large, found without their content."""
+def _why_refused(path: str, mode: str, stage: str, from_secret: set[str]) -> str | None:
+    """Why a tracked path is not read, or None if it may be."""
+
+    if not _may_read(path):
+        if is_secret_like_name(PurePosixPath(path).name.rstrip(" .")):
+            return "a secret-like name, which RIP never reads"
+        return "a name that RIP does not pass to git"
+    if path in from_secret:
+        return "part of a change to a secret file"
+    if stage != "0":  # one side of a merge conflict
+        return "an unresolved merge conflict"
+    if mode == "120000":
+        return A_LINK
+    # 100644 and 100755 are files; 160000 is a submodule.
+    return None if mode.startswith("100") else "a submodule"
+
+
+def _sizes(repo: Path, blobs: set[str]) -> dict[str, int]:
+    """The size of each blob that git has, found without its content."""
 
     if not blobs:
-        return []
+        return {}
 
     answer = run_git_bytes(repo, ["cat-file", "--batch-check", "--buffer"], _request(blobs))
-    small: list[str] = []
+    sizes: dict[str, int] = {}
 
     for line in answer.splitlines():
         size = _blob_size(line)
 
-        if size is not None and size <= MAX_SOURCE_BYTES:
-            small.append(line.split(b" ")[0].decode("ascii"))
+        if size is not None:
+            sizes[line.split(b" ")[0].decode("ascii")] = size
 
-    return small
+    return sizes
 
 
 def _contents(repo: Path, blobs: list[str]) -> dict[str, bytes]:

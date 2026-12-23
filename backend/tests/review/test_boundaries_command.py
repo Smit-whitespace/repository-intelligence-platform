@@ -3,12 +3,14 @@
 import subprocess
 from collections.abc import Callable
 from pathlib import Path
+from typing import Any
 
 import pytest
 
 from app.cli import main
 from app.graph.rules import STARTER
-from tests.review.conftest import git
+from app.review import git as review_git
+from tests.review.conftest import CONFLICTS, commit_and_conflict, git, stage_entry
 from tests.review.test_import_rules import FORBIDDEN, NOTE, PROJECT, RULES, rule
 
 Stage = Callable[[dict[str, str]], None]
@@ -63,6 +65,20 @@ def test_an_old_import_is_reported_too(repo: Path, stage: Stage, run: Run) -> No
     git(repo, "commit", "-qm", "x", "--no-verify")
 
     assert run()[0] == 1
+
+
+def test_the_rows_are_in_order(stage: Stage, run: Run) -> None:
+    names = [f"chat/m{number:02}.py" for number in range(20)]
+    stage(PROJECT | {name: FORBIDDEN + "from .gone.x import y\n" for name in names})
+
+    out = run()[1]
+
+    assert [line.split()[1] for line in out.splitlines() if line.startswith("RIP-B1")] == [
+        f"{name}:1" for name in names
+    ]
+    assert [line.split()[0] for line in out.splitlines() if "from .gone" in line] == [
+        f"{name}:2" for name in names
+    ]
 
 
 def test_no_rules_file(run: Run) -> None:
@@ -189,6 +205,128 @@ def test_a_file_in_a_merge_conflict_is_not_a_pass(repo: Path, stage: Stage, run:
 
     assert code == 2
     assert "chat/service.py  an unresolved merge conflict" in out
+
+
+@pytest.mark.parametrize("kind", CONFLICTS)
+def test_a_file_in_a_conflict_does_not_hide_a_broken_rule(
+    repo: Path, stage: Stage, run: Run, kind: str
+) -> None:
+    stage(PROJECT)
+    commit_and_conflict(repo, kind, "chat/service.py", "x = 1\n")
+    stage({"chat/other.py": FORBIDDEN})
+
+    code, out = run()
+
+    assert code == 1
+    assert "RIP-B1  chat/other.py:1" in out
+    assert out.count("chat/service.py  an unresolved merge conflict") == 1
+
+
+def test_a_target_in_a_merge_conflict_is_not_a_dead_pattern(
+    repo: Path, stage: Stage, run: Run
+) -> None:
+    stage(PROJECT | {RULES: rule(cannot_import=("index/writer.py",))})
+    git(repo, "commit", "-qm", "base", "--no-verify")
+    git(repo, "checkout", "-qb", "other")
+    stage({"index/writer.py": "x = 2\n"})
+    git(repo, "commit", "-qm", "other", "--no-verify")
+    git(repo, "checkout", "-q", "-")
+    stage({"index/writer.py": "x = 3\n", "chat/service.py": FORBIDDEN})
+    git(repo, "commit", "-qm", "ours", "--no-verify")
+    subprocess.run(["git", "-C", str(repo), "merge", "other"], capture_output=True, check=False)
+
+    code, out = run()
+
+    assert code == 1
+    assert "RIP-B1  chat/service.py:1" in out
+    assert "no file matches" not in out
+
+
+@pytest.mark.parametrize(
+    ("kind", "path", "reason"),
+    [
+        ("secret-like name", "chat/id_rsa_loader.py", "a secret-like name, which RIP never reads"),
+        ("from a secret", "chat/conf.py", "part of a change to a secret file"),
+        ("link", "chat/link.py", "a link"),
+    ],
+)
+def test_a_source_file_rip_refuses_is_not_a_pass(
+    repo: Path,
+    stage: Stage,
+    run: Run,
+    monkeypatch: pytest.MonkeyPatch,
+    kind: str,
+    path: str,
+    reason: str,
+) -> None:
+    hidden = "# do not read\n" + FORBIDDEN
+    if kind == "link":
+        stage(PROJECT)
+        stage_entry(repo, "120000", path, hidden)
+    elif kind == "from a secret":
+        stage(PROJECT | {"chat/.env": hidden})
+        git(repo, "commit", "-qm", "x", "--no-verify")
+        git(repo, "mv", "chat/.env", path)
+    else:
+        stage(PROJECT | {path: hidden})
+        git(repo, "commit", "-qm", "x", "--no-verify")
+    answers: list[bytes] = []
+    real_run = review_git.subprocess.run
+
+    def recorded(*args: Any, **kwargs: Any) -> Any:
+        completed = real_run(*args, **kwargs)
+        answers.append(completed.stdout)
+        return completed
+
+    monkeypatch.setattr(review_git.subprocess, "run", recorded)
+
+    code, out = run()
+
+    assert code == 2
+    assert f"1 file could not be read:\n  {path}  {reason}\n" in out
+    assert not any(b"do not read" in answer for answer in answers)
+
+    stage({RULES: rule(exceptions=(path,))})
+    assert run()[0] == 0
+
+
+@pytest.mark.parametrize(
+    ("content", "reason"),
+    [
+        (rule().encode() + b"#" * 1_000_000, "larger than 1 MB"),
+        (b"a\0b", "not text"),
+        (None, "a folder"),
+    ],
+    ids=["too large", "not text", "folder"],
+)
+def test_a_rules_file_that_cannot_be_read_says_why(
+    repo: Path, stage: Stage, run: Run, content: bytes | None, reason: str
+) -> None:
+    stage({path: text for path, text in PROJECT.items() if path != RULES})
+    if content is None:
+        (repo / RULES).mkdir()
+    else:
+        (repo / RULES).write_bytes(content)
+
+    assert run() == (
+        2, f"1 problem in rip-rules.toml:\n  rip-rules.toml could not be read: {reason}\n"
+    )
+
+
+def test_a_rules_file_that_may_not_be_opened_says_why(
+    repo: Path, stage: Stage, run: Run, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    stage(PROJECT)
+
+    def refuse(*args: Any, **kwargs: Any) -> Any:
+        raise PermissionError(13, "Permission denied")
+
+    monkeypatch.setattr(Path, "open", refuse)
+
+    code, out = run()
+
+    assert code == 2
+    assert "rip-rules.toml could not be read: it could not be opened (PermissionError)" in out
 
 
 def test_a_rule_about_files_rip_cannot_read_says_so(stage: Stage, run: Run) -> None:

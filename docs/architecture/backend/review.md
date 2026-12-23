@@ -144,9 +144,11 @@ reason = "ADR-0012"
 
 What counts as an import: any import statement, also inside a function or under `TYPE_CHECKING`; `importlib.import_module("…")` with a fixed string; `from app import indexing` and then `indexing.indexer.X`; and a name passed on by an `__init__.py`, followed to its real file. What does not: a name passed on by an ordinary third file, a name built at run time, and `exec`.
 
-An import that can't be followed and a file whose syntax can't be read are listed with path and line, at most 10 in a review's text, and never block. If a secret file is staged the check is skipped, because the commit is blocked already.
+An import that can't be followed and a file that can't be read are listed, with the reason, at most 10 in a review's text, and never block. If a secret file is staged the check is skipped, because the commit is blocked already.
 
 The review can't see an unchanged file that starts to break a rule because an `__init__.py` changed. `rip boundaries` does.
+
+**Files RIP doesn't read.** Secret-like files, files that came from one in this change, links, submodules and files in a merge conflict are known to the check by name only. A rule may name them, and an import of one is reported, but their own imports are not seen. `rip boundaries` therefore exits with 2 if a rule is about such a Python file; `except` takes it out. A rules file that is a link or over 1 MB is not read either. If the rules file as it was before the change could not be read, the review can't tell whether a rule was loosened, and reports the check as "Did not run".
 
 The rules file is read with Python's own TOML parser and the code with its own `ast`; nothing of the project is run. The hook loads both only when there is a rules file. The code is in `backend/app/review/import_rules.py` and `backend/app/graph/`.
 
@@ -279,7 +281,7 @@ RIP-S4 (2026-12-23, Sprint 20):
 
 The counts of the other checks are the same before and after RIP-S4 was added. It takes about 55 ms for a 5 MB change, and about 30 ms for one line of 5 MB. The time grows in step with the length, also on a line made to be slow; the slowest found, 5 MB of tiny JWTs or of private key headers and spaces, takes under 0.3 s.
 
-**Time of the hook** (2026-12-23), the whole command on 20 staged Python files, in a clone of this repository on Windows, median of 20 runs each: 348 ms before RIP-S4 and the import rules, 369 ms now without a rules file, 682 ms with this repository's six rules. Most of the last step is starting git several times. More runs are in the [Sprint 20 report](../../sprints/sprint-20.md). To repeat it: `python -m eval.review.timing --baseline PATH`, where `PATH` holds an older version.
+**Time of the hook** (2026-12-23), the whole command on 20 staged Python files, in a clone of this repository on Windows, median of 20 runs each: 323 ms before RIP-S4 and the import rules, 335 ms now without a rules file, 616 ms with this repository's six rules. Most of the last step is starting git several times. More runs are in the [Sprint 20 report](../../sprints/sprint-20.md). To repeat it: `python -m eval.review.timing --baseline PATH`, where `PATH` holds an older version.
 
 What these numbers do not show:
 

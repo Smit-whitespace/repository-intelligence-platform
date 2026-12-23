@@ -1,9 +1,10 @@
 """Follow an import to a file of the project.
 
 Nothing is imported or run: a name is looked up in the list of the
-project's paths. Standard library only: the commit hook loads this file.
+project's paths. Light: the commit hook loads this file.
 
-It does what Python would do, as far as the text shows it. Known limits:
+TypeScript imports are in ``typescript_paths.py``. For Python it does
+what Python would do, as far as the text shows it. Known limits:
 
 - An import inside a function of an ``__init__.py`` counts as passing
   the name on.
@@ -31,38 +32,16 @@ from collections.abc import Callable, Collection, Iterable, Iterator
 from dataclasses import dataclass
 from enum import Enum
 
+from app.graph.aliases import Aliases
+from app.graph.edges import ImportEdge, NotFollowed, Resolved, in_order
 from app.graph.syntax import FileSyntax, ImportRef
+from app.graph.typescript_paths import TypeScriptImports
+
+__all__ = ["ImportEdge", "NotFollowed", "Resolved", "Resolver"]
 
 _INIT = "__init__.py"
 _PROJECT_FILES = frozenset({"pyproject.toml", "setup.py"})
 _MAX_STEPS = 8
-
-
-@dataclass(frozen=True)
-class ImportEdge:
-    """An import in ``path`` that reaches the project file ``target``."""
-
-    path: str
-    target: str
-    name: str | None
-    line: int
-    end_line: int
-
-
-@dataclass(frozen=True)
-class NotFollowed:
-    """An import that could not be followed, or a file that could not be read."""
-
-    path: str
-    line: int
-    what: str
-    """The import as written, or why the file was not read."""
-
-
-@dataclass(frozen=True)
-class Resolved:
-    edges: tuple[ImportEdge, ...]
-    not_followed: tuple[NotFollowed, ...]
 
 
 class Resolver:
@@ -70,24 +49,34 @@ class Resolver:
 
     ``read`` gives a file's syntax, or None if it cannot be read. It is
     asked only for files that may pass a name on, and once per path.
+    Without ``aliases``, a TypeScript import that is not relative counts
+    as an installed package.
     """
 
     def __init__(
         self,
         paths: Collection[str],
         read: Callable[[str], FileSyntax | None],
+        aliases: Aliases | None = None,
     ) -> None:
         self._python = _PythonImports(
             paths,
             read,
+        )
+        self._typescript = TypeScriptImports(
+            paths,
+            read,
+            aliases or Aliases({}),
         )
 
     def resolve(
         self,
         syntax: FileSyntax,
     ) -> Resolved:
-        if syntax.language != "python":
-            raise ValueError(f"cannot follow {syntax.language} imports")
+        if syntax.language == "typescript":
+            return self._typescript.resolve(
+                syntax,
+            )
 
         return self._python.resolve(
             syntax,
@@ -220,17 +209,7 @@ class _PythonImports:
         )
 
         return Resolved(
-            edges=tuple(
-                sorted(
-                    edges,
-                    key=lambda edge: (
-                        edge.line,
-                        edge.target,
-                        edge.name or "",
-                        edge.end_line,
-                    ),
-                ),
-            ),
+            edges=in_order(edges),
             not_followed=tuple(not_followed),
         )
 

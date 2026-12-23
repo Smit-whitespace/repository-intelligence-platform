@@ -43,6 +43,25 @@ def read_python(
 ) -> FileSyntax:
     """Read one file; raise ``Unreadable`` if it cannot be read."""
 
+    return read_python_tree(
+        path,
+        parse_python(
+            path,
+            text,
+        ),
+    )
+
+
+def parse_python(
+    path: str,
+    text: str,
+) -> ast.Module:
+    """Python's own tree of one file; raise ``Unreadable`` if there is none.
+
+    The one way to parse a project's text: quiet about the warnings its
+    code causes, and safe to call from several threads.
+    """
+
     if text.startswith("\ufeff"):
         text = text[1:]
 
@@ -52,7 +71,7 @@ def read_python(
         with _PARSE_LOCK, warnings.catch_warnings():
             warnings.simplefilter("ignore")
 
-            tree = ast.parse(
+            return ast.parse(
                 text,
                 filename=path,
             )
@@ -62,6 +81,13 @@ def read_python(
 
     except (RecursionError, MemoryError):
         raise Unreadable(_TOO_DEEP) from None
+
+
+def read_python_tree(
+    path: str,
+    tree: ast.Module,
+) -> FileSyntax:
+    """What ``read_python`` gives, for a tree that is already there."""
 
     # The walks below keep no depth: a parsed file is always read.
     definitions = _collect_definitions(

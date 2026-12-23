@@ -5,7 +5,7 @@
 """
 
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Collection
 from pathlib import Path, PurePosixPath
 from typing import NamedTuple
 
@@ -172,7 +172,9 @@ def _review(
         ([_reviewed(finding, None, block, accept_reviewed) for finding in findings], 0),
     )
     counts = run_check(
-        "file counts", lambda: _count(files, staged), not_run, _Counts(0, {}, {}, (), 0, (), 0)
+        "file counts", lambda: _count(files, staged, rules.judged),
+        not_run,
+        _Counts(0, {}, {}, (), 0, (), 0, (), ()),
     )
     return ReviewReport(
         findings=tuple(reviewed),
@@ -183,6 +185,8 @@ def _review(
         generated=counts.generated,
         long_lines=counts.long_lines,
         keys_only_tests=counts.keys_only_tests,
+        import_rules_and_keys=counts.import_rules_and_keys,
+        import_rules_only=counts.import_rules_only,
         not_run=tuple(not_run),
         not_followed=tuple(rules.not_followed),
         notes=valid_notes,
@@ -303,14 +307,12 @@ def _checks_examine(file: FileDiff) -> bool:
 
 
 def _code_checks_examine(file: FileDiff) -> bool:
-    kind = classify_path(file.path)
-    return (
-        kind.is_code
-        and not kind.is_excluded
-        and not file.is_binary
-        and not file.is_submodule
-        and not is_generated_path(file.path)
-    )
+    return _is_checked_code(file.path) and not file.is_binary and not file.is_submodule
+
+
+def _is_checked_code(path: str) -> bool:
+    kind = classify_path(path)
+    return kind.is_code and not kind.is_excluded and not is_generated_path(path)
 
 
 def _changes_non_test_code(files: list[FileDiff]) -> bool:
@@ -335,17 +337,34 @@ class _Counts(NamedTuple):
     changed_lines: int
     long_lines: tuple[tuple[str, int], ...]
     keys_only_tests: int
+    import_rules_and_keys: tuple[str, ...]
+    import_rules_only: tuple[str, ...]
 
 
-def _count(files: list[FileDiff], staged: list[StagedPath]) -> _Counts:
-    checked, not_checked, not_read, generated, tests = _file_counts(files, staged)
+def _count(
+    files: list[FileDiff], staged: list[StagedPath], judged: Collection[str]
+) -> _Counts:
+    # Files that only the import rules look at, or they and the key check.
+    unexamined = {path for path in judged if not _is_checked_code(path)}
+    excluded = {path for path in unexamined if classify_path(path).is_excluded}
+    keys_too = unexamined - excluded
+    checked, not_checked, not_read, generated, tests = _file_counts(
+        files,
+        [
+            item
+            for item in staged
+            if item.path not in unexamined
+            or (item.path in keys_too and is_generated_path(item.path))
+        ],
+    )
     long_lines = tuple(
         (file.path, number)
         for file in files
         if _code_checks_examine(file)
         for number in long_added_lines(file)
     )
-    tests |= {path for path, _ in long_lines if classify_path(path).is_test}
+    keys_only = keys_too | {path for path, _ in long_lines}
+    tests |= {path for path in keys_only if classify_path(path).is_test}
     return _Counts(
         checked,
         not_checked,
@@ -360,6 +379,12 @@ def _count(files: list[FileDiff], staged: list[StagedPath]) -> _Counts:
         ),
         long_lines=long_lines,
         keys_only_tests=len(tests),
+        import_rules_and_keys=tuple(
+            sorted(
+                keys_too | {f"{path}:{line}" for path, line in long_lines if path in judged}
+            )
+        ),
+        import_rules_only=tuple(sorted(excluded)),
     )
 
 

@@ -283,6 +283,20 @@ export function Checks({ checks, root }: { checks: ReviewChecks; root: string })
       .filter(([, count]) => count > 0),
   );
   const notRead = checks.not_read;
+  const judged = new Set(checks.import_rules_and_keys);
+  const longLines = checks.long_lines.map((item) => `${item.path}:${item.line}`);
+  const places: [string, string[]][] = [
+    ["Checked by the import rules, and otherwise for keys only", checks.import_rules_and_keys],
+    ["Checked by the import rules only", checks.import_rules_only],
+    [
+      "Checked for keys only (line over 1,000 characters)",
+      longLines.filter((place) => !judged.has(place)),
+    ],
+    [
+      "Checked for keys only (generated or minified)",
+      checks.generated.filter((path) => !judged.has(path)),
+    ],
+  ];
 
   return (
     <section aria-labelledby="review-findings" className="max-w-[72ch] space-y-2">
@@ -323,16 +337,13 @@ export function Checks({ checks, root }: { checks: ReviewChecks; root: string })
           {`Not checked: ${filesByKind(notRead)} — not text, or part of RIP's own check rules.`}
         </p>
       ) : null}
-      {checks.long_lines.length ? (
-        <p className="text-xs text-muted-foreground">
-          {`Checked for keys only (line over 1,000 characters): ${checks.long_lines.map((item) => `${item.path}:${item.line}`).join(", ")}`}
-        </p>
-      ) : null}
-      {checks.generated.length ? (
-        <p className="text-xs text-muted-foreground">
-          {`Checked for keys only (generated or minified): ${checks.generated.join(", ")}`}
-        </p>
-      ) : null}
+      {places.map(([what, found]) =>
+        found.length ? (
+          <p key={what} className="text-xs text-muted-foreground">
+            {`${what}: ${found.join(", ")}`}
+          </p>
+        ) : null,
+      )}
       {checks.keys_only_tests ? (
         <p className="text-xs text-muted-foreground">
           In test files, only quoted or assigned values are checked for keys.

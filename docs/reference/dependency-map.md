@@ -71,5 +71,5 @@ graph TD
 - `indexing/indexer.py` or `indexing/service.py` → `indexing/retrieval_service.py` (indexing never searches)
 - Repository → anything but Core (repository is foundational)
 - Storage (`core/storage/`) → anything outside Core (storage never interprets data)
-- Graph → anything but Repository and Core (planned)
+- Graph → anything but Repository and Core
 - Frontend `components/ui/` → `features/` (features use the UI components, never the other way round)

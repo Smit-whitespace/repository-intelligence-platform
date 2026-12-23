@@ -286,6 +286,10 @@ export type ReviewChecks = {
   long_lines_skipped: number;
   /** How many files checked for keys only are test files, where only quoted or assigned values are checked. */
   keys_only_tests: number;
+  /** Files, or `path:line` for a long line, that only the import rules and the key check looked at. */
+  import_rules_and_keys: string[];
+  /** Files that only the import rules looked at. */
+  import_rules_only: string[];
   /** Checks that could not finish; `reason` never quotes the staged code. */
   not_run: { check: string; reason: string }[];
   /** Imports the import rules could not follow, and files they could not read (`line` is null). */

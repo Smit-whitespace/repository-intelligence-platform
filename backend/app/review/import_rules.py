@@ -7,12 +7,12 @@ file, so a project without one pays for a single git call.
 """
 
 from collections.abc import Collection, Iterable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import TYPE_CHECKING
 
 from app.review.diff import FileDiff
-from app.review.git import StagedPath, is_secret_staged, repo_root, run_git
+from app.review.git import StagedPath, repo_root, run_git
 from app.review.index_files import (
     A_LINK,
     MAX_SOURCE_BYTES,
@@ -24,12 +24,14 @@ from app.review.index_files import (
     read_blobs,
 )
 from app.review.models import Finding
+from app.review.old_imports import named_before
 from app.review.report import (
     SKIPPED_FOR_SECRET,
     NotRun,
     not_followed_row,
     terminal_text,
 )
+from app.review.secrets import check_secret_files
 
 if TYPE_CHECKING:
     from app.graph.aliases import Aliases
@@ -50,6 +52,7 @@ _TYPESCRIPT = (".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".mts", ".cts")
 _NO_PARSER = NotRun("import rules for TypeScript", "the parser could not load")
 _NO_SOURCE = "no Python, TypeScript or JavaScript file"
 _PARTLY_READ = "read only in part, so an import may be missing"
+_OLD_UNREAD = "the version before this change could not be read ({}), so an import may not be new"
 
 
 @dataclass(frozen=True)
@@ -57,6 +60,8 @@ class RuleCheck:
     findings: list[Finding] = field(default_factory=list)
     not_followed: "list[NotFollowed]" = field(default_factory=list)
     not_run: list[NotRun] = field(default_factory=list)
+    judged: frozenset[str] = frozenset()
+    """The changed files that were read and that a rule is about."""
 
 
 @dataclass(frozen=True)
@@ -107,15 +112,16 @@ def check_import_rules(
     if not rules_changed and not _is_in_index(repo, RULES_FILE):
         return RuleCheck()
 
-    if any(is_secret_staged(item) for item in staged):
+    # A deleted secret file blocks nothing, so it must not hide anything either.
+    if check_secret_files(staged):
         return RuleCheck(not_run=[NotRun(CHECK_NAME, SKIPPED_FOR_SECRET)])
 
-    from app.graph.rules import Rules, loosened, new_violations
+    from app.graph.rules import Rules, loosened
 
     change = _changed(staged)
     index = _Files(repo, "index", [RULES_FILE, *change.sources])
     head = (
-        _Files(repo, "HEAD", [RULES_FILE, *change.old_sources])
+        _Files(repo, "HEAD", [RULES_FILE, *change.old_sources.values()])
         if change.old_sources or rules_changed
         else None
     )
@@ -137,8 +143,7 @@ def check_import_rules(
         return RuleCheck(findings, not_run=not_run)
 
     after = index.follow(change.sources)
-    before = head.follow(change.old_sources).edges if head else ()
-    broken = new_violations(before, after.edges, old, new, change.renames)
+    broken, unsure = _new_violations(change, index, head, after, old, new)
 
     if head and rules_changed:
         names = loosened(old, new, head.paths, change.renames, change.deleted)
@@ -149,9 +154,69 @@ def check_import_rules(
 
     return RuleCheck(
         [*_broken_imports(broken, _added_lines(files)), *findings],
-        _not_checked(index, after),
+        _in_order([*_not_checked(index, after), *unsure]),
         not_run,
+        frozenset(
+            path for path in change.sources if index.syntax(path) and _is_ruled(path, old, new)
+        ),
     )
+
+
+def _is_ruled(path: str, old: "Rules", new: "Rules") -> bool:
+    from app.graph.rules import is_about
+
+    return any(is_about(rule, path) for rule in old.rules + new.rules)
+
+
+def _new_violations(
+    change: "_Change",
+    index: "_Files",
+    head: "_Files | None",
+    after: "Resolved",
+    old: "Rules",
+    new: "Rules",
+) -> "tuple[list[tuple[Rule, ImportEdge]], list[NotFollowed]]":
+    """The imports this change made wrong, and the files where RIP can't be sure."""
+
+    from app.graph.edges import NotFollowed
+    from app.graph.rules import new_violations
+
+    if head is None:
+        return new_violations((), after.edges, old, new, change.renames), []
+
+    before = head.follow(change.old_sources.values())
+    broken = new_violations(before.edges, after.edges, old, new, change.renames)
+    suspects = {
+        path: old_path
+        for path in {edge.path for _, edge in broken}
+        if (old_path := change.old_sources.get(path)) in head.paths
+    }
+    named = {
+        path: named_before(now, head.syntax(old_path), head.text(old_path), before)
+        for path, old_path in suspects.items()
+        if (now := index.syntax(path))
+    }
+    renamed_from = {now: was for was, now in change.renames.items()}
+    # Judged like the other old imports, so moving a file still counts.
+    hidden = [
+        replace(
+            edge,
+            path=suspects[edge.path],
+            target=renamed_from.get(edge.target, edge.target),
+        )
+        for _, edge in broken
+        if (edge.line, edge.end_line, edge.name) in named.get(edge.path, ())
+    ]
+
+    if hidden:
+        edges = [*before.edges, *hidden]
+        broken = new_violations(edges, after.edges, old, new, change.renames)
+
+    return broken, [
+        NotFollowed(path, 0, _OLD_UNREAD.format(reason))
+        for path in {edge.path for _, edge in broken}
+        if (reason := head.why_unread(suspects.get(path)))
+    ]
 
 
 @dataclass(frozen=True)
@@ -161,8 +226,8 @@ class _Change:
     deleted: set[str]
     sources: list[str]
     """The changed files to judge, as they are staged."""
-    old_sources: list[str]
-    """The same files by the path they had before; an added file had none."""
+    old_sources: dict[str, str]
+    """The path each changed source file had before; an added file had none."""
 
 
 def _changed(staged: list[StagedPath]) -> _Change:
@@ -179,11 +244,11 @@ def _changed(staged: list[StagedPath]) -> _Change:
             item.path for item in staged if item.path not in deleted and _is_source(item.path)
         ],
         # An added file or a copy has no earlier version.
-        old_sources=[
-            path
+        old_sources={
+            item.path: path
             for item in staged
             if item.status[0] not in "ACD" and _is_source(path := item.old_path or item.path)
-        ],
+        },
     )
 
 
@@ -206,14 +271,12 @@ def _not_checked(index: "_Files", after: "Resolved") -> "list[NotFollowed]":
 
     from app.graph.edges import NotFollowed
 
-    return _in_order(
-        [
-            *index.not_read,
-            *(NotFollowed(path, 0, _PARTLY_READ) for path in index.partly_read),
-            *index.alias_problems,
-            *after.not_followed,
-        ]
-    )
+    return [
+        *index.not_read,
+        *(NotFollowed(path, 0, _PARTLY_READ) for path in index.partly_read),
+        *index.alias_problems,
+        *after.not_followed,
+    ]
 
 
 def _touches_rules_file(item: StagedPath) -> bool:
@@ -270,7 +333,7 @@ def check_everything(repo: Path) -> BoundariesReport:
         for edge in followed.edges
         for rule in broken(rules, edge.path, edge.target)
     ]
-    unread = {path for path in sources if not index.was_read(path)}
+    unread = {path for path in sources if index.syntax(path) is None}
 
     return BoundariesReport(
         checked=tuple(
@@ -491,8 +554,19 @@ class _Files:
         text = self._texts.get(path)
         return _NoText(self._reasons[path]) if text is None else text
 
-    def was_read(self, path: str) -> bool:
-        return self._syntax.get(path) is not None
+    def text(self, path: str) -> str | None:
+        return self._texts.get(path)
+
+    def syntax(self, path: str) -> "FileSyntax | None":
+        return self._syntax.get(path)
+
+    def why_unread(self, path: str | None) -> str | None:
+        """Why a source file was not read, or not all of it."""
+
+        if path in self.partly_read:
+            return "read only in part"
+
+        return next((item.what for item in self.not_read if item.path == path), None)
 
     def load(self, paths: Collection[str]) -> None:
         wanted = set(paths)

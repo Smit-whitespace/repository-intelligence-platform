@@ -195,6 +195,8 @@ RIP-B1  backend/app/chat/service.py:23   indexer.py is not allowed here by your 
 | 1 | A rule is broken |
 | 2 | No rules file, a rules file that is wrong, or a file under a rule's `files` that could not be opened or parsed. In CI, none of these may look like a pass. If a rule is also broken, the exit is 1 and both are printed |
 
+A file that was read only in part, because the TypeScript parser can't read some valid code, is checked as far as it was read and named in the output. It does not change the exit code (decided while building, Task 10).
+
 `rip boundaries --init` writes a commented file with one switched-off example. It never invents a rule.
 
 **Changing the rules**

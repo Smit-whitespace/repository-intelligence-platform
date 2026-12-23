@@ -49,6 +49,8 @@ const CHECKS = {
   not_checked: {},
   not_read: {},
   keys_only_tests: 0,
+  import_rules_and_keys: [],
+  import_rules_only: [],
   generated: [],
   long_lines: [],
   long_lines_skipped: 0,
@@ -824,6 +826,31 @@ describe("ReviewPage states", () => {
       "Checked for keys only: 4 files (.go, .md, .svg) — no other rules for these files.",
       "Not checked: 2 files (.png, .svg) — not text, or part of RIP's own check rules.",
       "Checked for keys only (generated or minified): dist/app.js",
+    ]) {
+      expect(screen.getByText(text)).toBeInTheDocument();
+    }
+  });
+
+  it("does not say keys only about what the import rules judged", () => {
+    render(<ReviewPage />);
+    start();
+    send("checks", {
+      ...CHECKS,
+      generated: ["dist/app.js", "dist/other.js"],
+      long_lines: [
+        { path: "src/a.ts", line: 9 },
+        { path: "src/b.ts", line: 1 },
+      ],
+      long_lines_skipped: 2,
+      import_rules_and_keys: ["dist/app.js", "src/a.ts:9", "src/new.mts"],
+      import_rules_only: ["backend/app/review/x.py"],
+    });
+
+    for (const text of [
+      "Checked by the import rules, and otherwise for keys only: dist/app.js, src/a.ts:9, src/new.mts",
+      "Checked by the import rules only: backend/app/review/x.py",
+      "Checked for keys only (generated or minified): dist/other.js",
+      "Checked for keys only (line over 1,000 characters): src/b.ts:1",
     ]) {
       expect(screen.getByText(text)).toBeInTheDocument();
     }

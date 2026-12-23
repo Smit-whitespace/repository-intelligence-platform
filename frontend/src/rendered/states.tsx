@@ -64,6 +64,8 @@ const REVIEW_CHECKS: ReviewChecks = {
   not_checked: {},
   not_read: {},
   keys_only_tests: 0,
+  import_rules_and_keys: [],
+  import_rules_only: [],
   generated: [],
   long_lines: [],
   long_lines_skipped: 0,

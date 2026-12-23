@@ -66,6 +66,11 @@ class ReviewReport:
     keys_only_tests: int = 0
     """How many files checked for keys only, whole or for one long line, are
     test files. There RIP-S1 looks, and only at quoted or assigned values."""
+    import_rules_and_keys: tuple[str, ...] = ()
+    """What the import rules and the key check looked at, and no other check: a
+    file, or ``path:line`` for a line in ``long_lines``."""
+    import_rules_only: tuple[str, ...] = ()
+    """Files that only the import rules looked at."""
     not_run: tuple[NotRun, ...] = ()
     """The checks that could not finish, so "0 findings" is never a pass."""
     not_followed: "tuple[NotFollowed, ...]" = ()
@@ -144,6 +149,31 @@ def not_followed_row(item: "NotFollowed") -> str:
     return f"  {terminal_text(where)}  {terminal_text(item.what)}"
 
 
+def _places(report: ReviewReport) -> list[str]:
+    """Files and lines that not every check looked at, by name."""
+
+    long_lines = [f"{path}:{line}" for path, line in report.long_lines]
+    judged = set(report.import_rules_and_keys)
+    rows = (
+        (
+            "Checked by the import rules, and otherwise for keys only",
+            report.import_rules_and_keys,
+        ),
+        ("Checked by the import rules only", report.import_rules_only),
+        (
+            "Checked for keys only (generated or minified)",
+            [path for path in report.generated if path not in judged],
+        ),
+        (
+            "Checked for keys only (line over 1,000 characters)",
+            [place for place in long_lines if place not in judged],
+        ),
+    )
+    return [
+        f"{what}: {', '.join(map(terminal_text, places))}" for what, places in rows if places
+    ]
+
+
 def render_text(report: ReviewReport) -> str:
     out = ["rip review --staged", ""]
     open_items = [i for i in report.findings if not i.self_accepted]
@@ -192,12 +222,7 @@ def render_text(report: ReviewReport) -> str:
             f"Not checked: {_kinds(report.not_read)} — "
             "not text, or part of RIP's own check rules."
         )
-    if report.generated:
-        paths = ", ".join(terminal_text(path) for path in report.generated)
-        out.append(f"Checked for keys only (generated or minified): {paths}")
-    if report.long_lines:
-        places = ", ".join(f"{terminal_text(path)}:{line}" for path, line in report.long_lines)
-        out.append(f"Checked for keys only (line over 1,000 characters): {places}")
+    out += _places(report)
     if report.keys_only_tests:
         out.append("In test files, only quoted or assigned values are checked for keys.")
 
@@ -253,6 +278,8 @@ def render_json(report: ReviewReport, extra: dict[str, object] | None = None) ->
         ],
         "long_lines_skipped": report.long_lines_skipped,
         "keys_only_tests": report.keys_only_tests,
+        "import_rules_and_keys": [safe_text(place) for place in report.import_rules_and_keys],
+        "import_rules_only": [safe_text(path) for path in report.import_rules_only],
         "not_run": [
             {"check": safe_text(item.check), "reason": safe_text(item.reason)}
             for item in report.not_run

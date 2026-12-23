@@ -86,6 +86,8 @@ With TypeScript (after task 10), on 10 Python and 10 TypeScript files, both limi
 | Now, no rules file | 335 ms | 328-339 ms | +17 ms |
 | Now, with seven rules | 748 ms | 740-754 ms | +429 ms |
 
+A second run, after the corrections to task 10, gave +27 ms and +457 ms.
+
 One very large file costs more: 1 MB of minified JavaScript takes about 1 second to read, and the version before the change is read too.
 
 **Planted cases.** 14 for RIP-B1 to B3, in both languages: all 8 problems found, no false alarm on the 6 clean ones. The 66 older cases, the last 200 commits and the external diffs give the same results as before.
@@ -138,6 +140,7 @@ Measured on the 44 tuning questions (34 backend, 10 frontend), which expect 87 f
 - Hooks installed before this sprint keep the old wording until they are installed again. They still block on a secret file.
 - A rename or copy too long for one git command on Windows is reported as "Did not run".
 - Chat and Context Assembly, Chat and LLM, and LLM and Indexing import each other. They work, because each side imports a different file.
+- An import that led nowhere before a commit and leads to a forbidden file after it is not reported in the review, only by `rip boundaries`.
 
 - A new folder in `backend/app/` is not covered by the rules for Repository and Graph until it is added to their lists in `rip-rules.toml`.
 - A rule about files RIP can't read, such as Go, holds without checking anything. `rip boundaries` says "checked no Python, TypeScript or JavaScript file" but exits with 0.

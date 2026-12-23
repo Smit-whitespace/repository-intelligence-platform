@@ -78,6 +78,15 @@ def is_secret_staged(item: StagedPath) -> bool:
     return any(is_secret_like_name(PurePosixPath(path).name) for path in item.paths)
 
 
+def paths_of_secret_changes(staged: Iterable[StagedPath]) -> set[str]:
+    """Every path of the staged changes that involve a secret-like name.
+
+    A file renamed or copied from ``.env`` still holds what ``.env`` held.
+    """
+
+    return {path for item in staged if is_secret_staged(item) for path in item.paths}
+
+
 REPOSITORY_VARIABLES = (
     "GIT_DIR",
     "GIT_WORK_TREE",
@@ -168,15 +177,22 @@ def run_git_bytes(
 def has_head(
     repo: Path,
 ) -> bool:
-    """False when the repository has no commit yet.
+    """False only when ``HEAD`` names a branch that does not exist yet.
 
-    Raises ``GitError`` when ``repo`` is not a repository git can read.
+    Raises ``GitError`` when ``repo`` is not a repository, or when its branch is
+    damaged: "no commit yet" would make every file look new.
     """
 
     try:
         run_git(repo, ["rev-parse", "--verify", "--quiet", "HEAD"])
     except GitError:
-        run_git(repo, ["rev-parse", "--git-dir"])
+        # Fails when HEAD names no branch, or this is not a repository.
+        branch = run_git(repo, ["symbolic-ref", "--quiet", "HEAD"]).strip()
+        located = run_git(repo, ["rev-parse", "--git-path", branch]).strip()
+
+        if (repo / located).is_file():
+            raise GitError(f"git cannot read the current branch ({branch})") from None
+
         return False
 
     return True
@@ -333,16 +349,21 @@ def _batches(groups: list[list[str]]) -> list[list[str]]:
 def refusal(
     path: str,
 ) -> str | None:
-    """Why the content of ``path`` is never requested, or None if it may be."""
+    """Why the content of ``path`` is never requested, or None if it may be.
+
+    This judges the name alone; ``paths_of_secret_changes`` finds the files that
+    came from a secret one.
+    """
 
     posix = PurePosixPath(path)
 
-    if ":" in path or posix.is_absolute() or ".." in posix.parts:
+    if ":" in path or "\\" in path or posix.is_absolute() or ".." in posix.parts:
         # ``:`` would let ``0:.env`` or ``HEAD:.env`` through as git
-        # revision syntax, and ``..`` hides the real file name.
+        # revision syntax; ``..`` and Windows' ``\`` hide the real file name.
         return f"{path} is not a plain repository-relative path"
 
-    if is_secret_like_name(posix.name):
+    # Windows ignores spaces and dots at the end: ``.env `` opens ``.env``.
+    if is_secret_like_name(posix.name.rstrip(" .")):
         return f"{path} looks like a secret file and is never read"
 
     return None
@@ -351,13 +372,18 @@ def refusal(
 def read_staged_file(
     repo: Path,
     path: str,
+    staged: Iterable[StagedPath],
 ) -> str:
     """Return a file's staged content (``git show :<path>``).
 
-    Refuses secret-like paths: their content is never requested.
+    Refuses secret-like paths, and paths that ``staged`` (what ``list_staged``
+    returned) says came from one: their content is never requested.
     """
 
     reason = refusal(path)
+
+    if reason is None and path in paths_of_secret_changes(staged):
+        reason = f"{path} is part of a change to a secret file and is never read"
 
     if reason is not None:
         raise GitError(reason)

@@ -80,7 +80,7 @@ def review_staged(repo: Path, *, block: bool, accept_reviewed: bool) -> ReviewRe
         "reading the change", lambda: parse_diff(staged_diff(root, staged)), not_run, None
     )
     example_values: dict[str, str] = run_check(
-        "secrets in tests", lambda: _example_values(root), not_run, {}
+        "secrets in tests", lambda: _example_values(root, staged), not_run, {}
     )
     return _review(
         secret_files,
@@ -408,7 +408,7 @@ def _file_counts(
     )
 
 
-def _example_values(root: Path) -> dict[str, str]:
+def _example_values(root: Path, staged: list[StagedPath]) -> dict[str, str]:
     """Values from every example file in the index, not only the changed ones,
     so an example committed earlier still catches a test added now."""
 
@@ -417,7 +417,7 @@ def _example_values(root: Path) -> dict[str, str]:
         if not path or not is_example_name(PurePosixPath(path).name):
             continue
         try:
-            text = read_staged_file(root, path)
+            text = read_staged_file(root, path, staged)
         except GitError:
             continue
         for line in text.splitlines():

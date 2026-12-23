@@ -8,6 +8,7 @@ import pytest
 
 from app.review import git as review_git
 from app.review.diff import parse_diff
+from app.review.engine import review_staged
 from app.review.git import (
     GitError,
     StagedPath,
@@ -93,14 +94,30 @@ def test_read_staged_file_refuses_secret_paths(
     monkeypatch.setattr(review_git.subprocess, "run", forbidden)
 
     with pytest.raises(GitError):
-        read_staged_file(git_repo, path)
+        read_staged_file(git_repo, path, [])
 
 
 def test_read_staged_file_reads_example(git_repo: Path) -> None:
     (git_repo / ".env.example").write_text("KEY=\n", encoding="utf-8")
     _git(git_repo, "add", ".env.example")
 
-    assert read_staged_file(git_repo, ".env.example") == "KEY=\n"
+    assert read_staged_file(git_repo, ".env.example", []) == "KEY=\n"
+
+
+def test_read_staged_file_refuses_a_file_renamed_from_a_secret(
+    git_repo: Path, recorded: list[tuple[list[str], bytes]]
+) -> None:
+    _write(git_repo, {".env": CANARY})
+    _git(git_repo, "add", ".env")
+    _git(git_repo, "commit", "-q", "-m", "base")
+    _git(git_repo, "mv", ".env", ".env.example")
+
+    with pytest.raises(GitError, match="secret file"):
+        read_staged_file(git_repo, ".env.example", list_staged(git_repo))
+
+    review_staged(git_repo, block=False, accept_reviewed=False)
+
+    assert all(CANARY.encode() not in output for _, output in recorded)
 
 
 def test_repo_config_cannot_run_commands(git_repo: Path, tmp_path: Path) -> None:

@@ -1,4 +1,6 @@
+import os
 import subprocess
+import sys
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -138,7 +140,8 @@ def test_secret_files_are_never_listed_or_requested(
 
 @pytest.mark.parametrize(
     "path",
-    [".env", "keys/server.pem", "0:.env", "HEAD:.env", "/x", "sub/../.env", "a.py\n.env", "a\nb.py"],
+    [".env", "keys/server.pem", "0:.env", "HEAD:.env", "/x", "sub/../.env", "a.py\n.env", "a\nb.py"]
+    + ["config\\.env", "src\\a.py", "x/.env ", "x/.env.", "server.pem. ."],
 )
 def test_refused_paths_never_start_git(repo: Path, stage: Stage, calls: Calls, path: str) -> None:
     stage({"a.py": "x = 1\n", ".env": CANARY})
@@ -231,7 +234,7 @@ def test_many_files_start_one_content_process(repo: Path, calls: Calls) -> None:
 
     assert read_many(repo, files, "index") == files
     assert len(calls.with_argument("--batch")) == 1
-    assert len(calls.made) <= 3
+    assert len(calls.made) <= 4
 
 
 def test_nothing_to_read_starts_no_content_process(repo: Path, stage: Stage, calls: Calls) -> None:
@@ -345,3 +348,149 @@ def test_unstaged_removed_lines_ignores_the_users_diff_settings(repo: Path, stag
     (repo / "a.py").write_text("one\n2\n", encoding="utf-8")
 
     assert unstaged_removed_lines(repo, ["a.py"]) == {"a.py": {2}}
+
+
+SECRET_LINES = "".join(f"{CANARY}_{n}={n}\n" for n in range(12))
+
+
+@pytest.mark.parametrize("change", ["rename", "edited rename", "copy", "copied to a secret"])
+def test_a_file_that_came_from_a_secret_is_never_requested(
+    repo: Path, stage: Stage, calls: Calls, change: str
+) -> None:
+    stage({"a.py": "x = 1\n", "settings.txt" if "to a" in change else ".env": SECRET_LINES})
+    _commit(repo)
+    if change == "copied to a secret":
+        stage({"settings.txt": SECRET_LINES + "more\n", ".env": SECRET_LINES})
+    elif change == "copy":
+        stage({".env": SECRET_LINES + "more\n", "settings.txt": SECRET_LINES})
+    else:
+        git(repo, "mv", ".env", "settings.txt")
+        if change == "edited rename":
+            stage({"settings.txt": SECRET_LINES + "more\n"})
+    blob = _output(repo, "rev-parse", ":settings.txt")
+    (repo / "settings.txt").write_text("changed\n", encoding="utf-8")
+    calls.made.clear()
+
+    assert tracked_paths(repo, "index") == ["a.py"]
+    assert read_many(repo, ["settings.txt", "a.py"], "index") == {"a.py": "x = 1\n"}
+    assert unstaged_removed_lines(repo, ["settings.txt", "a.py"]) == {}
+    assert blob.encode() not in calls.sent
+    assert CANARY.encode() not in calls.returned
+
+
+def test_a_repository_whose_branch_is_damaged_is_an_error(repo: Path, stage: Stage) -> None:
+    stage({"a.py": "x = 1\n"})
+    _commit(repo)
+    branch = repo / ".git" / _output(repo, "symbolic-ref", "HEAD")
+
+    for damage in ("", "not a commit id\n"):
+        branch.write_text(damage, encoding="utf-8")
+        with pytest.raises(GitError):
+            has_head(repo)
+        with pytest.raises(GitError):
+            tracked_paths(repo, "HEAD")
+
+
+def test_a_new_branch_without_a_commit_has_no_head(repo: Path, stage: Stage) -> None:
+    stage({"a.py": "x = 1\n"})
+    _commit(repo)
+    git(repo, "checkout", "-q", "--orphan", "area/new")
+    (repo / ".git/refs/heads/area/new").mkdir(parents=True)  # git can leave empty folders
+
+    assert not has_head(repo)
+
+
+def test_names_that_hide_a_secret_are_not_listed(repo: Path, stage: Stage) -> None:
+    stage({"a.py": "x = 1\n"})
+    blob = _output(repo, "rev-parse", ":a.py")
+    for name in ("config\\.env", "x/.env ", "y/.env."):
+        git(
+            repo, "-c", "core.protectNTFS=false",
+            "update-index", "--add", "--cacheinfo", f"100644,{blob},{name}",
+        )  # fmt: skip
+
+    git(repo, "config", "core.protectNTFS", "false")
+    assert len(_output(repo, "ls-files").splitlines()) == 4
+    assert tracked_paths(repo, "index") == ["a.py"]
+
+
+def test_unstaged_removed_lines_never_runs_a_filter(
+    repo: Path, stage: Stage, tmp_path: Path
+) -> None:
+    names = ["plain.py", "touched.py", "marked.py", "broken.py"]
+    stage({name: "one\ntwo\n" for name in names})
+    stage({".gitattributes": "marked.py filter=mark\nbroken.py filter=broken\n"})
+    marker = tmp_path / "filter_ran"
+    git(repo, "config", "filter.mark.clean", f"touch '{marker.as_posix()}'; cat")
+    git(repo, "config", "filter.broken.clean", "rip-no-such-tool")
+    git(repo, "config", "filter.broken.required", "true")
+    for name in names:
+        text = "one\ntwo\n" if name == "touched.py" else "one\n2\n"
+        (repo / name).write_text(text, encoding="utf-8", newline="\n")
+
+    assert unstaged_removed_lines(repo, names) == {"plain.py": {2}}
+    assert not marker.exists()
+
+
+def test_unstaged_removed_lines_runs_no_filter_of_a_file_not_asked_about(
+    repo: Path, stage: Stage, tmp_path: Path
+) -> None:
+    git(repo, "config", "core.autocrlf", "false")
+    for name in ("touched.py", "marked.py"):
+        (repo / name).write_bytes(b"one\ntwo\n")
+        git(repo, "add", name)
+    stage({".gitattributes": "marked.py filter=mark\n"})
+    marker = tmp_path / "filter_ran"
+    git(repo, "config", "filter.mark.clean", f"touch '{marker.as_posix()}'; cat")
+    # A file with a new time but the same content makes git refresh its index,
+    # and a change that keeps the size makes that refresh compare the content.
+    (repo / "marked.py").write_bytes(b"one\nTWO\n")
+    for name in ("touched.py", "marked.py"):
+        os.utime(repo / name, (1_000_000_000, 1_000_000_000))
+
+    assert unstaged_removed_lines(repo, ["touched.py"]) == {}
+    assert not marker.exists()
+
+
+def _link_folder(link: Path, target: Path) -> None:
+    """A symlink, or on Windows a junction; skip the test where neither can be made."""
+
+    if sys.platform == "win32":
+        subprocess.run(
+            ["cmd", "/c", "mklink", "/J", str(link), str(target)], capture_output=True, check=False
+        )
+    else:
+        link.symlink_to(target, target_is_directory=True)
+    if not link.exists():
+        pytest.skip("folder links cannot be created here")
+
+
+def test_unstaged_removed_lines_never_follows_a_linked_folder(
+    repo: Path, stage: Stage, calls: Calls, tmp_path: Path
+) -> None:
+    stage({"a.py": "x = 1\n", "src/deep/b.py": "x = 1\n"})
+    outside = tmp_path / "outside"
+    (outside / "deep").mkdir(parents=True)
+    (outside / "deep/b.py").write_text(f"{CANARY}\n", encoding="utf-8")
+    (repo / "src").rename(tmp_path / "moved")
+    _link_folder(repo / "src", outside)
+    (repo / "a.py").write_text("x = 2\n", encoding="utf-8")
+
+    assert unstaged_removed_lines(repo, ["a.py", "src/deep/b.py"]) == {"a.py": {1}}
+    assert CANARY.encode() not in calls.returned
+
+
+def test_unstaged_removed_lines_never_follows_a_linked_file(
+    repo: Path, stage: Stage, calls: Calls, tmp_path: Path
+) -> None:
+    stage({"a.py": "one\ntwo\n"})
+    outside = tmp_path / "outside.py"
+    outside.write_text(f"{CANARY}\n", encoding="utf-8")
+    (repo / "a.py").unlink()
+    try:
+        (repo / "a.py").symlink_to(outside)
+    except OSError:
+        pytest.skip("file links cannot be created here")
+
+    assert unstaged_removed_lines(repo, ["a.py"]) == {"a.py": {1, 2}}
+    assert CANARY.encode() not in calls.returned

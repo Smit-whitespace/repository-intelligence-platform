@@ -1,4 +1,4 @@
-"""The text of ``rip review --help``.
+"""The text of ``rip review --help`` and ``rip boundaries --help``.
 
 It lives here, under the excluded ``app/review/`` path, because it quotes the
 acceptance syntax, which the checks would otherwise read as a note.
@@ -25,9 +25,18 @@ Accepting a finding on purpose:
   an AI agent can set it too, so set it for one commit only and never leave
   it in your shell profile. A staged secret file still blocks.
 
+  A loosened import rule (RIP-B2) needs no note either: --accept-reviewed is
+  enough. A rule that does not work (RIP-B3) cannot be accepted; fix the rules
+  file.
+
 RIP-S4 looks for keys of a known shape in every text file. In a file with no
 other rules, a note counts only if it matches a finding, so documentation can
 quote it.
+
+If the repository has a rip-rules.toml, imports in changed Python files are
+checked against it: RIP-B1 is an import that a rule forbids and that is new in
+this commit, RIP-B2 a rule that was loosened, RIP-B3 a rule that does not work.
+See `rip boundaries --help`.
 
 These checks catch common forms only. A staged secret file (.env, keys) is
 never read, and always blocks the commit.
@@ -50,4 +59,20 @@ Exit codes: 0 nothing blocks, 1 something blocks, 2 an error or a check that
 did not run while nothing blocks (the hook then says so and lets the commit
 through), 130 stopped with Ctrl+C. A staged secret file gives 1 even when
 another check fails.
+"""
+
+BOUNDARIES_EPILOG = """\
+rip-rules.toml, at the top of the repository, says which files may not import
+which others. `rip boundaries --init` writes one that explains itself.
+
+The rules file is read as it is on disk, so you can try a change before you
+stage it. Everything else is read as staged. Files that git does not track are
+not looked at. Only Python files are checked.
+
+Acceptance notes do not count here. For a lasting exception, add the file to
+the rule's "except" list.
+
+Exit codes: 0 every rule holds, 1 a rule is broken, 2 there is no rules file, it
+has a problem or no active rule, or a file that a rule is about could not be
+read. An import that cannot be followed is listed and changes nothing.
 """

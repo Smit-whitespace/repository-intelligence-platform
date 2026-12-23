@@ -1,6 +1,6 @@
 # Sprint 20 — Code Graph, Import Rules and Keys
 
-> **In progress.** This report grows with each task and holds only what is true so far (2026-12-23: tasks 1 to 4).
+> **In progress.** This report grows with each task and holds only what is true so far (2026-12-23: tasks 1 to 8, with the corrections to task 6 still to come).
 
 ## Sprint Objective
 
@@ -12,11 +12,12 @@ Design: [Code graph, import rules and keys](../superpowers/specs/2026-12-22-code
 
 ## Architecture Changes
 
-Nothing is added to the architecture yet. So far:
+So far:
 
 - **A staged secret file always blocks the commit.** The review looks for secret files first and runs every later step on its own, so a step that fails is reported as "Did not run" and no longer hides the finding. Exit code of `rip review --staged`: 1 if anything blocks, else 2 if a check did not run, else 0.
 - **Keys in ordinary files are flagged (RIP-S4).** A key of a known shape on an added line is found in any text file, generated files and very long lines included. Google, Stripe live and GitLab keys are new shapes, which RIP-S1, RIP-S2 and the masking for the review model know too. The report now says "Checked for keys only" for files without other rules, and "Not checked" only for files nothing reads.
 - **The dependency map matches the code.** It said that Context Assembly and Repository depend on nothing, and left out Workspace, Citations, Review and LLM. It now names the files chat may not import, `indexer.py` and `service.py`, and the three pairs of folders that import each other.
+- **Import rules are enforced for Python (RIP-B1 to B3).** `rip-rules.toml` says which files may not import which. The review reports an import that breaks a rule only if it is new, a rule that was loosened, and a rule that does not work. `rip boundaries` checks every tracked file and runs in CI. This repository has six rules, and today's code keeps all of them.
 
 ## Files Changed
 
@@ -31,6 +32,11 @@ Nothing is added to the architecture yet. So far:
 | `backend/eval/benchmarks.py`, `holdout.py` | Modified | 10 frontend tuning questions; 12 held-out questions, named in `HOLDOUT_SPRINT_20` |
 | `backend/tests/review/`, `backend/tests/eval/` | Modified | Tests for the above |
 | `backend/app/graph/syntax.py`, `python_reader.py`, `backend/app/workspace/symbols.py`, `backend/tests/graph/` | Created / Modified | A reader that turns Python text into definitions, imports and uses of modules; `find_symbols` now uses it |
+| `backend/app/review/index_files.py`, `git.py` | Created / Modified | Task 5: reads many tracked files from the index or `HEAD` in a few git calls, and never one that is or came from a secret file |
+| `backend/app/graph/resolver.py` | Created | Task 6: follows a Python import to the project file it reaches, also through an `__init__.py` |
+| `backend/app/graph/rules.py` | Created | Task 7: reads `rip-rules.toml`, matches paths, and finds new violations and loosened rules |
+| `backend/app/review/import_rules.py`, `backend/app/cli.py`, `rip-rules.toml`, `.github/workflows/ci.yml` | Created / Modified | Task 8: RIP-B1 to B3 in the review, `rip boundaries`, this repository's rules, the CI step |
+| `backend/eval/review/timing.py` | Created | Times the whole command against an older version |
 | `docs/architecture/backend/review.md`, `retrieval.md`, `chat.md`, this report | Modified / Created | Documentation |
 
 ## Vertical Slices
@@ -40,6 +46,7 @@ Nothing is added to the architecture yet. So far:
 | 1 — Secret files | A staged secret file blocks even when another check, a git call or printing fails | ✅ |
 | 2 — Questions, dependency map, early test for answers | Map corrected; 22 questions added; the test run and decided | ✅ (the answers part stops) |
 | 3 — Key check | A key of a known shape in an ordinary file is flagged | ✅ |
+| 4 — Import rules | A forbidden import in Python is reported before the commit, and `rip boundaries` checks all files | ✅ (TypeScript follows) |
 
 ## Results
 
@@ -56,6 +63,20 @@ The limits, set before the measurement: every planted case caught, no false alar
 Keys in the external diffs were masked before they were saved, so this shows no false alarm on look-alikes, not how many real keys RIP-S4 finds.
 
 **Speed.** One added line of 5 MB takes about 30 ms and a 5 MB change of ordinary lines about 55 ms. The first version took 620 ms and 710 ms; the patterns now begin with their fixed text, which Python skips to quickly. 200,000 random texts gave the same matches with the old and the new form. A line made to be slow can no longer hang the hook: the time grows in step with its length, and the slowest found takes under 0.3 s for 5 MB. Before, 200 KB of `-eyJ` took 5.5 s, and four times that for twice the length.
+
+### Import rules: time of the hook
+
+The limits: at most 30 ms more without a rules file, and at most 0.5 s more for 20 Python files with rules. The whole command, on 20 staged Python files in a clone of this repository, medians of 20 runs taken in turns. Other work was running on the computer, most of all in runs 1 and 2:
+
+| Version | Run 1 | Run 2 | Run 3 | Run 4 |
+|---|---|---|---|---|
+| Before tasks 3 to 8, no rules file | 619 ms | 718 ms | 399 ms | 348 ms |
+| Now, no rules file | 657 ms (+39) | 735 ms (+18) | 403 ms (+4) | 369 ms (+21) |
+| Now, with six rules | 1,075 ms (+418) | 1,190 ms (+455) | 784 ms (+382) | 682 ms (+313) |
+
+**Both limits are met at normal speed.** Run 1 missed the 30 ms limit by 9 ms, when everything took nearly twice as long. Without a rules file the check costs one git call, about 20 ms here.
+
+The first version listed the files again before each read. It added 386 ms in one run and 560 ms, over the limit, in another while the computer was busy. Now each version of the project is listed once.
 
 ### Early test for answers
 
@@ -94,9 +115,10 @@ Measured on the 44 tuning questions (34 backend, 10 frontend), which expect 87 f
 | Gate | Result | Notes |
 |------|--------|-------|
 | Ruff | ✅ All checks passed | `ruff check .` |
-| MyPy | ✅ No issues | `mypy app eval`, 181 files |
-| Pytest | ✅ 1,812 passed, 8 skipped | After task 3 |
-| Frontend | ✅ 358 passed | After task 3 |
+| MyPy | ✅ No issues | `mypy app eval`, 189 files |
+| Pytest | ✅ 2,130 passed, 10 skipped | After task 8 |
+| Import rules | ✅ 6 rules, 0 broken | `rip boundaries` |
+| Frontend | ✅ 358 passed | After task 8 |
 | Rendered checks (Playwright) | ✅ 96 passed | After task 3 |
 
 ## Known Technical Debt
@@ -104,6 +126,9 @@ Measured on the 44 tuning questions (34 backend, 10 frontend), which expect 87 f
 - Hooks installed before this sprint keep the old wording until they are installed again. They still block on a secret file.
 - A rename or copy too long for one git command on Windows is reported as "Did not run".
 - Chat and Context Assembly, Chat and LLM, and LLM and Indexing import each other. They work, because each side imports a different file.
+
+- A new folder in `backend/app/` is not covered by the rules for Repository and Graph until it is added to their lists in `rip-rules.toml`.
+- A rule about files RIP can't read, such as Go, holds without checking anything. `rip boundaries` says "checked no Python file" but exits with 0.
 
 ## Deferred Work
 

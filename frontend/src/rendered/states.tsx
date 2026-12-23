@@ -68,6 +68,7 @@ const REVIEW_CHECKS: ReviewChecks = {
   long_lines: [],
   long_lines_skipped: 0,
   not_run: [{ check: "weakened tests and errors", reason: "RuntimeError" }],
+  not_followed: [],
   seconds: 0.1,
 };
 

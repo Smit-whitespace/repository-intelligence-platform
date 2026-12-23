@@ -43,6 +43,8 @@ This gives RIP its own environment and a `rip` command that works in any git rep
 | `rip review --staged --ask-model --all` | The same, with every possible problem the model raised, each with its second look's verdict |
 | `rip review --install-hook [--block]` | Installs the pre-commit hook |
 | `rip review --uninstall-hook` | Removes the hook RIP installed |
+| `rip boundaries` | Checks every tracked file against the import rules in `rip-rules.toml` (see [Import rules](#import-rules)) |
+| `rip boundaries --init` | Writes a `rip-rules.toml` with one example, switched off. Never overwrites |
 
 Exit codes: `0` nothing blocks, `1` something blocks, `2` an error (the message says which, for example "not a git repository") or a check that did not run while nothing blocks, `130` stopped with Ctrl+C during a model review. With `--ask-model`, `2` is also the code when the model could not be asked and nothing else blocks; a blocking finding still gives `1`. Every error lands on `2`, including an unexpected exception or a broken install that cannot import the review code; the one-line message then names only the exception type, never file content. The pre-commit hook treats `2` as "RIP could not finish every check" and lets the commit through (see [The pre-commit hook](#the-pre-commit-hook)).
 
@@ -85,6 +87,9 @@ Which files each check looks at:
 | RIP-T4 | Expected value changed | In a test file, a hunk removes an assertion and adds one with the same subject but a different expected value or a weaker comparison, in a commit that also changes non-test code. It asks a person to confirm the new expectation is right | never (informational) |
 | RIP-E1 | Error check silenced, blanket form | An added line in a code file adds a suppression that names no rule: bare `# noqa`, `# type: ignore` without a code, `# pyright: ignore` without a rule, `eslint-disable` without a rule, `@ts-ignore`, `@ts-nocheck`. Specific forms such as `# noqa: SLF001` do not fire | yes |
 | RIP-E2 | Error swallowed broadly | An added line in a code file starts a broad handler (bare `except:`, `except Exception`, `except BaseException`, or a JavaScript or TypeScript `catch`) whose body is empty or only `pass` / `...`, judged within the hunk | yes |
+| RIP-B1 | Import a rule forbids | An import in a changed Python file breaks a rule of `rip-rules.toml` now and did not before (see [Import rules](#import-rules)) | yes |
+| RIP-B2 | Rule loosened | The commit changes `rip-rules.toml` so that an import the old rules forbade is allowed. One finding for each such rule | yes, until `--accept-reviewed` |
+| RIP-B3 | Rule that does not work | `rip-rules.toml` can't be read, has a missing or unknown key, or names a path that matches no staged file. Informational if the file only has no active rule | yes; cannot be accepted |
 
 A finding also appears as **RIP-NOTE** (informational, never blocks) when an acceptance note is invalid, or when a valid note matches no finding.
 
@@ -103,6 +108,47 @@ RIP-S4 uses the credential shapes above and never guesses from a name such as `t
 - a private key header without key material: at least 40 characters in a row of `A-Za-z0-9+/=`, leaving out quotes, spaces and `\n`, on the rest of its line (the first 1,000 characters) or on the next added line, and before any other private key header.
 
 The message shows the key masked and says what to do: move it to an environment variable, and replace it if it was ever pushed. Google uses one shape for its API keys and for Firebase web keys, which are public by design, and the message says so.
+
+### Import rules
+
+`rip-rules.toml` at the top of the repository says which files may not import which. Without it, this check runs nothing and says nothing.
+
+```toml
+[[rule]]
+name = "Chat never indexes"
+files = ["backend/app/chat/**"]
+cannot_import = ["backend/app/indexing/indexer.py", "backend/app/indexing/service.py"]
+except = []
+reason = "ADR-0012"
+```
+
+`except` and `reason` are optional. `**` stands for any number of folders, `*` and `?` for characters inside one name. Only Python files are checked so far.
+
+**In a review,** RIP compares each changed file before and after, following renames, and reports an import only if it did not break a rule before. So a file moved into a restricted folder is reported, on a line the commit did not touch (`side` is `current`), and reformatting an old import is not. Both versions are judged by the old and the new rules together, so a rule loosened in the same commit can't hide the import it was loosened for. Adding a rule does not report imports that were already there.
+
+**`rip boundaries`** judges every tracked file, old imports included, and has no time limit. It runs in this repository's CI. It reads `rip-rules.toml` from the working copy, so a change can be tried before it is staged, and everything else from the index.
+
+```
+2 rules, 0 broken.
+  Chat never indexes    checked 14 files
+  Storage stands alone  checked 6 files
+1 import could not be followed:
+  backend/app/main.py:5  from .gone import x
+```
+
+| Exit | When |
+|---|---|
+| 0 | Every rule holds |
+| 1 | A rule is broken |
+| 2 | No rules file, a problem in it, a path that matches nothing, no active rule, or a file a rule is about that could not be read |
+
+What counts as an import: any import statement, also inside a function or under `TYPE_CHECKING`; `importlib.import_module("…")` with a fixed string; `from app import indexing` and then `indexing.indexer.X`; and a name passed on by an `__init__.py`, followed to its real file. What does not: a name passed on by an ordinary third file, a name built at run time, and `exec`.
+
+An import that can't be followed and a file whose syntax can't be read are listed with path and line, at most 10 in a review's text, and never block. If a secret file is staged the check is skipped, because the commit is blocked already.
+
+The review can't see an unchanged file that starts to break a rule because an `__init__.py` changed. `rip boundaries` does.
+
+The rules file is read with Python's own TOML parser and the code with its own `ast`; nothing of the project is run. The hook loads both only when there is a rules file. The code is in `backend/app/review/import_rules.py` and `backend/app/graph/`.
 
 ### Limits to know about
 
@@ -130,7 +176,9 @@ A developer accepts a finding with a note on the same added line or the added li
 - A removed-line finding (RIP-T2) is accepted by a note on any added line in the same hunk.
 - RIP-S3 cannot be accepted. RIP-T4 never blocks, so it needs no note.
 - **RIP-S4 in a format without comments** (`.json`, `.ipynb`, `.csv`) needs no note: `--accept-reviewed` alone lets it through with `--block`. The finding stays in the report.
-- In files that only the key check looks at, a note counts only if it matches a RIP-S4 finding, and any other note is ignored. So documentation that quotes the syntax produces no finding.
+- **RIP-B1** takes a note like any other finding, on its line or the line above, also when the import itself is not an added line. `rip boundaries` ignores notes: a lasting exception goes in the rule's `except`.
+- **RIP-B2** needs no note, since a deleted rules file can't hold one: `--accept-reviewed` alone is enough. RIP-B3 cannot be accepted; fix the rules file.
+- In files that the other checks don't examine, a note counts only if it matches a RIP-S4 or RIP-B1 finding, and any other note is ignored. So documentation that quotes the syntax produces no finding.
 - **Acceptance is still reported.** Findings are raised on lines the commit adds, so a note is written in the same commit. Each such finding is listed under "Self-accepted in this commit" with its reason. In warn mode it does not block. With `--block` it still blocks unless a person passes `--accept-reviewed` or sets `RIP_ACCEPT_REVIEWED=1`.
 - **`RIP_ACCEPT_REVIEWED=1` is the human override for hooks and GUI clients**, where you cannot add `--accept-reviewed`: read the self-accepted findings yourself, then commit with the variable set, for example `RIP_ACCEPT_REVIEWED=1 git commit`. Only the exact value `1` counts, and it never accepts a staged secret file (RIP-S3). **An AI agent can set it too.** No local mechanism can tell a person from an agent, so the override relies on being explicit and visible in your shell history: set it for one commit, never in a shell profile or an agent's environment. The review output never mentions it.
 - **The output never prints the acceptance syntax.** It says "see `rip review --help`", so the hook's own output does not teach an agent the way around it. The syntax is documented only here and in the `--help` text. Even a note's reason is checked: syntax text inside it is replaced before printing.
@@ -161,7 +209,7 @@ The lines above are an illustration of the layout; the exact message wording is 
 - **Escaping.** A staged path is text anyone can choose. In the text output, control and format characters in paths, messages and reasons (C0, DEL and C1 controls, and Unicode categories Cc and Cf, including bidi overrides, plus line and paragraph separators) are shown as `\xNN` (up to U+00FF) or `\u{XXXX}`, so a file name cannot add, move or erase rows in a terminal. The JSON output gives them standard `\u` escapes.
 - **Did not run.** Each check that failed has a line `Did not run: <check> (<reason>)` after the findings. The Review page shows them above the finding count.
 - **Warn mode** says in its last lines that it only warned, because GUI git clients hide the output of a hook that succeeds.
-- **`--json`** gives the same data: for each finding `check_id`, `path`, `line`, `side`, `message`, `informational`, `accepted`, `self_accepted`, `reason` and `blocks`, plus `checked_files`, `changed_lines`, `not_checked` (files with no rules but the key check, and files nothing reads, by extension), `not_read` (the part of `not_checked` that nothing reads), `generated` (the generated files' paths), `long_lines` (`path` and `line` of each skipped long line), `long_lines_skipped` (their count), `keys_only_tests` (how many files checked for keys only are test files), `not_run` (`check` and `reason` of each check that failed), `notes`, `seconds`, `blocking_requested` and `exit_code`.
+- **`--json`** gives the same data: for each finding `check_id`, `path`, `line`, `side`, `message`, `informational`, `accepted`, `self_accepted`, `reason` and `blocks`, plus `checked_files`, `changed_lines`, `not_checked` (files with no rules but the key check, and files nothing reads, by extension), `not_read` (the part of `not_checked` that nothing reads), `generated` (the generated files' paths), `long_lines` (`path` and `line` of each skipped long line), `long_lines_skipped` (their count), `keys_only_tests` (how many files checked for keys only are test files), `not_run` (`check` and `reason` of each check that failed), `not_followed` (`path`, `line` and `what` of each import the import rules could not follow; `line` is null for a file they could not read), `notes`, `seconds`, `blocking_requested` and `exit_code`.
 
 ---
 
@@ -230,6 +278,8 @@ RIP-S4 (2026-12-23, Sprint 20):
 | External AI-written diffs | 119 diffs; 0 RIP-S4 findings |
 
 The counts of the other checks are the same before and after RIP-S4 was added. It takes about 55 ms for a 5 MB change, and about 30 ms for one line of 5 MB. The time grows in step with the length, also on a line made to be slow; the slowest found, 5 MB of tiny JWTs or of private key headers and spaces, takes under 0.3 s.
+
+**Time of the hook** (2026-12-23), the whole command on 20 staged Python files, in a clone of this repository on Windows, median of 20 runs each: 348 ms before RIP-S4 and the import rules, 369 ms now without a rules file, 682 ms with this repository's six rules. Most of the last step is starting git several times. More runs are in the [Sprint 20 report](../../sprints/sprint-20.md). To repeat it: `python -m eval.review.timing --baseline PATH`, where `PATH` holds an older version.
 
 What these numbers do not show:
 

@@ -7,7 +7,7 @@ reaches git, and no path is ever parsed as git revision syntax.
 """
 
 import os
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from pathlib import Path, PurePosixPath
 from typing import Literal
 
@@ -48,7 +48,7 @@ def tracked_paths(repo: Path, version: Version) -> list[str]:
     conflict are left out. ``HEAD`` has no files before the first commit.
     """
 
-    return list(_blobs(repo, version))
+    return list(tracked_blobs(repo, version))
 
 
 def read_many(repo: Path, paths: Iterable[str], version: Version) -> dict[str, str]:
@@ -59,7 +59,16 @@ def read_many(repo: Path, paths: Iterable[str], version: Version) -> dict[str, s
     become replacement characters.
     """
 
-    wanted = _tracked(repo, paths, version)
+    return read_blobs(repo, _tracked(repo, paths, version))
+
+
+def read_blobs(repo: Path, wanted: Mapping[str, str]) -> dict[str, str]:
+    """As ``read_many``, for paths and blob ids taken from ``tracked_blobs``.
+
+    To read several times from one version, list it once and use this: listing
+    takes as many git calls as reading.
+    """
+
     contents = _contents(repo, _small_blobs(repo, set(wanted.values())))
 
     return {
@@ -149,13 +158,13 @@ def _tracked(repo: Path, paths: Iterable[str], version: Version) -> dict[str, st
     if not allowed:
         return {}
 
-    blobs = _blobs(repo, version)
+    blobs = tracked_blobs(repo, version)
 
     return {path: blobs[path] for path in allowed if path in blobs}
 
 
-def _blobs(repo: Path, version: Version) -> dict[str, str]:
-    """The blob id of every regular file of one version that may be read."""
+def tracked_blobs(repo: Path, version: Version) -> dict[str, str]:
+    """The blob id of each of the ``tracked_paths`` of one version."""
 
     if version == "index":
         listing = run_git(repo, ["ls-files", "-s", "-z"])

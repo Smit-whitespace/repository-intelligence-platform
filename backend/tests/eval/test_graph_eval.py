@@ -287,7 +287,7 @@ def test_the_command_ends_with_0(tmp_path: Path, capsys: pytest.CaptureFixture[s
     printed = capsys.readouterr().out
 
     assert "Python" in printed and "TypeScript" in printed
-    assert "100.0%" in printed
+    assert "100.00%" in printed
 
 
 def test_a_missing_tool_is_said_and_the_other_language_measured(

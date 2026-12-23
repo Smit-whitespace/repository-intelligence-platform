@@ -13,6 +13,7 @@ language could not be measured, else with 0.
 
 import argparse
 import json
+import sys
 import time
 from pathlib import Path
 from typing import Any, cast
@@ -51,7 +52,8 @@ def _read(root: Path) -> Snapshot:
 
     for path, text in workspace.texts():
         if not path:
-            raise SystemExit("There are more files than RIP can walk.")
+            print("Not measured: there are more files than RIP can walk.", file=sys.stderr)
+            raise SystemExit(2)
         if text is None:
             not_read.append(path)
         else:
@@ -80,7 +82,7 @@ def ask_oracle(language: Language, listed: Listed, root: Path, node_modules: Pat
 
 
 def _share(share: float | None, needed: float | None) -> str:
-    text = "-" if share is None else f"{share:.1%}"
+    text = "-" if share is None else f"{share:.2%}"
 
     return text if needed is None else f"{text} (needs {needed:.0%})"
 

@@ -60,7 +60,12 @@ class Answer:
     """The files it read."""
 
     unknown: frozenset[tuple[str, int, str]] = frozenset()
-    """Members of objects whose type it does not know: file, line and name."""
+    """Members of objects whose type it does not know, or whose class has a
+    base it does not know: file, line and name."""
+
+    classes: frozenset[DefinitionKey] = frozenset()
+    """Every class written in the files, also one without a use. It tells the
+    methods of a class that the graph does not list from other members."""
 
 
 @dataclass(frozen=True)
@@ -252,8 +257,8 @@ class Comparison:
     """Uses of what the graph leaves out by design, by what it is."""
 
     unknown: int
-    """Members of objects whose type the oracle does not know: these uses
-    are in no number above."""
+    """Members of objects whose type the oracle does not know, or not
+    wholly: these uses are in no number above."""
 
     unknown_methods: int
     """Of those, the ones with the name of a method the graph defines."""
@@ -314,7 +319,8 @@ def compare(language: Language, listed: Listed, answer: Answer) -> Comparison:
 
     files = listed.files & answer.files
     mine = {place for place in listed.places if place[1] in files}
-    kinds = {
+    kinds: dict[DefinitionKey, Kind] = {
+        **dict.fromkeys(answer.classes, "class"),
         **{place[0]: kind for place, kind in answer.places.items() if _is_kind(kind)},
         **listed.definitions,
     }

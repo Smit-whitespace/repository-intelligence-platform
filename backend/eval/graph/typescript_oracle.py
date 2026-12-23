@@ -59,4 +59,5 @@ def typescript_answer(root: Path, files: Collection[str], node_modules: Path) ->
         interface_methods=frozenset(),
         files=frozenset(found["files"]),
         unknown=frozenset((path, line, name) for path, line, name in found["unknown"]),
+        classes=frozenset((path, name) for path, name in found["classes"]),
     )

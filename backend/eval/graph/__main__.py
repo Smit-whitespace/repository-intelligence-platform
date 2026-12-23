@@ -133,7 +133,8 @@ def _print(language: Language, listed: Listed, answer: Answer, result: Compariso
     _print_rows(result.rows)
 
     print(
-        f"  Members of objects whose type the oracle does not know, in no number above: "
+        f"  Members of objects whose type, or a base of it, the oracle does not know, "
+        f"in no number above: "
         f"{result.unknown}, of which {result.unknown_methods} have the name of a method here"
     )
     lines = {(path, line) for path, line, _ in answer.unknown}

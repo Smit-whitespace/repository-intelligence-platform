@@ -2,13 +2,15 @@
 //
 //   node typescript_oracle.cjs < {"root", "nodeModules", "files"}
 //
-// Prints {"files", "uses", "unknown"}. A use is [target file, name, kind, file,
-// line], and an unknown one, of a member of `any`, [file, line, name]. The kinds
-// "function", "class", "method" and "value" are definitions that the graph should
-// have; any other says what it is that the graph leaves out by design. Names and lines follow the graph: a member is
-// `Owner.name`, `export default <expression>` is "default", a call has the line
-// where the whole call starts and any other name its own. No use: closing tags,
-// names being declared, and the keys of an object.
+// Prints {"files", "uses", "unknown", "classes"}. A use is [target file, name,
+// kind, file, line], and an unknown one, of a member of `any` or of a class with
+// a base that is `any`, [file, line, name]. A class is [file, name], used or not.
+// The kinds "function", "class", "method" and "value" are definitions that the
+// graph should have; any other says what it is that the graph leaves out by
+// design. Names and lines follow the graph: a member is `Owner.name`, `export
+// default <expression>` is "default", a call has the line where the whole call
+// starts and any other name its own. No use: closing tags, names being declared,
+// and the keys of an object.
 
 const fs = require("fs");
 const path = require("path");
@@ -189,6 +191,7 @@ const uses = new Map();
 const read = new Set();
 
 const unknown = new Map();
+const classes = [];
 
 const lineOf = (node) => {
   const source = node.getSourceFile();
@@ -250,33 +253,46 @@ function visitor(checker) {
     if (found) add(node, found, found.declarations, at, isCall);
   };
 
+  // Whether a member that is not found may be there all the same.
+  function isUnknown(type) {
+    const known = checker.getApparentType(checker.getNonNullableType(type));
+    if (known.flags & ts.TypeFlags.Any) return true;
+    if (known.isUnion()) return known.types.some(isUnknown);
+    return ((known.symbol && known.symbol.declarations) || []).some((declaration) => {
+      const base = ts.isClassLike(declaration) && ts.getEffectiveBaseTypeNode(declaration);
+      if (!base) return false;
+      const isAny = checker.getTypeAtLocation(base.expression).flags & ts.TypeFlags.Any;
+      return isAny || isUnknown(checker.getTypeAtLocation(base));
+    });
+  }
+
   function noteName(node) {
     const parent = node.parent;
     if (ts.isShorthandPropertyAssignment(parent) && parent.name === node) {
       note(node, checker.getShorthandAssignmentValueSymbol(parent));
       return;
     }
-    if (ts.isBindingElement(parent) && parent.name === node) {
-      // `const { a } = b` uses `b.a`.
-      const isProperty = !parent.propertyName && !parent.dotDotDotToken;
+    if (ts.isBindingElement(parent) && (parent.name === node || parent.propertyName === node)) {
+      // `const { a } = b` and `const { a: c } = b` use `b.a`.
+      const isProperty = (parent.propertyName || parent.name) === node && !parent.dotDotDotToken;
       if (ts.isObjectBindingPattern(parent.parent) && isProperty) {
         const from = checker.getTypeAtLocation(parent.parent);
-        if (from.flags & ts.TypeFlags.Any) addUnknown(node, node);
-        else note(node, from.getProperty(node.text));
+        const member = from.getProperty(node.text);
+        if (member) note(node, member);
+        else if (isUnknown(from)) addUnknown(node, node);
       }
       return;
     }
     const isAccess = ts.isPropertyAccessExpression(parent);
     if (parent.name === node && !isAccess) return;
     const isMember = (isAccess && parent.name === node) || isIndex(node);
-    if (isMember && checker.getTypeAtLocation(parent.expression).flags & ts.TypeFlags.Any) {
-      // The name of an imported module has a symbol all the same.
-      if (!checker.getSymbolAtLocation(node)) {
-        addUnknown(node, whereUsed(node)[0]);
-        return;
-      }
+    // The name of an imported module may be `any` and have a symbol all the same.
+    const symbol = checker.getSymbolAtLocation(node);
+    if (isMember && !symbol && isUnknown(checker.getTypeAtLocation(parent.expression))) {
+      addUnknown(node, whereUsed(node)[0]);
+      return;
     }
-    note(node, checker.getSymbolAtLocation(node), ...whereUsed(node));
+    note(node, symbol, ...whereUsed(node));
   }
 
   function noteNames(node) {
@@ -309,6 +325,9 @@ function visitor(checker) {
     }
     noteNames(node);
     noteConstructor(node);
+    if (ts.isClassLike(node) && holder(node)) {
+      classes.push([nameOf(node.getSourceFile()), holder(node)]);
+    }
     if (ts.isIdentifier(node) || ts.isPrivateIdentifier(node) || isIndex(node)) noteName(node);
     ts.forEachChild(node, visit);
   };
@@ -341,6 +360,5 @@ if (left.length) {
   readAll(program(left.map((name) => path.resolve(root, name)), options));
 }
 
-process.stdout.write(
-  JSON.stringify({ files: [...read], uses: [...uses.values()], unknown: [...unknown.values()] }),
-);
+const found = { files: [...read], uses: [...uses.values()], unknown: [...unknown.values()] };
+process.stdout.write(JSON.stringify({ ...found, classes }));

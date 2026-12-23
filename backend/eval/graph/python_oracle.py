@@ -42,7 +42,8 @@ def python_answer(root: Path, files: Iterable[str]) -> Answer:
     """Every use in ``files`` of what those files define."""
 
     modules, starts = _modules(root, files)
-    found = _Uses(modules, {path: _written(root / path) for path in modules.values()})
+    written = {path: _written(root, path) for path in modules.values()}
+    found = _Uses(modules, written)
 
     # mypy keeps its cache here, never in the repository.
     with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as cache:
@@ -58,6 +59,12 @@ def python_answer(root: Path, files: Iterable[str]) -> Answer:
         interface_methods=frozenset(found.interface_methods),
         files=frozenset(modules[module] for module in read),
         unknown=frozenset(found.unknown),
+        classes=frozenset(
+            (path, name)
+            for path, kinds in written.items()
+            for name, kind in kinds.items()
+            if kind == "class"
+        ),
     )
 
 
@@ -129,13 +136,18 @@ def _build(
         raise ToolMissing(f"mypy stopped with an internal {type(error).__name__}") from None
 
 
-def _written(path: Path) -> dict[str, Kind]:
+def _written(root: Path, path: str) -> dict[str, Kind]:
     """The classes, functions and methods in a file, but for local ones."""
 
-    with warnings.catch_warnings():
-        warnings.simplefilter("ignore")
-        waiting: list[tuple[ast.AST, str]] = [(ast.parse(path.read_bytes()), "")]
+    try:
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            tree = ast.parse((root / path).read_bytes())
+    except (SyntaxError, ValueError, RecursionError, MemoryError, OSError) as error:
+        # Not its message, which may quote code.
+        raise ToolMissing(f"{path} could not be parsed ({type(error).__name__})") from None
 
+    waiting: list[tuple[ast.AST, str]] = [(tree, "")]
     found: dict[str, Kind] = {}
 
     while waiting:
@@ -189,7 +201,15 @@ class _Uses:
                 waiting.extend(_parts_of(item))
 
     def _note_node(self, node: nodes.Node) -> None:
-        if isinstance(node, nodes.NameExpr):
+        if (
+            isinstance(node, nodes.NameExpr)
+            and node.kind == nodes.LDEF
+            and _is_function(node.node)
+        ):
+            # Its full name may be that of a method: in a method of ``Shop``
+            # mypy calls a function ``open`` ``Shop.open``.
+            self.places[(self._path, f"<local>.{node.name}"), self._path, node.line] = _LOCAL
+        elif isinstance(node, nodes.NameExpr):
             self._note(node.fullname, node.line, node.node)
         elif isinstance(node, nodes.MemberExpr):
             self._note_access(node)
@@ -206,11 +226,6 @@ class _Uses:
         self, fullname: str, line: int, node: nodes.SymbolNode | None
     ) -> DefinitionKey | None:
         """Note a use of ``app.shop.Shop.open``, if it is in the project."""
-
-        if "." not in fullname and _is_function(node):
-            # mypy gives a local function its bare name.
-            self.places[(self._path, f"<local>.{fullname}"), self._path, line] = _LOCAL
-            return None
 
         module = fullname
 
@@ -272,6 +287,9 @@ class _Uses:
         for owner in owners:
             self._note_member(owner, node.name, _line(node))
 
+            if owner.get(node.name) is None and _has_unknown_base(owner):
+                self.unknown.add((self._path, _line(node), node.name))
+
         if owners:
             return
 
@@ -284,7 +302,10 @@ class _Uses:
         for owner in node.info.mro[1:] if node.info else []:
             if node.name in owner.names:
                 self._note_member(owner, node.name, _line(node))
-                break
+                return
+
+        if node.info and _has_unknown_base(node.info):
+            self.unknown.add((self._path, _line(node), node.name))
 
 
 # mypy names the parts of most nodes in ``__match_args__``. These are the
@@ -381,6 +402,10 @@ def _line(node: nodes.Expression) -> int:
 
 def _is_function(node: nodes.SymbolNode | None) -> bool:
     return isinstance(node, (nodes.FuncDef, nodes.OverloadedFuncDef, nodes.Decorator))
+
+
+def _has_unknown_base(owner: nodes.TypeInfo) -> bool:
+    return any(base.fallback_to_any for base in owner.mro)
 
 
 def _parts(given: types.Type | None) -> Iterator[types.ProperType]:

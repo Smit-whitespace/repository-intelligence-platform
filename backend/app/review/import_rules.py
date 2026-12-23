@@ -13,7 +13,16 @@ from typing import TYPE_CHECKING
 
 from app.review.diff import FileDiff
 from app.review.git import StagedPath, is_secret_staged, repo_root, run_git
-from app.review.index_files import Version, read_blobs, tracked_blobs
+from app.review.index_files import (
+    A_LINK,
+    MAX_SOURCE_BYTES,
+    NOT_TEXT,
+    TOO_LARGE,
+    Version,
+    is_text,
+    list_tracked,
+    read_blobs,
+)
 from app.review.models import Finding
 from app.review.report import (
     SKIPPED_FOR_SECRET,
@@ -33,8 +42,6 @@ RULES_FILE = "rip-rules.toml"
 """As in ``app.graph.rules``, which can't be asked: it loads the TOML parser."""
 
 _NO_ACTIVE_RULE = f"{RULES_FILE} has no active rule"
-_NOT_TEXT = "larger than 1 MB, or not text"
-_CONFLICT = "an unresolved merge conflict"
 _SOURCE_SUFFIXES = (".py",)
 
 
@@ -119,13 +126,25 @@ def check_import_rules(
     new = Rules((), ())
 
     if RULES_FILE not in deleted | renames.keys():
-        new = _parsed(index.text(RULES_FILE))
+        new = _parsed(index.read(RULES_FILE))
         findings = _rules_file_findings(new, index.paths)
 
-    old = parse_rules(head.text(RULES_FILE) or "") if head and rules_changed else new
+    old = new
+    not_run: list[NotRun] = []
+
+    if head and rules_changed:
+        old_text = head.read(RULES_FILE) if RULES_FILE in head.paths else ""
+
+        if isinstance(old_text, _NoText):
+            # Nobody can say what the old rules forbade, so this is no pass.
+            reason = f"the {RULES_FILE} before this change could not be read: {old_text.reason}"
+            not_run.append(NotRun(CHECK_NAME, reason))
+            old_text = ""
+
+        old = parse_rules(old_text)
 
     if not old.rules and not new.rules:
-        return RuleCheck(findings)
+        return RuleCheck(findings, not_run=not_run)
 
     after = index.follow(sources)
     before = head.follow(old_sources).edges if head else ()
@@ -138,6 +157,7 @@ def check_import_rules(
     return RuleCheck(
         [*_broken_imports(broken, _added_lines(files)), *findings],
         _in_order([*index.not_read, *after.not_followed]),
+        not_run,
     )
 
 
@@ -177,17 +197,16 @@ def check_everything(repo: Path) -> BoundariesReport:
     if not rules_path.is_symlink() and not rules_path.exists():
         return BoundariesReport(has_rules_file=False)
 
-    from app.graph.rules import broken
+    from app.graph.rules import broken, is_about
 
-    rules = _parsed(_working_copy_text(rules_path))
-    # Only sources are read; every tracked path can be what a rule is about.
+    rules = _parsed(_working_copy(rules_path))
     index = _Files(root, "index", ())
     problems = tuple(item.message for item in _rules_file_findings(rules, index.paths))
 
     if not rules.rules:
         return BoundariesReport(problems=problems)
 
-    sources = [path for path in index.paths if _is_source(path)]
+    sources = sorted(path for path in index.paths if _is_source(path))
     index.load(sources)
     followed = index.follow(sources)
 
@@ -196,55 +215,42 @@ def check_everything(repo: Path) -> BoundariesReport:
         for edge in followed.edges
         for rule in broken(rules, edge.path, edge.target)
     ]
-    not_read = [*index.not_read, *_in_conflict(root)]
-    unread = {item.path for item in not_read}
+    unread = {item.path for item in index.not_read}
 
     return BoundariesReport(
         checked=tuple(
-            (rule.name, sum(_is_about(rule, path) for path in sources if path not in unread))
+            (rule.name, sum(is_about(rule, path) for path in sources if path not in unread))
             for rule in rules.rules
         ),
         broken=tuple(_broken_imports(broken_imports, ())),
         broken_rules=len({rule.name for rule, _ in broken_imports}),
         problems=problems,
-        not_read=tuple(_in_order(not_read)),
-        unchecked=any(_is_about(rule, path) for rule in rules.rules for path in unread),
+        not_read=tuple(_in_order(index.not_read)),
+        unchecked=any(is_about(rule, path) for rule in rules.rules for path in unread),
         not_followed=followed.not_followed,
     )
 
 
-def _working_copy_text(path: Path) -> str | None:
-    """The rules file as it is on disk; None if it can't be read.
+def _working_copy(path: Path) -> "str | _NoText":
+    """The rules file as it is on disk, under the same limits as a staged one.
 
     A link is refused: it could lead to a secret file or out of the repository.
     """
 
     if path.is_symlink():
-        return None
+        return _NoText(A_LINK)
+    if path.is_dir():
+        return _NoText("a folder")
 
     try:
-        return path.read_bytes().decode("utf-8", errors="replace")
-    except OSError:
-        return None
+        with path.open("rb") as file:
+            content = file.read(MAX_SOURCE_BYTES + 1)
+    except OSError as error:
+        return _NoText(f"it could not be opened ({type(error).__name__})")
 
-
-def _in_conflict(root: Path) -> "list[NotFollowed]":
-    """The source files that git holds in two versions and so in none."""
-
-    from app.graph.resolver import NotFollowed
-
-    listing = run_git(root, ["ls-files", "-u", "-z"])
-    paths = {entry.partition("\t")[2] for entry in listing.split("\0") if entry}
-
-    return [NotFollowed(path, 0, _CONFLICT) for path in paths if _is_source(path)]
-
-
-def _is_about(rule: "Rule", path: str) -> bool:
-    from app.graph.rules import matches
-
-    return any(matches(pattern, path) for pattern in rule.files) and not any(
-        matches(pattern, path) for pattern in rule.exceptions
-    )
+    if len(content) > MAX_SOURCE_BYTES:
+        return _NoText(TOO_LARGE)
+    return content.decode("utf-8", errors="replace") if is_text(content) else _NoText(NOT_TEXT)
 
 
 def create_rules_file(repo: Path) -> bool:
@@ -304,11 +310,11 @@ def _count(number: int, noun: str) -> str:
 # --- findings -------------------------------------------------------------------
 
 
-def _parsed(text: str | None) -> "Rules":
+def _parsed(text: "str | _NoText") -> "Rules":
     from app.graph.rules import Rules, parse_rules
 
-    if text is None:
-        return Rules((), (f"{RULES_FILE} could not be read: a link, or {_NOT_TEXT}",))
+    if isinstance(text, _NoText):
+        return Rules((), (f"{RULES_FILE} could not be read: {text.reason}",))
 
     return parse_rules(text)
 
@@ -380,27 +386,45 @@ def _broken_imports(
 # --- reading --------------------------------------------------------------------
 
 
+@dataclass(frozen=True)
+class _NoText:
+    """Why a file could not be read."""
+
+    reason: str
+
+
 class _Files:
-    """The source files of one version of the repository, read in few git calls."""
+    """The source files of one version of the repository, read in few git calls.
+
+    ``paths`` holds every tracked name, also of files RIP never reads: a rule
+    can be about them, and an import can reach them.
+    """
 
     def __init__(self, repo: Path, version: Version, wanted: Collection[str]) -> None:
         self._repo = repo
-        self._blobs = tracked_blobs(repo, version)
-        self.paths = self._blobs.keys()
+        tracked = list_tracked(repo, version)
+        self._blobs = tracked.blobs
+        self.paths = tracked.blobs.keys() | tracked.refused.keys()
         self._texts: dict[str, str] = {}
+        self._reasons = dict(tracked.refused)
         self._syntax: dict[str, FileSyntax | None] = {}
         self._asked: set[str] = set()
         self.not_read: list[NotFollowed] = []
 
         self.load(wanted)
 
-    def text(self, path: str) -> str | None:
-        return self._texts.get(path)
+    def read(self, path: str) -> str | _NoText:
+        """The text of a path that was loaded, or why it has none."""
+
+        text = self._texts.get(path)
+        return _NoText(self._reasons[path]) if text is None else text
 
     def load(self, paths: Collection[str]) -> None:
-        self._texts |= read_blobs(
+        found = read_blobs(
             self._repo, {path: self._blobs[path] for path in paths if path in self._blobs}
         )
+        self._texts |= found.texts
+        self._reasons |= found.left_out
         self._parse(path for path in paths if _is_source(path))
 
     def follow(self, paths: Iterable[str]) -> "Resolved":
@@ -441,14 +465,12 @@ class _Files:
         for path in paths:
             self._syntax[path] = None
 
-            # Links, submodules and files in a conflict have no text of their own.
-            if path not in self._blobs:
-                continue
+            text = self.read(path)
 
             try:
-                if path not in self._texts:
-                    raise Unreadable(_NOT_TEXT)
-                self._syntax[path] = _syntax(path, self._texts[path])
+                if isinstance(text, _NoText):
+                    raise Unreadable(text.reason)
+                self._syntax[path] = _syntax(path, text)
             except Unreadable as error:
                 self.not_read.append(NotFollowed(path, 0, error.reason))
 

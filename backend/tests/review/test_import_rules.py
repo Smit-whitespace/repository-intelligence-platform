@@ -16,7 +16,7 @@ from app.review.git import list_staged
 from app.review.import_rules import check_import_rules
 from app.review.models import Finding
 from app.review.report import NotRun, ReviewReport, render_json, render_text
-from tests.review.conftest import git
+from tests.review.conftest import git, stage_entry
 
 BACKEND = Path(__file__).resolve().parents[2]
 RULES = "rip-rules.toml"
@@ -406,8 +406,100 @@ def test_a_rules_file_that_is_not_text_is_a_problem(repo: Path, stage: Stage) ->
     stage(PROJECT | {RULES: "a\0b"})
 
     assert [(f.check_id, f.message) for f in rule_findings(review(repo))] == [
-        ("RIP-B3", "rip-rules.toml could not be read: a link, or larger than 1 MB, or not text")
+        ("RIP-B3", "rip-rules.toml could not be read: not text")
     ]
+
+
+def test_a_rules_file_that_is_too_large_or_a_link_says_so(repo: Path, stage: Stage) -> None:
+    stage(PROJECT | {RULES: rule() + "#" * 1_000_000})
+    assert [f.message for f in rule_findings(review(repo))] == [
+        "rip-rules.toml could not be read: larger than 1 MB"
+    ]
+
+    stage_entry(repo, "120000", RULES, ".env")
+    assert [f.message for f in rule_findings(review(repo))] == [
+        "rip-rules.toml could not be read: a link"
+    ]
+
+
+@pytest.mark.parametrize("kind", ["submodule", "link", "secret-like name", "example"])
+def test_a_path_rip_does_not_read_is_not_a_dead_pattern(
+    repo: Path, stage: Stage, kind: str
+) -> None:
+    if kind == "submodule":
+        stage(PROJECT | {RULES: rule(cannot_import=("vendor/**",))})
+        stage_entry(repo, "160000", "vendor/lib")
+    elif kind == "link":
+        stage(PROJECT | {RULES: rule(cannot_import=("index/link.py",))})
+        stage_entry(repo, "120000", "index/link.py", "writer.py")
+    elif kind == "secret-like name":
+        stage(
+            PROJECT
+            | {RULES: rule(cannot_import=("index/id_rsa_loader.py",)), "index/id_rsa_loader.py": ""}
+        )
+    else:
+        stage(PROJECT | {RULES: rule(files=("chat/.env",)), "chat/.env": "A=1\n"})
+    # Committed, because a staged secret file stops the check before the rules.
+    commit(repo)
+    stage({"store/a.py": "x = 1\n"})
+
+    report = review(repo, block=True)
+
+    assert places(report) == []
+    assert report.exit_code == 0
+
+
+def test_an_import_of_a_file_rip_does_not_read_still_breaks_the_rule(
+    repo: Path, stage: Stage
+) -> None:
+    stage(PROJECT | {"index/id_rsa_loader.py": ""})
+    commit(repo)
+
+    stage({"chat/service.py": "from index import id_rsa_loader\n"})
+
+    assert "index/id_rsa_loader.py" in [f.message.split()[0] for f in rule_findings(review(repo))]
+
+
+def test_a_staged_source_file_rip_does_not_read_is_named(project: Path) -> None:
+    stage_entry(project, "120000", "chat/link.py", "service.py")
+
+    report = review(project)
+
+    assert [(item.path, item.what) for item in report.not_followed] == [("chat/link.py", "a link")]
+
+
+def test_removing_a_rule_about_a_submodule_is_loosening(repo: Path, stage: Stage) -> None:
+    stage(PROJECT | {RULES: rule(cannot_import=("vendor/**",))})
+    stage_entry(repo, "160000", "vendor/lib")
+    commit(repo)
+
+    git(repo, "rm", "-q", "--cached", RULES)
+
+    assert places(review(repo)) == [("RIP-B2", RULES, None, "file")]
+
+
+@pytest.mark.parametrize("change", ["deleted", "edited"])
+def test_old_rules_that_cannot_be_read_are_not_a_pass(
+    repo: Path, stage: Stage, change: str
+) -> None:
+    stage(PROJECT | {RULES: rule() + "#" * 1_000_000})
+    commit(repo)
+
+    if change == "deleted":
+        git(repo, "rm", "-q", RULES)
+    else:
+        stage({RULES: rule("Other", files=("store/**",))})
+    stage({"chat/service.py": FORBIDDEN})
+
+    report = review(repo)
+
+    assert report.not_run == (
+        NotRun(
+            "import rules",
+            "the rip-rules.toml before this change could not be read: larger than 1 MB",
+        ),
+    )
+    assert report.exit_code == 2
 
 
 def test_a_file_with_no_active_rule_is_only_mentioned(repo: Path, stage: Stage) -> None:
@@ -440,7 +532,7 @@ def test_what_could_not_be_followed_is_listed_and_changes_nothing(
     report = review(project, block=True)
 
     assert json.loads(render_json(report))["not_followed"] == [
-        {"path": "chat/binary.py", "line": None, "what": "larger than 1 MB, or not text"},
+        {"path": "chat/binary.py", "line": None, "what": "not text"},
         {"path": "chat/broken.py", "line": None, "what": "syntax this Python cannot read"},
         {"path": "chat/service.py", "line": 2, "what": "from .gone.x import y"},
     ]
@@ -518,7 +610,7 @@ def test_init_files_are_read_together(
     calls: list[list[str]] = []
     real = import_rules.read_blobs
 
-    def counted(repo: Path, wanted: dict[str, str]) -> dict[str, str]:
+    def counted(repo: Path, wanted: dict[str, str]) -> Any:
         calls.append(list(wanted))
         return real(repo, wanted)
 

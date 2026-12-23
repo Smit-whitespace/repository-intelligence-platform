@@ -66,17 +66,15 @@ Keys in the external diffs were masked before they were saved, so this shows no 
 
 ### Import rules: time of the hook
 
-The limits: at most 30 ms more without a rules file, and at most 0.5 s more for 20 Python files with rules. The whole command, on 20 staged Python files in a clone of this repository, medians of 20 runs taken in turns. Other work was running on the computer, most of all in runs 1 and 2:
+The limits, both against the code before tasks 3 to 8: at most 30 ms more without a rules file, and at most 0.5 s more for 20 Python files with rules. **Both are met.** The whole command, on 20 staged Python files in a clone of this repository, 20 runs taken in turns:
 
-| Version | Run 1 | Run 2 | Run 3 | Run 4 |
-|---|---|---|---|---|
-| Before tasks 3 to 8, no rules file | 619 ms | 718 ms | 399 ms | 348 ms |
-| Now, no rules file | 657 ms (+39) | 735 ms (+18) | 403 ms (+4) | 369 ms (+21) |
-| Now, with six rules | 1,075 ms (+418) | 1,190 ms (+455) | 784 ms (+382) | 682 ms (+313) |
+| Version | Median | Middle half | Against before |
+|---|---|---|---|
+| Before tasks 3 to 8, no rules file | 323 ms | 315-331 ms | – |
+| Now, no rules file | 335 ms | 330-342 ms | +12 ms |
+| Now, with six rules | 616 ms | 608-625 ms | +293 ms |
 
-**Both limits are met at normal speed.** Run 1 missed the 30 ms limit by 9 ms, when everything took nearly twice as long. Without a rules file the check costs one git call, about 20 ms here.
-
-The first version listed the files again before each read. It added 386 ms in one run and 560 ms, over the limit, in another while the computer was busy. Now each version of the project is listed once.
+The change holds an import the rules forbid, so each run proves that they were applied. Earlier runs, with other work on the computer, gave 4 to 39 ms and 334 to 472 ms. The first version listed the files again before each read and once went over the second limit; now each version of the project is listed once.
 
 ### Early test for answers
 

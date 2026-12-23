@@ -5,8 +5,10 @@
 
 ``PATH`` holds an older version of this repository to compare with, for example
 from ``git archive <commit> | tar -x -C PATH``. The whole command is timed, from
-starting Python to its exit, on one staged change of Python files in temporary
-clones of this repository. The versions take turns and swap places each round,
+starting Python to its exit, on the same staged change of Python files in
+temporary clones of this repository. This code is compared with the older version
+twice, without a rules file and with this repository's own. The change holds an
+import that those rules forbid, which proves that they were applied. The versions take turns and swap places each round,
 so that other work on the computer slows them all alike. Offline.
 """
 
@@ -24,6 +26,9 @@ from pathlib import Path
 BACKEND = Path(__file__).resolve().parents[2]
 RULES_FILE = "rip-rules.toml"
 
+FORBIDDEN_IN = "backend/app/chat/models.py"
+FORBIDDEN_IMPORT = "from app.indexing.indexer import *"
+
 NO_RULES_LIMIT = 0.030
 RULES_LIMIT = 0.5
 
@@ -34,6 +39,7 @@ class Version:
     backend: Path
     """The folder that holds the ``app`` package to run."""
     repo: Path
+    has_rules: bool = False
 
 
 def _git(repo: Path, *args: str) -> None:
@@ -61,10 +67,13 @@ def staged_clone(folder: Path, *, rules: bool, files: int) -> Path:
     _git(folder, "commit", "-q", "--allow-empty", "-m", "start")
 
     # Spread over the application, and the same files in every clone.
-    found = sorted((folder / "backend" / "app").rglob("*.py"))
-    for path in found[:: len(found) // files][:files]:
+    forbidden = folder / FORBIDDEN_IN
+    others = sorted({*(folder / "backend" / "app").rglob("*.py")} - {forbidden})
+    for path in [forbidden, *others[:: len(others) // files][: files - 1]]:
         with path.open("a", encoding="utf-8", newline="\n") as file:
             file.write("\nfrom app.core.version import *  # timing\n")
+            if path == forbidden:
+                file.write(f"{FORBIDDEN_IMPORT}\n")
 
     _git(folder, "add", "-A")
     return folder
@@ -98,6 +107,8 @@ def _run(version: Version) -> float:
 
     if "Did not run" in result.stdout:
         raise SystemExit(f"{version.name}: a check did not run\n{result.stdout}")
+    if (f"RIP-B1  {FORBIDDEN_IN}:" in result.stdout) != version.has_rules:
+        raise SystemExit(f"{version.name}: the rules were not applied as expected\n{result.stdout}")
     return seconds
 
 
@@ -127,7 +138,7 @@ def main(argv: list[str] | None = None) -> int:
         ruled = staged_clone(folder / "ruled", rules=True, files=args.files)
         before = Version("older code, no rules file", args.baseline.resolve() / "backend", plain)
         now = Version("this code, no rules file", BACKEND, plain)
-        with_rules = Version("this code, with rules", BACKEND, ruled)
+        with_rules = Version("this code, with rules", BACKEND, ruled, has_rules=True)
         times = measure([before, now, with_rules], args.runs)
 
     print(f"{args.files} staged Python files, {args.runs} runs each, in ms")
@@ -139,14 +150,11 @@ def main(argv: list[str] | None = None) -> int:
         print(f"  {name:<28}{statistics.median(seconds) * 1000:>8.0f}{half:>14}{spread:>14}")
 
     missed = False
-    for later, earlier, limit in (
-        (now, before, NO_RULES_LIMIT),
-        (with_rules, now, RULES_LIMIT),
-    ):
-        more = statistics.median(times[later.name]) - statistics.median(times[earlier.name])
+    for later, limit in ((now, NO_RULES_LIMIT), (with_rules, RULES_LIMIT)):
+        more = statistics.median(times[later.name]) - statistics.median(times[before.name])
         missed = missed or more > limit
         print(
-            f"  {later.name}: {more * 1000:+.0f} ms against {earlier.name}, "
+            f"  {later.name}: {more * 1000:+.0f} ms against {before.name}, "
             f"limit {limit * 1000:.0f} ms: {'missed' if more > limit else 'met'}"
         )
     return 1 if missed else 0

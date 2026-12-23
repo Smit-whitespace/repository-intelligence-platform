@@ -78,6 +78,7 @@ files = [
     "backend/app/graph/resolver.py",
     "backend/app/graph/rules.py",
     "backend/app/graph/syntax.py",
+    "backend/app/graph/typescript_reader.py",
 ]
 cannot_import = ["backend/app/repository/**"]
 reason = "the commit hook loads them, and Repository loads pathspec and pydantic"

@@ -9,6 +9,19 @@ def git(repo: Path, *args: str) -> None:
     subprocess.run(["git", "-C", str(repo), *args], check=True, capture_output=True)
 
 
+def stage_entry(repo: Path, mode: str, path: str, target: str = "x") -> None:
+    """Stage a link (120000) or a submodule (160000) without making one on disk,
+    which Windows allows only some accounts to do."""
+
+    blob = subprocess.run(
+        ["git", "-C", str(repo), "hash-object", "-w", "--stdin"],
+        input=target.encode(),
+        check=True,
+        capture_output=True,
+    ).stdout.decode().strip()
+    git(repo, "update-index", "--add", "--cacheinfo", f"{mode},{blob},{path}")
+
+
 @pytest.fixture
 def repo(tmp_path: Path) -> Path:
     path = tmp_path / "repo"

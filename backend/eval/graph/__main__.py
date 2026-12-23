@@ -7,7 +7,8 @@ Lists every use that the graph finds in the repository at ``PATH``, and asks
 mypy and TypeScript for theirs. TypeScript and the types of packages come from
 ``PATH/frontend/node_modules`` unless ``--node-modules`` names another folder.
 Prints names, paths and numbers, never code. Offline, and writes nothing into
-the repository. Exits with 1 if a needed number is missed, else with 2 if a
+the repository. The recall holds only for uses on objects whose type mypy or
+TypeScript knows; how many others there are is printed below it. Exits with 1 if a needed number is missed, else with 2 if a
 language could not be measured, else with 0.
 """
 
@@ -15,6 +16,7 @@ import argparse
 import json
 import sys
 import time
+from collections.abc import Mapping
 from pathlib import Path
 from typing import Any, cast
 
@@ -82,20 +84,21 @@ def ask_oracle(language: Language, listed: Listed, root: Path, node_modules: Pat
 
 
 def _share(share: float | None, needed: float | None) -> str:
-    text = "-" if share is None else f"{share:.2%}"
+    if needed is None:
+        return "-" if share is None else f"{share:.2%}"
 
-    return text if needed is None else f"{text} (needs {needed:.0%})"
+    return f"{'no cases' if share is None else f'{share:.2%}'} (needs {needed:.0%})"
 
 
 def _print_rows(rows: tuple[RowResult, ...]) -> None:
-    print(f"  {'':<30}{'graph':>7}{'oracle':>7}{'both':>7}  {'precision':<20}recall")
+    print(f"  {'':<30}{'graph':>7}{'oracle':>7}{'both':>7}  {'precision':<22}recall")
 
     for item in rows:
         score, row = item.score, item.row
         print(
             f"  {row.name:<30}{score.listed:>7}{score.expected:>7}{score.both:>7}"
-            f"  {_share(score.precision, row.needed_precision):<20}"
-            f"{_share(score.recall, row.needed_recall):<20}"
+            f"  {_share(score.precision, row.needed_precision):<22}"
+            f"{_share(score.recall, row.needed_recall):<22}"
             f"{'MISSED' if item.is_missed else ''}".rstrip()
         )
 
@@ -121,27 +124,41 @@ def _print_places(title: str, places: tuple[Place, ...]) -> None:
         print(f"    and {len(places) - _SHOWN} more, all in the file of --json")
 
 
+def _counts(counts: Mapping[str, int]) -> str:
+    return ", ".join(f"{name}: {count}" for name, count in sorted(counts.items())) or "none"
+
+
 def _print(language: Language, listed: Listed, answer: Answer, result: Comparison) -> None:
     print(f"{language.name}: {len(listed.files) - len(result.not_compared)} files compared")
     _print_rows(result.rows)
 
-    unknown = sum(place[1:] in answer.unknown for place in result.wrong)
+    print(
+        f"  Members of objects whose type the oracle does not know, in no number above: "
+        f"{result.unknown}, of which {result.unknown_methods} have the name of a method here"
+    )
+    lines = {(path, line) for path, line, _ in answer.unknown}
+    unknown = sum(place[1:] in lines for place in result.wrong)
     _print_places("Listed, but not found by the oracle", result.wrong)
-    print(f"  Of these, on objects whose type the oracle does not know: {unknown}")
+    print(f"  Of these, on a line with such a member: {unknown}")
     _print_places("Found by the oracle, but not listed", result.missed)
 
-    counts = ", ".join(f"{kind}: {count}" for kind, count in sorted(listed.unconfirmed.items()))
-    print(f"  Listed uses the oracle cannot confirm, not in the numbers: {counts or 'none'}")
-    print(f"  Uses the oracle found of what the graph does not define: {result.not_defined}")
+    print(f"  Of these, of a definition the graph does not have: {result.not_defined}")
+    unconfirmed = _counts(listed.unconfirmed)
+    print(f"  Listed uses the oracle cannot confirm, not in the numbers: {unconfirmed}")
+    print(f"  Uses of what the graph leaves out by design: {_counts(result.left_out)}")
 
     if result.not_compared:
         print(f"  Files the oracle did not read: {', '.join(result.not_compared)}")
+        print(f"  Listed uses in them, not in the numbers: {result.uses_not_compared}")
 
 
 def _saved(listed: Listed, result: Comparison) -> dict[str, object]:
     return {
         "files": len(listed.files) - len(result.not_compared),
         "not_compared": list(result.not_compared),
+        "uses_not_compared": result.uses_not_compared,
+        "unknown": result.unknown,
+        "unknown_methods": result.unknown_methods,
         "rows": [
             {
                 "name": item.row.name,
@@ -159,6 +176,7 @@ def _saved(listed: Listed, result: Comparison) -> dict[str, object]:
         ],
         "unconfirmed": dict(listed.unconfirmed),
         "not_defined": result.not_defined,
+        "left_out": dict(result.left_out),
         "wrong": [_text(place) for place in result.wrong],
         "missed": [_text(place) for place in result.missed],
     }
@@ -170,6 +188,13 @@ def _measure(
     """Measure and print one language; its exit code and what to save."""
 
     listed = listed_uses(snapshot, language)
+
+    if not listed.files and any(
+        path.lower().endswith(language.suffixes) for path in _not_read(snapshot)
+    ):
+        print(f"{language.name}: not measured: the graph could read none of its files")
+
+        return 2, {"not_measured": "the graph could read none of its files"}
 
     if not listed.files:
         print(f"{language.name}: no files")
@@ -196,12 +221,24 @@ def _measure(
     return int(result.is_missed), _saved(listed, result)
 
 
+def _not_read(snapshot: Snapshot) -> list[str]:
+    """The source files the graph has nothing of, for whatever reason."""
+
+    suffixes = (*PYTHON.suffixes, *TYPESCRIPT.suffixes)
+
+    return [
+        path
+        for path in sorted(snapshot.paths)
+        if path.lower().endswith(suffixes) and snapshot.syntax(path) is None
+    ]
+
+
 def _print_unread(snapshot: Snapshot) -> None:
-    for title, paths in (
-        ("Not read by the graph", snapshot.not_read),
-        ("Read in part by the graph", snapshot.partly_read),
-    ):
-        print(f"{title}: {', '.join(paths) or 'none'}")
+    print(f"Not read by the graph: {', '.join(_not_read(snapshot)) or 'none'}")
+    print(f"Read in part by the graph: {', '.join(snapshot.partly_read) or 'none'}")
+
+    if snapshot.missing:
+        print(f"Files the graph had no time for: {snapshot.missing}")
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -232,8 +269,14 @@ def main(argv: list[str] | None = None) -> int:
     _print_unread(snapshot)
 
     if args.json_path is not None:
+        result = {
+            "languages": saved,
+            "not_read": _not_read(snapshot),
+            "partly_read": list(snapshot.partly_read),
+            "missing": snapshot.missing,
+        }
         args.json_path.parent.mkdir(parents=True, exist_ok=True)
-        args.json_path.write_text(json.dumps({"languages": saved}, indent=2), encoding="utf-8")
+        args.json_path.write_text(json.dumps(result, indent=2), encoding="utf-8")
         print(f"Saved: {args.json_path}")
 
     return 1 if 1 in codes else max(codes)

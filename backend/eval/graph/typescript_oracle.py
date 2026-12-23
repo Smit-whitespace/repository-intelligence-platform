@@ -48,11 +48,15 @@ def typescript_answer(root: Path, files: Collection[str], node_modules: Path) ->
     found = json.loads(done.stdout)
 
     return Answer(
-        places=frozenset(
-            ((target, name), path, line) for target, name, _, path, line in found["uses"]
-        ),
-        interface_methods=frozenset(
-            (target, name) for target, name, on_interface, _, _ in found["uses"] if on_interface
-        ),
+        # Of ``type X`` beside ``class X`` the one that says more comes last.
+        places={
+            ((target, name), path, line): kind
+            for target, name, kind, path, line in sorted(
+                found["uses"], key=lambda use: use[2] != "value"
+            )
+        },
+        # Interface members are no definitions, so their places say it.
+        interface_methods=frozenset(),
         files=frozenset(found["files"]),
+        unknown=frozenset((path, line, name) for path, line, name in found["unknown"]),
     )

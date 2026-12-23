@@ -9,11 +9,17 @@ A place has the line that the graph gives it: the line where the last name of
 ``a.b.c`` ends. Not counted, as in the graph: a name that is only given a
 value, and ``size`` in ``@size.setter``. Types are no expressions for mypy, so
 it says nothing of annotations, nor of imports and strings.
+
+What the graph should have a definition of is read from the text with ``ast``.
+All else that is used is a variable, a field, local, or made by Python.
 """
 
+import ast
 import sys
 import tempfile
+import warnings
 from collections.abc import Iterable, Iterator
+from contextlib import redirect_stderr, redirect_stdout
 from io import StringIO
 from pathlib import Path, PurePosixPath
 
@@ -25,9 +31,10 @@ from mypy.options import Options
 from mypy.patterns import Pattern
 
 from app.graph.uses import DefinitionKey
-from eval.graph.compare import Answer, Place, ToolMissing
+from eval.graph.compare import VARIABLE, Answer, Kind, Place, ToolMissing
 
 _CONFIGURATIONS = ("mypy.ini", ".mypy.ini", "pyproject.toml", "setup.cfg")
+_LOCAL = "local definition"
 _ACCESSORS = frozenset({"setter", "deleter", "getter"})
 
 
@@ -35,7 +42,7 @@ def python_answer(root: Path, files: Iterable[str]) -> Answer:
     """Every use in ``files`` of what those files define."""
 
     modules, starts = _modules(root, files)
-    found = _Uses(modules)
+    found = _Uses(modules, {path: _written(root / path) for path in modules.values()})
 
     # mypy keeps its cache here, never in the repository.
     with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as cache:
@@ -47,7 +54,7 @@ def python_answer(root: Path, files: Iterable[str]) -> Answer:
         found.read(modules[module], tree, result.types)
 
     return Answer(
-        places=frozenset(found.places),
+        places=found.places,
         interface_methods=frozenset(found.interface_methods),
         files=frozenset(modules[module] for module in read),
         unknown=frozenset(found.unknown),
@@ -110,11 +117,41 @@ def _build(
     sources = [BuildSource(str(root / path), module) for module, path in modules.items()]
 
     try:
-        return build.build(sources, options, stdout=StringIO(), stderr=StringIO())
+        # mypy reports its own errors to the terminal, whatever it is given.
+        with redirect_stdout(StringIO()), redirect_stderr(StringIO()):
+            return build.build(sources, options, stdout=StringIO(), stderr=StringIO())
     except CompileError as error:
         # The first message may quote code; where it is says enough.
         place = error.messages[0].partition(": error")[0] if error.messages else "no message"
         raise ToolMissing(f"mypy stopped at {place}") from None
+    except (Exception, SystemExit) as error:
+        # Such as SystemExit for a folder with a typing.py of its own.
+        raise ToolMissing(f"mypy stopped with an internal {type(error).__name__}") from None
+
+
+def _written(path: Path) -> dict[str, Kind]:
+    """The classes, functions and methods in a file, but for local ones."""
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        waiting: list[tuple[ast.AST, str]] = [(ast.parse(path.read_bytes()), "")]
+
+    found: dict[str, Kind] = {}
+
+    while waiting:
+        node, prefix = waiting.pop()
+
+        for child in ast.iter_child_nodes(node):
+            if isinstance(child, ast.ClassDef):
+                found[prefix + child.name] = "class"
+                waiting.append((child, f"{prefix}{child.name}."))
+            elif isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                found.setdefault(prefix + child.name, "method" if prefix else "function")
+            elif not isinstance(child, ast.expr):
+                # ``if``, ``try`` and the like open no scope.
+                waiting.append((child, prefix))
+
+    return found
 
 
 class _Uses:
@@ -123,13 +160,14 @@ class _Uses:
     mypy's own visitors are compiled, and Python classes can't extend them.
     """
 
-    def __init__(self, modules: dict[str, str]) -> None:
+    def __init__(self, modules: dict[str, str], written: dict[str, dict[str, Kind]]) -> None:
         self._modules = modules
+        self._written = written
         self._path = ""
         self._types: dict[nodes.Expression, types.Type] = {}
-        self.places: set[Place] = set()
+        self.places: dict[Place, str] = {}
         self.interface_methods: set[DefinitionKey] = set()
-        self.unknown: set[tuple[str, int]] = set()
+        self.unknown: set[tuple[str, int, str]] = set()
 
     def read(
         self,
@@ -152,7 +190,7 @@ class _Uses:
 
     def _note_node(self, node: nodes.Node) -> None:
         if isinstance(node, nodes.NameExpr):
-            self._note(node.fullname, node.line)
+            self._note(node.fullname, node.line, node.node)
         elif isinstance(node, nodes.MemberExpr):
             self._note_access(node)
         elif isinstance(node, nodes.SuperExpr):
@@ -161,11 +199,18 @@ class _Uses:
             line = _line(node.callee)
 
             for made in _made(self._types.get(node.callee)):
-                self._note(made.fullname, line)
+                self._note(made.fullname, line, made)
                 self._note_member(made, "__init__", line)
 
-    def _note(self, fullname: str, line: int) -> DefinitionKey | None:
+    def _note(
+        self, fullname: str, line: int, node: nodes.SymbolNode | None
+    ) -> DefinitionKey | None:
         """Note a use of ``app.shop.Shop.open``, if it is in the project."""
+
+        if "." not in fullname and _is_function(node):
+            # mypy gives a local function its bare name.
+            self.places[(self._path, f"<local>.{fullname}"), self._path, line] = _LOCAL
+            return None
 
         module = fullname
 
@@ -181,9 +226,27 @@ class _Uses:
             return None
 
         key = (self._modules[module], name)
-        self.places.add((key, self._path, line))
+        self.places[key, self._path, line] = self._what(key, node)
 
         return key
+
+    def _what(self, key: DefinitionKey, node: nodes.SymbolNode | None) -> str:
+        """The kind of a definition, or what else it is."""
+
+        path, name = key
+        kind = self._written[path].get(name)
+
+        if kind is not None:
+            return kind
+
+        if "@" in name:
+            # ``Shop@12``: a class in the function around line 12.
+            return _LOCAL
+
+        if _is_function(node):
+            return "generated constructor" if name.endswith(".__init__") else "generated method"
+
+        return "field" if "." in name else VARIABLE
 
     def _note_member(self, owner: nodes.TypeInfo, name: str, line: int) -> None:
         """Note a member at the class that holds it, maybe a base."""
@@ -193,9 +256,10 @@ class _Uses:
         if holder is None:
             return
 
-        key = self._note(f"{holder.fullname}.{name}", line)
+        member = holder.names[name].node
+        key = self._note(f"{holder.fullname}.{name}", line, member)
 
-        if key is not None and holder.is_protocol and _is_function(holder.names[name].node):
+        if key is not None and holder.is_protocol and _is_function(member):
             self.interface_methods.add(key)
 
     def _note_access(self, node: nodes.MemberExpr) -> None:
@@ -212,9 +276,9 @@ class _Uses:
             return
 
         if node.node is not None and node.fullname:
-            self._note(node.fullname, _line(node))
+            self._note(node.fullname, _line(node), node.node)
         elif given is None or any(isinstance(part, types.AnyType) for part in _parts(given)):
-            self.unknown.add((self._path, _line(node)))
+            self.unknown.add((self._path, _line(node), node.name))
 
     def _note_super(self, node: nodes.SuperExpr) -> None:
         for owner in node.info.mro[1:] if node.info else []:

@@ -7,8 +7,8 @@ definition used there. Two uses of one definition on one line are one place.
 
 from collections import Counter
 from collections.abc import Callable, Collection, Iterable, Mapping
-from dataclasses import dataclass
-from typing import Literal
+from dataclasses import dataclass, replace
+from typing import Literal, TypeGuard, get_args
 
 from app.graph.snapshot import Snapshot
 from app.graph.uses import DefinitionKey, UseKind, is_test_path
@@ -16,6 +16,12 @@ from app.graph.uses import DefinitionKey, UseKind, is_test_path
 Kind = Literal["class", "function", "method", "value"]
 Place = tuple[DefinitionKey, str, int]
 """The definition used, and the file and line it is used in."""
+
+CALLED = "called interface member"
+"""What an oracle says of a call that ends at an interface or object type."""
+
+VARIABLE = "variable"
+"""A Python variable of a file. The graph lists those with an assignment."""
 
 THROUGH = "through a base class or an override"
 
@@ -44,13 +50,17 @@ class Listed:
 class Answer:
     """What an oracle finds."""
 
-    places: frozenset[Place]
+    places: Mapping[Place, str]
+    """What is used at each place. A ``Kind`` is written in the code, and the
+    graph should have a definition of it. Anything else says what it is that
+    the graph leaves out by design, such as a field."""
+
     interface_methods: frozenset[DefinitionKey]
     files: frozenset[str]
     """The files it read."""
 
-    unknown: frozenset[tuple[str, int]] = frozenset()
-    """File and line of members of objects whose type it does not know."""
+    unknown: frozenset[tuple[str, int, str]] = frozenset()
+    """Members of objects whose type it does not know: file, line and name."""
 
 
 @dataclass(frozen=True)
@@ -76,7 +86,7 @@ class Score:
 class _Facts:
     """What the rows ask about a place."""
 
-    kind: Kind | None  # None if the graph has no such definition
+    kind: Kind | None  # None if the graph leaves it out by design
     name: str  # qualified
     in_class: bool
     on_interface: bool
@@ -132,6 +142,7 @@ _CLASSES = Row(
     lambda item: item.kind == "class",
     needed_recall=RECALL,
 )
+_NOT_SEEN = "; missed imports and annotations are not seen, mypy says nothing of them"
 
 PYTHON = Language(
     name="Python",
@@ -139,8 +150,8 @@ PYTHON = Language(
     unconfirmed=frozenset({"import", "type", "test"}),
     rows=(
         _ALL,
-        _FUNCTIONS,
-        _CLASSES,
+        replace(_FUNCTIONS, holds=_FUNCTIONS.holds + _NOT_SEEN),
+        replace(_CLASSES, holds=_CLASSES.holds + _NOT_SEEN),
         Row(
             "Constructors",
             "a written __init__, by making an object or by super()",
@@ -205,7 +216,7 @@ TYPESCRIPT = Language(
         ),
         Row(
             "Interface methods",
-            "calls of a member of an interface or object type, which the graph does not define",
+            "calls of a member of an interface or object type, which the graph leaves out",
             lambda item: item.on_interface,
         ),
         Row(
@@ -235,10 +246,23 @@ class Comparison:
     wrong: tuple[Place, ...]
     missed: tuple[Place, ...]
     not_defined: int
-    """Uses found by the oracle of what the graph has no definition for."""
+    """Of the missed, those of a definition that the graph does not have."""
+
+    left_out: Mapping[str, int]
+    """Uses of what the graph leaves out by design, by what it is."""
+
+    unknown: int
+    """Members of objects whose type the oracle does not know: these uses
+    are in no number above."""
+
+    unknown_methods: int
+    """Of those, the ones with the name of a method the graph defines."""
 
     not_compared: tuple[str, ...]
     """Files the graph read and the oracle did not."""
+
+    uses_not_compared: int
+    """The uses the graph lists in those files."""
 
     @property
     def is_missed(self) -> bool:
@@ -290,26 +314,55 @@ def compare(language: Language, listed: Listed, answer: Answer) -> Comparison:
 
     files = listed.files & answer.files
     mine = {place for place in listed.places if place[1] in files}
-    theirs = {
-        place
-        for place in answer.places
-        if place[1] in files
-        and (place[0] in listed.definitions or place[0] in answer.interface_methods)
+    kinds = {
+        **{place[0]: kind for place, kind in answer.places.items() if _is_kind(kind)},
+        **listed.definitions,
     }
+    theirs: set[Place] = set()
+    calls: set[Place] = set()  # of interface members
+    left_out: Counter[str] = Counter()
+
+    for place, kind in answer.places.items():
+        if place[1] not in files:
+            continue
+
+        if _is_kind(kind) or (kind == VARIABLE and place[0] in listed.definitions):
+            theirs.add(place)
+        else:
+            left_out[kind] += 1
+
+            if kind == CALLED:
+                calls.add(place)
+
     facts = {
-        place: _facts(place, listed.definitions, answer.interface_methods)
+        place: _facts(place, kinds, on_interface=place[0] in answer.interface_methods)
         for place in mine | theirs
     }
+    facts.update({place: _facts(place, {}, on_interface=True) for place in calls})
+    methods = {
+        name.rpartition(".")[2]
+        for (path, name), kind in listed.definitions.items()
+        if kind == "method" and kinds.get((path, name.rpartition(".")[0])) == "class"
+    }
+    unknown = [place for place in answer.unknown if place[0] in files]
 
     return Comparison(
-        rows=tuple(RowResult(row, _score(row, facts, mine, theirs)) for row in language.rows),
-        wrong=_in_order(mine - theirs),
-        missed=_in_order(place for place in theirs - mine if place[0] in listed.definitions),
-        not_defined=sum(
-            place[1] in files and place[0] not in listed.definitions for place in answer.places
+        rows=tuple(
+            RowResult(row, _score(row, facts, mine, theirs | calls)) for row in language.rows
         ),
+        wrong=_in_order(mine - theirs),
+        missed=_in_order(theirs - mine),
+        not_defined=sum(place[0] not in listed.definitions for place in theirs),
+        left_out=dict(left_out),
+        unknown=len(unknown),
+        unknown_methods=sum(name in methods for _, _, name in unknown),
         not_compared=tuple(sorted(listed.files - files)),
+        uses_not_compared=len(listed.places) - len(mine),
     )
+
+
+def _is_kind(kind: str) -> TypeGuard[Kind]:
+    return kind in get_args(Kind)
 
 
 def _score(
@@ -329,17 +382,18 @@ def _score(
 
 def _facts(
     place: Place,
-    definitions: Mapping[DefinitionKey, Kind],
-    interface_methods: Collection[DefinitionKey],
+    kinds: Mapping[DefinitionKey, Kind],
+    *,
+    on_interface: bool,
 ) -> _Facts:
     target, path, _ = place
     owner = target[1].rpartition(".")[0]
 
     return _Facts(
-        kind=definitions.get(target),
+        kind=kinds.get(target),
         name=target[1],
-        in_class=definitions.get((target[0], owner)) == "class",
-        on_interface=target in interface_methods,
+        in_class=kinds.get((target[0], owner)) == "class",
+        on_interface=on_interface,
         in_test=is_test_path(path),
     )
 

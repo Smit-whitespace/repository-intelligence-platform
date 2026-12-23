@@ -4,15 +4,19 @@ The sets are made by hand. What mypy and TypeScript say is not tested here.
 """
 
 import json
+from dataclasses import replace
 from pathlib import Path
+from typing import Any, cast
 
 import pytest
 
 from app.graph.snapshot import Readings, build_snapshot
 from eval.graph import __main__ as command
 from eval.graph.compare import (
+    CALLED,
     PYTHON,
     TYPESCRIPT,
+    VARIABLE,
     Answer,
     Kind,
     Listed,
@@ -49,7 +53,7 @@ def listed(*places: Place) -> Listed:
 
 def answer(*places: Place) -> Answer:
     return Answer(
-        places=frozenset(places),
+        places={place: DEFINITIONS.get(place[0], "field") for place in places},
         interface_methods=frozenset({(SHOP, "Store.get")}),
         files=frozenset({SHOP, USER, TEST}),
     )
@@ -124,7 +128,11 @@ def test_typescript_rows() -> None:
     result = compare(
         TYPESCRIPT,
         Listed(definitions, uses, {}, frozenset({path})),
-        Answer(uses | {on_interface}, frozenset({on_interface[0]}), frozenset({path})),
+        Answer(
+            {**{use: definitions[use[0]] for use in uses}, on_interface: CALLED},
+            frozenset({on_interface[0]}),
+            frozenset({path}),
+        ),
     )
 
     assert {item.row.name: (item.score.listed, item.score.expected) for item in result.rows} == {
@@ -146,16 +154,50 @@ def test_what_only_the_oracle_defines_is_counted_apart() -> None:
     result = compare(PYTHON, listed(place("buy")), answer(place("buy"), field))
 
     assert result.missed == ()
-    assert result.not_defined == 1
+    assert result.left_out == {"field": 1}
+
+
+def test_uses_of_a_definition_the_graph_forgot_are_missed() -> None:
+    uses = [place("buy", USER, line) for line in range(10)]
+    forgetful = replace(
+        listed(place("Shop", USER, 20)),
+        definitions={key: kind for key, kind in DEFINITIONS.items() if key != (SHOP, "buy")},
+    )
+    result = compare(PYTHON, forgetful, answer(*uses, place("Shop", USER, 20)))
+
+    assert set(result.missed) == set(uses)
+    assert result.not_defined == 10
+    assert [item.row.name for item in result.rows if item.is_missed] == ["Functions"]
+
+
+def test_a_variable_the_graph_does_not_list_is_no_miss() -> None:
+    known, other = place("LIMIT"), ((SHOP, "loop"), USER, 3)
+    theirs = replace(answer(), places={known: VARIABLE, other: VARIABLE})
+    result = compare(PYTHON, listed(known), theirs)
+
+    assert result.rows[0].score == Score(1, 1, 1)
+    assert result.left_out == {VARIABLE: 1}
+
+
+def test_uses_on_unknown_types_are_counted() -> None:
+    theirs = replace(
+        answer(place("buy")),
+        unknown=frozenset({(USER, 5, "open"), (USER, 6, "open"), (USER, 7, "buy")}),
+    )
+    result = compare(PYTHON, listed(place("buy")), theirs)
+
+    assert (result.unknown, result.unknown_methods) == (3, 2)
+    assert result.rows[0].score == Score(1, 1, 1)
 
 
 def test_only_files_that_both_read_are_compared() -> None:
     mine = listed(place("buy"), place("buy", TEST))
-    theirs = Answer(frozenset({place("buy")}), frozenset(), frozenset({SHOP, USER}))
+    theirs = replace(answer(place("buy")), files=frozenset({SHOP, USER}))
     result = compare(PYTHON, mine, theirs)
 
     assert result.wrong == ()
     assert result.not_compared == (TEST,)
+    assert result.uses_not_compared == 1
 
 
 def test_the_limits() -> None:
@@ -265,7 +307,9 @@ def _project(folder: Path) -> Path:
 
 
 def _agree(snapshot: Listed) -> Answer:
-    return Answer(snapshot.places, frozenset(), snapshot.files)
+    kinds = {place: snapshot.definitions[place[0]] for place in snapshot.places}
+
+    return Answer(kinds, frozenset(), snapshot.files)
 
 
 @pytest.fixture
@@ -311,9 +355,9 @@ def test_a_missing_tool_is_said_and_the_other_language_measured(
 
 def test_a_missed_number_ends_with_1(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     def ask(language: object, listed: Listed, *_: object) -> Answer:
-        more = {(("shop.py", "run"), "shop.py", line) for line in range(50, 70)}
+        more = {(("shop.py", "run"), "shop.py", line): "function" for line in range(50, 70)}
 
-        return Answer(listed.places | more, frozenset(), listed.files)
+        return Answer({**_agree(listed).places, **more}, frozenset(), listed.files)
 
     monkeypatch.setattr(command, "ask_oracle", ask)
 
@@ -324,7 +368,7 @@ def test_an_oracle_that_finds_nothing_is_not_believed(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     def ask(language: object, listed: Listed, *_: object) -> Answer:
-        return Answer(frozenset(), frozenset(), listed.files)
+        return Answer({}, frozenset(), listed.files)
 
     monkeypatch.setattr(command, "ask_oracle", ask)
 
@@ -354,3 +398,64 @@ def test_a_language_without_files_is_skipped(
 
     assert command.main(["--root", str(tmp_path)]) == 0
     assert "TypeScript: no files" in capsys.readouterr().out
+
+
+def test_a_forgotten_definition_ends_with_1(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def forget(*args: Any) -> Listed:
+        found = listed_uses(*args)
+        gone = ("shop.py", "run")
+
+        return replace(
+            found,
+            definitions={key: kind for key, kind in found.definitions.items() if key != gone},
+            places=frozenset(place for place in found.places if place[0] != gone),
+        )
+
+    def ask(language: object, *_: object) -> Answer:
+        return _agree(listed_uses(build_snapshot(PROJECT, Readings()), cast(Any, language)))
+
+    monkeypatch.setattr(command, "listed_uses", forget)
+    monkeypatch.setattr(command, "ask_oracle", ask)
+
+    assert command.main(["--root", str(_project(tmp_path))]) == 1
+
+
+@pytest.mark.usefixtures("agreeing")
+def test_files_that_are_no_valid_code_are_named(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    root = _project(tmp_path)
+    (root / "broken.py").write_text("def (:\n", encoding="utf-8")
+    target = root / "graph.json"
+
+    assert command.main(["--root", str(root), "--json", str(target)]) == 0
+    assert "Not read by the graph: broken.py" in capsys.readouterr().out
+
+    saved = json.loads(target.read_text(encoding="utf-8"))
+
+    assert (saved["not_read"], saved["missing"]) == (["broken.py"], 0)
+
+
+@pytest.mark.usefixtures("agreeing")
+def test_a_language_the_graph_reads_nothing_of_is_not_measured(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    (tmp_path / "broken.py").write_text("def (:\n", encoding="utf-8")
+
+    assert command.main(["--root", str(tmp_path)]) == 2
+    assert "Python: not measured" in capsys.readouterr().out
+
+
+@pytest.mark.usefixtures("agreeing")
+def test_a_limit_without_cases_is_said(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert command.main(["--root", str(_project(tmp_path))]) == 0
+
+    row = next(
+        line for line in capsys.readouterr().out.splitlines() if line.startswith("  Constructors")
+    )
+
+    assert row.endswith("no cases (needs 95%)")

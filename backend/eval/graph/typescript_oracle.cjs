@@ -2,8 +2,10 @@
 //
 //   node typescript_oracle.cjs < {"root", "nodeModules", "files"}
 //
-// Prints {"files", "uses"}, where a use is [target file, name, is it a member
-// of an interface, file, line]. Names and lines follow the graph: a member is
+// Prints {"files", "uses", "unknown"}. A use is [target file, name, kind, file,
+// line], and an unknown one, of a member of `any`, [file, line, name]. The kinds
+// "function", "class", "method" and "value" are definitions that the graph should
+// have; any other says what it is that the graph leaves out by design. Names and lines follow the graph: a member is
 // `Owner.name`, `export default <expression>` is "default", a call has the line
 // where the whole call starts and any other name its own. No use: closing tags,
 // names being declared, and the keys of an object.
@@ -86,6 +88,21 @@ function variableName(node) {
   return isGlobal && ts.isIdentifier(node.name) ? node.name.text : null;
 }
 
+function inner(node) {
+  while (isWrapper(node)) node = node.expression;
+  return node;
+}
+
+const isFunction = (node) => ts.isArrowFunction(node) || ts.isFunctionExpression(node);
+
+function kindOfValue(node) {
+  const value = node && inner(node);
+  if (value && isFunction(value)) return "function";
+  return value && ts.isClassExpression(value) ? "class" : "value";
+}
+
+const inNamespace = (node) => ts.isModuleBlock(node.parent);
+
 // The top-level name that holds a class or an object.
 function holder(node) {
   if (ts.isClassDeclaration(node)) return isTop(node) ? topName(node) : null;
@@ -105,33 +122,65 @@ function memberName(node) {
   return isPlain ? name.text : null;
 }
 
-function nameInGraph(node) {
+// What a declared name is: [name, kind], or null for parameters and the like.
+function describe(node, symbol) {
   if (ts.isVariableDeclaration(node) || ts.isBindingElement(node)) {
-    return [variableName(node), false];
+    const kind = kindOfValue(ts.isVariableDeclaration(node) ? node.initializer : undefined);
+    const name = variableName(node);
+    if (name) return [name, kind];
+    const list = node.parent.parent;
+    if (ts.isVariableStatement(list) && inNamespace(list)) return [symbol.name, "namespace member"];
+    return kind === "value" ? null : [`<local>.${symbol.name}`, "local definition"];
   }
-  if (ts.isExportAssignment(node)) return ["default", false];
-  const isNamed =
-    ts.isFunctionDeclaration(node) ||
-    ts.isClassDeclaration(node) ||
+  if (ts.isExportAssignment(node)) return ["default", kindOfValue(node.expression)];
+  if (ts.isEnumMember(node)) return [`${node.parent.name.text}.${symbol.name}`, "enum member"];
+  const isValue =
     ts.isInterfaceDeclaration(node) ||
     ts.isTypeAliasDeclaration(node) ||
     ts.isEnumDeclaration(node) ||
     ts.isModuleDeclaration(node);
-  if (isNamed) return [isTop(node) ? topName(node) : null, false];
-  if (ts.isClassExpression(node)) return [holder(node), false];
+  if (isValue || ts.isFunctionDeclaration(node) || ts.isClassDeclaration(node)) {
+    const kind = isValue ? "value" : ts.isClassDeclaration(node) ? "class" : "function";
+    if (isTop(node)) return [topName(node), kind];
+    return [symbol.name, inNamespace(node) ? "namespace member" : "local definition"];
+  }
+  if (ts.isClassExpression(node)) {
+    const name = holder(node);
+    return name ? [name, "class"] : [symbol.name, "local definition"];
+  }
+  // `constructor(private x)`, and `this.x = 1` in JavaScript.
+  const isAssigned = ts.isBinaryExpression(node) || ts.isPropertyAccessExpression(node);
+  if (ts.isParameter(node) || isAssigned) {
+    return symbol.flags & ts.SymbolFlags.Property ? [`<field>.${symbol.name}`, "field"] : null;
+  }
+  return describeMember(node);
+}
+
+function describeMember(node) {
+  // The T of `class Box<T>` has the class as its parent, but is no member.
+  if (ts.isTypeParameterDeclaration(node)) return null;
   const name = memberName(node);
   const owner = node.parent;
-  if (name === null) return [null, false];
-  if (ts.isClassLike(owner) || ts.isObjectLiteralExpression(owner)) {
+  if (name === null) return null;
+  const value = ts.isPropertyDeclaration(node) || ts.isPropertyAssignment(node);
+  const isCode = !value || kindOfValue(node.initializer) === "function";
+  if (ts.isClassLike(owner)) {
     const held = holder(owner);
-    return [held && `${held}.${name}`, false];
+    if (!isCode) return [`${held}.${name}`, "field"];
+    return held ? [`${held}.${name}`, "method"] : [`<local>.${name}`, "local definition"];
   }
-  if (ts.isInterfaceDeclaration(owner)) return [`${owner.name.text}.${name}`, true];
+  if (ts.isObjectLiteralExpression(owner)) {
+    const held = holder(owner);
+    if (!held) return [`<object>.${name}`, "field"];
+    const isShort = ts.isShorthandPropertyAssignment(node);
+    return [`${held}.${name}`, isCode && !isShort ? "method" : "value"];
+  }
+  if (ts.isInterfaceDeclaration(owner)) return [`${owner.name.text}.${name}`, "interface field"];
   if (ts.isTypeLiteralNode(owner)) {
     const alias = ts.isTypeAliasDeclaration(owner.parent) ? owner.parent.name.text : "(type)";
-    return [`${alias}.${name}`, true];
+    return [`${alias}.${name}`, "interface field"];
   }
-  return [null, false];
+  return null;
 }
 
 // The uses
@@ -139,17 +188,27 @@ function nameInGraph(node) {
 const uses = new Map();
 const read = new Set();
 
-function add(node, declarations, at, isCall) {
+const unknown = new Map();
+
+const lineOf = (node) => {
   const source = node.getSourceFile();
-  const line = source.getLineAndCharacterOfPosition(at.getStart(source)).line + 1;
+  return source.getLineAndCharacterOfPosition(node.getStart(source)).line + 1;
+};
+
+function add(node, symbol, declarations, at, isCall) {
   for (const declaration of declarations || []) {
     const target = nameOf(declaration.getSourceFile());
-    const [name, onInterface] = target ? nameInGraph(declaration) : [null, false];
-    // A field of an interface is no method: only its calls count.
-    if (!name || (onInterface && !isCall)) continue;
-    const use = [target, name, onInterface, nameOf(source), line];
+    const found = target && describe(declaration, symbol);
+    if (!found) continue;
+    const kind = isCall && found[1] === "interface field" ? "called interface member" : found[1];
+    const use = [target, found[0], kind, nameOf(node.getSourceFile()), lineOf(at)];
     uses.set(JSON.stringify(use), use);
   }
+}
+
+function addUnknown(node, at) {
+  const member = [nameOf(node.getSourceFile()), lineOf(at), node.text];
+  unknown.set(JSON.stringify(member), member);
 }
 
 // Where the graph says that a name is used, and whether it is called there.
@@ -171,6 +230,11 @@ function whereUsed(node) {
   return [isBase ? value : node, false];
 }
 
+const isIndex = (node) =>
+  ts.isStringLiteralLike(node) &&
+  ts.isElementAccessExpression(node.parent) &&
+  node.parent.argumentExpression === node;
+
 function visitor(checker) {
   // `const x = require("m")` is an alias for TypeScript, but x is a name of this file.
   const isVariable = (node) => ts.isVariableDeclaration(node) || ts.isBindingElement(node);
@@ -183,7 +247,7 @@ function visitor(checker) {
 
   const note = (node, symbol, at = node, isCall = false) => {
     const found = original(symbol);
-    if (found) add(node, found.declarations, at, isCall);
+    if (found) add(node, found, found.declarations, at, isCall);
   };
 
   function noteName(node) {
@@ -194,12 +258,24 @@ function visitor(checker) {
     }
     if (ts.isBindingElement(parent) && parent.name === node) {
       // `const { a } = b` uses `b.a`.
-      if (ts.isObjectBindingPattern(parent.parent) && !parent.propertyName && !parent.dotDotDotToken)
-        note(node, checker.getTypeAtLocation(parent.parent).getProperty(node.text));
+      const isProperty = !parent.propertyName && !parent.dotDotDotToken;
+      if (ts.isObjectBindingPattern(parent.parent) && isProperty) {
+        const from = checker.getTypeAtLocation(parent.parent);
+        if (from.flags & ts.TypeFlags.Any) addUnknown(node, node);
+        else note(node, from.getProperty(node.text));
+      }
       return;
     }
     const isAccess = ts.isPropertyAccessExpression(parent);
     if (parent.name === node && !isAccess) return;
+    const isMember = (isAccess && parent.name === node) || isIndex(node);
+    if (isMember && checker.getTypeAtLocation(parent.expression).flags & ts.TypeFlags.Any) {
+      // The name of an imported module has a symbol all the same.
+      if (!checker.getSymbolAtLocation(node)) {
+        addUnknown(node, whereUsed(node)[0]);
+        return;
+      }
+    }
     note(node, checker.getSymbolAtLocation(node), ...whereUsed(node));
   }
 
@@ -222,7 +298,7 @@ function visitor(checker) {
     if (!isSuper && !ts.isNewExpression(node)) return;
     const signature = checker.getResolvedSignature(node);
     const made = signature && signature.declaration;
-    if (made && ts.isConstructorDeclaration(made)) add(node, [made], node, true);
+    if (made && ts.isConstructorDeclaration(made)) add(node, made.symbol, [made], node, true);
   }
 
   return function visit(node) {
@@ -233,11 +309,7 @@ function visitor(checker) {
     }
     noteNames(node);
     noteConstructor(node);
-    const isIndex =
-      ts.isStringLiteralLike(node) &&
-      ts.isElementAccessExpression(node.parent) &&
-      node.parent.argumentExpression === node;
-    if (ts.isIdentifier(node) || ts.isPrivateIdentifier(node) || isIndex) noteName(node);
+    if (ts.isIdentifier(node) || ts.isPrivateIdentifier(node) || isIndex(node)) noteName(node);
     ts.forEachChild(node, visit);
   };
 }
@@ -269,4 +341,6 @@ if (left.length) {
   readAll(program(left.map((name) => path.resolve(root, name)), options));
 }
 
-process.stdout.write(JSON.stringify({ files: [...read], uses: [...uses.values()] }));
+process.stdout.write(
+  JSON.stringify({ files: [...read], uses: [...uses.values()], unknown: [...unknown.values()] }),
+);

@@ -8,19 +8,24 @@ Known limits:
   don't give, so a new field is only a change inside the class.
 - A decorator that changes the signature is not looked at.
 - ``def`` that became ``async def`` is a change inside.
+- A method that became a property, or the other way round, is not looked
+  for in the classes above and below.
 """
 
 from collections.abc import Iterator
 from dataclasses import dataclass, field
-from typing import Literal
 
-from app.graph.call_change import Parameters, change_for_callers
+from app.graph.call_change import (
+    Parameters,
+    call_fits,
+    change_for_callers,
+)
 from app.graph.impact_project import Affected, Project
 from app.graph.syntax import Definition, FileSyntax
 from app.graph.uses import DefinitionKey, Use, is_test_path
 
 _CHANGED_INSIDE = "changed inside"
-_CALLS = {"call", "test"}
+_CALLS = frozenset({"call", "test"})
 _INIT = ".__init__"
 
 # Of one file: qualified name -> its definitions, usually one.
@@ -33,6 +38,20 @@ class _Changed:
 
     what: str
     called_by: str | None
+    # The kinds of use that have to change.
+    kinds: frozenset[str] = _CALLS
+    # Before, and each definition now; empty if they don't matter.
+    old: Parameters = ()
+    new: tuple[Parameters, ...] = ()
+
+    def suits(
+        self,
+        use: Use,
+        written_for: Parameters,
+    ) -> bool:
+        """Whether a call can stay as it is."""
+
+        return any(call_fits(use.call, written_for, item) for item in self.new)
 
 
 @dataclass
@@ -83,16 +102,22 @@ def changed_calls(
                 found,
             )
 
-    calls = [
-        Affected(
-            path=path,
-            name=_shown(name),
-            what=changed.what,
-            uses=tuple(_calls_of(project, path, name)),
-            called_by=changed.called_by,
+    calls = []
+
+    for (path, name), changed in found.calls.items():
+        uses = tuple(_calls_of(project, path, name, changed.kinds))
+        calls.append(
+            Affected(
+                path=path,
+                name=_shown(name),
+                what=changed.what,
+                uses=uses,
+                fitting=frozenset(
+                    use for use in uses if changed.suits(use, changed.old)
+                ),
+                called_by=changed.called_by,
+            ),
         )
-        for (path, name), changed in found.calls.items()
-    ]
 
     return (
         calls + _related(project, found),
@@ -148,20 +173,10 @@ def _compare(
 
             continue
 
-        old = _signatures(project, pair, name, is_old=True)
-        new = _signatures(project, pair, name, is_old=False)
+        changed = _changed(project, pair, name, found)
 
-        if old != new:
-            found.own_change.add(key)
-
-        what = _call_change(old, new, pair.new)
-
-        if what is not None and not project.is_fixture(path, name):
-            owner = name.removesuffix(_INIT)
-            found.calls[key] = _Changed(
-                what,
-                pair.after[owner if owner in pair.after else name][-1].called_by,
-            )
+        if changed is not None:
+            found.calls[key] = changed
 
         elif (
             name in pair.before
@@ -170,6 +185,43 @@ def _compare(
             != _own_text(new_lines, pair.after, name)
         ):
             found.inside[key] = pair.after[name][-1]
+
+
+def _changed(
+    project: Project,
+    pair: _Pair,
+    name: str,
+    found: _Found,
+) -> _Changed | None:
+    """How a definition has to be called differently, if it has to be."""
+
+    path = pair.new.path
+    old = _signatures(project, pair, name, is_old=True)
+    new = _signatures(project, pair, name, is_old=False)
+    owner = name.removesuffix(_INIT)
+    called_by = pair.after[owner if owner in pair.after else name][-1].called_by
+    was_property = project.python.is_property(pair.old.path, name, old=True)
+    is_property = project.python.is_property(path, name)
+
+    if old != new or was_property != is_property:
+        found.own_change.add((path, name))
+
+    if was_property or is_property:
+        if (was_property and is_property) or not old or not new:
+            return None
+
+        return _Changed(
+            "is now a property" if is_property else "is now a method",
+            called_by,
+            frozenset({"call" if is_property else "name"}),
+        )
+
+    what = _call_change(old, new, pair.new)
+
+    if what is None or project.python.is_fixture(path, name):
+        return None
+
+    return _Changed(what, called_by, _CALLS, old[-1], tuple(new))
 
 
 def _signatures(
@@ -181,19 +233,29 @@ def _signatures(
 ) -> list[Parameters]:
     """The parameters of each definition; empty if they aren't known."""
 
-    items = (pair.before if is_old else pair.after).get(name)
+    items, others = (
+        (pair.before, pair.after) if is_old else (pair.after, pair.before)
+    )
+    path = pair.old.path if is_old else pair.new.path
 
-    if items is None:
-        path = pair.old.path if is_old else pair.new.path
-        is_plain = project.has_plain_constructor(
+    if name not in items:
+        return project.python.constructor(
             path,
             name.removesuffix(_INIT),
             old=is_old,
         )
 
-        return [()] if is_plain else []
+    if items[name][-1].kind == "class":
+        # Of a class that stays one, ``__init__`` is looked at.
+        return (
+            project.python.constructor(path, name, old=is_old)
+            if name in others and others[name][-1].kind == "function"
+            else []
+        )
 
-    return [item.parameters for item in items if item.parameters is not None]
+    return [
+        item.parameters for item in items[name] if item.parameters is not None
+    ]
 
 
 def _call_change(
@@ -249,45 +311,20 @@ def _calls_of(
     project: Project,
     path: str,
     name: str,
+    kinds: frozenset[str],
 ) -> Iterator[Use]:
-    """Places that call exactly this one, not one related to it."""
+    """Uses of exactly this definition, not of one related to it."""
 
-    uses = project.now.uses_of((path, name))
+    syntax = project.syntax(path)
 
-    if name.endswith(_INIT):
-        owner = name.removesuffix(_INIT)
-        of_class = project.now.uses_of((path, owner))
-
-        yield from (use for use in of_class if _is_plain_base(project, use))
-
-        syntax = project.syntax(path)
-
-        if syntax is None or name not in _by_name(syntax):
-            uses = of_class
+    if syntax is None or name not in _by_name(syntax):
+        # A class that has no ``__init__`` of its own now.
+        name = name.removesuffix(_INIT)
 
     yield from (
-        use for use in uses if use.through is None and use.kind in _CALLS
-    )
-
-
-def _is_plain_base(
-    project: Project,
-    use: Use,
-) -> bool:
-    """A class below that takes its base's constructor as it is.
-
-    One with its own passes the arguments on in a call, which is a place
-    itself.
-    """
-
-    if use.kind != "base":
-        return False
-
-    syntax = project.syntax(use.path)
-
-    return syntax is not None and not any(
-        item.qualified_name == f"{use.inside}{_INIT}"
-        for item in syntax.definitions
+        use
+        for use in project.now.uses_of((path, name))
+        if use.through is None and use.kind in kinds
     )
 
 
@@ -299,42 +336,28 @@ def _related(
 
     result: dict[tuple[DefinitionKey, str], Affected] = {}
 
-    for (path, name), changed in found.calls.items():
-        owner = name.rpartition(".")[0]
-        method = _definition(project, (path, name))
-        above = _classes_above(project, (path, owner))
+    # In a fixed order, so that ``through`` is always the same class.
+    for (path, name), changed in sorted(
+        found.calls.items(),
+        key=lambda entry: (entry[0][1], entry[0][0]),
+    ):
+        if not changed.new:
+            continue
+
         reaching = {
-            (use.path, use.line, use.end_line, use.kind)
+            _place(use)
             for use in project.now.uses_of((path, name))
             if use.through is not None and use.kind in _CALLS
         }
 
-        for key in project.now.related((path, name)):
-            other = _definition(project, key)
-            syntax = project.syntax(key[0])
-
-            if (
-                key in found.own_change
-                or other is None
-                or method is None
-                or syntax is None
-                or _fits(
-                    method,
-                    other,
-                    is_above=(key[0], key[1].rpartition(".")[0]) in above,
-                    language=syntax.language,
-                )
-            ):
-                continue
-
+        for key, other in _left_behind(project, found, (path, name)):
             uses = [
                 Use(key, key[0], other.line, other.line, key[1], "name"),
                 *(
                     use
-                    for use in project.now.uses_of(key)
-                    if use.through is None
-                    and (use.path, use.line, use.end_line, use.kind)
-                    in reaching
+                    for use in _calls_of(project, *key, changed.kinds)
+                    if _place(use) in reaching
+                    and not changed.suits(use, other.parameters or ())
                 ),
             ]
             known = result.get((key, changed.what))
@@ -345,30 +368,62 @@ def _related(
                 uses=tuple(
                     dict.fromkeys([*(known.uses if known else ()), *uses]),
                 ),
-                through=known.through if known else owner,
+                through=known.through if known else name.rpartition(".")[0],
                 called_by=other.called_by,
             )
 
     return list(result.values())
 
 
-def _fits(
-    method: Definition,
-    other: Definition,
-    *,
-    is_above: bool,
-    language: Literal["python", "typescript"],
-) -> bool:
-    """Whether calls written for the upper method suit the lower one."""
+def _left_behind(
+    project: Project,
+    found: _Found,
+    changed: DefinitionKey,
+) -> Iterator[tuple[DefinitionKey, Definition]]:
+    """Methods related to a changed one that don't suit it any more."""
 
-    upper, lower = (other, method) if is_above else (method, other)
+    method = _definition(project, changed)
+    syntax = project.syntax(changed[0])
 
-    return (
-        upper.parameters is None
-        or lower.parameters is None
-        or change_for_callers(upper.parameters, lower.parameters, language)
-        is None
-    )
+    if method is None or syntax is None:
+        return
+
+    above = _classes_above(project, _owner(changed))
+
+    for key in project.now.related(changed):
+        other = _definition(project, key)
+
+        # One with a new signature of its own is judged by that.
+        if other is None or key in found.own_change:
+            continue
+
+        # Calls written for the upper method have to suit the lower one.
+        upper, lower = (
+            (other, method) if _owner(key) in above else (method, other)
+        )
+
+        if (
+            upper.parameters is not None
+            and lower.parameters is not None
+            and change_for_callers(
+                upper.parameters,
+                lower.parameters,
+                syntax.language,
+            )
+        ):
+            yield key, other
+
+
+def _owner(
+    method: DefinitionKey,
+) -> DefinitionKey:
+    return method[0], method[1].rpartition(".")[0]
+
+
+def _place(
+    use: Use,
+) -> tuple[str, int, int, str]:
+    return use.path, use.line, use.end_line, use.kind
 
 
 def _definition(

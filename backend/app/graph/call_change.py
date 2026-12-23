@@ -1,9 +1,6 @@
 """How a new signature breaks the calls written for the old one.
 
 Standard library only.
-
-A limit: the readers don't say which Python parameters are positional
-only, so a new name for one of those counts as a change.
 """
 
 from collections.abc import Sequence
@@ -11,8 +8,12 @@ from dataclasses import replace
 from typing import Literal
 
 from app.graph.syntax import Parameter
+from app.graph.uses import CallShape
 
 Parameters = tuple[Parameter, ...]
+
+_REST = "*"
+"""Where values go that no parameter is named for."""
 
 
 def call_change(
@@ -21,9 +22,11 @@ def call_change(
 ) -> str | None:
     """What a caller has to know, or None if every old call still fits.
 
-    Only the first thing that applies is told. A call that can be seen to
-    fit the new signature is not told apart from the others.
+    Only the first thing that applies is told. ``call_fits`` says whether
+    one call is all right as it is.
     """
+
+    old = _with_new_names(old, new, every=False)
 
     return (
         _renamed(old, new)
@@ -47,20 +50,13 @@ def change_for_callers(
     if language == "python":
         return call_change(old, new)
 
-    names = {item.name for item in new}
-    old_names = {item.name for item in old}
     rest = next(
         (index for index, item in enumerate(new) if item.kind == "args"),
         None,
     )
     seen = tuple(
-        replace(item, name=new[index].name)
-        if index < len(new)
-        and new[index].kind == item.kind
-        and item.name not in names
-        and new[index].name not in old_names
-        else item
-        for index, item in enumerate(old)
+        item
+        for index, item in enumerate(_with_new_names(old, new, every=True))
         if rest is None or index < rest or item.kind == "args"
     )
     change = call_change(seen, new)
@@ -68,11 +64,117 @@ def change_for_callers(
     return None if change is None else change.replace('"*', '"...')
 
 
+def call_fits(
+    shape: CallShape | None,
+    old: Parameters,
+    new: Parameters,
+) -> bool:
+    """Whether a call surely means the same under the new signature.
+
+    Each value has to go where it went before, and nothing required may
+    be left out. False if that can't be seen, as with ``*`` and ``**``.
+    """
+
+    if shape is None or shape.has_star or shape.has_double_star:
+        return False
+
+    after = _bound(shape, new)
+
+    if after is None:
+        return False
+
+    before = _bound(shape, old) or {}
+    old_names = _named(old)
+    new_names = _named(new)
+
+    for argument, name in after.items():
+        known = before.get(argument, name)
+
+        if known == name:
+            continue
+
+        # Given by its place, and only the name there is another one.
+        if (
+            isinstance(argument, str)
+            or _REST in {known, name}
+            or known in new_names
+            or name in old_names
+        ):
+            return False
+
+    return all(
+        name in after.values()
+        for name, item in new_names.items()
+        if item.required
+    )
+
+
+def _bound(
+    shape: CallShape,
+    parameters: Parameters,
+) -> dict[int | str, str] | None:
+    """The parameter each value of a call goes to; None if one has none."""
+
+    places = [item for item in parameters if item.kind == "positional"]
+    named = _named(parameters)
+    found: dict[int | str, str] = {}
+
+    for index in range(shape.positional):
+        if index < len(places):
+            found[index] = places[index].name
+
+        elif _has(parameters, "args"):
+            found[index] = _REST
+
+        else:
+            return None
+
+    for name in shape.keywords:
+        if name in named and not named[name].is_positional_only:
+            if name in found.values():
+                return None
+
+            found[name] = name
+
+        elif _has(parameters, "kwargs"):
+            found[name] = _REST
+
+        else:
+            return None
+
+    return found
+
+
+def _with_new_names(
+    old: Parameters,
+    new: Parameters,
+    *,
+    every: bool,
+) -> Parameters:
+    """The old parameters, by the name that is now in the same place.
+
+    Of those that no caller can name: ``every`` one, or the positional
+    only ones.
+    """
+
+    names = {item.name for item in new}
+    old_names = {item.name for item in old}
+
+    return tuple(
+        replace(item, name=new[index].name)
+        if (every or item.is_positional_only)
+        and index < len(new)
+        and new[index].kind == item.kind
+        and item.name not in names
+        and new[index].name not in old_names
+        else item
+        for index, item in enumerate(old)
+    )
+
+
 def _named(
     parameters: Parameters,
 ) -> dict[str, Parameter]:
-    """Those with a name that a caller can use."""
-
     return {
         item.name: item
         for item in parameters
@@ -85,6 +187,17 @@ def _has(
     kind: str,
 ) -> bool:
     return any(item.kind == kind for item in parameters)
+
+
+def _is_still_taken(
+    item: Parameter,
+    new: Parameters,
+) -> bool:
+    """Whether ``*args`` and ``**kwargs`` take what this one was given."""
+
+    return _has(new, "kwargs") and (
+        item.kind == "keyword" or _has(new, "args")
+    )
 
 
 def _renamed(
@@ -112,6 +225,7 @@ def _renamed(
         before.kind != after.kind
         or after.name in _named(old)
         or (after.required and not before.required)
+        or _is_still_taken(before, new)
     ):
         return None
 
@@ -138,22 +252,17 @@ def _missing(
     new: Parameters,
 ) -> str | None:
     after = _named(new)
-    has_args = _has(new, "args")
-    has_kwargs = _has(new, "kwargs")
 
     for item in old:
         if item.kind == "args":
-            if not has_args:
+            if not _has(new, "args"):
                 return f'no longer takes "*{item.name}"'
 
         elif item.kind == "kwargs":
-            if not has_kwargs:
+            if not _has(new, "kwargs"):
                 return f'no longer takes "**{item.name}"'
 
-        elif item.name not in after and not (
-            # Still taken, by name and, where that was possible, by place.
-            has_kwargs and (has_args or item.kind == "keyword")
-        ):
+        elif item.name not in after and not _is_still_taken(item, new):
             return f'no longer takes "{item.name}"'
 
     return None
@@ -172,12 +281,16 @@ def _moved(
     named = _named(new)
 
     for item in old:
-        if (
-            item.kind == "positional"
-            and item.name in named
-            and named[item.name].kind == "keyword"
-        ):
+        if item.name not in named:
+            continue
+
+        now = named[item.name]
+
+        if item.kind == "positional" and now.kind == "keyword":
             return f'"{item.name}" must now be named'
+
+        if now.is_positional_only and not item.is_positional_only:
+            return f'"{item.name}" can no longer be named'
 
     return None
 
@@ -188,7 +301,7 @@ def _places(
     """Where each value given without a name goes."""
 
     places = [
-        "*" if item.kind == "args" else item.name
+        _REST if item.kind == "args" else item.name
         for item in parameters
         if item.kind in {"positional", "args"}
     ]

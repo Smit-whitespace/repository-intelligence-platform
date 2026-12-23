@@ -5,7 +5,7 @@ Standard library only: the commit hook loads this file.
 Known limits:
 
 - A name that ``from x import *`` may bring counts as still there.
-- A name that only a ``for`` or ``with`` statement binds is not seen.
+- A name that another file puts in (``module.x = 1``) is not seen.
 """
 
 from app.graph.syntax import Definition, FileSyntax, ImportRef
@@ -68,7 +68,82 @@ def lost_names(
     return tuple(
         name
         for name in _offered_as(old, definition.qualified_name)
-        if new is None or not _offers(new, name)
+        if new is None or not offers(new, name)
+    )
+
+
+def dropped_names(
+    old: FileSyntax,
+    new: FileSyntax | None,
+) -> frozenset[str]:
+    """Names a file passed on from elsewhere and no longer offers.
+
+    Whether that matters depends on the other files: it does only if one
+    of them imports the name from here. ``*`` stands for all that an
+    ``import *`` or ``export *`` brought, whose names this file does not
+    show; ``offers`` says which of them it still has.
+    """
+
+    if new is not None and new.partly_read:
+        return frozenset()
+
+    kinds = _kinds(old)
+    names: set[str] = set()
+
+    for ref in old.imports:
+        if old.language == "typescript" and not ref.is_reexport:
+            continue
+
+        if _is_inside_a_definition(old, ref):
+            continue
+
+        if ref.name == "*" and ref.alias is None:
+            if new is None or not any(
+                (item.name, item.module, item.level)
+                == ("*", ref.module, ref.level)
+                for item in new.imports
+            ):
+                names.add("*")
+
+        else:
+            names.add(_bound_name(ref))
+
+    names.update(
+        exported for exported, local in old.exports if local not in kinds
+    )
+
+    return frozenset(
+        name
+        for name in names
+        if name not in kinds and (new is None or not offers(new, name))
+    )
+
+
+def offers(
+    syntax: FileSyntax,
+    name: str,
+) -> bool:
+    """Whether other files can import this name from the file."""
+
+    if name == "*":
+        return False
+
+    if syntax.language == "typescript":
+        return any(name == exported for exported, _ in syntax.exports) or any(
+            _passes_on(ref, name) for ref in syntax.imports if ref.is_reexport
+        )
+
+    # ``__getattr__`` answers for any name itself.
+    names = {name, "__getattr__"}
+
+    return (
+        not names.isdisjoint(syntax.other_names)
+        or any(item.qualified_name in names for item in syntax.definitions)
+        or any(
+            any(_binds(ref, item) for item in names)
+            and not _is_inside_a_definition(syntax, ref)
+            for ref in syntax.imports
+        )
     )
 
 
@@ -97,26 +172,6 @@ def _offered_as(
     )
 
 
-def _offers(
-    syntax: FileSyntax,
-    name: str,
-) -> bool:
-    """Whether other files can import this name from the file."""
-
-    if syntax.language == "typescript":
-        return any(name == exported for exported, _ in syntax.exports) or any(
-            _passes_on(ref, name) for ref in syntax.imports if ref.is_reexport
-        )
-
-    return any(
-        item.qualified_name in {name, "__getattr__"}
-        for item in syntax.definitions
-    ) or any(
-        _binds(ref, name) and not _is_inside_a_definition(syntax, ref)
-        for ref in syntax.imports
-    )
-
-
 def _passes_on(
     ref: ImportRef,
     name: str,
@@ -134,7 +189,13 @@ def _binds(
     if ref.name == "*":
         return not name.startswith("_")
 
-    return (ref.alias or ref.name or ref.module.partition(".")[0]) == name
+    return _bound_name(ref) == name
+
+
+def _bound_name(
+    ref: ImportRef,
+) -> str:
+    return ref.alias or ref.name or ref.module.partition(".")[0]
 
 
 def _is_inside_a_definition(

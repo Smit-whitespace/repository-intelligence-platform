@@ -2,11 +2,12 @@
 
 import pytest
 
-from app.graph.call_change import call_change, change_for_callers
+from app.graph.call_change import call_change, call_fits, change_for_callers
 from app.graph.impact import call_change as from_impact
 from app.graph.python_reader import read_python
 from app.graph.syntax import Parameter
 from app.graph.typescript_reader import read_typescript
+from app.graph.uses import CallShape
 
 ORDER = "takes its arguments in a different order"
 
@@ -55,6 +56,15 @@ def typescript(parameters: str) -> tuple[Parameter, ...]:
         ("a, b=1", "*args, **kwargs", None),
         ("a, *, b=1", "a, **rest", None),
         ("a, b=1", "a, **rest", 'no longer takes "b"'),
+        # The old name is still taken, by **rest.
+        ("a, *, b=1, **rest", "a, *, c=1, **rest", None),
+        ("a, *, b, **rest", "a, *, c, **rest", 'now requires "c"'),
+        ("a, b=1, **rest", "a, c=1, **rest", '"b" is now called "c"'),
+        ("a, b", "a, /, b", '"a" can no longer be named'),
+        ("a, b, /", "c, d, /", None),
+        ("a, /, b", "c, /, b, d", 'now requires "d"'),
+        ("a, /", "a", None),
+        ("a, b, /", "b, a, /", ORDER),
         # The first rule that applies wins.
         ("a, b, c", "c, b, d, e", 'now requires "d"'),
     ],
@@ -89,3 +99,65 @@ def test_names_mean_nothing_to_a_typescript_caller(
         change_for_callers(typescript(old), typescript(new), "typescript")
         == change
     )
+
+
+@pytest.mark.parametrize(
+    ("old", "new", "positional", "keywords", "fits"),
+    [
+        # A required one is given, or not.
+        ("a", "a, b", 1, "", False),
+        ("a", "a, b", 2, "", True),
+        ("a", "a, b", 1, "b", True),
+        ("a, b=1", "a, b", 1, "", False),
+        ("a, b=1", "a, b", 1, "b", True),
+        # A dropped one.
+        ("a, b=1", "a", 1, "", True),
+        ("a, b=1", "a", 2, "", False),
+        ("a, b=1", "a", 1, "b", False),
+        ("a, *rest", "a", 1, "", True),
+        ("a, *rest", "a", 3, "", False),
+        ("a, **rest", "a", 1, "", True),
+        ("a, **rest", "a", 1, "c", False),
+        # Another name.
+        ("a, b", "a, c", 2, "", True),
+        ("a, b", "a, c", 1, "b", False),
+        ("a, b", "a, c", 1, "c", True),
+        # Another order.
+        ("a, b", "b, a", 0, "a b", True),
+        ("a, b", "b, a", 1, "b", False),
+        ("a, b", "b, a", 2, "", False),
+        ("a, b=1", "a, c=1, b=1", 1, "b", True),
+        ("a, b=1", "a, c=1, b=1", 2, "", False),
+        ("a, *rest", "a, b=1, *rest", 1, "", True),
+        ("a, *rest", "a, b=1, *rest", 2, "", False),
+        # By name only, or never by name.
+        ("a, b", "a, *, b", 1, "b", True),
+        ("a, b", "a, *, b", 2, "", False),
+        ("a, b", "a, /, b", 1, "b", True),
+        ("a, b", "a, /, b", 0, "a b", False),
+    ],
+)
+def test_a_call_that_means_the_same(
+    old: str,
+    new: str,
+    positional: int,
+    keywords: str,
+    fits: bool,
+) -> None:
+    shape = CallShape(positional, frozenset(keywords.split()))
+
+    assert call_fits(shape, python(old), python(new)) is fits
+
+
+@pytest.mark.parametrize(
+    "shape",
+    [
+        None,
+        CallShape(2, has_star=True),
+        CallShape(2, has_double_star=True),
+    ],
+)
+def test_a_call_that_hides_something_is_never_sure(
+    shape: CallShape | None,
+) -> None:
+    assert not call_fits(shape, python("a"), python("a, b"))

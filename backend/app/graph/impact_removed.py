@@ -7,16 +7,17 @@ place found that way counts only if it leads nowhere else now.
 
 Known limits:
 
-- A removed method is left out if its class may inherit one of that name
-  from outside the project, and always in TypeScript, where the bases of
-  a class are not known.
-- A name that a file only passed on is seen only if that file is gone.
+- A removed method is left out if its class may still have one of that
+  name unseen, and always in TypeScript, where the bases of a class are
+  not known.
+- An ordinary Python module that no longer has an ``import *``: the
+  names it brought are not known. In an ``__init__.py`` they are.
 - An importer that reaches a TypeScript name by another name, through a
   file that renames it, is not found. The file that renames it is.
 """
 
-from collections.abc import Iterator, Mapping
-from dataclasses import dataclass, replace
+from collections.abc import Collection, Iterator, Mapping
+from dataclasses import dataclass, field, replace
 
 from app.graph.edges import ImportEdge
 from app.graph.impact_project import (
@@ -24,10 +25,15 @@ from app.graph.impact_project import (
     Edges,
     Project,
     module_name,
+    module_word,
     same_module,
 )
-from app.graph.removed import lost_names, removed_definitions
-from app.graph.snapshot import Snapshot
+from app.graph.removed import (
+    dropped_names,
+    lost_names,
+    offers,
+    removed_definitions,
+)
 from app.graph.syntax import Definition, FileSyntax
 from app.graph.uses import Use
 
@@ -43,28 +49,37 @@ class _Lost:
     old: FileSyntax
     new: FileSyntax | None
     definitions: tuple[Definition, ...]
+    # Name -> the imports of one the file only passed on.
+    dropped: Mapping[str, tuple[Use, ...]] = field(default_factory=dict)
+
+    def words(
+        self,
+    ) -> set[str]:
+        """What a file has to say to use any of it."""
+
+        words = set(self.dropped)
+
+        for item in self.definitions:
+            if "." in item.qualified_name:
+                words.add(item.name)
+
+            else:
+                words.update(
+                    module_word(self.path) if name == "default" else name
+                    for name in lost_names(self.old, self.new, item)
+                )
+
+        return words
 
 
 def removed_and_used(
     project: Project,
 ) -> list[Affected]:
-    lost = _lost_files(project)
-    gone = [file for file in lost if file.new is None]
-    edges_now = Edges(project, project.now)
+    edges = Edges(project)
     found: list[Affected] = []
 
-    # A file that is gone hides no other, so one graph is enough for all.
-    # Of the others, one may use what the other lost: each is asked about
-    # alone, with the new text of the rest.
-    groups = [gone] if gone else []
-    groups += [
-        [file]
-        for file in lost
-        if file.new is not None and _is_mentioned(project, file)
-    ]
-
-    for group in groups:
-        search = _Search(project, group, edges_now)
+    for group in _groups(project, _lost_files(project, edges)):
+        search = _Search(project, group, edges)
 
         for file in group:
             found.extend(search.affected(file))
@@ -72,8 +87,52 @@ def removed_and_used(
     return found
 
 
+def _groups(
+    project: Project,
+    lost: list[_Lost],
+) -> list[list[_Lost]]:
+    """Files that can be asked about together, each group in one join.
+
+    With the old text of a file its new text is out of sight. So a file
+    that says a name another one lost is asked about apart from it. So is
+    one that lost a method: an object can come from any file, and what
+    that gives has to be read in its new text. Files that are gone hide
+    nothing.
+    """
+
+    gone = [file for file in lost if file.new is None]
+    groups = [gone] if gone else []
+    shared: list[tuple[list[_Lost], set[str]]] = []
+
+    for file in lost:
+        words = file.words()
+
+        if file.new is None or not project.users(words) - {file.at}:
+            continue
+
+        if any("." in item.qualified_name for item in file.definitions):
+            groups.append([file])
+
+            continue
+
+        for group, group_words in shared:
+            if group_words.isdisjoint(project.words(file.at)) and all(
+                words.isdisjoint(project.words(other.at)) for other in group
+            ):
+                group.append(file)
+                group_words |= words
+
+                break
+
+        else:
+            shared.append(([file], words))
+
+    return groups + [group for group, _ in shared]
+
+
 def _lost_files(
     project: Project,
+    edges: Edges,
 ) -> list[_Lost]:
     found: list[_Lost] = []
 
@@ -101,8 +160,15 @@ def _lost_files(
             if _can_be_told(project, at, old, item)
         )
 
-        if new is None or definitions:
-            found.append(_Lost(path, at, old, new, definitions))
+        # Of a file that is gone, every import is looked at anyway.
+        dropped = (
+            {}
+            if new is None
+            else _dropped(project, at, old, new, edges)
+        )
+
+        if new is None or definitions or dropped:
+            found.append(_Lost(path, at, old, new, definitions, dropped))
 
     return found
 
@@ -129,41 +195,50 @@ def _can_be_told(
     if kind != "class":
         return True
 
-    return old.language == "python" and not project.may_inherit(at, owner)
+    return old.language == "python" and not project.python.may_have(at, owner, name)
 
 
-def _is_mentioned(
+def _dropped(
     project: Project,
-    file: _Lost,
-) -> bool:
-    """A quick look, to save a graph for names that nobody uses."""
+    at: str,
+    old: FileSyntax,
+    new: FileSyntax,
+    edges: Edges,
+) -> dict[str, tuple[Use, ...]]:
+    """Names a file no longer passes on, with the imports of them."""
 
-    words = set()
+    names = dropped_names(old, new)
 
-    for item in file.definitions:
-        words.update(_words(file, item))
+    if not names:
+        return {}
 
-    return any(
-        word in text
-        for path, text in project.index.items()
-        if path != file.at
-        for word in words
-    )
+    has_star = "*" in names
+    # Of a star the names are not known, so every import is looked at.
+    paths = project.index if has_star else project.users(names)
+    before = Edges(project, {at: replace(old, path=at)})
+    found: dict[str, list[Use]] = {}
 
+    for path in sorted(paths):
+        for edge in edges.of(path):
+            name = edge.name
 
-def _words(
-    file: _Lost,
-    definition: Definition,
-) -> set[str]:
-    """What a file has to contain to use a definition."""
+            if (
+                edge.target != at
+                or name is None
+                or project.is_allowed_to_fail(path, edge.line)
+            ):
+                continue
 
-    if "." in definition.qualified_name:
-        return {definition.name}
+            if name in names or (
+                has_star
+                and name != "*"
+                and not offers(new, name)
+                # The star led to a file that has it.
+                and before.targets(edge) - edges.targets(edge)
+            ):
+                found.setdefault(name, []).append(_import(edge, name))
 
-    return {
-        module_name(file.path) if name == "default" else name
-        for name in lost_names(file.old, file.new, definition)
-    }
+    return {name: tuple(uses) for name, uses in found.items()}
 
 
 class _Search:
@@ -179,10 +254,14 @@ class _Search:
         self._old = {
             file.at: replace(file.old, path=file.at) for file in files
         }
-        self._before: Snapshot = project.with_old(
+        self._users = project.users(
+            {word for file in files for word in file.words()},
+        ).difference(self._old)
+        self._before = project.uses_with_old(
             {file.at: project.old_text(file.path) for file in files},
+            self._users,
         )
-        self._edges_before = Edges(project, self._before, self._old)
+        self._edges_before = Edges(project, self._old)
         self._edges_now = edges_now
         # Path -> what its places name in the staged version.
         self._named_now: dict[str, set[tuple[int, int, str, str]]] = {}
@@ -195,7 +274,7 @@ class _Search:
         covered: set[str] = set()
 
         for item in file.definitions:
-            uses = self._uses(file, item)
+            uses = self._without_guarded(self._uses(file, item), modules)
             covered.update(use.path for use in uses)
 
             if uses:
@@ -208,8 +287,20 @@ class _Search:
                     called_by=item.called_by,
                 )
 
+        for name, imports in file.dropped.items():
+            yield Affected(
+                path=file.path,
+                name=name,
+                what=_REMOVED,
+                uses=(*imports, *self._uses_after(imports)),
+                is_removed=True,
+            )
+
         others = tuple(
-            use for path, use in modules.items() if path not in covered
+            use
+            for path, use in modules.items()
+            if path not in covered
+            and not self._project.is_allowed_to_fail(path, use.line)
         )
 
         if others:
@@ -229,11 +320,8 @@ class _Search:
         name = definition.qualified_name
         found = {
             use: None
-            for use in self._before.uses_of((file.at, name))
-            # Through another class: that one still has the method.
-            if use.through is None
-            and use.path not in self._old
-            and not self._leads_elsewhere(use)
+            for use in self._before.get((file.at, name), ())
+            if use.path not in self._old and not self._leads_elsewhere(use)
         }
 
         if file.old.language == "typescript" and "." not in name:
@@ -242,6 +330,48 @@ class _Search:
             )
 
         return list(found)
+
+    def _without_guarded(
+        self,
+        uses: list[Use],
+        modules: Mapping[str, Use],
+    ) -> list[Use]:
+        """Leave out files that go on without the import they have."""
+
+        lines: dict[str, set[int]] = {}
+
+        for use in (*uses, *modules.values()):
+            if use.kind == "import":
+                lines.setdefault(use.path, set()).add(use.line)
+
+        guarded = {
+            path
+            for path, found in lines.items()
+            if all(self._project.is_allowed_to_fail(path, line) for line in found)
+        }
+
+        return [use for use in uses if use.path not in guarded]
+
+    def _uses_after(
+        self,
+        imports: Collection[Use],
+    ) -> Iterator[Use]:
+        """What files do with a name that they imported on these lines."""
+
+        lines = {(use.path, use.line) for use in imports}
+
+        for uses in self._before.values():
+            paths = {
+                use.path
+                for use in uses
+                if use.kind == "import" and (use.path, use.line) in lines
+            }
+
+            yield from (
+                use
+                for use in uses
+                if use.path in paths and use.kind != "import"
+            )
 
     def _leads_elsewhere(
         self,
@@ -263,12 +393,10 @@ class _Search:
     ) -> Iterator[Use]:
         names = lost_names(file.old, file.new, definition)
 
-        for path, edge in self._edges_to(file, _words(file, definition)):
+        for edge in self._edges_to(file, self._users):
             if edge.name in names and not any(
-                other.target != file.at
-                and self._defines(other.target, edge.name)
-                for other in self._edges_now.of(path)
-                if (other.line, other.name) == (edge.line, edge.name)
+                target != file.at and self._defines(target, edge.name)
+                for target in self._edges_now.targets(edge)
             ):
                 yield _import(edge, definition.qualified_name)
 
@@ -296,29 +424,22 @@ class _Search:
         """The first import of a file that is gone, in each other file."""
 
         found: dict[str, Use] = {}
+        users = self._project.users({module_word(file.path)})
 
-        for path, edge in self._edges_to(file, {module_name(file.path)}):
-            if path not in found and self._is_broken(file, path, edge):
-                found[path] = _import(edge, "")
+        for edge in self._edges_to(file, users):
+            if edge.path not in found and self._is_broken(file, edge):
+                found[edge.path] = _import(edge, "")
 
         return found
 
     def _is_broken(
         self,
         file: _Lost,
-        path: str,
         edge: ImportEdge,
     ) -> bool:
         """Whether the import itself reaches the file that is gone."""
 
-        def targets(edges: Edges) -> set[str]:
-            return {
-                item.target
-                for item in edges.of(path)
-                if (item.line, item.name) == (edge.line, edge.name)
-            }
-
-        now = targets(self._edges_now)
+        now = self._edges_now.targets(edge)
 
         if not now:
             # A folder can be imported without its __init__.py.
@@ -331,22 +452,22 @@ class _Search:
             )
 
         # Reached through another file, or the module is elsewhere now.
-        return not now <= targets(self._edges_before) and not any(
+        return not now <= self._edges_before.targets(edge) and not any(
             module_name(target) == module_name(file.path) for target in now
         )
 
     def _edges_to(
         self,
         file: _Lost,
-        words: set[str],
-    ) -> Iterator[tuple[str, ImportEdge]]:
-        """The imports that reach a file, in files with one of the words."""
+        users: Collection[str],
+    ) -> Iterator[ImportEdge]:
+        """The imports in these files that reach a file."""
 
-        for path, text in sorted(self._project.index.items()):
-            if path not in self._old and any(word in text for word in words):
+        for path in sorted(users):
+            if path not in self._old:
                 for edge in self._edges_before.of(path):
                     if edge.target == file.at:
-                        yield path, edge
+                        yield edge
 
 
 def _place(

@@ -12,7 +12,6 @@ The lists can miss a place and say so in ``missing``, ``not_read``,
 from collections.abc import Collection, Iterable, Mapping
 from dataclasses import dataclass
 
-from app.graph.aliases import Aliases
 from app.graph.call_change import call_change
 from app.graph.edges import NotFollowed
 from app.graph.impact_calls import changed_calls
@@ -86,21 +85,16 @@ def find_impact(
     readings: Readings,
     *,
     not_read: Collection[str] = (),
-    aliases: Aliases | None = None,
     places_per_item: int | None = PLACES_PER_ITEM,
     deadline: float | None = None,
 ) -> Impact:
     """Find the uses of what changed that this change did not touch.
 
     ``head`` has the old text of the changed files and ``index`` the
-    staged text of every source file. ``unstaged`` has the staged lines
-    that the working copy changes. ``not_read`` are source files without
-    a text, ``aliases`` the import names TypeScript configuration gives,
-    and ``deadline`` is a ``time.monotonic()``. ``places_per_item=None``
-    lists every place.
-
-    A call that can be seen to fit the new signature is listed like any
-    other.
+    staged text of every source file and of tsconfig.json files.
+    ``unstaged`` has the staged lines that the working copy changes,
+    ``not_read`` source files without a text, and ``deadline`` is a
+    ``time.monotonic()``. ``places_per_item=None`` lists every place.
     """
 
     project = Project(
@@ -109,7 +103,6 @@ def find_impact(
         changed,
         readings,
         not_read=not_read,
-        aliases=aliases,
         deadline=deadline,
     )
     removed = removed_and_used(project)
@@ -156,22 +149,35 @@ class _Places:
         self._unstaged = unstaged
         self._limit = limit
 
+    def _is_updated(
+        self,
+        use: Use,
+    ) -> bool:
+        return _touches(use, self._added.get(use.path, frozenset()))
+
     def item(
         self,
         affected: Affected,
         *,
         count_updated: bool = True,
     ) -> ImpactItem:
+        uses = [
+            use
+            for use in affected.uses
+            if use not in affected.fitting or self._is_updated(use)
+        ]
         found = (
-            _one_per_file(affected.uses)
+            _one_per_file(uses)
             if affected.is_removed
-            else _one_per_line(affected.uses)
+            else _one_per_line(uses)
         )
         waiting = [
             (use, more)
             for use, more in found
-            if not count_updated
-            or not _touches(use, self._added.get(use.path, frozenset()))
+            # What still names something that is gone is not updated.
+            if affected.is_removed
+            or not count_updated
+            or not self._is_updated(use)
         ]
         shown = waiting[: self._limit]
 
@@ -279,6 +285,7 @@ def _in_order(
                 pair[1].path,
                 pair[1].name,
                 pair[1].what,
+                pair[1].through or "",
             ),
         )
     )

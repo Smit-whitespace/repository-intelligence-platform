@@ -8,7 +8,11 @@ from pathlib import Path
 import pytest
 
 from app.graph.python_reader import read_python
-from app.graph.removed import lost_names, removed_definitions
+from app.graph.removed import (
+    dropped_names,
+    lost_names,
+    removed_definitions,
+)
 from app.graph.syntax import FileSyntax
 from app.graph.typescript_reader import read_typescript
 
@@ -82,6 +86,21 @@ def test_a_file_that_is_gone_loses_all_its_top_level_names() -> None:
             OLD.replace("def run(): ...", "def __getattr__(name): ..."),
             [],
         ),
+        (
+            OLD.replace("def run(): ...", "from app.b import __getattr__"),
+            [],
+        ),
+        # Bound in another way.
+        (OLD.replace("def run(): ...", "for run in range(3): ..."), []),
+        (OLD.replace("def run(): ...", "while x:\n    def run(): ..."), []),
+        (OLD.replace("def run(): ...", "with x as (run, b): ..."), []),
+        (OLD.replace("def run(): ...", "print(run := 1)"), []),
+        (OLD.replace("def run(): ...", "[run := y for y in z]"), []),
+        (
+            OLD.replace("def run(): ...", "def go():\n    global run\n    run = 1"),
+            [],
+        ),
+        (OLD.replace("def run(): ...", "def go():\n    run = 1"), ["run"]),
         (OLD.replace("    def stop(self): ...", ""), ["Service.stop"]),
         (OLD.replace("class Options: ...", ""), ["Service.Options"]),
         (OLD.replace("class Service", "class Chat"), ["Service"]),
@@ -168,6 +187,57 @@ def test_the_names_that_others_import_it_by() -> None:
     [limit, *_] = python(OLD).definitions
 
     assert lost_names(python(OLD), None, limit) == ("LIMIT",)
+
+
+@pytest.mark.parametrize(
+    ("old", "new", "names"),
+    [
+        ("from app.b import x, y as z\nimport os.path", "", {"x", "z", "os"}),
+        ("from app.b import x", "from app.c import x", set()),
+        ("from app.b import x", "def x(): ...", set()),
+        ("from app.b import x", "from app.c import *", set()),
+        ("from app.b import *", "", {"*"}),
+        ("from app.b import *", "from app.b import *", set()),
+        # Only the function had it.
+        ("def f():\n    from app.b import x", "", set()),
+        # ``removed_definitions`` tells of that.
+        ("def x(): ...", "", set()),
+        ("from app.b import x\ndef x(): ...", "", set()),
+    ],
+)
+def test_names_a_python_file_no_longer_passes_on(
+    old: str,
+    new: str,
+    names: set[str],
+) -> None:
+    assert dropped_names(python(old), python(new)) == names
+
+
+@pytest.mark.parametrize(
+    ("old", "new", "names"),
+    [
+        ('export { x, y as z } from "./b";', "", {"x", "z"}),
+        ('export * as n from "./b";', "", {"n"}),
+        ('export * from "./b";', "", {"*"}),
+        ('import { x } from "./b"; export { x as y };', "", {"y"}),
+        ('import { x } from "./b";', "", set()),
+        ('export { x } from "./b";', "export const x = 1;", set()),
+        ("export const x = 1;", "", set()),
+    ],
+)
+def test_names_a_typescript_file_no_longer_passes_on(
+    old: str,
+    new: str,
+    names: set[str],
+) -> None:
+    assert dropped_names(typescript(old), typescript(new)) == names
+
+
+def test_names_passed_on_by_a_file_that_is_gone_or_partly_read() -> None:
+    old = python("from app.b import x")
+
+    assert dropped_names(old, None) == {"x"}
+    assert dropped_names(old, replace(python(""), partly_read=True)) == set()
 
 
 def test_the_commit_hook_can_load_it() -> None:

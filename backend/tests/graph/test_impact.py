@@ -16,6 +16,7 @@ from app.graph.impact import (
     ImpactPlace,
     find_impact,
 )
+from app.graph.impact_project import Project
 from app.graph.resolver import NotFollowed
 from app.graph.snapshot import Readings
 
@@ -282,8 +283,11 @@ def test_two_files_that_lose_names_the_other_uses() -> None:
         },
     )
 
-    # The import of ``one`` is a new line, so it counts as updated.
-    assert shown(impact.items) == [("two", "was removed", ["app/a.py:4"])]
+    # Both imports are new lines, and still name what is gone.
+    assert shown(impact.items) == [
+        ("one", "was removed", ["app/b.py:1"]),
+        ("two", "was removed", ["app/a.py:4"]),
+    ]
 
 
 def moved(user: str, **files: str) -> Impact:
@@ -468,6 +472,94 @@ def test_a_removed_method_that_a_base_still_has() -> None:
     assert shown(impact.items) == [("One.go", "was removed", ["app/b.py:4"])]
 
 
+GO = "class A{}:\n    def go(self): ...\n"
+
+
+@pytest.mark.parametrize(
+    "new",
+    [
+        "class A:\n    def __init__(self):\n        self.go = 1\n",
+        "@dataclass\nclass A:\n    go: int = 1\n",
+        "class A:\n    go = property(lambda self: 1)\n",
+        "class A:\n    go: object\n",
+        "class A:\n    go, b = 1, 2\n",
+        "class A:\n    from app.other import go\n",
+        "class A:\n    def run(self): ...\n    go = run\n",
+        "class A:\n    def __getattr__(self, name): ...\n",
+        "class A:\n    def __getattribute__(self, name): ...\n",
+        "@register\nclass A:\n    x = 1\n",
+        "class A(metaclass=Meta):\n    x = 1\n",
+        # The same, one class further up.
+        "class A(Base):\n    x = 1\n",
+        "class A(Open):\n    x = 1\n",
+        "class A(Made):\n    x = 1\n",
+    ],
+)
+def test_a_method_that_the_class_may_still_have(new: str) -> None:
+    top = (
+        "from dataclasses import dataclass\n"
+        "from x import Meta, register\n\n"
+        "class Base:\n    def __init__(self):\n        self.go = 1\n\n"
+        "class Open:\n    def __getattr__(self, name): ...\n\n"
+        "class Made(metaclass=Meta): ...\n\n"
+    )
+    before = {
+        "app/a.py": top + GO.format(""),
+        "app/other.py": "def go(self): ...\n",
+        "app/b.py": "from app.a import A\n\nA().go()\n",
+    }
+
+    assert impact_of(before, {"app/a.py": top + new}).items == ()
+
+    # The same class without any of it has lost the method.
+    gone = impact_of(before, {"app/a.py": top + "class A:\n    x = 1\n"})
+
+    assert [item.name for item in gone.items] == ["A.go"]
+
+
+@pytest.mark.parametrize(
+    "old",
+    [
+        "@attr.s(auto_attribs=True)\nclass A:\n    a: int\n",
+        "@with_constructor\nclass A: ...\n",
+        "class A(metaclass=Meta): ...\n",
+        "class A:\n    __init__ = make()\n",
+    ],
+)
+def test_a_constructor_that_something_else_made(old: str) -> None:
+    top = "import attr\nfrom x import Meta, make, with_constructor\n"
+    impact = impact_of(
+        {
+            "app/a.py": top + old,
+            "app/b.py": "from app.a import A\nA(1)\n",
+        },
+        {"app/a.py": top + "class A:\n    def __init__(self, a): ...\n"},
+    )
+
+    assert impact.items == ()
+
+
+def test_an_import_that_may_fail_is_not_broken() -> None:
+    user = (
+        "try:\n    from app.tokens import count\n"
+        "except {}:\n    count = None\n\ncount(1)\n"
+    )
+    impact = impact_of(
+        {
+            "app/tokens.py": TOKENS,
+            "app/a.py": user.format("ImportError"),
+            "app/b.py": user.format("(KeyError, ModuleNotFoundError)"),
+            "app/c.py": user.format("KeyError"),
+            "app/d.py": "try:\n    import app.tokens\nexcept: ...\n",
+        },
+        {"app/tokens.py": None},
+    )
+
+    assert shown(impact.items) == [
+        ("count", "was removed", ["app/c.py:2"]),
+    ]
+
+
 def test_a_changed_body_is_only_counted() -> None:
     impact = impact_of(
         {
@@ -550,24 +642,27 @@ def test_a_route_names_its_decorator() -> None:
     assert impact.items[0].called_by == "@router.post"
 
 
-def test_a_class_named_as_a_base() -> None:
+def test_a_class_below_is_no_call_of_the_constructor() -> None:
     base = "class Base:\n    def __init__(self, a{}): ...\n"
     users = (
         "from app.base import Base\n\n"
         "class One(Base): ...\n\n"
         "class Two(Base):\n"
         "    def __init__(self):\n"
-        "        super().__init__(1)\n"
+        "        super().__init__(1)\n\n"
+        "One(1)\n"
     )
-    impact = impact_of(
-        {"app/base.py": base.format(""), "app/users.py": users},
-        {"app/base.py": base.format(", b")},
-    )
+    before = {"app/base.py": base.format(""), "app/users.py": users}
+    impact = impact_of(before, {"app/base.py": base.format(", b")})
 
-    # ``Two`` passes the arguments on line 7, not on line 5.
     assert shown(impact.items) == [
-        ("Base(...)", 'now requires "b"', ["app/users.py:3", "app/users.py:7"]),
+        ("Base(...)", 'now requires "b"', ["app/users.py:7", "app/users.py:9"]),
     ]
+
+    # A class that is gone is one.
+    gone = impact_of(before, {"app/base.py": "x = 1\n"})
+
+    assert gone.items[0].places[0].more_uses == 2
 
 
 @pytest.mark.parametrize(
@@ -595,6 +690,276 @@ def test_a_constructor_that_was_not_there(
 
     assert [item.what for item in impact.items] == (
         [f'now requires "{what}"'] if what else []
+    )
+
+
+@pytest.mark.parametrize(
+    ("old", "new", "calls", "lines"),
+    [
+        ("a", "a, b", ["f(1)", "f(1, 2)", "f(1, b=2)", "f(*x)"], [2, 5]),
+        ("a, b=1", "a", ["f(1)", "f(1, 2)", "f(1, b=2)", "f(1, **x)"], [3, 4, 5]),
+        ("a, b", "a, c", ["f(1, 2)", "f(1, b=2)"], [3]),
+        ("a, b", "b, a", ["f(1, 2)", "f(b=1, a=2)"], [2]),
+        ("a, b", "a, /, b", ["f(1, 2)", "f(a=1, b=2)"], [3]),
+        # One name for it, and one call that is not seen.
+        ("a", "a, b", ["f(1, 2); f(1)"], [2]),
+    ],
+)
+def test_calls_that_fit_are_not_listed(
+    old: str,
+    new: str,
+    calls: list[str],
+    lines: list[int],
+) -> None:
+    impact = impact_of(
+        {
+            "app/f.py": f"def f({old}): ...\n",
+            "app/a.py": "from app.f import f\n" + "\n".join(calls),
+        },
+        {"app/f.py": f"def f({new}): ...\n"},
+    )
+
+    assert [
+        place.line for item in impact.items for place in item.places
+    ] == lines
+
+
+@pytest.mark.parametrize("package", ["app/__init__.py", "app/front.py"])
+@pytest.mark.parametrize(
+    "offered",
+    [
+        "from app.tokens import count\n",
+        "from app.tokens import number as count\n",
+    ],
+)
+def test_a_name_that_a_file_no_longer_passes_on(
+    package: str,
+    offered: str,
+) -> None:
+    module = "app" if package == "app/__init__.py" else "app.front"
+    before = {
+        package: "import os\n" + offered,
+        "app/tokens.py": TOKENS + "\nnumber = count\n",
+        "app/user.py": f"from {module} import count\n\ncount(1)\n",
+        "app/a.py": USER,
+        "app/b.py": f"import {module}\nfrom {module} import other\n",
+    }
+    impact = impact_of(before, {package: "x = 1\n"})
+
+    assert [
+        (item.path, *entry)
+        for item, entry in zip(impact.items, shown(impact.items), strict=True)
+    ] == [(package, "count", "was removed", ["app/user.py:1"])]
+    assert impact.items[0].places[0].is_import
+
+
+def test_a_name_that_is_still_passed_on_or_that_nobody_imported() -> None:
+    before = {
+        "app/__init__.py": (
+            "from app import tokens\nfrom app.tokens import count, cut\n"
+        ),
+        "app/tokens.py": TOKENS,
+        # The module itself is still there.
+        "app/user.py": "from app import tokens\nfrom app import cut\n",
+    }
+
+    for new in ("from app.tokens import cut\n", "from app.tokens import *\n"):
+        assert impact_of(before, {"app/__init__.py": new}).items == ()
+
+
+def test_all_names_that_a_package_no_longer_passes_on() -> None:
+    impact = impact_of(
+        {
+            "app/__init__.py": "from app.tokens import *\n",
+            "app/tokens.py": TOKENS,
+            "app/user.py": "from app import count\nfrom app import never\n",
+        },
+        {"app/__init__.py": ""},
+    )
+
+    assert shown(impact.items) == [("count", "was removed", ["app/user.py:1"])]
+
+
+@pytest.mark.parametrize(
+    "offered",
+    [
+        'export { run } from "./a";\n',
+        'export * from "./a";\n',
+        'import { run } from "./a";\nexport { run };\n',
+    ],
+)
+@pytest.mark.parametrize("file", ["index", "front"])
+def test_a_typescript_name_that_is_no_longer_passed_on(
+    file: str,
+    offered: str,
+) -> None:
+    before = {
+        "src/a.ts": TS,
+        f"src/{file}.ts": offered,
+        "src/b.ts": f'import {{ run }} from "./{file}";\n',
+        "src/c.ts": 'import { run } from "./a";\n',
+    }
+    impact = impact_of(before, {f"src/{file}.ts": "export const x = 1;\n"})
+
+    assert shown(impact.items) == [("run", "was removed", ["src/b.ts:1"])]
+
+
+def test_files_that_lost_names_are_asked_about_together(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    joined: list[int] = []
+    uses_with_old = Project.uses_with_old
+
+    def counted(self: Project, old: Any, *rest: Any) -> Any:
+        joined.append(len(old))
+
+        return uses_with_old(self, old, *rest)
+
+    monkeypatch.setattr(Project, "uses_with_old", counted)
+
+    before = {
+        **{f"app/m{n}.py": f"def lost{n}(): ...\n" for n in range(13)},
+        "app/user.py": "".join(
+            f"from app.m{n} import lost{n}\n" for n in range(13)
+        ),
+    }
+    change = {f"app/m{n}.py": "x = 1\n" for n in range(13)}
+    impact = impact_of(before, change)
+
+    assert joined == [13]
+    assert len(impact.items) == 13
+
+    # One of them uses what another one lost.
+    joined.clear()
+    change["app/m1.py"] = "from app.m2 import lost2\n"
+    impact = impact_of(before, change)
+
+    assert sorted(joined) == [1, 12]
+    assert [
+        place.path
+        for item in impact.items
+        if item.name == "lost2"
+        for place in item.places
+    ] == ["app/m1.py", "app/user.py"]
+
+
+def test_a_name_used_by_another_name() -> None:
+    impact = impact_of(
+        {
+            "app/tokens.py": TOKENS,
+            "app/mid.py": "from app.tokens import count as number\n",
+            "app/user.py": "from app.mid import number\n\nnumber(1)\n",
+        },
+        {"app/tokens.py": "def cut(text): ...\n"},
+    )
+
+    assert shown(impact.items) == [
+        ("count", "was removed", ["app/mid.py:1", "app/user.py:1"]),
+    ]
+
+
+def test_a_method_followed_through_a_file_that_changed_too() -> None:
+    """What a file gives is asked of its new text, not of its old one."""
+
+    before = {
+        "app/a.py": "class A:\n    def go(self): ...\n    x = 1\n",
+        "app/b.py": "from app.a import A\n\ndef make() -> A: ...\n\ndef old(): ...\n",
+        "app/user.py": "from app.b import make, old\n\nmake().go()\n",
+    }
+    impact = impact_of(
+        before,
+        {
+            "app/a.py": "class A:\n    x = 1\n",
+            "app/b.py": "from x import B\n\ndef make() -> B: ...\n",
+        },
+    )
+
+    assert [item.name for item in impact.items] == ["old"]
+
+
+def test_through_does_not_depend_on_the_order_of_the_files() -> None:
+    before = {
+        "app/base.py": (
+            "class Base:\n    def go(self): ...\n\n"
+            "def run(x: Base):\n    x.go()\n"
+        ),
+        **{
+            f"app/{name}.py": (
+                f"from app.base import Base\n\nclass {name.upper()}(Base):\n"
+                "    def go(self): ...\n"
+            )
+            for name in "abc"
+        },
+    }
+    change = {
+        f"app/{name}.py": before[f"app/{name}.py"].replace("self", "self, x")
+        for name in "abc"
+    }
+    results = [
+        impact_of(before, dict(items))
+        for items in (list(change.items()), list(change.items())[::-1])
+    ]
+
+    assert results[0].items == results[1].items
+    assert [(item.name, item.through) for item in results[0].items] == [
+        ("Base.go", "A"),
+    ]
+
+
+@pytest.mark.parametrize(
+    ("old", "new", "use", "what"),
+    [
+        ("def f(a): ...", "class f:\n    def __init__(self, a, b): ...", "f(1)", 'now requires "b"'),
+        ("def f(a): ...", "class f:\n    def __init__(self, a): ...", "f(1)", None),
+        (
+            "class f:\n    def __init__(self, a): ...",
+            "def f(a, b): ...",
+            "f(1)",
+            'now requires "b"',
+        ),
+        (
+            "class A:\n    def f(self): ...",
+            "class A:\n    @property\n    def f(self): ...",
+            "A().f()",
+            "is now a property",
+        ),
+        (
+            "class A:\n    @property\n    def f(self): ...",
+            "class A:\n    def f(self): ...",
+            "A().f",
+            "is now a method",
+        ),
+        (
+            "class B:\n    def __init__(self, x, y): ...\n"
+            "class A(B):\n    def __init__(self, x): ...",
+            "class B:\n    def __init__(self, x, y): ...\nclass A(B): ...",
+            "A(1)",
+            'now requires "y"',
+        ),
+        (
+            "class A(X):\n    def __init__(self, x): ...",
+            "class A(X): ...",
+            "A(1)",
+            None,
+        ),
+    ],
+)
+def test_a_definition_that_became_something_else(
+    old: str,
+    new: str,
+    use: str,
+    what: str | None,
+) -> None:
+    impact = impact_of(
+        {
+            "app/a.py": "from x import X\n" + old,
+            "app/b.py": f"from app.a import *\n\n{use}\n",
+        },
+        {"app/a.py": "from x import X\n" + new},
+    )
+
+    assert [(item.what, item.places[0].line) for item in impact.items] == (
+        [(what, 3)] if what else []
     )
 
 

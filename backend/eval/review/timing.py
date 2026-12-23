@@ -5,11 +5,12 @@
 
 ``PATH`` holds an older version of this repository to compare with, for example
 from ``git archive <commit> | tar -x -C PATH``. The whole command is timed, from
-starting Python to its exit, on the same staged change of Python files in
-temporary clones of this repository. This code is compared with the older version
-twice, without a rules file and with this repository's own. The change holds an
-import that those rules forbid, which proves that they were applied. The versions take turns and swap places each round,
-so that other work on the computer slows them all alike. Offline.
+starting Python to its exit, on the same staged change of Python and TypeScript
+files, half of each, in temporary clones of this repository. This code is compared
+with the older version twice, without a rules file and with this repository's own.
+The change holds one import in each language that those rules forbid, which proves
+that they were applied. The versions take turns and swap places each round, so that
+other work on the computer slows them all alike. Offline.
 """
 
 import argparse
@@ -26,8 +27,33 @@ from pathlib import Path
 BACKEND = Path(__file__).resolve().parents[2]
 RULES_FILE = "rip-rules.toml"
 
-FORBIDDEN_IN = "backend/app/chat/models.py"
-FORBIDDEN_IMPORT = "from app.indexing.indexer import *"
+
+@dataclass(frozen=True)
+class Language:
+    folder: str
+    endings: tuple[str, ...]
+    added: str
+    forbidden_in: str
+    forbidden: str
+    """An import that this repository's rules forbid in ``forbidden_in``."""
+
+
+LANGUAGES = (
+    Language(
+        "backend/app",
+        (".py",),
+        "from app.core.version import *  # timing",
+        "backend/app/chat/models.py",
+        "from app.indexing.indexer import *",
+    ),
+    Language(
+        "frontend/src",
+        (".ts", ".tsx"),
+        'import { cn as timing } from "@/lib/utils/cn";',
+        "frontend/src/components/ui/Badge.tsx",
+        'import { ChatPage } from "@/features/chat/ChatPage";',
+    ),
+)
 
 NO_RULES_LIMIT = 0.030
 RULES_LIMIT = 0.5
@@ -53,7 +79,7 @@ def _git(repo: Path, *args: str) -> None:
 
 
 def staged_clone(folder: Path, *, rules: bool, files: int) -> Path:
-    """A clone of this repository with ``files`` changed Python files staged."""
+    """A clone of this repository with ``files`` changed files staged."""
 
     source = BACKEND.parent
     _git(source, "clone", "-q", "--no-hardlinks", str(source), str(folder))
@@ -66,17 +92,27 @@ def staged_clone(folder: Path, *, rules: bool, files: int) -> Path:
     _git(folder, "add", "-A")
     _git(folder, "commit", "-q", "--allow-empty", "-m", "start")
 
-    # Spread over the application, and the same files in every clone.
-    forbidden = folder / FORBIDDEN_IN
-    others = sorted({*(folder / "backend" / "app").rglob("*.py")} - {forbidden})
-    for path in [forbidden, *others[:: len(others) // files][: files - 1]]:
-        with path.open("a", encoding="utf-8", newline="\n") as file:
-            file.write("\nfrom app.core.version import *  # timing\n")
-            if path == forbidden:
-                file.write(f"{FORBIDDEN_IMPORT}\n")
+    for language in LANGUAGES:
+        _change(folder, language, files // len(LANGUAGES))
 
     _git(folder, "add", "-A")
     return folder
+
+
+def _change(folder: Path, language: Language, files: int) -> None:
+    """Change files spread over the application, the same ones in every clone."""
+
+    forbidden = folder / language.forbidden_in
+    others = sorted(
+        path
+        for path in (folder / language.folder).rglob("*")
+        if path.suffix in language.endings and path != forbidden
+    )
+    for path in [forbidden, *others[:: len(others) // files][: files - 1]]:
+        with path.open("a", encoding="utf-8", newline="\n") as file:
+            file.write(f"\n{language.added}\n")
+            if path == forbidden:
+                file.write(f"{language.forbidden}\n")
 
 
 def _command(version: Version, *args: str) -> subprocess.CompletedProcess[str]:
@@ -107,8 +143,11 @@ def _run(version: Version) -> float:
 
     if "Did not run" in result.stdout:
         raise SystemExit(f"{version.name}: a check did not run\n{result.stdout}")
-    if (f"RIP-B1  {FORBIDDEN_IN}:" in result.stdout) != version.has_rules:
-        raise SystemExit(f"{version.name}: the rules were not applied as expected\n{result.stdout}")
+    for language in LANGUAGES:
+        if (f"RIP-B1  {language.forbidden_in}:" in result.stdout) != version.has_rules:
+            raise SystemExit(
+                f"{version.name}: the rules were not applied as expected\n{result.stdout}"
+            )
     return seconds
 
 
@@ -141,7 +180,7 @@ def main(argv: list[str] | None = None) -> int:
         with_rules = Version("this code, with rules", BACKEND, ruled, has_rules=True)
         times = measure([before, now, with_rules], args.runs)
 
-    print(f"{args.files} staged Python files, {args.runs} runs each, in ms")
+    print(f"{args.files} staged files, half Python and half TypeScript, {args.runs} runs each, in ms")
     print(f"  {'':<28}{'median':>8}{'middle half':>14}{'range':>14}")
     for name, seconds in times.items():
         low, _, high = statistics.quantiles(seconds, n=4)

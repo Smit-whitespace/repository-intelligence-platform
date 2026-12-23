@@ -250,6 +250,30 @@ def test_packages_give_nothing() -> None:
     ) == NOTHING
 
 
+def test_an_import_from_the_top_folder_is_listed() -> None:
+    assert Project(["src/x.ts"]).resolve(
+        "a.ts",
+        'import "/src/x"\nimport "//cdn.example/x.js"',
+    ) == missing("/src/x")
+
+
+def test_packages_of_the_repository_are_listed() -> None:
+    project = Project(
+        {
+            "packages/ui/package.json": '{"name": "@org/ui", "main": "index.ts"}',
+            "packages/ui/index.ts": "export const A = 1",
+            "package.json": '{"imports": {"#x": "./x.ts"}}',
+            "x.ts": "",
+        },
+        options={},
+    )
+
+    assert project.resolve(
+        "a.ts",
+        'import { A } from "@org/ui"\nimport "#x"\nimport "react"\nimport "#y"',
+    ) == missing("@org/ui", "#x")
+
+
 def test_a_file_does_not_import_itself() -> None:
     project = Project({"index.ts": 'import { a } from "."'})
 
@@ -414,7 +438,63 @@ def test_a_star_is_followed_only_to_a_file_that_has_the_name() -> None:
         "deep.ts",
         "index.ts",
     ]
+
+
+def test_a_star_to_a_package_is_silent() -> None:
+    project = Project(
+        {"index.ts": 'export * from "react"\nexport * from "./a"', "a.ts": ""},
+    )
+
     assert project.targets("m.ts", 'import { Y } from "."') == ["index.ts"]
+
+
+@pytest.mark.parametrize(
+    "star",
+    ["./gone", "./unreadable", "./data.json", "./.env", "./deep", "../../up"],
+)
+def test_a_name_that_a_lost_star_may_have_is_listed(star: str) -> None:
+    project = Project(
+        {
+            "ui/index.ts": f'export * from "{star}"\nexport * from "./here"',
+            "ui/here.ts": "export const Here = 1\nexport { A } from './a'",
+            "ui/a.ts": "",
+            "ui/deep.ts": 'export * from "./gone"',
+            "ui/unreadable.ts": "",
+            "ui/data.json": "{}",
+            "ui/.env.ts": "",
+        },
+        unreadable=["ui/unreadable.ts"],
+    )
+
+    resolved = project.resolve("m.ts", 'import {\n  Here,\n  X,\n} from "./ui"')
+
+    assert [(edge.name, edge.target) for edge in resolved.edges] == [
+        ("Here", "ui/here.ts"),
+        ("Here", "ui/index.ts"),
+        ("X", "ui/index.ts"),
+    ]
+    assert resolved.not_followed == (NotFollowed("m.ts", 3, '"./ui"'),)
+    # These can't come from the lost file: one is found, the other is
+    # never passed on by a star.
+    assert project.targets("m.ts", 'import { A } from "./ui"') == [
+        "ui/a.ts",
+        "ui/index.ts",
+    ]
+    assert project.targets("m.ts", 'import D from "./ui"') == ["ui/index.ts"]
+
+
+def test_a_lost_star_in_a_circle_is_listed() -> None:
+    project = Project(
+        {
+            "one.ts": 'export * from "./two"\nexport * from "./gone"',
+            "two.ts": 'export * from "./one"',
+        },
+    )
+
+    resolved = project.resolve("m.ts", 'import { A } from "./one"')
+
+    assert [edge.target for edge in resolved.edges] == ["one.ts"]
+    assert resolved.not_followed == (NotFollowed("m.ts", 1, '"./one"'),)
 
 
 def test_an_explicit_name_beats_a_star() -> None:
@@ -472,35 +552,51 @@ def test_import_then_export_passes_on_only_in_an_index_file() -> None:
         ]
 
 
-def test_a_name_from_a_package_or_missing_file_ends_where_it_is_passed_on() -> None:
+def test_a_name_from_a_package_ends_where_it_is_passed_on() -> None:
     project = Project(
         {
-            "index.ts": 'export { A, B } from "./ui"\nexport { C } from "react"',
-            "ui.ts": 'export { A } from "react"\nexport { B } from "./gone"',
+            "index.ts": 'export { A } from "./ui"\nexport { C } from "react"',
+            "ui.ts": 'export { A } from "react"',
         },
     )
 
     assert project.targets("m.ts", 'import { A } from "."') == ["index.ts", "ui.ts"]
-    assert project.targets("m.ts", 'import { B } from "."') == ["index.ts", "ui.ts"]
     assert project.targets("m.ts", 'import { C } from "."') == ["index.ts"]
+
+
+@pytest.mark.parametrize(
+    "ui",
+    [
+        'export { B } from "./gone"',
+        'export { X as B } from "@/gone"',
+        'export * as B from "./gone"',
+    ],
+)
+def test_a_name_from_a_missing_file_is_listed(ui: str) -> None:
+    project = Project(
+        {"index.ts": 'export { B } from "./ui"', "ui.ts": ui},
+        options={"paths": {"@/*": ["./*"]}},
+    )
+
+    resolved = project.resolve("m.ts", 'import { B } from "."')
+
+    assert [edge.target for edge in resolved.edges] == ["index.ts", "ui.ts"]
+    assert resolved.not_followed == (NotFollowed("m.ts", 1, '"."'),)
 
 
 def test_a_file_that_cannot_be_read_is_still_where_the_name_comes_from() -> None:
     project = Project(
         {
             "index.ts": 'export { A } from "./a"\n'
-            'export { default as L } from "./L.vue"\n'
-            'export * from "./s"',
+            'export { default as L } from "./L.vue"',
             "a.ts": "",
-            "s.ts": "",
             "L.vue": "",
         },
-        unreadable=["a.ts", "s.ts"],
+        unreadable=["a.ts"],
     )
 
     assert project.targets("m.ts", 'import { A } from "."') == ["a.ts", "index.ts"]
     assert project.targets("m.ts", 'import { L } from "."') == ["L.vue", "index.ts"]
-    assert project.targets("m.ts", 'import { S } from "."') == ["index.ts"]
 
 
 def test_passing_on_through_an_alias() -> None:

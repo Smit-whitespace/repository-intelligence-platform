@@ -1,6 +1,7 @@
 """Tests for the import names a tsconfig.json or jsconfig.json gives."""
 
 import json
+import time
 from collections.abc import Iterable, Mapping
 from pathlib import Path
 
@@ -349,6 +350,53 @@ def test_the_reference_that_includes_the_file_comes_first() -> None:
     assert aliases.expand("web/old/b.ts", "@/x") == ["main/x"]
 
 
+@pytest.mark.parametrize(
+    ("more", "path"),
+    [
+        ({"exclude": ["t"]}, "t/a.ts"),
+        ({"compilerOptions": {"paths": SRC, "outDir": "t"}}, "t/a.js"),
+        ({"compilerOptions": {"paths": SRC, "declarationDir": "t"}}, "t/a.d.ts"),
+        ({}, "node_modules/t/a.ts"),
+        ({"include": ["**/*"]}, "x/node_modules/t/a.ts"),
+        ({}, ".t/a.ts"),
+    ],
+)
+def test_a_file_that_is_left_out_belongs_to_the_reference(
+    more: dict[str, object],
+    path: str,
+) -> None:
+    folder = path.rpartition("/")[0]
+    aliases = load(
+        {
+            "tsconfig.json": {
+                **config(SRC),
+                **more,
+                "references": [{"path": "./tsconfig.t.json"}],
+            },
+            "tsconfig.t.json": config({"@/*": ["./t/*"]}, include=[f"{folder}/*"]),
+        },
+    )
+
+    assert aliases.expand(path, "@/x") == ["t/x"]
+    assert aliases.expand("src/a.ts", "@/x") == ["src/x"]
+
+
+def test_exclude_replaces_the_output_folder() -> None:
+    options = {"paths": SRC, "outDir": "t"}
+    aliases = load(
+        {
+            "tsconfig.json": {
+                "compilerOptions": options,
+                "exclude": ["other"],
+                "references": [{"path": "./tsconfig.t.json"}],
+            },
+            "tsconfig.t.json": config({"@/*": ["./t/*"]}, include=["t"]),
+        },
+    )
+
+    assert aliases.expand("t/a.ts", "@/x") == ["src/x"]
+
+
 def test_bare_names_of_another_project_are_not_for_this_projects_files() -> None:
     aliases = load(
         {
@@ -528,6 +576,144 @@ def test_a_file_with_a_secret_like_name_is_never_read() -> None:
         'extends "./credentials.json", which may hold credentials',
         'references "./.env.json", which may hold credentials',
     ]
+
+
+def test_only_so_many_problems_of_one_file_are_listed() -> None:
+    aliases = load(
+        {
+            "a/tsconfig.json": {"extends": [f"pkg{number}" for number in range(25)]},
+            "b/tsconfig.json": {"extends": [f"pkg{number}" for number in range(20)]},
+            "c/tsconfig.json": {"extends": [3] * 50},
+        },
+    )
+
+    found = problems(aliases)
+
+    assert len(found) == 21 + 20 + 1
+    assert found[19][2] == 'extends "pkg19", which is a package'
+    assert found[20] == ("a/tsconfig.json", 1, "and 5 more problems")
+
+
+def test_a_file_full_of_mistakes_is_read_quickly() -> None:
+    text = json.dumps({"extends": [f"p{number}" for number in range(95_000)]}, indent=0)
+    assert 900_000 < len(text) < 1_000_000
+
+    started = time.perf_counter()
+    aliases = load({"tsconfig.json": text})
+
+    assert len(aliases.problems) == 21
+    # It took half a minute when every mistake was looked up in the text.
+    assert time.perf_counter() - started < 5
+
+
+@pytest.mark.parametrize("key", ["include", "exclude"])
+def test_only_so_many_file_patterns_count(key: str) -> None:
+    patterns = [f"d{number}/*.ts" for number in range(45_000)]
+    aliases = load(
+        {
+            "tsconfig.json": config(
+                {"@/*": ["./own/*"]},
+                **{key: patterns},
+                references=[{"path": "./b.json"}],
+            ),
+            "b.json": config({"@/*": ["./b/*"]}),
+        },
+    )
+    started = time.perf_counter()
+
+    for number in range(20):
+        aliases.expand(f"none/{number}.ts", "@/x")
+
+    assert time.perf_counter() - started < 5
+    assert problems(aliases) == [
+        (
+            "tsconfig.json",
+            1,
+            f'"{key}" has more than 1000 patterns, and the rest is left out',
+        ),
+    ]
+    first = aliases.expand("d999/a.ts", "@/x")
+    rest = aliases.expand("d1000/a.ts", "@/x")
+    assert (first, rest) == (
+        (["own/x"], ["b/x"]) if key == "include" else (["b/x"], ["own/x"])
+    )
+
+
+# Packages of the repository
+
+
+def test_a_package_of_the_repository_is_no_installed_one() -> None:
+    aliases = load(
+        {
+            "packages/ui/package.json": {"name": "@org/ui"},
+            "packages/lib/package.json": {"name": "lib"},
+            "package.json": {"name": ""},
+        },
+    )
+
+    for module in ("@org/ui", "@org/ui/button", "lib", "lib/x/y"):
+        # From another package, and from inside its own.
+        for importing in ("a.ts", "packages/ui/a.ts"):
+            assert aliases.is_alias(importing, module)
+            assert aliases.expand(importing, module) == []
+
+    for module in ("@org/ui-kit", "@org", "@org/other", "libs", "react", "x/lib"):
+        assert not aliases.is_alias("a.ts", module)
+
+
+def test_paths_and_base_url_are_tried_for_a_package_of_the_repository() -> None:
+    aliases = load(
+        {
+            "tsconfig.json": config({"@org/*": ["./packages/*/src"]}, "."),
+            "packages/ui/package.json": {"name": "@org/ui"},
+            "packages/lib/package.json": {"name": "lib"},
+        },
+    )
+
+    assert aliases.expand("a.ts", "@org/ui") == ["packages/ui/src"]
+    assert aliases.expand("a.ts", "lib/x") == ["lib/x"]
+    assert aliases.is_alias("a.ts", "lib/x")
+
+
+def test_imports_of_the_nearest_package_json() -> None:
+    aliases = load(
+        {
+            "package.json": {"imports": {"#root": "./r.js"}},
+            "a/package.json": {
+                "imports": {"#db": "./db.js", "#lib/*": "./lib/*.js", "#*.css": None},
+            },
+        },
+    )
+
+    for module in ("#db", "#lib/x", "#lib/x/y", "#a/b.css"):
+        assert aliases.is_alias("a/deep/m.ts", module)
+        assert not aliases.is_alias("m.ts", module)
+
+    for module in ("#dbx", "#lib", "#root", "#"):
+        assert not aliases.is_alias("a/deep/m.ts", module)
+
+    assert aliases.is_alias("b/m.ts", "#root")
+
+
+def test_an_installed_package_in_git_is_not_the_repositorys_own() -> None:
+    reads = Reads({"web/node_modules/react/package.json": {"name": "react"}})
+
+    aliases = load_aliases(reads.files, reads)
+
+    assert not aliases.is_alias("a.ts", "react")
+    assert reads.paths == []
+
+
+@pytest.mark.parametrize(
+    "content",
+    ["[]", "{", {"name": 3}, {"imports": []}, "[" * 200_000],
+    ids=["list", "broken", "name", "imports", "deep"],
+)
+def test_a_package_json_that_is_wrong_is_a_problem(content: object) -> None:
+    aliases = load({"package.json": content})
+
+    assert len(aliases.problems) == 1
+    assert not aliases.is_alias("a.ts", "#x")
 
 
 # Staying inside the repository

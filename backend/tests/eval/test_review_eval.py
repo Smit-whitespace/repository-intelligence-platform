@@ -23,6 +23,9 @@ CHECK_IDS = (
     "RIP-S2",
     "RIP-S3",
     "RIP-S4",
+    "RIP-B1",
+    "RIP-B2",
+    "RIP-B3",
     "RIP-T1",
     "RIP-T2",
     "RIP-T3",
@@ -42,6 +45,13 @@ def test_every_check_has_planted_and_clean_case() -> None:
             and case.resembles == check_id
             for case in PLANTED
         ), check_id
+
+
+def test_import_rules_have_cases_in_both_languages() -> None:
+    names = {case.name for case in PLANTED}
+    for number in (1, 2, 3):
+        for language in ("python", "typescript"):
+            assert {f"b{number}-{language}", f"b{number}-{language}-clean"} <= names
 
 
 def test_required_named_cases_exist() -> None:

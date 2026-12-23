@@ -7,12 +7,13 @@ file, so a project without one pays for a single git call.
 """
 
 from collections.abc import Collection, Iterable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
+from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING
 
 from app.review.diff import FileDiff
-from app.review.git import StagedPath, is_secret_staged, repo_root, run_git
+from app.review.git import StagedPath, repo_root, run_git
 from app.review.index_files import (
     A_LINK,
     MAX_SOURCE_BYTES,
@@ -24,14 +25,17 @@ from app.review.index_files import (
     read_blobs,
 )
 from app.review.models import Finding
+from app.review.old_imports import is_configuration_broken, named_before
 from app.review.report import (
     SKIPPED_FOR_SECRET,
     NotRun,
     not_followed_row,
     terminal_text,
 )
+from app.review.secrets import check_secret_files
 
 if TYPE_CHECKING:
+    from app.graph.aliases import Aliases
     from app.graph.resolver import ImportEdge, NotFollowed, Resolved
     from app.graph.rules import Rule, Rules
     from app.graph.syntax import FileSyntax
@@ -42,7 +46,14 @@ RULES_FILE = "rip-rules.toml"
 """As in ``app.graph.rules``, which can't be asked: it loads the TOML parser."""
 
 _NO_ACTIVE_RULE = f"{RULES_FILE} has no active rule"
-_SOURCE_SUFFIXES = (".py",)
+_PYTHON = ".py"
+_TYPESCRIPT = (".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".mts", ".cts")
+"""Compared without case, as the reader does."""
+
+_NO_PARSER = NotRun("import rules for TypeScript", "the parser could not load")
+_NO_SOURCE = "no Python, TypeScript or JavaScript file"
+_PARTLY_READ = "read only in part, so an import may be missing"
+_OLD_UNREAD = "the version before this change could not be read ({}), so an import may not be new"
 
 
 @dataclass(frozen=True)
@@ -50,6 +61,8 @@ class RuleCheck:
     findings: list[Finding] = field(default_factory=list)
     not_followed: "list[NotFollowed]" = field(default_factory=list)
     not_run: list[NotRun] = field(default_factory=list)
+    judged: frozenset[str] = frozenset()
+    """The changed files that were read and that a rule is about."""
 
 
 @dataclass(frozen=True)
@@ -66,7 +79,12 @@ class BoundariesReport:
     not_read: "tuple[NotFollowed, ...]" = ()
     unchecked: bool = False
     """Whether a rule is about one of the files in ``not_read``."""
+    partly_read: tuple[str, ...] = ()
+    """The files with code the parser skipped. The rest of them was checked."""
     not_followed: "tuple[NotFollowed, ...]" = ()
+    alias_problems: "tuple[NotFollowed, ...]" = ()
+    """What is wrong with the files that give TypeScript its import names."""
+    not_run: tuple[NotRun, ...] = ()
 
     @property
     def exit_code(self) -> int:
@@ -75,7 +93,8 @@ class BoundariesReport:
 
         if self.broken:
             return 1
-        return 2 if not self.has_rules_file or self.problems or self.unchecked else 0
+        incomplete = self.problems or self.unchecked or self.not_run
+        return 2 if not self.has_rules_file or incomplete else 0
 
 
 # --- in a review --------------------------------------------------------------
@@ -94,71 +113,176 @@ def check_import_rules(
     if not rules_changed and not _is_in_index(repo, RULES_FILE):
         return RuleCheck()
 
-    if any(is_secret_staged(item) for item in staged):
+    # A deleted secret file blocks nothing, so it must not hide anything either.
+    if check_secret_files(staged):
         return RuleCheck(not_run=[NotRun(CHECK_NAME, SKIPPED_FOR_SECRET)])
 
-    from app.graph.rules import Rules, loosened, new_violations, parse_rules
+    from app.graph.rules import Rules, loosened
 
-    renames = {
-        item.old_path: item.path
-        for item in staged
-        if item.old_path is not None and item.status.startswith("R")
-    }
-    deleted = {item.path for item in staged if item.status.startswith("D")}
-    sources = [
-        item.path for item in staged if item.path not in deleted and _is_source(item.path)
-    ]
-    # An added file or a copy has no earlier version.
-    old_sources = [
-        path
-        for item in staged
-        if item.status[0] not in "ACD" and _is_source(path := item.old_path or item.path)
-    ]
-
-    index = _Files(repo, "index", [RULES_FILE, *sources])
+    change = _changed(staged)
+    index = _Files(repo, "index", [RULES_FILE, *change.sources])
     head = (
-        _Files(repo, "HEAD", [RULES_FILE, *old_sources])
-        if old_sources or rules_changed
+        _Files(repo, "HEAD", [RULES_FILE, *change.old_sources.values()])
+        if change.old_sources or rules_changed
         else None
     )
 
     findings: list[Finding] = []
     new = Rules((), ())
 
-    if RULES_FILE not in deleted | renames.keys():
+    if RULES_FILE not in change.deleted | change.renames.keys():
         new = _parsed(index.read(RULES_FILE))
         findings = _rules_file_findings(new, index.paths)
 
     old = new
     not_run: list[NotRun] = []
-
     if head and rules_changed:
-        old_text = head.read(RULES_FILE) if RULES_FILE in head.paths else ""
-
-        if isinstance(old_text, _NoText):
-            # Nobody can say what the old rules forbade, so this is no pass.
-            reason = f"the {RULES_FILE} before this change could not be read: {old_text.reason}"
-            not_run.append(NotRun(CHECK_NAME, reason))
-            old_text = ""
-
-        old = parse_rules(old_text)
+        old, not_run = _rules_before(head)
 
     if not old.rules and not new.rules:
         return RuleCheck(findings, not_run=not_run)
 
-    after = index.follow(sources)
-    before = head.follow(old_sources).edges if head else ()
-    broken = new_violations(before, after.edges, old, new, renames)
+    after = index.follow(change.sources)
+    broken, unsure = _new_violations(change, index, head, after, old, new)
 
     if head and rules_changed:
-        names = loosened(old, new, head.paths, renames, deleted)
+        names = loosened(old, new, head.paths, change.renames, change.deleted)
         findings = [*map(_loosened_rule, names), *findings]
+
+    if index.lacks_parser or (head and head.lacks_parser):
+        not_run.append(_NO_PARSER)
 
     return RuleCheck(
         [*_broken_imports(broken, _added_lines(files)), *findings],
-        _in_order([*index.not_read, *after.not_followed]),
+        _in_order([*_not_checked(index, after), *unsure]),
         not_run,
+        frozenset(
+            path for path in change.sources if index.syntax(path) and _is_ruled(path, old, new)
+        ),
     )
+
+
+def _is_ruled(path: str, old: "Rules", new: "Rules") -> bool:
+    from app.graph.rules import is_about
+
+    return any(is_about(rule, path) for rule in old.rules + new.rules)
+
+
+def _new_violations(
+    change: "_Change",
+    index: "_Files",
+    head: "_Files | None",
+    after: "Resolved",
+    old: "Rules",
+    new: "Rules",
+) -> "tuple[list[tuple[Rule, ImportEdge]], list[NotFollowed]]":
+    """The imports this change made wrong, and the files where RIP can't be sure."""
+
+    from app.graph.edges import NotFollowed
+    from app.graph.rules import new_violations
+
+    if head is None:
+        return new_violations((), after.edges, old, new, change.renames), []
+
+    before = head.follow(change.old_sources.values())
+    broken = new_violations(before.edges, after.edges, old, new, change.renames)
+    suspects = {
+        path: old_path
+        for path in {edge.path for _, edge in broken}
+        if (old_path := change.old_sources.get(path)) in head.paths
+    }
+    named = {
+        path: named_before(
+            now,
+            head.syntax(old_path),
+            head.text(old_path),
+            before.edges,
+            partial(is_configuration_broken, old_path, head.paths, head.text),
+        )
+        for path, old_path in suspects.items()
+        if (now := index.syntax(path))
+    }
+    renamed_from = {now: was for was, now in change.renames.items()}
+    # Judged like the other old imports, so moving a file still counts.
+    hidden = [
+        replace(
+            edge,
+            path=suspects[edge.path],
+            target=renamed_from.get(edge.target, edge.target),
+        )
+        for _, edge in broken
+        if (edge.line, edge.end_line, edge.name) in named.get(edge.path, ())
+    ]
+
+    if hidden:
+        edges = [*before.edges, *hidden]
+        broken = new_violations(edges, after.edges, old, new, change.renames)
+
+    return broken, [
+        NotFollowed(path, 0, _OLD_UNREAD.format(reason))
+        for path in {edge.path for _, edge in broken}
+        if (reason := head.why_unread(suspects.get(path)))
+    ]
+
+
+@dataclass(frozen=True)
+class _Change:
+    renames: dict[str, str]
+    """Old path to new path."""
+    deleted: set[str]
+    sources: list[str]
+    """The changed files to judge, as they are staged."""
+    old_sources: dict[str, str]
+    """The path each changed source file had before; an added file had none."""
+
+
+def _changed(staged: list[StagedPath]) -> _Change:
+    deleted = {item.path for item in staged if item.status.startswith("D")}
+
+    return _Change(
+        renames={
+            item.old_path: item.path
+            for item in staged
+            if item.old_path is not None and item.status.startswith("R")
+        },
+        deleted=deleted,
+        sources=[
+            item.path for item in staged if item.path not in deleted and _is_source(item.path)
+        ],
+        # An added file or a copy has no earlier version.
+        old_sources={
+            item.path: path
+            for item in staged
+            if item.status[0] not in "ACD" and _is_source(path := item.old_path or item.path)
+        },
+    )
+
+
+def _rules_before(head: "_Files") -> "tuple[Rules, list[NotRun]]":
+    """The rules as they were, or none and why nobody can say what they forbade."""
+
+    from app.graph.rules import Rules, parse_rules
+
+    text = head.read(RULES_FILE) if RULES_FILE in head.paths else ""
+
+    if isinstance(text, _NoText):
+        reason = f"the {RULES_FILE} before this change could not be read: {text.reason}"
+        return Rules((), ()), [NotRun(CHECK_NAME, reason)]
+
+    return parse_rules(text), []
+
+
+def _not_checked(index: "_Files", after: "Resolved") -> "list[NotFollowed]":
+    """What a review could not read or follow, a problem with the aliases included."""
+
+    from app.graph.edges import NotFollowed
+
+    return [
+        *index.not_read,
+        *(NotFollowed(path, 0, _PARTLY_READ) for path in index.partly_read),
+        *index.alias_problems,
+        *after.not_followed,
+    ]
 
 
 def _touches_rules_file(item: StagedPath) -> bool:
@@ -215,7 +339,7 @@ def check_everything(repo: Path) -> BoundariesReport:
         for edge in followed.edges
         for rule in broken(rules, edge.path, edge.target)
     ]
-    unread = {item.path for item in index.not_read}
+    unread = {path for path in sources if index.syntax(path) is None}
 
     return BoundariesReport(
         checked=tuple(
@@ -227,7 +351,10 @@ def check_everything(repo: Path) -> BoundariesReport:
         problems=problems,
         not_read=tuple(_in_order(index.not_read)),
         unchecked=any(is_about(rule, path) for rule in rules.rules for path in unread),
+        partly_read=tuple(sorted(index.partly_read)),
         not_followed=followed.not_followed,
+        alias_problems=index.alias_problems,
+        not_run=(_NO_PARSER,) if index.lacks_parser else (),
     )
 
 
@@ -286,9 +413,11 @@ def render_boundaries(report: BoundariesReport) -> str:
         names = [terminal_text(name) for name, _ in report.checked]
         width = max(map(len, names))
         out += [
-            f"  {name:<{width}}  checked {_count(files, 'file') if files else 'no Python file'}"
+            f"  {name:<{width}}  checked {_count(files, 'file') if files else _NO_SOURCE}"
             for name, (_, files) in zip(names, report.checked, strict=True)
         ]
+
+    out += [f"Did not run: {item.check} ({item.reason})" for item in report.not_run]
 
     if report.problems:
         out.append(f"{_count(len(report.problems), 'problem')} in {RULES_FILE}:")
@@ -296,9 +425,17 @@ def render_boundaries(report: BoundariesReport) -> str:
     if report.not_read:
         out.append(f"{_count(len(report.not_read), 'file')} could not be read:")
         out += map(not_followed_row, report.not_read)
+    if report.partly_read:
+        were = "was" if len(report.partly_read) == 1 else "were"
+        out.append(f"{_count(len(report.partly_read), 'file')} {were} {_PARTLY_READ}:")
+        out += [f"  {terminal_text(path)}" for path in report.partly_read]
     if report.not_followed:
         out.append(f"{_count(len(report.not_followed), 'import')} could not be followed:")
         out += map(not_followed_row, report.not_followed)
+    if report.alias_problems:
+        problems = _count(len(report.alias_problems), "problem")
+        out.append(f"{problems} in the TypeScript configuration:")
+        out += map(not_followed_row, report.alias_problems)
 
     return "\n".join(out) + "\n"
 
@@ -410,6 +547,10 @@ class _Files:
         self._syntax: dict[str, FileSyntax | None] = {}
         self._asked: set[str] = set()
         self.not_read: list[NotFollowed] = []
+        self.partly_read: list[str] = []
+        self.alias_problems: tuple[NotFollowed, ...] = ()
+        self.lacks_parser = False
+        """Whether a TypeScript file was left out because the parser didn't load."""
 
         self.load(wanted)
 
@@ -419,9 +560,34 @@ class _Files:
         text = self._texts.get(path)
         return _NoText(self._reasons[path]) if text is None else text
 
+    def text(self, path: str) -> str | None:
+        return self._texts.get(path)
+
+    def syntax(self, path: str) -> "FileSyntax | None":
+        return self._syntax.get(path)
+
+    def why_unread(self, path: str | None) -> str | None:
+        """Why a source file was not read, or not all of it."""
+
+        if path in self.partly_read:
+            return "read only in part"
+
+        return next((item.what for item in self.not_read if item.path == path), None)
+
     def load(self, paths: Collection[str]) -> None:
+        wanted = set(paths)
+
+        if any(map(_is_typescript, paths)):
+            # Judging them takes the aliases too: one git round for both.
+            wanted.update(filter(_is_configuration, self._blobs))
+
         found = read_blobs(
-            self._repo, {path: self._blobs[path] for path in paths if path in self._blobs}
+            self._repo,
+            {
+                path: self._blobs[path]
+                for path in wanted
+                if path in self._blobs and not self._is_loaded(path)
+            },
         )
         self._texts |= found.texts
         self._reasons |= found.left_out
@@ -430,17 +596,19 @@ class _Files:
     def follow(self, paths: Iterable[str]) -> "Resolved":
         """The imports of ``paths``, which were loaded before.
 
-        The resolver asks for an ``__init__.py`` that may pass a name on. All it
-        asks for are read together and it starts again, because one git call for
-        each would slow the hook down.
+        The resolver asks for a file that may pass a name on, such as an
+        ``__init__.py``. All it asks for are read together and it starts again,
+        because one git call for each would slow the hook down.
         """
 
         from app.graph.resolver import Resolved, Resolver
 
         files = [syntax for path in paths if (syntax := self._syntax.get(path))]
+        has_typescript = any(syntax.language == "typescript" for syntax in files)
+        aliases = self._aliases() if has_typescript else None
 
         while True:
-            resolver = Resolver(self.paths, self._known)
+            resolver = Resolver(self.paths, self._known, aliases)
             found = [resolver.resolve(syntax) for syntax in files]
 
             if not self._asked:
@@ -449,8 +617,38 @@ class _Files:
                     tuple(miss for item in found for miss in item.not_followed),
                 )
 
-            self.load(self._asked)
-            self._asked = set()
+            self._load_asked()
+
+    def _aliases(self) -> "Aliases":
+        """The import names of the TypeScript configuration in this version.
+
+        A configuration can extend a file of any name, so this starts again
+        too. What an unfinished round calls a problem may be a file not loaded yet.
+        """
+
+        from app.graph.aliases import load_aliases
+
+        while True:
+            aliases = load_aliases(self.paths, self._known_text)
+
+            if not self._asked:
+                self.alias_problems = aliases.problems
+                return aliases
+
+            self._load_asked()
+
+    def _load_asked(self) -> None:
+        asked, self._asked = self._asked, set()
+        self.load(asked)
+
+    def _is_loaded(self, path: str) -> bool:
+        return path in self._texts or path in self._reasons
+
+    def _known_text(self, path: str) -> str | None:
+        if not self._is_loaded(path):
+            self._asked.add(path)
+
+        return self._texts.get(path)
 
     def _known(self, path: str) -> "FileSyntax | None":
         if path not in self._syntax:
@@ -459,7 +657,7 @@ class _Files:
         return self._syntax.get(path)
 
     def _parse(self, paths: Iterable[str]) -> None:
-        from app.graph.resolver import NotFollowed
+        from app.graph.edges import NotFollowed
         from app.graph.syntax import Unreadable
 
         for path in paths:
@@ -474,17 +672,50 @@ class _Files:
             try:
                 if isinstance(text, _NoText):
                     raise Unreadable(text.reason)
-                self._syntax[path] = _syntax(path, text)
+                syntax = _syntax(path, text)
             except Unreadable as error:
                 self.not_read.append(NotFollowed(path, 0, error.reason))
+                continue
+
+            self._syntax[path] = syntax
+
+            if syntax is None:
+                self.lacks_parser = True
+            elif syntax.partly_read:
+                self.partly_read.append(path)
 
 
 def _is_source(path: str) -> bool:
-    return path.endswith(_SOURCE_SUFFIXES)
+    return path.endswith(_PYTHON) or _is_typescript(path)
 
 
-def _syntax(path: str, text: str) -> "FileSyntax":
-    """Read one source file. A further language is one more branch here."""
+def _is_typescript(path: str) -> bool:
+    return path.lower().endswith(_TYPESCRIPT)
+
+
+def _is_configuration(path: str) -> bool:
+    """Whether the TypeScript aliases may come from this file.
+
+    One that a configuration extends can have any other name.
+    """
+
+    if not path.endswith(".json") or "/node_modules/" in f"/{path}":
+        return False
+
+    name = path.rpartition("/")[2]
+    return name == "package.json" or name.startswith(("tsconfig", "jsconfig"))
+
+
+def _syntax(path: str, text: str) -> "FileSyntax | None":
+    """Read one source file; None if the parser for it could not load."""
+
+    if _is_typescript(path):
+        from app.graph.typescript_reader import ParserUnavailable, read_typescript
+
+        try:
+            return read_typescript(path, text)
+        except ParserUnavailable:
+            return None
 
     from app.graph.python_reader import read_python
 

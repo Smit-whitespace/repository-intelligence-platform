@@ -45,6 +45,100 @@ class Meaning:
 _UNKNOWN = Meaning()
 
 
+class _Exports:
+    """Where modules are, and what they export."""
+
+    def __init__(
+        self,
+        files: Mapping[str, TypeScriptFile],
+        resolver: Resolver,
+    ) -> None:
+        self._files = files
+        self._resolver = resolver
+        self._modules: dict[tuple[str, str], str | None] = {}
+        self._known: dict[tuple[str, str], Value | None] = {}
+
+    def module(
+        self,
+        path: str,
+        module: str,
+    ) -> str | None:
+        """The file that a module's name leads to."""
+
+        key = (path, module)
+
+        if key not in self._modules:
+            asked = FileSyntax(
+                path=path,
+                language="typescript",
+                definitions=(),
+                imports=(ImportRef(module, 0, None, None, 1, 1),),
+                module_uses=(),
+            )
+            edges = self._resolver.resolve(asked).edges
+            self._modules[key] = edges[0].target if edges else None
+
+        return self._modules[key]
+
+    def exported(
+        self,
+        path: str,
+        name: str,
+    ) -> Value | None:
+        """What a file exports under a name, through any re-exports."""
+
+        if (path, name) not in self._known:
+            self._known[path, name] = self._follow(path, name)
+
+        return self._known[path, name]
+
+    def _follow(
+        self,
+        path: str,
+        name: str,
+    ) -> Value | None:
+        found: set[Value] = set()
+        seen: set[tuple[str, str]] = set()
+        waiting = [(path, name)]
+
+        while waiting:
+            place = waiting.pop()
+            here, wanted = place
+            file = self._files.get(here)
+
+            if place in seen or file is None:
+                continue
+
+            seen.add(place)
+            term = file.exports.get(wanted)
+
+            if term is None:
+                # ``export *`` leaves out the default export.
+                for module in file.stars if wanted != "default" else ():
+                    target = self.module(here, module)
+
+                    if target is not None:
+                        waiting.append((target, wanted))
+
+            elif isinstance(term.start, Own):
+                found.add((here, term.start.name))
+
+            elif isinstance(term.start, Imported):
+                target = self.module(here, term.start.module)
+
+                if target is None:
+                    continue
+
+                if term.start.name is None:
+                    found.add(Module(target))
+
+                else:
+                    waiting.append((target, term.start.name))
+
+        # Two files give ``export *`` the same name: neither counts.
+        return found.pop() if len(found) == 1 else None
+
+
 class JoinedNames:
     """Follows terms through the files of a project."""
 
@@ -54,7 +148,7 @@ class JoinedNames:
         resolver: Resolver,
     ) -> None:
         self._files = files
-        self._resolver = resolver
+        self._exports = _Exports(files, resolver)
 
         self.definitions: set[DefinitionKey] = set()
         self._classes: set[DefinitionKey] = set()
@@ -67,8 +161,6 @@ class JoinedNames:
                     self._classes.add((path, item.qualified_name))
 
         # Answers that are asked for again and again.
-        self._modules: dict[tuple[str, str], str | None] = {}
-        self._exports: dict[tuple[str, str], Value | None] = {}
         self._bases: dict[DefinitionKey, DefinitionKey | None] = {}
         self._meanings: dict[tuple[str, Term], Meaning] = {}
 
@@ -130,7 +222,7 @@ class JoinedNames:
 
             return None if owner is None else Instance(owner, start.is_exact)
 
-        target = self._module(path, start.module)
+        target = self._exports.module(path, start.module)
 
         if target is None:
             return None
@@ -138,7 +230,7 @@ class JoinedNames:
         if start.name is None:
             return Module(target)
 
-        return self._exported(target, start.name)
+        return self._exports.exported(target, start.name)
 
     def _class(
         self,
@@ -171,7 +263,7 @@ class JoinedNames:
         """``value.name``, as the file ``path`` writes it."""
 
         if isinstance(value, Module):
-            return Meaning(self._exported(value.path, name))
+            return Meaning(self._exports.exported(value.path, name))
 
         if isinstance(value, Instance):
             return self._class_member(
@@ -275,86 +367,6 @@ class JoinedNames:
         value = self._class_member(owner, "constructor").value
 
         return value if isinstance(value, tuple) else None
-
-    def _module(
-        self,
-        path: str,
-        module: str,
-    ) -> str | None:
-        """The file that a module's name leads to."""
-
-        key = (path, module)
-
-        if key not in self._modules:
-            asked = FileSyntax(
-                path=path,
-                language="typescript",
-                definitions=(),
-                imports=(ImportRef(module, 0, None, None, 1, 1),),
-                module_uses=(),
-            )
-            edges = self._resolver.resolve(asked).edges
-            self._modules[key] = edges[0].target if edges else None
-
-        return self._modules[key]
-
-    def _exported(
-        self,
-        path: str,
-        name: str,
-    ) -> Value | None:
-        """What a file exports under a name, through any re-exports."""
-
-        if (path, name) not in self._exports:
-            self._exports[path, name] = self._follow(path, name)
-
-        return self._exports[path, name]
-
-    def _follow(
-        self,
-        path: str,
-        name: str,
-    ) -> Value | None:
-        found: set[Value] = set()
-        seen: set[tuple[str, str]] = set()
-        waiting = [(path, name)]
-
-        while waiting:
-            place = waiting.pop()
-            here, wanted = place
-            file = self._files.get(here)
-
-            if place in seen or file is None:
-                continue
-
-            seen.add(place)
-            term = file.exports.get(wanted)
-
-            if term is None:
-                # ``export *`` leaves out the default export.
-                for module in file.stars if wanted != "default" else ():
-                    target = self._module(here, module)
-
-                    if target is not None:
-                        waiting.append((target, wanted))
-
-            elif isinstance(term.start, Own):
-                found.add((here, term.start.name))
-
-            elif isinstance(term.start, Imported):
-                target = self._module(here, term.start.module)
-
-                if target is None:
-                    continue
-
-                if term.start.name is None:
-                    found.add(Module(target))
-
-                else:
-                    waiting.append((target, term.start.name))
-
-        # Two files give ``export *`` the same name: neither counts.
-        return found.pop() if len(found) == 1 else None
 
 
 def can_override(

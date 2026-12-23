@@ -24,7 +24,7 @@ EVERY: tuple[Space, ...] = ("value", "type", "namespace")
 
 # Further out, a name counts as unknown: code that is nested this deep
 # was made to be slow.
-_MAX_LOOKUPS = 1_000
+_MAX_LOOKUPS = 200
 
 
 @dataclass(eq=False, slots=True)
@@ -125,15 +125,20 @@ class Scope:
     ) -> "Scope | None":
         """The next scope out that has any names."""
 
-        # Empty scopes are dropped from the chain for the next time.
-        while (
-            self._parent is not None
-            and not self._parent._names
-            and not self._parent.hides_all
-        ):
-            self._parent = self._parent._parent
+        found = self._parent
+        passed = [self]
 
-        return self._parent
+        while (
+            found is not None and not found._names and not found.hides_all
+        ):
+            passed.append(found)
+            found = found._parent
+
+        # The next lookup skips the scopes without names.
+        for scope in passed:
+            scope._parent = found
+
+        return found
 
     def declared(
         self,

@@ -1,5 +1,7 @@
 """Tests for finding who uses which TypeScript definition."""
 
+import time
+
 import pytest
 
 from app.graph.snapshot import Readings, Snapshot, build_snapshot
@@ -203,7 +205,7 @@ export default Props
         "for (let run = 0; run < 1; run++) { run() }",
         "switch (1) { case 1: let run = 1; run() }",
         "const f = function run() { run() }",
-        "{ const C = class run { m() { run() } } }",
+        "const C = class run { m() { run() } }",
         "class C { m(run) { run() } }",
         "class C { static { var run = 1; run() } }",
         "const o = { m(run) { run() } }",
@@ -363,6 +365,27 @@ built.open()
         "10 call Store.get",
         "11 call Store.get",
         "16 call Store.open",
+    ]
+
+
+def test_a_cast_states_the_type() -> None:
+    uses = in_main("""\
+class A { go() {} }
+class B { go() {} }
+const a = new A() as unknown as B
+a.go()
+const b = (new A()) as const
+b.go()
+class C {
+  a = (new A() as any) as B
+  m() { this.a.go() }
+}
+""")
+
+    assert [use for use in uses if ".go" in use] == [
+        "4 call B.go",
+        "6 call A.go",
+        "9 call B.go",
     ]
 
 
@@ -623,6 +646,23 @@ function f(s: lib.Store) { s.get() }
     ]
 
 
+def test_stated_types_with_arguments_and_in_type_namespaces() -> None:
+    uses = in_main("""\
+import lib = require("./lib")
+class Box<T> { get(): T {} #own() {} all() { this.#own() } }
+function f(a: Box<lib.Id>, b?: Readonly<Box<1>>, c: () => Box<1>) {
+  a.get()
+  b.get()
+  c.get()
+}
+""")
+
+    assert [use for use in uses if "." in use] == [
+        "2 call Box.#own",
+        "4 call Box.get",
+    ]
+
+
 # --- Code that is broken, deep or not there ------------------------------
 
 
@@ -664,6 +704,38 @@ function f(run {
 
     assert "main.tsx" in snapshot.partly_read
     assert found(snapshot) == ["2 call api.list", "2 name api"]
+
+
+def test_a_damaged_class_does_not_inherit() -> None:
+    uses = in_main("""\
+class A { go() {} }
+class B extends A {
+  go( {}
+  other() { this.go() }
+}
+function f(b: B) { b.go() }
+""")
+
+    assert "4 call A.go" not in uses
+    assert "6 call A.go" not in uses
+
+
+def test_following_uses_stops_at_the_deadline() -> None:
+    files = {
+        "lib.ts": LIB,
+        "main.ts": 'import { run } from "./lib"\n' + "run()\n" * 20_000,
+    }
+    readings = Readings()
+    whole = build_snapshot(files, readings)
+    part = build_snapshot(
+        files,
+        readings,
+        deadline=time.monotonic() + 0.002,
+    )
+
+    assert whole.missing == 0
+    assert part.missing > 0
+    assert len(part.uses_in("main.ts")) < len(whole.uses_in("main.ts"))
 
 
 @pytest.mark.parametrize(

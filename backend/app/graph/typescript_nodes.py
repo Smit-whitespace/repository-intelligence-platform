@@ -153,6 +153,34 @@ def cast_type(
     return parts[1] if len(parts) > 1 else None
 
 
+def maker_of(
+    value: "Node",
+) -> "tuple[Node | None, Node | None]":
+    """The type a value is cast to, or else the class in ``new C()``."""
+
+    for _ in range(MAX_STEPS):
+        stated = cast_type(value) if value.type in CASTS else None
+
+        if stated is not None:
+            return stated, None
+
+        inner = (
+            value_inside(value)
+            if value.type in WRAPPERS or value.type in CASTS
+            else None
+        )
+
+        if inner is None:
+            break
+
+        value = inner
+
+    if value.type != "new_expression":
+        return None, None
+
+    return None, value.child_by_field_name("constructor")
+
+
 def named_type(
     node: "Node",
 ) -> "Node | None":

@@ -4,7 +4,8 @@ What a name means can only be said when every declaration has been seen,
 so the walk notes each place with its scope, and ``typescript_names``
 explains them afterwards. The walk keeps its own stack, so deeply nested
 code costs no recursion. The handlers of the single kinds of code are in
-``typescript_declarations`` and ``typescript_expressions``.
+``typescript_declarations``, ``typescript_classes`` and
+``typescript_expressions``.
 """
 
 from collections.abc import Callable, Collection, Iterable, Mapping
@@ -109,6 +110,18 @@ class NotedClass:
     # Where the base and the types of the members are looked up.
     place: Place
     members: dict[tuple[str, bool], NotedMember]
+
+
+def declare(
+    place: Place,
+    name: "Node",
+    spaces: Collection[Space],
+) -> None:
+    """Declare a name, which is a definition at the top level."""
+
+    text = text_of(name)
+    own = text if place.is_top else None
+    place.scope.declare(text, spaces, Binding(own=own))
 
 
 class Walk:

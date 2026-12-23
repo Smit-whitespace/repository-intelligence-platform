@@ -217,12 +217,12 @@ def build_snapshot(
 ) -> Snapshot:
     """Join the texts of a project into its graph.
 
-    ``files`` may hold configuration files such as tsconfig.json: they
-    only say where imports lead. ``extra_paths`` are files an import may lead to although their text
-    is not here, and ``not_read`` those that should have had one.
-    ``deadline`` is a ``time.monotonic()``: past it, files that are not
-    in ``readings`` yet, and those whose imports or uses were not
-    followed, count as missing.
+    ``files`` may hold configuration such as tsconfig.json, which only
+    says where imports lead. ``extra_paths`` are files an import may lead
+    to although their text is not here, and ``not_read`` those that should
+    have had one. ``deadline`` is a ``time.monotonic()``: past it, files
+    that are not in ``readings`` yet, and those whose imports or uses were
+    not followed, count as missing.
     """
 
     paths = frozenset(files).union(extra_paths, not_read)

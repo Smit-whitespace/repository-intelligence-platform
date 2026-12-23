@@ -6,7 +6,7 @@ from app.graph.syntax import FileSyntax
 from app.graph.typescript_declarations import DECLARATIONS
 from app.graph.typescript_expressions import EXPRESSIONS
 from app.graph.typescript_names import held_by, path_term, term_of, type_term
-from app.graph.typescript_nodes import unwrapped
+from app.graph.typescript_nodes import maker_of
 from app.graph.typescript_reader import (
     _collect_imports,
     _Declarations,
@@ -268,17 +268,15 @@ def _held_by_field(
     member: NotedMember,
     scope: Scope,
 ) -> InstanceOf | None:
-    of: Term | None = None
+    stated, built = member.stated, None
 
-    if member.stated is not None:
-        of = type_term(member.stated, scope)
+    if stated is None and member.value is not None:
+        stated, built = maker_of(member.value)
 
-    elif member.value is not None:
-        value = unwrapped(member.value)
+    of = None if stated is None else type_term(stated, scope)
 
-        if value.type == "new_expression":
-            built = value.child_by_field_name("constructor")
-            of = None if built is None else path_term(built, scope)
+    if built is not None:
+        of = path_term(built, scope)
 
     # A field may be given another object later, so it is never exact.
     return None if of is None else InstanceOf(of)

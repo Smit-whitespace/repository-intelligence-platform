@@ -1,15 +1,17 @@
-"""What the walk does at declarations: variables, functions, classes."""
+"""What the walk does at declarations of variables, functions and types."""
 
-from collections.abc import Collection, Iterable, Mapping
+from collections.abc import Iterable, Mapping
 from dataclasses import replace
 from typing import TYPE_CHECKING
 
+from app.graph.typescript_classes import class_declared
 from app.graph.typescript_nodes import (
     CLASSES,
     FUNCTIONS,
     awaited_module,
     fixed_name,
     has_word,
+    maker_of,
     parts_of,
     split_pattern,
     taken_members,
@@ -17,22 +19,18 @@ from app.graph.typescript_nodes import (
     unwrapped,
 )
 from app.graph.typescript_scopes import (
-    CLASS,
     EVERY,
     NAMESPACE,
     TYPE,
     VALUE,
     Binding,
     Scope,
-    Space,
 )
 from app.graph.typescript_walk import (
     ModuleUsed,
-    NotedClass,
-    NotedMember,
     Place,
-    This,
     Walk,
+    declare,
     name_role,
 )
 
@@ -40,9 +38,6 @@ if TYPE_CHECKING:
     from tree_sitter import Node
 
     from app.graph.typescript_walk import Handler
-
-# Any of them makes a constructor's parameter a field of the class.
-_FIELD_WORDS = ("accessibility_modifier", "override_modifier", "readonly")
 
 
 def _variables(
@@ -116,16 +111,17 @@ def _holding(
 
     binding = Binding(own=own)
 
+    built = None
+
+    if stated is None and value is not None:
+        stated, built = maker_of(value)
+        binding.module = awaited_module(unwrapped(value))
+
     if stated is not None:
         binding.stated = (stated, place.scope)
 
-    elif value is not None:
-        value = unwrapped(value)
-        binding.module = awaited_module(value)
-
-        if value.type == "new_expression":
-            built = value.child_by_field_name("constructor")
-            binding.built = None if built is None else (built, place.scope)
+    elif built is not None:
+        binding.built = (built, place.scope)
 
     return binding
 
@@ -150,7 +146,7 @@ def _function(
             inner.scope.declare(text_of(name), VALUE, Binding())
 
         else:
-            _declare(place, name, VALUE)
+            declare(place, name, VALUE)
 
             if place.is_top:
                 inner = replace(inner, inside=text_of(name))
@@ -259,145 +255,6 @@ def _type_parameter(
     )
 
 
-def _class(
-    walk: Walk,
-    node: "Node",
-    place: Place,
-) -> None:
-    name = node.child_by_field_name("name")
-    listed = walk.defined.get(node.id)
-    scope = Scope(place.scope)
-
-    if name is not None:
-        if node.type == "class":
-            scope.declare(text_of(name), CLASS, Binding(own=listed))
-
-        else:
-            _declare(place, name, CLASS)
-            listed = text_of(name) if place.is_top else None
-
-    inner = replace(
-        place,
-        scope=scope,
-        inside=listed or place.inside,
-        is_top=False,
-    )
-    noted = NotedClass(_base(node), inner, {})
-
-    if listed is not None:
-        walk.classes.setdefault(listed, []).append(noted)
-
-    for child in node.named_children:
-        if child.type != "class_body":
-            if name is None or child.id != name.id:
-                walk.visit([child], inner)
-
-            continue
-
-        for member in child.named_children:
-            _member(walk, member, inner, noted, listed)
-
-
-def _base(
-    node: "Node",
-) -> "Node | None":
-    if node.has_error:
-        # Members may be missing, and must not be taken for the base's.
-        return None
-
-    for heritage in node.named_children:
-        if heritage.type == "class_heritage":
-            for clause in heritage.named_children:
-                if clause.type == "extends_clause":
-                    return clause.child_by_field_name("value")
-
-    return None
-
-
-def _member(
-    walk: Walk,
-    member: "Node",
-    place: Place,
-    noted: NotedClass,
-    listed: str | None,
-) -> None:
-    """One member of a class; ``listed`` is the class's definition."""
-
-    if member.type == "class_static_block":
-        this = None if listed is None else This(listed, True)
-        body = member.child_by_field_name("body")
-        scope = Scope(place.scope, is_function=True)
-        walk.visit(
-            [] if body is None else body.named_children,
-            replace(place, scope=scope, this=this),
-        )
-
-        return
-
-    name_node = member.child_by_field_name("name")
-    name = fixed_name(name_node)
-    is_static = has_word(member, "static")
-    inner = place
-
-    if listed is not None:
-        inner = replace(place, this=This(listed, is_static))
-
-        if name is not None:
-            inner = replace(inner, inside=f"{listed}.{name}")
-
-    if member.type == "public_field_definition":
-        stated = member.child_by_field_name("type")
-        value = member.child_by_field_name("value")
-        is_method = value is not None and unwrapped(value).type in FUNCTIONS
-
-        if name is not None:
-            noted.members[name, is_static] = NotedMember(
-                is_method,
-                stated,
-                value,
-            )
-
-        elif name_node is not None:
-            walk.visit([name_node], place)
-
-        walk.visit(
-            [
-                child
-                for child in member.named_children
-                if name_node is None or child.id != name_node.id
-            ],
-            inner,
-        )
-
-        return
-
-    if name is not None:
-        noted.members[name, is_static] = NotedMember(is_method=True)
-
-        if name == "constructor":
-            _parameter_fields(member, noted)
-
-    walk.visit([member], inner)
-
-
-def _parameter_fields(
-    constructor: "Node",
-    noted: NotedClass,
-) -> None:
-    """``constructor(private store: Store)`` also declares a field."""
-
-    parameters = constructor.child_by_field_name("parameters")
-
-    for item in [] if parameters is None else parameters.named_children:
-        name = fixed_name(item.child_by_field_name("pattern"))
-
-        if name is not None and has_word(item, *_FIELD_WORDS):
-            noted.members[name, False] = NotedMember(
-                is_method=False,
-                stated=item.child_by_field_name("type"),
-            )
-
-
 def _type(
     walk: Walk,
     node: "Node",
@@ -409,7 +266,7 @@ def _type(
     inner = replace(place, scope=Scope(place.scope), is_top=False)
 
     if name is not None:
-        _declare(place, name, TYPE)
+        declare(place, name, TYPE)
 
         if place.is_top:
             inner = replace(inner, inside=text_of(name))
@@ -428,7 +285,7 @@ def _enum(
     if name is None or body is None:
         return
 
-    _declare(place, name, EVERY)
+    declare(place, name, EVERY)
     scope = place.scope.body(text_of(name))
     inner = replace(place, scope=scope, is_top=False)
 
@@ -468,7 +325,7 @@ def _namespace(
             place.scope.declare(first.strip(), NAMESPACE, Binding())
 
         else:
-            _declare(place, name, NAMESPACE)
+            declare(place, name, NAMESPACE)
 
             if place.is_top:
                 inner = replace(inner, inside=first)
@@ -573,19 +430,6 @@ def _nothing(
     """Imports are taken from the file's syntax."""
 
 
-def _declare(
-    place: Place,
-    name: "Node",
-    spaces: Collection[Space],
-) -> None:
-    text = text_of(name)
-    place.scope.declare(
-        text,
-        spaces,
-        Binding(own=text if place.is_top else None),
-    )
-
-
 def _without(
     node: "Node",
     left_out: "Iterable[Node | None]",
@@ -611,7 +455,7 @@ DECLARATIONS: "Mapping[str, Handler]" = {
     "module": _namespace,
     "type_parameter": _type_parameter,
     "object": _object,
-    **dict.fromkeys(CLASSES, _class),
+    **dict.fromkeys(CLASSES, class_declared),
     **dict.fromkeys(FUNCTIONS, _function),
     **dict.fromkeys(
         (

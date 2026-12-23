@@ -414,7 +414,7 @@ class _Files:
         self.load(wanted)
 
     def read(self, path: str) -> str | _NoText:
-        """The text of a path that was loaded, or why it has none."""
+        """The text of a path in ``paths`` that was loaded, or why it has none."""
 
         text = self._texts.get(path)
         return _NoText(self._reasons[path]) if text is None else text
@@ -464,6 +464,10 @@ class _Files:
 
         for path in paths:
             self._syntax[path] = None
+
+            # In a merge conflict, a staged path may be missing from HEAD.
+            if path not in self.paths:
+                continue
 
             text = self.read(path)
 

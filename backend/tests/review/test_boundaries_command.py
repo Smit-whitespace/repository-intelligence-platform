@@ -10,7 +10,7 @@ import pytest
 from app.cli import main
 from app.graph.rules import STARTER
 from app.review import git as review_git
-from tests.review.conftest import git, stage_entry
+from tests.review.conftest import CONFLICTS, commit_and_conflict, git, stage_entry
 from tests.review.test_import_rules import FORBIDDEN, NOTE, PROJECT, RULES, rule
 
 Stage = Callable[[dict[str, str]], None]
@@ -205,6 +205,21 @@ def test_a_file_in_a_merge_conflict_is_not_a_pass(repo: Path, stage: Stage, run:
 
     assert code == 2
     assert "chat/service.py  an unresolved merge conflict" in out
+
+
+@pytest.mark.parametrize("kind", CONFLICTS)
+def test_a_file_in_a_conflict_does_not_hide_a_broken_rule(
+    repo: Path, stage: Stage, run: Run, kind: str
+) -> None:
+    stage(PROJECT)
+    commit_and_conflict(repo, kind, "chat/service.py", "x = 1\n")
+    stage({"chat/other.py": FORBIDDEN})
+
+    code, out = run()
+
+    assert code == 1
+    assert "RIP-B1  chat/other.py:1" in out
+    assert out.count("chat/service.py  an unresolved merge conflict") == 1
 
 
 def test_a_target_in_a_merge_conflict_is_not_a_dead_pattern(

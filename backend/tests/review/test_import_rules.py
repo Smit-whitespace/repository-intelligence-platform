@@ -16,7 +16,7 @@ from app.review.git import list_staged
 from app.review.import_rules import check_import_rules
 from app.review.models import Finding
 from app.review.report import NotRun, ReviewReport, render_json, render_text
-from tests.review.conftest import git, stage_entry
+from tests.review.conftest import CONFLICTS, commit_and_conflict, git, stage_entry
 
 BACKEND = Path(__file__).resolve().parents[2]
 RULES = "rip-rules.toml"
@@ -551,6 +551,45 @@ def test_the_text_lists_ten_and_counts_the_rest(project: Path, stage: Stage) -> 
     assert len(report.not_followed) == 13
     assert render_text(report).count("from .gone") == 10
     assert "and 3 more" in render_text(report)
+
+
+# --- merge conflicts ----------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("kind", CONFLICTS)
+def test_a_file_in_a_conflict_does_not_hide_the_others(
+    repo: Path, stage: Stage, kind: str
+) -> None:
+    stage(PROJECT)
+    commit_and_conflict(repo, kind, "chat/service.py", "x = 1\n")
+    stage({"chat/other.py": FORBIDDEN})
+
+    report = review(repo, block=True)
+
+    assert report.not_run == ()
+    assert places(report) == [("RIP-B1", "chat/other.py", 1, "added")]
+    assert [(item.path, item.what) for item in report.not_followed] == [
+        ("chat/service.py", "an unresolved merge conflict")
+    ]
+    assert report.exit_code == 1
+
+
+@pytest.mark.parametrize("kind", CONFLICTS)
+def test_the_rules_file_in_a_conflict_is_a_problem(repo: Path, stage: Stage, kind: str) -> None:
+    stage(PROJECT)
+    commit_and_conflict(repo, kind, RULES, rule())
+    stage({"chat/other.py": FORBIDDEN})
+
+    report = review(repo, block=True)
+
+    assert report.not_run == ()
+    assert "rip-rules.toml could not be read: an unresolved merge conflict" in [
+        f.message for f in rule_findings(report)
+    ]
+    # The rules in HEAD still count, if there are any.
+    in_head = "2" in CONFLICTS[kind]
+    assert ("RIP-B1", "chat/other.py", 1, "added") in places(report) or not in_head
+    assert report.exit_code == 1
 
 
 # --- when nothing runs, and when it breaks ------------------------------------------------

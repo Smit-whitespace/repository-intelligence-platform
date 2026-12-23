@@ -141,6 +141,74 @@ def test_both_languages_are_in_one_graph() -> None:
     assert snapshot.not_followed == (NotFollowed("lost.ts", 1, '"./gone"'),)
 
 
+def test_imports_of_files_that_are_no_code_are_not_listed() -> None:
+    snapshot = build_snapshot(
+        {
+            "a.ts": "\n".join(
+                f'import "./{name}"'
+                for name in (
+                    "gone.css",
+                    "Logo.SVG",
+                    "logo.svg?react",
+                    "font.woff2",
+                    "data.json",
+                    "gone",
+                    "gone.js",
+                    "user.service",
+                    "routes.gen",
+                    "work.ts?worker",
+                )
+            ),
+        },
+        Readings(),
+    )
+
+    assert [item.what for item in snapshot.not_followed] == [
+        '"./gone"',
+        '"./gone.js"',
+        '"./user.service"',
+        '"./routes.gen"',
+        '"./work.ts?worker"',
+    ]
+
+
+def test_a_python_module_is_never_a_data_file() -> None:
+    snapshot = build_snapshot(
+        {"app/__init__.py": "", "app/a.py": "import app.json\n"},
+        Readings(),
+    )
+
+    assert [item.path for item in snapshot.not_followed] == ["app/a.py"]
+
+
+def test_styles_that_are_code_here_are_listed() -> None:
+    snapshot = build_snapshot(
+        {"a.ts": 'import "./gone.css"\n', "b.css.ts": "\n"},
+        Readings(),
+    )
+
+    assert snapshot.not_followed == (
+        NotFollowed("a.ts", 1, '"./gone.css"'),
+    )
+
+
+def test_problems_of_the_configuration_are_listed() -> None:
+    snapshot = build_snapshot(
+        {
+            "tsconfig.json": '{\n "extends": "./config/base.json"\n}\n',
+            "web/tsconfig.json": "{ nonsense",
+            "a.ts": "",
+        },
+        Readings(),
+    )
+
+    assert [(item.path, item.line) for item in snapshot.not_followed] == [
+        ("tsconfig.json", 2),
+        ("web/tsconfig.json", 1),
+    ]
+    assert "config/base.json" in snapshot.not_followed[0].what
+
+
 def test_a_typescript_text_is_parsed_once(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

@@ -13,6 +13,7 @@ from dataclasses import dataclass, field, replace
 from typing import Any
 
 from app.graph.aliases import load_aliases
+from app.graph.assets import without_assets
 from app.graph.overrides import Overrides
 from app.graph.python_uses import PYTHON
 from app.graph.resolver import ImportEdge, NotFollowed, Resolver
@@ -232,7 +233,8 @@ def build_snapshot(
         for found in read.by_language
         for path, reading in found.items()
     }
-    resolver = Resolver(paths, syntax.get, load_aliases(paths, files.get))
+    aliases = load_aliases(paths, files.get)
+    resolver = Resolver(paths, syntax.get, aliases)
     imports = _follow_imports(syntax.values(), resolver, deadline)
     results = [
         language.find_uses(found, resolver, deadline)
@@ -247,11 +249,10 @@ def build_snapshot(
         paths=paths,
         missing=read.missing + len(not_reached),
         not_read=tuple(sorted({*not_read, *read.without_parser})),
-        not_followed=tuple(
-            sorted(
-                [*read.unreadable, *imports.not_followed],
-                key=lambda item: (item.path, item.line),
-            ),
+        not_followed=_in_order(
+            read.unreadable,
+            aliases.problems,
+            without_assets(imports.not_followed, paths),
         ),
         partly_read=tuple(
             sorted(
@@ -264,6 +265,17 @@ def build_snapshot(
         _uses_in=_by_file(results),
         _overrides=Overrides(results),
         _tests=_importing_tests(imports.edges),
+    )
+
+
+def _in_order(
+    *found: Iterable[NotFollowed],
+) -> tuple[NotFollowed, ...]:
+    return tuple(
+        sorted(
+            (item for items in found for item in items),
+            key=lambda item: (item.path, item.line),
+        ),
     )
 
 

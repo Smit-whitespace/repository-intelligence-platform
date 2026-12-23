@@ -75,17 +75,21 @@ name = "The light graph files stay light"
 files = [
     "backend/app/graph/__init__.py",
     "backend/app/graph/aliases.py",
+    "backend/app/graph/assets.py",
     "backend/app/graph/edges.py",
+    "backend/app/graph/overrides.py",
     "backend/app/graph/packages.py",
-    "backend/app/graph/python_reader.py",
+    "backend/app/graph/python_*.py",
     "backend/app/graph/resolver.py",
     "backend/app/graph/rules.py",
+    "backend/app/graph/snapshot.py",
     "backend/app/graph/syntax.py",
     "backend/app/graph/tsconfig.py",
-    "backend/app/graph/typescript_paths.py",
-    "backend/app/graph/typescript_reader.py",
+    "backend/app/graph/typescript_*.py",
+    "backend/app/graph/uses.py",
+    "backend/app/graph/wording.py",
 ]
-cannot_import = ["backend/app/repository/**"]
+cannot_import = ["backend/app/graph/service.py", "backend/app/repository/**"]
 reason = "the commit hook loads them, and Repository loads pathspec and pydantic"
 
 [[rule]]

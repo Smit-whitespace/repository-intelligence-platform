@@ -9,13 +9,16 @@ import threading
 import time
 from collections import OrderedDict
 from collections.abc import Collection, Iterable, Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any
 
+from app.graph.aliases import load_aliases
 from app.graph.overrides import Overrides
 from app.graph.python_uses import PYTHON
 from app.graph.resolver import ImportEdge, NotFollowed, Resolver
 from app.graph.syntax import FileSyntax, Unreadable
+from app.graph.typescript_reader import ParserUnavailable
+from app.graph.typescript_uses import TYPESCRIPT
 from app.graph.uses import (
     DefinitionKey,
     FoundUses,
@@ -34,7 +37,7 @@ __all__ = [
     "text_hash",
 ]
 
-LANGUAGES: tuple[Language[Any], ...] = (PYTHON,)
+LANGUAGES: tuple[Language[Any], ...] = (PYTHON, TYPESCRIPT)
 """Every language with uses. Uses never cross from one to another."""
 
 # Of the time there is: the rest is for joining the files read.
@@ -52,7 +55,10 @@ class Snapshot:
     """How many files there was no time for, or more than can be read."""
 
     not_read: tuple[str, ...]
-    """Source files that are too large, or that could not be opened."""
+    """Source files that are too large, or that could not be opened.
+
+    All TypeScript and JavaScript files if their parser is missing.
+    """
 
     not_followed: tuple[NotFollowed, ...]
     """Imports that lead nowhere, and files that are no valid code."""
@@ -211,7 +217,8 @@ def build_snapshot(
 ) -> Snapshot:
     """Join the texts of a project into its graph.
 
-    ``extra_paths`` are files an import may lead to although their text
+    ``files`` may hold configuration files such as tsconfig.json: they
+    only say where imports lead. ``extra_paths`` are files an import may lead to although their text
     is not here, and ``not_read`` those that should have had one.
     ``deadline`` is a ``time.monotonic()``: past it, files that are not
     in ``readings`` yet, and those whose imports or uses were not
@@ -225,7 +232,7 @@ def build_snapshot(
         for found in read.by_language
         for path, reading in found.items()
     }
-    resolver = Resolver(paths, syntax.get)
+    resolver = Resolver(paths, syntax.get, load_aliases(paths, files.get))
     imports = _follow_imports(syntax.values(), resolver, deadline)
     results = [
         language.find_uses(found, resolver, deadline)
@@ -239,7 +246,7 @@ def build_snapshot(
     return Snapshot(
         paths=paths,
         missing=read.missing + len(not_reached),
-        not_read=tuple(sorted(not_read)),
+        not_read=tuple(sorted({*not_read, *read.without_parser})),
         not_followed=tuple(
             sorted(
                 [*read.unreadable, *imports.not_followed],
@@ -295,6 +302,7 @@ class _Read:
     # In the order of LANGUAGES: path -> reading.
     by_language: list[dict[str, Any]]
     unreadable: list[NotFollowed]
+    without_parser: list[str]
     missing: int
 
 
@@ -309,7 +317,8 @@ def _read_all(
         now = time.monotonic()
         stop = now + max(0.0, deadline - now) * _SHARE_FOR_READING
 
-    result = _Read([{} for _ in LANGUAGES], [], 0)
+    result = _Read([{} for _ in LANGUAGES], [], [], 0)
+    no_parser: set[tuple[str, ...]] = set()
     missing = 0
 
     for path in sorted(files):
@@ -324,12 +333,21 @@ def _read_all(
             # What is kept costs no time, so it is always used.
             reading = readings.get(path, files[path])
 
-            if reading is None and (
-                stop is None or time.monotonic() < stop
+            if (
+                reading is None
+                and language.suffixes not in no_parser
+                and (stop is None or time.monotonic() < stop)
             ):
-                reading = readings.read(path, files[path], language)
+                try:
+                    reading = readings.read(path, files[path], language)
 
-            if reading is None:
+                except ParserUnavailable:
+                    no_parser.add(language.suffixes)
+
+            if reading is None and language.suffixes in no_parser:
+                result.without_parser.append(path)
+
+            elif reading is None:
                 missing += 1
 
             elif isinstance(reading, Unreadable):
@@ -340,7 +358,7 @@ def _read_all(
             else:
                 found[path] = reading
 
-    return _Read(result.by_language, result.unreadable, missing)
+    return replace(result, missing=missing)
 
 
 def _by_target(

@@ -1389,6 +1389,30 @@ def test_texts_yields_only_source_the_graph_can_cover(
     assert texts["app/greeter.py"] == PYTHON_SOURCE.decode()
 
 
+def test_texts_yields_what_import_aliases_are_read_from(
+    workspace: RepositoryWorkspace,
+    project: Path,
+) -> None:
+    wanted = {
+        "web/tsconfig.json",
+        "web/tsconfig.app.json",
+        "web/base.tsconfig.json",
+        "web/jsconfig.json",
+        "web/package.json",
+    }
+
+    for name in (*wanted, "web/data.json", "web/package-lock.json"):
+        _write(project, name, b"{}\n")
+
+    _write(project, "node_modules/x/package.json", b"{}\n")
+    _write(project, ".gitignore", b"node_modules/\n")
+
+    given = dict(workspace.texts())
+
+    assert {path for path in given if path.endswith(".json")} == wanted
+    assert given["web/tsconfig.json"] == "{}\n"
+
+
 def test_texts_never_yields_a_secret_file(
     workspace: RepositoryWorkspace,
     project: Path,

@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from app.graph import python_reader
+from app.graph import python_reader, typescript_reader
 from app.graph.resolver import NotFollowed
 from app.graph.snapshot import (
     LANGUAGES,
@@ -112,11 +112,76 @@ def test_extra_paths_can_be_imported_but_are_not_read() -> None:
 
 
 def test_files_of_other_languages_are_paths_only() -> None:
-    snapshot = build_snapshot({"a.ts": "x(", "a.py": ""}, Readings())
+    snapshot = build_snapshot(
+        {"a.go": "x(", "a.py": "", "package.json": '{"a": 1}'},
+        Readings(),
+    )
 
-    assert snapshot.paths == {"a.ts", "a.py"}
-    assert snapshot.syntax("a.ts") is None
+    assert snapshot.paths == {"a.go", "a.py", "package.json"}
+    assert snapshot.syntax("a.go") is None
+    assert snapshot.syntax("package.json") is None
     assert (snapshot.missing, snapshot.not_followed) == (0, ())
+
+
+def test_both_languages_are_in_one_graph() -> None:
+    snapshot = build_snapshot(
+        {
+            "lib.py": "def run(): ...\nrun()\n",
+            "lib.ts": "export function run() {}\n",
+            "main.ts": 'import { run } from "./lib"\nrun()\n',
+            "lost.ts": 'import "./gone"\n',
+        },
+        Readings(),
+    )
+
+    assert [use.path for use in snapshot.uses_of(("lib.py", "run"))] == [
+        "lib.py",
+    ]
+    assert [use.line for use in snapshot.uses_of(("lib.ts", "run"))] == [1, 2]
+    assert snapshot.not_followed == (NotFollowed("lost.ts", 1, '"./gone"'),)
+
+
+def test_a_typescript_text_is_parsed_once(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    texts: list[str] = []
+    parse = typescript_reader.syntax_tree
+
+    def counted(path: str, text: str) -> object:
+        texts.append(text)
+
+        return parse(path, text)
+
+    monkeypatch.setattr("app.graph.typescript_file.syntax_tree", counted)
+    monkeypatch.setattr(typescript_reader, "syntax_tree", counted)
+
+    readings = Readings()
+    files = {"a.ts": "export const a = 1", "b.ts": 'import "./a"'}
+
+    for _ in range(2):
+        build_snapshot(files, readings)
+
+    assert sorted(texts) == sorted(files.values())
+
+
+def test_without_the_parser_only_typescript_is_not_read(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    files = FILES | {"web/a.ts": "export const a = 1", "web/b.jsx": ""}
+    readings = Readings()
+
+    with monkeypatch.context() as patch:
+        # What Python does when a package is not installed.
+        patch.setitem(sys.modules, "tree_sitter_typescript", None)
+        without = build_snapshot(files, readings)
+
+    assert without.not_read == ("web/a.ts", "web/b.jsx")
+    assert without.syntax("web/a.ts") is None
+    assert without.missing == 0
+    assert len(without.uses_of(("app/a.py", "run"))) == 6
+
+    # It is not remembered: the parser may be there the next time.
+    assert build_snapshot(files, readings).not_read == ()
 
 
 def test_an_empty_project() -> None:

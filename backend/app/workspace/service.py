@@ -14,6 +14,7 @@ time cap, and every result says when it was cut short.
 import io
 import logging
 import os
+import re
 import stat
 import time
 from collections.abc import Callable, Iterator
@@ -75,7 +76,13 @@ _SOURCE_SUFFIXES = frozenset(
         ".cts",
     },
 )
-"""Files the code graph reads, or may come to read."""
+"""Files the code graph finds definitions and uses in."""
+
+_ALIAS_FILES = re.compile(
+    r"package\.json|(.+\.)?[tj]sconfig(\..+)?\.json",
+    re.IGNORECASE,
+)
+"""Names of files that say where an import such as ``@/lib`` leads."""
 
 
 def _is_secret_like(
@@ -285,7 +292,8 @@ class RepositoryWorkspace:
     ) -> Iterator[tuple[str, str | None]]:
         """Yield (relative_path, text) of every source file.
 
-        For the code graph. The files are those every other tool may
+        For the code graph, with the configuration files that its import
+        aliases are read from. The files are those every other tool may
         read: no ignored or secret-like ones. The text is None for a
         file that is too large, not text or can't be opened. A last
         ``("", None)`` says that the project has more files than can be
@@ -295,6 +303,7 @@ class RepositoryWorkspace:
         try:
             for _, relative_path, text in self._iter_files(
                 suffixes=_SOURCE_SUFFIXES,
+                names=_ALIAS_FILES,
             ):
                 yield relative_path, text
 
@@ -1095,8 +1104,11 @@ class RepositoryWorkspace:
         self,
         path_glob: str | None = None,
         suffixes: frozenset[str] | None = None,
+        names: re.Pattern[str] | None = None,
     ) -> Iterator[tuple[Path, str, str | None]]:
         """The same with None for the text of a file that has none.
+
+        ``names`` are files to add to those with one of the ``suffixes``.
 
         Secret-like files are not even named. Every check runs on the
         resolved target, so a symlink named ``notes.txt`` that points at
@@ -1110,7 +1122,11 @@ class RepositoryWorkspace:
             if entry.is_directory:
                 continue
 
-            if suffixes is not None and entry.resolved.suffix.casefold() not in suffixes:
+            if (
+                suffixes is not None
+                and entry.resolved.suffix.casefold() not in suffixes
+                and not (names and names.fullmatch(entry.resolved.name))
+            ):
                 continue
 
             relative_path = self._relative(

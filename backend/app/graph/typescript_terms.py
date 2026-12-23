@@ -1,0 +1,95 @@
+"""What one TypeScript or JavaScript file says about its names.
+
+A ``Term`` is a name as far as its own file explains it: "the member
+``get`` of what ``./api`` exports as ``api``". ``typescript_uses`` works
+out which definition that is. Standard library only.
+"""
+
+from collections.abc import Mapping
+from dataclasses import dataclass
+
+from app.graph.syntax import FileSyntax
+from app.graph.uses import UseKind
+
+
+@dataclass(frozen=True, slots=True)
+class Own:
+    """A definition at the top level of the file."""
+
+    name: str
+
+
+@dataclass(frozen=True, slots=True)
+class Imported:
+    """What a module exports under a name; None for the module itself."""
+
+    module: str
+    name: str | None
+
+
+@dataclass(frozen=True, slots=True)
+class InstanceOf:
+    """A value of a class, by a stated type or ``new``."""
+
+    of: "Term"
+    # Built with ``new``, so it belongs to no class below this one.
+    is_exact: bool = False
+
+
+@dataclass(frozen=True, slots=True)
+class Above:
+    """``super`` in a class of the file."""
+
+    class_name: str
+    is_static: bool
+
+
+@dataclass(frozen=True, slots=True)
+class Term:
+    start: Own | Imported | InstanceOf | Above
+    members: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True, slots=True)
+class Site:
+    """A place where a term is used."""
+
+    term: Term
+    line: int
+    end_line: int
+    inside: str
+    kind: UseKind
+    # ``new X()``, which also calls the constructor.
+    builds: bool = False
+
+
+@dataclass(frozen=True, slots=True)
+class Member:
+    """A method or field of a class."""
+
+    is_method: bool
+    # What a field holds, if its type is stated or it is built there.
+    holds: InstanceOf | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class ClassFacts:
+    """A class at the top level of a file."""
+
+    base: Term | None
+    # By name, and whether the member is static.
+    members: Mapping[tuple[str, bool], Member]
+
+
+@dataclass(frozen=True, slots=True)
+class TypeScriptFile:
+    """All that is kept of one file. Shared, so never changed."""
+
+    syntax: FileSyntax
+    sites: tuple[Site, ...]
+    # Exported name -> what it is. ``export *`` is in ``stars``.
+    exports: Mapping[str, Term]
+    stars: tuple[str, ...]
+    classes: Mapping[str, ClassFacts]
+    # Top-level variables that hold an object of a class.
+    values: Mapping[str, InstanceOf]

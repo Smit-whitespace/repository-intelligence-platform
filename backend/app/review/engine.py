@@ -409,23 +409,21 @@ def _file_counts(
         if is_secret_like_name(PurePosixPath(item.path).name):
             continue
         kind = classify_path(item.path)
-        if kind.is_example:
-            if not kind.is_excluded and item.path not in skipped:
+        # A file with no text to read (binary), and RIP's own check rules, are
+        # counted as not checked below, whatever kind of file they are.
+        if item.path not in skipped and not kind.is_excluded:
+            if kind.is_example:
                 checked += 1
-            continue
-        # Code with no text to read (binary) is counted as not checked below.
-        if item.path not in skipped:
+                continue
             if (kind.is_code or item.path.lower().endswith(".min.css")) and (
                 is_generated_path(item.path)
             ):
-                if not kind.is_excluded:
-                    generated.append(item.path)
-                    if kind.is_test:
-                        tests.add(item.path)
+                generated.append(item.path)
+                if kind.is_test:
+                    tests.add(item.path)
                 continue
             if kind.is_code:
-                if not kind.is_excluded:
-                    checked += 1
+                checked += 1
                 continue
         key = PurePosixPath(item.path).suffix.lower()
         if not key:

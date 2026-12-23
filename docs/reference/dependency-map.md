@@ -3,7 +3,7 @@
 > **Status:** Complete
 > **Last Updated:** Sprint 20
 
-What each part of `backend/app/` imports from the others, read from the import statements on 2026-12-22. If this page and the code disagree, the code is right and this page needs fixing.
+What each part of `backend/app/` imports from the others, read from the import statements on 2026-12-22 (Graph on 2026-12-23). If this page and the code disagree, the code is right and this page needs fixing.
 
 ---
 
@@ -35,7 +35,8 @@ graph TD
     REV["Review"] --> CHAT
     REV --> CIT
     REV --> LLM
-    GRAPH["Graph (planned, Sprint 20)"] -.-> REPO
+    REV --> GRAPH["Graph"]
+    WS --> GRAPH
 ```
 
 ## Allowed Dependencies
@@ -47,14 +48,14 @@ graph TD
 | Indexing | `indexing/`, except the retrieval files | Repository, LLM (`locality.py`), Core |
 | Retrieval | `indexing/retrieval_service.py`, `indexing/retrieval_models.py` | Repository models, and Indexing's exceptions, embedding provider and vector stores |
 | LLM | `llm/` | Chat (provider interface, models, exceptions and the Ollama provider), Indexing (embedding providers, models and exceptions), Core |
-| Workspace | `workspace/` | Repository (ignore rules), Indexing (retrieval, and the freshness model), Core |
+| Workspace | `workspace/` | Repository (ignore rules), Indexing (retrieval, and the freshness model), Graph (the Python reader), Core |
 | Citations | `citations/` | Workspace |
 | Context Assembly | `context_assembly/` | Chat models, Citations, Indexing's retrieval models, Core |
 | Chat | `chat/` | Retrieval, Indexing's `models.py`, Context Assembly, Citations, LLM (`locality.py`), Core |
 | Editing | `editing/` | Chat (provider and models), Workspace, Indexing's exceptions, Core |
 | Project Management | `projects/` | Repository, Indexing, Core |
-| Review | `review/` | Chat (provider, models and exceptions), Citations, LLM, Core. Everything but Core is imported by `review/opinion/` only |
-| Graph | `graph/` (planned, Sprint 20; not in the code yet) | Repository, Core |
+| Review | `review/` | Chat (provider, models and exceptions), Citations, LLM, Graph, Core. Everything but Graph and Core is imported by `review/opinion/` only |
+| Graph | `graph/` | Core. It may also use Repository, but does not so far |
 | System | `system/` | Core |
 | Dependency Injection | `dependencies/` | Any subsystem: it builds the services |
 | API, MCP server, `rip` command | `api/` and `main.py`, `mcp_server/`, `cli.py` | Any subsystem. Only these, never the subsystems, import Dependency Injection |

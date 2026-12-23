@@ -2,6 +2,7 @@
 could not read, and what the report says about the files it judged."""
 
 import json
+import time
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -9,6 +10,7 @@ from typing import Any
 import pytest
 
 from app.review import git as review_git
+from app.review import old_imports
 from app.review.report import render_json, render_text
 from tests.review.conftest import git, stage_entry
 from tests.review.test_import_rules import (
@@ -105,11 +107,21 @@ def test_a_file_renamed_from_a_secret_one_still_skips_the_rules(both: Path, stag
 @pytest.mark.parametrize(
     ("path", "old", "new"),
     [
-        # The import is in the part the parser skipped.
-        (BUTTON, "const a = `${\n" + BAD, BAD),
         (BUTTON, PARTLY_READ + BAD, BAD),
         (SERVICE, FORBIDDEN + "print 'old'\n", FORBIDDEN + "print('new')\n"),
+        (BUTTON, "<<<<<<< a\n" + BAD + "=======\n", BAD),
+        (BUTTON, PARTLY_READ + 'import d, { type Chat, send as s } from "@/features/chat";\n', BAD),
+        (BUTTON, PARTLY_READ + BAD.replace("{ send }", "chat"), BAD.replace("{ send }", "c")),
+        (BUTTON, PARTLY_READ + BAD.replace("{ send }", "* as c"), BAD.replace("{ send }", "* as d")),
+        (BUTTON, PARTLY_READ + 'import "@/features/chat"\n', 'import "@/features/chat";\n'),
+        (BUTTON, PARTLY_READ + 'export * from "@/features/chat"\n', 'export * from "@/features/chat";\n'),
         (SERVICE, "import index.writer\nprint 'old'\n", "import index.writer\n"),
+        (SERVICE, "import store, index.writer as w\nprint 'old'\n", "import index.writer\n"),
+        (
+            SERVICE,
+            "from index.writer import (  # why\n    Other,\n    Writer as W,\n)\nprint 'old'\n",
+            FORBIDDEN,
+        ),
         (
             SERVICE,
             "import_module('index.writer')\nprint 'old'\n",
@@ -137,6 +149,31 @@ def test_an_import_named_in_an_unreadable_old_version_is_not_new(
         (BUTTON, PARTLY_READ + 'const url = "@/features/chat";\n', BAD),
         # Another name from a module that was followed.
         (BUTTON, PARTLY_READ + BAD.replace("send", "Chat"), BAD),
+        # The name is there, but not in an import of that module.
+        (BUTTON, PARTLY_READ + BAD.replace("send", "Chat") + "const send = 1;\n", BAD),
+        (
+            BUTTON,
+            PARTLY_READ + BAD.replace("send", "Chat") + 'import { send } from "@/lib/x";\n',
+            BAD,
+        ),
+        (BUTTON, PARTLY_READ + BAD, BAD.replace("{ send }", "chat")),
+        (BUTTON, PARTLY_READ + BAD, BAD.replace("{ send }", "* as chat")),
+        (BUTTON, PARTLY_READ + BAD, 'import "@/features/chat";\n'),
+        (BUTTON, PARTLY_READ + 'import "@/features/chat";\n', BAD),
+        (BUTTON, PARTLY_READ + BAD.replace("{ send }", "send"), BAD),
+        (BUTTON, PARTLY_READ + "// " + BAD, BAD),
+        (BUTTON, PARTLY_READ + "/*\n" + BAD + "*/\n", BAD),
+        (BUTTON, PARTLY_READ + f"const text = '{BAD.strip()}';\n", BAD),
+        (BUTTON, PARTLY_READ + f"const text = `\n{BAD}`;\n", BAD),
+        (
+            SERVICE,
+            "from index.writer import Other\nWriter = 2\nprint 'old'\n",
+            FORBIDDEN,
+        ),
+        (SERVICE, "import index.writer\nWriter = 2\nprint 'old'\n", FORBIDDEN),
+        (SERVICE, "# " + FORBIDDEN + "print 'old'\n", FORBIDDEN),
+        (SERVICE, f'"""\n{FORBIDDEN}"""\nprint \'old\'\n', FORBIDDEN),
+        (SERVICE, "import store as index\nprint 'old'\n", "import index\n"),
         (SERVICE, "index = 1\nWriter = 2\nprint 'old'\n", FORBIDDEN),
         (SERVICE, "from index.writer2 import Writer\nprint 'old'\n", FORBIDDEN),
         (SERVICE, "from .index.writer import Writer\nprint 'old'\n", FORBIDDEN),
@@ -196,19 +233,109 @@ def test_an_import_whose_alias_was_repaired_is_not_new(both: Path, stage: Stage)
     assert places(review(both)) == [("RIP-B1", BUTTON, 2, "added")]
 
 
-def test_a_name_whose_way_was_lost_before_is_not_new(both: Path, stage: Stage) -> None:
-    lost = 'export * from "./gone";\n'
-    stage({BUTTON: 'import { send } from "@/features";\n', "web/features/index.ts": lost})
+def test_an_alias_whose_extended_or_referenced_configuration_was_repaired_is_not_new(
+    both: Path, stage: Stage
+) -> None:
+    for key, value in (("extends", '"./paths.json"'), ("references", '[{"path": "./paths.json"}]')):
+        good = f'{{"{key}": {value}}}'
+        stage({BUTTON: BAD, "web/tsconfig.json": good, "web/paths.json": "{"})
+        commit(both)
+
+        stage({BUTTON: "const a = 1;\n" + BAD, "web/paths.json": ALIASES})
+
+        assert places(review(both)) == []
+
+
+@pytest.mark.parametrize("unit", ['"\\', "`\\", "'\\", "from x import (", "import {", "/*", '"""'])
+def test_a_text_made_to_be_slow_is_read_quickly(unit: str) -> None:
+    started = time.perf_counter()
+
+    for read in (old_imports._in_typescript, old_imports._in_python):
+        list(read(unit * 60_000))
+
+    assert time.perf_counter() - started < 3
+
+
+def test_a_broken_configuration_of_another_folder_explains_nothing(
+    both: Path, stage: Stage
+) -> None:
+    text = 'import { send } from "chatlib";\n'
+    stage({BUTTON: text, "other/tsconfig.json": "{", "web/package.json": "{"})
     commit(both)
 
     stage(
         {
-            BUTTON: 'const a = 1;\nimport { send } from "@/features";\n',
-            "web/features/index.ts": WEB["web/features/index.ts"],
+            BUTTON: "const a = 1;\n" + text,
+            "web/tsconfig.json": ALIASES.replace('"@/*": ["./*"]', '"chatlib": ["./features/chat"]'),
         }
     )
 
-    assert places(review(both)) == []
+    assert places(review(both)) == [("RIP-B1", BUTTON, 2, "current")]
+
+
+def test_a_relative_import_is_not_explained_by_a_broken_configuration(
+    both: Path, stage: Stage
+) -> None:
+    stage(
+        {
+            RULES: rule() + RULE.replace("chat.ts", "*.ts"),
+            BUTTON: 'import a from "../features/late";\n',
+            "web/tsconfig.json": "{",
+        }
+    )
+    commit(both)
+
+    stage(
+        {
+            BUTTON: 'import a from "../features/late";\n// touched\n',
+            "web/features/late.ts": "export default 1;\n",
+            "web/tsconfig.json": ALIASES,
+        }
+    )
+
+    assert places(review(both)) == [("RIP-B1", BUTTON, 1, "current")]
+
+
+def test_a_package_that_becomes_an_alias_is_new(both: Path, stage: Stage) -> None:
+    text = 'import { send } from "chatlib";\n'
+    stage({BUTTON: text})
+    commit(both)
+
+    stage(
+        {
+            BUTTON: text + "// touched\n",
+            "web/tsconfig.json": ALIASES.replace("{\"@", '{"chatlib": ["./features/chat"], "@'),
+        }
+    )
+
+    assert places(review(both)) == [("RIP-B1", BUTTON, 1, "current")]
+
+
+def test_a_python_module_that_the_commit_adds_is_new(both: Path, stage: Stage) -> None:
+    text = "from newidx.w import W\n"
+    stage({SERVICE: text})
+    commit(both)
+
+    stage(
+        {
+            SERVICE: text + "# touched\n",
+            RULES: rule(cannot_import=("index/**", "newidx/**")) + RULE,
+            "newidx/w.py": "W = 1\n",
+        }
+    )
+
+    assert ("RIP-B1", SERVICE, 1, "current") in places(review(both))
+
+
+def test_a_name_that_now_comes_from_a_forbidden_file_is_new(both: Path, stage: Stage) -> None:
+    text = 'import { send, gone } from "@/features";\n'
+    index = "web/features/index.ts"
+    stage({BUTTON: text, index: 'export { x as send } from "../lib/x";\nexport * from "./gone";\n'})
+    commit(both)
+
+    stage({BUTTON: text + "// touched\n", index: 'export { send } from "./chat";\n'})
+
+    assert places(review(both)) == [("RIP-B1", BUTTON, 1, "current")]
 
 
 def test_a_move_into_a_forbidden_folder_counts_although_the_old_alias_was_broken(
@@ -264,6 +391,20 @@ def test_files_the_import_rules_judged_are_not_checked_for_keys_only(
     ]  # fmt: skip
     assert data["generated"] == ["web/ui/dist/app.js"]
     assert data["long_lines"] == [{"path": "web/ui/long.ts", "line": 2}]
+
+
+def test_every_staged_file_is_counted_once(both: Path, stage: Stage) -> None:
+    own = "backend/app/review/"
+    stage({own + "x.py": "", own + "y.md": "", own + "z.min.js": "", own + ".env.example": ""})
+    stage({"a.py": "", "b.go": "", ".env.sample": "\0"})
+
+    report = review(both)
+
+    assert report.checked_files == 1
+    # a.py has a check of its own; no check reads RIP's own folder or a binary file.
+    assert report.not_checked == {".example": 1, ".go": 1, ".js": 1, ".md": 1, ".py": 1, ".sample": 1}
+    assert report.not_read == {".example": 1, ".js": 1, ".md": 1, ".py": 1, ".sample": 1}
+    assert "not text, or part of RIP's own check rules" in render_text(report)
 
 
 def test_a_file_the_import_rules_could_not_read_stays_where_it_was(both: Path) -> None:

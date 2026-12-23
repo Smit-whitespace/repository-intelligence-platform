@@ -140,7 +140,7 @@ Measured on the 44 tuning questions (34 backend, 10 frontend), which expect 87 f
 - Hooks installed before this sprint keep the old wording until they are installed again. They still block on a secret file.
 - A rename or copy too long for one git command on Windows is reported as "Did not run".
 - Chat and Context Assembly, Chat and LLM, and LLM and Indexing import each other. They work, because each side imports a different file.
-- An import that led nowhere before a commit and leads to a forbidden file after it is not reported in the review, only by `rip boundaries`.
+- If a `tsconfig.json` was broken before a commit, an old import that is not relative and leads to a forbidden file since that commit is not reported in the review, only by `rip boundaries`.
 
 - A new folder in `backend/app/` is not covered by the rules for Repository and Graph until it is added to their lists in `rip-rules.toml`.
 - A rule about files RIP can't read, such as Go, holds without checking anything. `rip boundaries` says "checked no Python, TypeScript or JavaScript file" but exits with 0.

@@ -8,6 +8,7 @@ file, so a project without one pays for a single git call.
 
 from collections.abc import Collection, Iterable
 from dataclasses import dataclass, field, replace
+from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -24,7 +25,7 @@ from app.review.index_files import (
     read_blobs,
 )
 from app.review.models import Finding
-from app.review.old_imports import named_before
+from app.review.old_imports import is_configuration_broken, named_before
 from app.review.report import (
     SKIPPED_FOR_SECRET,
     NotRun,
@@ -135,7 +136,6 @@ def check_import_rules(
 
     old = new
     not_run: list[NotRun] = []
-
     if head and rules_changed:
         old, not_run = _rules_before(head)
 
@@ -192,7 +192,13 @@ def _new_violations(
         if (old_path := change.old_sources.get(path)) in head.paths
     }
     named = {
-        path: named_before(now, head.syntax(old_path), head.text(old_path), before)
+        path: named_before(
+            now,
+            head.syntax(old_path),
+            head.text(old_path),
+            before.edges,
+            partial(is_configuration_broken, old_path, head.paths, head.text),
+        )
         for path, old_path in suspects.items()
         if (now := index.syntax(path))
     }

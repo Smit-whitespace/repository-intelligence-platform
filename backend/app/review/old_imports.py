@@ -1,102 +1,208 @@
 """Tell whether an import was there before, when its old version can't show it.
 
-RIP compares where the imports of a file lead before and after a change. If
-the old version could not be read, or an import in it could not be followed,
-that comparison would call an old import new. Here the import as it is written
-decides instead: it is old if the old version imports the same name from a
-module written the same way. So an import of a module that the old version
-does not name always counts as new.
+An import is new unless the version before the change leads from the same file
+to the same place. There are two exceptions, because RIP itself could not see
+where the old import led:
+
+1. The old version of the file could not be read, or only in part.
+2. For TypeScript, a configuration file that gives the names of its imports
+   could not be read, and the import is not relative.
+
+In both, the old version must import the same name from a module written the
+same way, in one statement. Whatever else led nowhere before, and leads to a
+forbidden file now, was made real by this change and is new.
 """
 
 import re
+from collections.abc import Callable, Collection, Iterator
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
-    from app.graph.edges import Resolved
+    from app.graph.edges import ImportEdge
     from app.graph.syntax import FileSyntax, ImportRef
 
 Statement = tuple[int, int, str | None]
 """The lines and the name of an import, as in an ``ImportEdge``."""
 
-_NO_NAME = (None, "*", "default")
-"""What stands for a whole module, or for a name the text does not hold."""
+Written = tuple[str, str | None]
+"""A module as it is written, and the name imported from it, as in an ``ImportRef``."""
 
 
 def named_before(
     now: "FileSyntax",
     old: "FileSyntax | None",
     old_text: str | None,
-    followed: "Resolved",
+    old_edges: "Collection[ImportEdge]",
+    is_configuration_broken: Callable[[], bool],
 ) -> set[Statement]:
     """The imports of ``now`` that its old version has, but could not show.
 
-    ``followed`` is what the old imports lead to, as far as RIP could tell.
     ``old`` and ``old_text`` are None if the old version was not read.
+    ``is_configuration_broken`` is asked about the old version of a TypeScript file.
     """
 
-    found: set[Statement] = set()
-    not_found: set[Statement] = set()
+    old_names: set[Written] = set()
+
+    if old_text is not None and (old is None or old.partly_read):
+        read = _in_typescript if now.language == "typescript" else _in_python
+        old_names.update(read(old_text))
+
+    if old and old.language == "typescript" and is_configuration_broken():
+        old_names |= _without_an_edge(old, old_edges)
+
+    is_old: dict[Statement, bool] = {}
 
     for ref in now.imports:
-        same = [item for item in old.imports if _is_same(item, ref)] if old else []
+        statement = (ref.line, ref.end_line, ref.name)
+        # Two imports on one line can look the same here; then both must be old.
+        is_old[statement] = is_old.get(statement, True) and _written(ref) in old_names
 
-        if old and same:
-            is_old = any(_was_lost(item, old.path, followed) for item in same)
-        else:
-            is_whole = old is not None and not old.partly_read
-            is_old = (
-                not is_whole
-                and old_text is not None
-                and _is_written(ref, now.language, old_text)
-            )
-
-        (found if is_old else not_found).add((ref.line, ref.end_line, ref.name))
-
-    # Two imports on one line can look the same here; then both must be old.
-    return found - not_found
+    return {statement for statement, holds in is_old.items() if holds}
 
 
-def _is_same(one: "ImportRef", other: "ImportRef") -> bool:
-    return (one.level, one.module, one.name) == (other.level, other.module, other.name)
+def is_configuration_broken(
+    path: str, paths: Collection[str], read: Callable[[str], str | None]
+) -> bool:
+    """Whether a configuration that counts for ``path`` could not be read or parsed.
 
+    These are the nearest tsconfig.json or jsconfig.json, what it extends and
+    the projects it refers to.
+    """
 
-def _was_lost(ref: "ImportRef", path: str, followed: "Resolved") -> bool:
-    """Whether RIP could not follow the import, or not to its end."""
+    from app.graph.tsconfig import ConfigFiles
 
-    if any(
-        item.path == path and (item.line == ref.line or item.what == f'"{ref.module}"')
-        for item in followed.not_followed
-    ):
-        return True
+    nearest = _nearest_configuration(path, paths)
 
-    return all(
-        (edge.path, edge.line, edge.end_line, edge.name)
-        != (path, ref.line, ref.end_line, ref.name)
-        for edge in followed.edges
-    )
-
-
-def _is_written(ref: "ImportRef", language: str, text: str) -> bool:
-    """Whether a text that was not parsed imports the same name and module."""
-
-    if ref.name not in _NO_NAME and not re.search(rf"\b{re.escape(ref.name or '')}\b", text):
+    if nearest is None:
         return False
 
-    module = re.escape("." * ref.level + ref.module)
+    files = ConfigFiles(paths, read)
+    waiting = [nearest]
 
-    if language == "typescript":
-        return _has(rf"\b(?:from|import|require)\s*\(?\s*(['\"`]){module}\1", text)
+    # Grows while it is walked.
+    for name in waiting:
+        document = files.document(name)
+        files.settings(document)
+        waiting += [item for item in files.references(document) if item not in waiting]
 
-    if ref.name is not None:
-        return _has(rf"(?:^|[:;])[ \t]*from\b[ \t]*{module}[ \t]*\bimport\b", text)
-
-    statements = re.findall(r"(?:^|[:;])[ \t]*import[ \t]+([^#;\n]+)", text, re.MULTILINE)
-    modules = {part.split()[0] for item in statements for part in item.split(",") if part.strip()}
-
-    return ref.module in modules or _has(
-        rf"\b(?:import_module|__import__)\(\s*(['\"]){module}\1", text
-    )
+    # A file with a smaller mistake has a problem too, but also content.
+    return any(not files.document(item.path).content for item in files.problems)
 
 
-def _has(pattern: str, text: str) -> bool:
-    return re.search(pattern, text, re.MULTILINE) is not None
+def _nearest_configuration(path: str, paths: Collection[str]) -> str | None:
+    folder = path
+
+    while folder:
+        folder = folder.rpartition("/")[0]
+
+        for name in ("tsconfig.json", "jsconfig.json"):
+            candidate = f"{folder}/{name}" if folder else name
+
+            if candidate in paths:
+                return candidate
+
+    return None
+
+
+def _written(ref: "ImportRef") -> Written:
+    return "." * ref.level + ref.module, ref.name
+
+
+def _without_an_edge(old: "FileSyntax", edges: "Collection[ImportEdge]") -> set[Written]:
+    """The imports of ``old`` that are not relative and lead nowhere."""
+
+    from app.graph.tsconfig import is_relative
+
+    found = {
+        (edge.line, edge.end_line, edge.name) for edge in edges if edge.path == old.path
+    }
+    followed = {
+        _written(ref) for ref in old.imports if (ref.line, ref.end_line, ref.name) in found
+    }
+
+    return {
+        _written(ref) for ref in old.imports if not is_relative(ref.module)
+    } - followed
+
+
+# --- the imports in a text that could not be parsed -------------------------------
+
+# One that is not closed ends with its line, so no text is looked at twice.
+_SHORT = r""""(?:[^"\\\n]|\\.)*"?|'(?:[^'\\\n]|\\.)*'?"""
+
+_TYPESCRIPT_NOISE = re.compile(
+    rf"{_SHORT}|`(?:[^`\\]|\\.)*`?|//[^\n]*|/\*.*?(?:\*/|\Z)", re.DOTALL
+)
+_PYTHON_NOISE = re.compile(
+    rf'"""(?:[^\\]|\\.)*?(?:"""|\Z)|\'\'\'(?:[^\\]|\\.)*?(?:\'\'\'|\Z)|{_SHORT}|#[^\n]*',
+    re.DOTALL,
+)
+
+_FROM_MODULE = re.compile(
+    r"(?<![\w$.])(?:import|export)\b((?:(?!\b(?:import|export)\b)[\w$\s{},*])*?)"
+    r"\bfrom\s*(['\"])([^'\"\s]+)\2"
+)
+_WHOLE_MODULE = re.compile(
+    r"(?<![\w$.])(?:import\s*(['\"])([^'\"\s]+)\1"
+    r"|(?:import|require)\s*\(\s*(['\"`])([^'\"`\s]+)\3)"
+)
+_TYPE_ONLY = re.compile(r"\s*type\s+(?=[\w$*{])")
+
+_PYTHON_FROM = re.compile(
+    r"(?:^|[:;])[ \t]*from\b[ \t]*(\.*)[ \t]*([\w.]*)[ \t]*\bimport\b[ \t]*"
+    r"(?:\(([^()]*)|([^;\n(]*))",
+    re.MULTILINE,
+)
+_PYTHON_IMPORT = re.compile(r"(?:^|[:;])[ \t]*import[ \t]+([^;\n]+)", re.MULTILINE)
+_PYTHON_CALL = re.compile(r"\b(?:import_module|__import__)\s*\(\s*(['\"])([^'\"\s]+)\1")
+
+
+def _without_noise(noise: re.Pattern[str], text: str) -> str:
+    """The text without comments, and without strings that can't name a module."""
+
+    def kept(match: re.Match[str]) -> str:
+        found = match[0]
+        is_module = found[0] in "\"'`" and not re.search(r"\s", found)
+        return found if is_module else " "
+
+    return noise.sub(kept, text)
+
+
+def _in_typescript(text: str) -> Iterator[Written]:
+    code = _without_noise(_TYPESCRIPT_NOISE, text)
+
+    for clause, _, module in _FROM_MODULE.findall(code):
+        clause = _TYPE_ONLY.sub("", clause, count=1)
+        outside, _, inside = clause.partition("{")
+        inside, _, rest = inside.partition("}")
+        names: list[str | None] = [
+            *("*" if name[0] == "*" else "default" for name in _first_words(outside + rest)),
+            *_first_words(re.sub(r"\btype\s+(?=[\w$])(?!as\b)", "", inside)),
+        ]
+
+        for name in names or [None]:
+            yield module, name
+
+    for _, module, _, called in _WHOLE_MODULE.findall(code):
+        yield module or called, None
+
+
+def _in_python(text: str) -> Iterator[Written]:
+    code = _without_noise(_PYTHON_NOISE, text).replace("\\\n", " ")
+
+    for dots, module, in_brackets, names in _PYTHON_FROM.findall(code):
+        for name in _first_words(in_brackets or names):
+            yield dots + module, name
+
+    for modules in _PYTHON_IMPORT.findall(code):
+        for module in _first_words(modules):
+            yield module, None
+
+    for _, module in _PYTHON_CALL.findall(code):
+        yield module, None
+
+
+def _first_words(listed: str) -> list[str]:
+    """``a`` and ``b`` of ``a as x, b``."""
+
+    return [part.split()[0] for part in listed.split(",") if part.strip()]

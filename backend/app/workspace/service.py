@@ -282,15 +282,18 @@ class RepositoryWorkspace:
 
     def texts(
         self,
-    ) -> Iterator[tuple[str, str]]:
+    ) -> Iterator[tuple[str, str | None]]:
         """Yield (relative_path, text) of every source file.
 
         For the code graph. The files are those every other tool may
-        read: no ignored, secret-like, oversized or binary ones.
+        read: no ignored or secret-like ones. The text is None for a
+        file that is too large, not text or can't be opened. A last
+        ``("", None)`` says that the project has more files than can be
+        walked.
         """
 
         try:
-            for _, relative_path, text in self._iter_text_files(
+            for _, relative_path, text in self._iter_files(
                 suffixes=_SOURCE_SUFFIXES,
             ):
                 yield relative_path, text
@@ -300,6 +303,8 @@ class RepositoryWorkspace:
                 "The code graph covers the first %d entries of a project only.",
                 self.MAX_WALK_ENTRIES,
             )
+
+            yield "", None
 
     # --- Tools -----------------------------------------------------------
 
@@ -1076,16 +1081,33 @@ class RepositoryWorkspace:
     ) -> Iterator[tuple[Path, str, str]]:
         """Yield (resolved_path, relative_path, text) for searchable files.
 
-        Skips secret-like, oversized, binary and non-UTF-8 files. Every
-        check runs on the resolved target, so a symlink named
-        ``notes.txt`` that points at ``.env`` is skipped too.
+        Skips secret-like, oversized, binary and non-UTF-8 files.
+        """
+
+        for resolved, relative_path, text in self._iter_files(
+            path_glob=path_glob,
+            suffixes=suffixes,
+        ):
+            if text is not None:
+                yield resolved, relative_path, text
+
+    def _iter_files(
+        self,
+        path_glob: str | None = None,
+        suffixes: frozenset[str] | None = None,
+    ) -> Iterator[tuple[Path, str, str | None]]:
+        """The same with None for the text of a file that has none.
+
+        Secret-like files are not even named. Every check runs on the
+        resolved target, so a symlink named ``notes.txt`` that points at
+        ``.env`` is skipped too.
         """
 
         for entry in self._iter_entries(
             directory=self._root,
             max_depth=None,
         ):
-            if entry.is_directory or entry.size > self.MAX_FILE_BYTES:
+            if entry.is_directory:
                 continue
 
             if suffixes is not None and entry.resolved.suffix.casefold() not in suffixes:
@@ -1108,13 +1130,16 @@ class RepositoryWorkspace:
             ):
                 continue
 
-            try:
-                text = _decode(
-                    entry.resolved.read_bytes(),
-                )
+            text = None
 
-            except (OSError, NotATextFileError):
-                continue
+            if entry.size <= self.MAX_FILE_BYTES:
+                try:
+                    text = _decode(
+                        entry.resolved.read_bytes(),
+                    )
+
+                except (OSError, NotATextFileError):
+                    pass
 
             yield entry.resolved, relative_path, text
 

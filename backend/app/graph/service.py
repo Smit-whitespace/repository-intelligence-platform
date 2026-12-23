@@ -1,7 +1,9 @@
 """Build, keep and renew the graphs of the projects that are open.
 
 For the app and MCP, where the same project is asked about many times.
-Files come from a ``SourceFiles``, which decides what may be read.
+Files come from a ``SourceFiles``, which decides what may be read. It
+may be slow or never end, so it is only ever read in a background
+thread, and a request waits for that thread for a limited time.
 """
 
 import logging
@@ -21,8 +23,12 @@ from app.graph.snapshot import (
 
 logger = logging.getLogger(__name__)
 
-# Of the time limit: the rest is for reading what was collected.
-_SHARE_FOR_COLLECTING = 0.5
+# Of the time limit: the rest is for making a part out of what is there.
+_SHARE_FOR_WAITING = 0.7
+
+# Threads that may run at once. Only a source that hangs gets this far.
+_MOST_THREADS = 8
+_MOST_THREADS_PER_PROJECT = 2
 
 
 class SourceFiles(Protocol):
@@ -32,20 +38,79 @@ class SourceFiles(Protocol):
     def key(self) -> str:
         """The same for the same project, however it was opened."""
 
-    def texts(self) -> Iterator[tuple[str, str]]:
-        """Path and text of every source file, as they are now."""
+    def texts(self) -> Iterator[tuple[str, str | None]]:
+        """Path and text of every source file, as they are now.
+
+        The text is None for a file that could not be read. A last
+        ``("", None)`` says that there are more files than these.
+        """
+
+
+@dataclass(eq=False)
+class _Build:
+    """One reading of a project's files, in a thread of its own."""
+
+    start: float
+    # Filled by the thread, and read by requests that can't wait longer.
+    texts: dict[str, str] = field(default_factory=dict)
+    not_read: list[str] = field(default_factory=list)
+    has_more: bool = False
+    is_collected: bool = False
+
+    done: threading.Event = field(default_factory=threading.Event)
+    error: Exception | None = None
+
+    # The graph of what there was at the time limit, made once.
+    part: Snapshot | None = None
+    part_lock: threading.Lock = field(default_factory=threading.Lock)
+
+    def snapshot(
+        self,
+        readings: Readings,
+        deadline: float | None = None,
+    ) -> Snapshot:
+        """The graph of the files so far."""
+
+        # Asked first: the thread may add files in the meantime.
+        is_all = self.is_collected and not self.has_more
+        found = build_snapshot(
+            dict(self.texts),
+            readings,
+            not_read=list(self.not_read),
+            deadline=deadline,
+        )
+
+        if is_all:
+            return found
+
+        # How many more there are is not known: at least one.
+        return replace(found, missing=found.missing + 1)
+
+    def contents(
+        self,
+    ) -> tuple[object, ...]:
+        """Equal if nothing changed between two readings."""
+
+        return (
+            {path: text_hash(text) for path, text in self.texts.items()},
+            sorted(self.not_read),
+            self.has_more,
+        )
 
 
 @dataclass(eq=False)
 class _Project:
-    # Held while a request builds, so others wait for its result.
-    lock: threading.Lock = field(default_factory=threading.Lock)
-    snapshot: Snapshot | None = None
-    # The texts the snapshot was built from: path -> hash.
-    texts: dict[str, bytes] = field(default_factory=dict)
+    """What is kept of a project. Changed under the service's lock."""
+
+    # The graph of all files, which only a newer one of all replaces.
+    whole: Snapshot | None = None
+    contents: tuple[object, ...] = ()
+    # When its files were last found unchanged, and that reading's start.
     checked: float = 0.0
-    # A background thread is reading what the time limit left out.
-    finishing: bool = False
+    read_from: float = 0.0
+
+    build: _Build | None = None
+    threads: int = 0
 
 
 class CodeGraphService:
@@ -56,13 +121,17 @@ class CodeGraphService:
         seconds: float = 15.0,
         keep: int = 4,
         recheck_seconds: float = 2.0,
+        give_up_seconds: float = 120.0,
     ) -> None:
         self._seconds = seconds
         self._keep = keep
         self._recheck_seconds = recheck_seconds
+        self._give_up_seconds = give_up_seconds
         self._readings = Readings()
+        # Held for moments only, never while files are read.
         self._lock = threading.Lock()
         self._projects: OrderedDict[str, _Project] = OrderedDict()
+        self._threads = 0
 
     def snapshot(
         self,
@@ -70,146 +139,186 @@ class CodeGraphService:
     ) -> Snapshot:
         """The graph of a project as its files are now.
 
-        A change is seen after at most ``recheck_seconds``. If ``missing``
-        is not 0, the time ran out: the rest is being read, and a later
-        call gives the whole graph.
+        A change is seen after at most ``recheck_seconds``, or later if
+        reading the files takes longer than the time limit: until then
+        the last whole graph is given. If there is none yet, ``missing``
+        is not 0, and a later call gives the whole graph.
         """
 
-        project = self._project(files.key)
+        with self._lock:
+            project = self._project(files.key)
+            whole = project.whole
 
-        with project.lock:
-            current = project.snapshot
-
-            if current is not None and (
-                project.finishing
-                or (
-                    not current.missing
-                    and time.monotonic() - project.checked
-                    < self._recheck_seconds
-                )
+            if whole is not None and (
+                time.monotonic() - project.checked < self._recheck_seconds
             ):
-                return current
+                return whole
 
-            return self._renew(project, files)
+            build = self._build(project, files)
+
+        if build is None:
+            return whole or _nothing_yet()
+
+        share = _SHARE_FOR_WAITING if whole is None else 1.0
+        limit = build.start + self._seconds * share
+        build.done.wait(max(0.0, limit - time.monotonic()))
+
+        # A whole graph that is ready by now is better than a part.
+        if project.whole is not None:
+            return project.whole
+
+        if build.error is not None and build.part is None:
+            raise build.error
+
+        return self._part(project, build)
 
     def _project(
         self,
         key: str,
     ) -> _Project:
-        with self._lock:
-            project = self._projects.setdefault(key, _Project())
-            self._projects.move_to_end(key)
+        project = self._projects.setdefault(key, _Project())
+        self._projects.move_to_end(key)
 
-            # The least recently used go first, but never one that is
-            # being built: the next request would start a second build.
-            idle = [
-                name
-                for name, item in self._projects.items()
-                if item is not project
-                and not item.finishing
-                and not item.lock.locked()
-            ]
+        # The least recently used go first, but never one that is being
+        # built: the next request would start a second build.
+        idle = [
+            name
+            for name, item in self._projects.items()
+            if item is not project and not item.threads
+        ]
 
-            for name in idle[: max(0, len(self._projects) - self._keep)]:
-                del self._projects[name]
+        for name in idle[: max(0, len(self._projects) - self._keep)]:
+            del self._projects[name]
 
-            return project
+        return project
 
-    def _renew(
+    def _build(
         self,
         project: _Project,
         files: SourceFiles,
-    ) -> Snapshot:
-        """Build the graph again if a file changed. Needs the lock."""
+    ) -> _Build | None:
+        """The build that runs, or a new one. None if too many hang."""
 
-        start = time.monotonic()
-        texts, collected_all = _collect(
-            files,
-            start + self._seconds * _SHARE_FOR_COLLECTING,
-        )
-        hashes = {path: text_hash(text) for path, text in texts.items()}
-        current = project.snapshot
+        now = time.monotonic()
+        current = project.build
 
-        if (
-            current is None
-            or current.missing
-            or not collected_all
-            or hashes != project.texts
-        ):
-            current = build_snapshot(
-                texts,
-                self._readings,
-                deadline=start + self._seconds,
+        if current is not None:
+            if now - current.start < self._give_up_seconds:
+                return current
+
+            if project.threads >= _MOST_THREADS_PER_PROJECT:
+                return current
+
+        if self._threads >= _MOST_THREADS:
+            return current
+
+        if current is not None:
+            logger.warning(
+                "Reading the files of a code graph did not end in %d "
+                "seconds; trying again.",
+                self._give_up_seconds,
             )
 
-            if not collected_all:
-                # How many more there are is not known: at least one.
-                current = replace(current, missing=current.missing + 1)
+        build = _Build(now)
+        threading.Thread(
+            target=self._run,
+            args=(project, build, files),
+            name="code-graph",
+            # It may hang, and must not keep the program from ending.
+            daemon=True,
+        ).start()
+        project.build = build
+        project.threads += 1
+        self._threads += 1
 
-        if current.missing:
-            threading.Thread(
-                target=self._finish,
-                args=(project, files),
-                name="code-graph",
-                daemon=True,
-            ).start()
-            project.finishing = True
+        return build
 
-        self._keep_result(project, current, hashes)
-
-        return current
-
-    def _finish(
+    def _part(
         self,
         project: _Project,
+        build: _Build,
+    ) -> Snapshot:
+        """What can be said of a project at the time limit."""
+
+        with build.part_lock:
+            if build.part is None:
+                build.part = build.snapshot(
+                    self._readings,
+                    deadline=build.start + self._seconds,
+                )
+
+            return project.whole or build.part
+
+    def _run(
+        self,
+        project: _Project,
+        build: _Build,
         files: SourceFiles,
     ) -> None:
         """Build the whole graph, however long that takes."""
 
         try:
-            texts = dict(files.texts())
-            snapshot = build_snapshot(texts, self._readings)
-            hashes = {path: text_hash(text) for path, text in texts.items()}
+            for path, text in files.texts():
+                if text is not None:
+                    build.texts[path] = text
+
+                elif path:
+                    build.not_read.append(path)
+
+                else:
+                    build.has_more = True
+
+            build.is_collected = True
+            self._finish(project, build)
 
         except Exception as error:
             # The message may hold a path or code, so only the type.
             logger.warning(
-                "Reading the rest of a code graph failed: %s",
+                "Reading the files of a code graph failed: %s",
                 type(error).__name__,
             )
+            build.error = error
 
-            with project.lock:
-                project.finishing = False
+            with self._lock:
+                # The graph there is stays, and is not checked at once.
+                project.checked = time.monotonic()
 
-        else:
-            with project.lock:
-                self._keep_result(project, snapshot, hashes)
-                project.finishing = False
+        finally:
+            with self._lock:
+                self._threads -= 1
+                project.threads -= 1
 
-    @staticmethod
-    def _keep_result(
+                if project.build is build:
+                    project.build = None
+
+            build.done.set()
+
+    def _finish(
+        self,
         project: _Project,
-        snapshot: Snapshot,
-        hashes: dict[str, bytes],
+        build: _Build,
     ) -> None:
-        project.snapshot = snapshot
-        project.texts = hashes
-        project.checked = time.monotonic()
+        contents = build.contents()
+
+        with self._lock:
+            whole = project.whole if project.contents == contents else None
+
+        if whole is None:
+            whole = build.snapshot(self._readings)
+
+        with self._lock:
+            # An older reading may end after a newer one.
+            if build.start >= project.read_from:
+                project.whole = whole
+                project.contents = contents
+                project.read_from = build.start
+                project.checked = time.monotonic()
 
 
-def _collect(
-    files: SourceFiles,
-    deadline: float,
-) -> tuple[dict[str, str], bool]:
-    """The texts there was time for, and whether that is all of them."""
+def _nothing_yet() -> Snapshot:
+    """The graph of a project whose files could not even be asked for."""
 
-    texts: dict[str, str] = {}
-
-    for path, text in files.texts():
-        # Checked with a file in hand, so there certainly was another.
-        if time.monotonic() > deadline:
-            return texts, False
-
-        texts[path] = text
-
-    return texts, True
+    return replace(
+        build_snapshot({}, Readings()),
+        missing=1,
+    )

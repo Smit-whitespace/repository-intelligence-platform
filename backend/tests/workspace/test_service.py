@@ -1364,8 +1364,11 @@ def test_texts_yields_only_source_the_graph_can_cover(
     _write(project, ".gitignore", b"generated/\n")
     _write(project, "generated/schema.py", b"SCHEMA = 1\n")
 
-    texts = dict(workspace.texts())
+    given = dict(workspace.texts())
+    texts = {path: text for path, text in given.items() if text is not None}
 
+    # Source that could not be read is named; other files are not.
+    assert given.keys() - texts.keys() == {"app/latin.py", "app/big.py"}
     assert sorted(texts) == [
         "app/__init__.py",
         "app/greeter.py",
@@ -1391,6 +1394,9 @@ def test_texts_never_yields_a_secret_file(
     project: Path,
 ) -> None:
     _write(project, ".env.py", b"SECRET = 1\n")
+    # Too large or not text: still not even its name.
+    _write(project, ".env.big.py", b"#" * 1_000_001)
+    _write(project, ".env.latin.py", b"# \xe9\n")
 
     try:
         os.symlink(project / ".env", project / "app" / "link.py")
@@ -1402,7 +1408,19 @@ def test_texts_never_yields_a_secret_file(
 
     assert "app/greeter.py" in texts
     assert not any("env" in path or "link" in path for path in texts)
-    assert not any("SECRET" in text for text in texts.values())
+    assert not any("SECRET" in (text or "") for text in texts.values())
+
+
+def test_texts_says_when_there_are_too_many_files(
+    workspace: RepositoryWorkspace,
+    project: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    assert "" not in dict(workspace.texts())
+
+    monkeypatch.setattr(RepositoryWorkspace, "MAX_WALK_ENTRIES", 3)
+
+    assert list(workspace.texts())[-1] == ("", None)
 
 
 def test_the_key_is_the_same_for_the_same_project(

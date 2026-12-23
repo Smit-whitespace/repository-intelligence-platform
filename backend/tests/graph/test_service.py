@@ -26,17 +26,36 @@ class Files:
         self.pause = pause
         self.walks = 0
         self.fail_from_walk: int | None = None
+        # From this walk on, a walk gives one file and then waits.
+        self.hang_from_walk: int | None = None
+        self.go_on = threading.Event()
+        self.unread: list[str] = []
 
-    def texts(self) -> Iterator[tuple[str, str]]:
+    def texts(self) -> Iterator[tuple[str, str | None]]:
         self.walks += 1
+        walk = self.walks
 
         if self.fail_from_walk is not None and self.walks >= self.fail_from_walk:
             raise OSError("secret name")
 
         for item in list(self.files.items()):
-            time.sleep(self.pause)
+            if self.pause:
+                time.sleep(self.pause)
 
             yield item
+
+            if self.hang_from_walk is not None and walk >= self.hang_from_walk:
+                self.go_on.wait(5)
+
+        for path in self.unread:
+            yield path, None
+
+
+class NoList(list[str]):
+    """Fails when it is read."""
+
+    def __iter__(self) -> Iterator[str]:
+        raise OSError("secret name")
 
 
 def many(count: int = 10) -> dict[str, str]:
@@ -71,7 +90,8 @@ def test_a_slow_project_gives_a_part_and_then_everything() -> None:
     full = until_complete(service, files)
 
     assert full.paths == set(files.files)
-    assert files.walks == 2
+    # The first walk went on in the background.
+    assert files.walks == 1
 
 
 def test_a_finished_graph_is_used_again_without_a_walk() -> None:
@@ -158,12 +178,16 @@ def test_the_fifth_project_replaces_the_one_unused_longest() -> None:
 def test_a_failed_background_build_is_logged_and_tried_again(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
-    files = Files(many(), pause=0.02)
-    files.fail_from_walk = 2
+    files = Files(many())
+    files.hang_from_walk = 1
     service = CodeGraphService(seconds=0.1)
 
     with caplog.at_level(logging.WARNING):
         assert service.snapshot(files).missing > 0
+
+        # What the walk meets when it goes on.
+        files.unread = NoList()
+        files.go_on.set()
 
         end = time.monotonic() + 5
 
@@ -173,7 +197,7 @@ def test_a_failed_background_build_is_logged_and_tried_again(
     assert "OSError" in caplog.text
     assert "secret name" not in caplog.text
 
-    files.fail_from_walk = None
+    files.unread = []
 
     assert until_complete(service, files).paths == set(files.files)
 
@@ -189,6 +213,169 @@ def test_a_failed_first_build_is_not_remembered() -> None:
     files.fail_from_walk = None
 
     assert service.snapshot(files).missing == 0
+
+
+@pytest.fixture
+def hanging() -> Iterator[Files]:
+    files = Files(many(3))
+    files.hang_from_walk = 1
+
+    yield files
+
+    # Let its threads end.
+    files.go_on.set()
+
+
+def test_a_source_that_hangs_does_not_hold_the_caller(hanging: Files) -> None:
+    service = CodeGraphService(seconds=0.1)
+    start = time.monotonic()
+
+    first = service.snapshot(hanging)
+
+    assert time.monotonic() - start < 0.5
+    assert first.paths == {"m0.py"}
+    assert first.missing > 0
+
+    start = time.monotonic()
+
+    assert service.snapshot(hanging) is first
+    assert time.monotonic() - start < 0.05
+
+
+def test_a_hanging_source_is_tried_again_but_not_for_ever(
+    hanging: Files,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    service = CodeGraphService(seconds=0.02, give_up_seconds=0.03)
+
+    with caplog.at_level(logging.WARNING):
+        for _ in range(8):
+            assert service.snapshot(hanging).missing > 0
+            time.sleep(0.03)
+
+    assert hanging.walks == 2
+    assert "did not end" in caplog.text
+    assert "m0" not in caplog.text
+
+    hanging.hang_from_walk = None
+    hanging.go_on.set()
+
+    assert until_complete(service, hanging).paths == set(hanging.files)
+
+
+def test_a_hanging_project_does_not_hold_up_another(hanging: Files) -> None:
+    service = CodeGraphService(seconds=0.1)
+    service.snapshot(hanging)
+
+    assert service.snapshot(Files(many(2), key="other")).missing == 0
+
+
+def test_a_source_that_starts_to_hang_leaves_the_whole_graph(
+    hanging: Files,
+) -> None:
+    hanging.hang_from_walk = 2
+    service = CodeGraphService(seconds=0.1, recheck_seconds=0)
+    whole = service.snapshot(hanging)
+
+    assert whole.missing == 0
+
+    start = time.monotonic()
+
+    assert service.snapshot(hanging) is whole
+    assert time.monotonic() - start < 0.5
+
+
+def test_a_whole_graph_is_never_replaced_by_a_part() -> None:
+    files = Files(many())
+    service = CodeGraphService(seconds=0.05, recheck_seconds=0)
+    whole = service.snapshot(files)
+    assert whole.missing == 0
+
+    files.pause = 0.01
+    files.files["new.py"] = "def f(): ..."
+    seen = [service.snapshot(files)]
+
+    while "new.py" not in seen[-1].paths and len(seen) < 100:
+        time.sleep(0.01)
+        seen.append(service.snapshot(files))
+
+    assert "new.py" in seen[-1].paths
+    assert all(item.missing == 0 for item in seen)
+    assert seen[0] is whole
+
+
+def test_a_slow_unchanged_source_keeps_its_whole_graph() -> None:
+    files = Files(many())
+    service = CodeGraphService(seconds=0.05, recheck_seconds=0)
+    whole = service.snapshot(files)
+    files.pause = 0.01
+
+    for _ in range(10):
+        assert service.snapshot(files) is whole
+        time.sleep(0.02)
+
+
+def test_a_recheck_that_fails_keeps_the_whole_graph(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    files = Files(many(2))
+    service = CodeGraphService(recheck_seconds=0)
+    whole = service.snapshot(files)
+    files.fail_from_walk = 2
+
+    with caplog.at_level(logging.WARNING):
+        assert service.snapshot(files) is whole
+
+    assert "OSError" in caplog.text
+    assert "secret name" not in caplog.text
+
+
+def test_files_that_were_not_read_are_named() -> None:
+    files = Files({"a.py": "import big"})
+    files.unread = ["big.py"]
+    service = CodeGraphService(recheck_seconds=0)
+    first = service.snapshot(files)
+
+    assert first.not_read == ("big.py",)
+    assert first.missing == 0
+    assert first.not_followed == ()
+
+    files.unread = []
+
+    assert service.snapshot(files).not_read == ()
+
+
+def test_a_source_that_stops_early_is_not_read_again_and_again() -> None:
+    files = Files(many(2))
+    files.unread = [""]
+    service = CodeGraphService(recheck_seconds=60)
+    first = service.snapshot(files)
+
+    assert first.missing == 1
+    assert first.not_read == ()
+    assert service.snapshot(files) is first
+    assert files.walks == 1
+
+
+def test_a_project_in_use_is_not_forgotten() -> None:
+    slow = Files(many(5), pause=0.02)
+    service = CodeGraphService(keep=1, recheck_seconds=60)
+    results: list[Snapshot] = []
+    threads = [
+        threading.Thread(target=lambda: results.append(service.snapshot(slow)))
+        for _ in range(2)
+    ]
+
+    for number, thread in enumerate(threads):
+        thread.start()
+        time.sleep(0.01)
+        service.snapshot(Files(many(1), key=f"other{number}"))
+
+    for thread in threads:
+        thread.join()
+
+    assert slow.walks == 1
+    assert results[0] is results[1]
 
 
 def test_a_model_change_keeps_the_graphs(

@@ -30,6 +30,7 @@ __all__ = [
     "Snapshot",
     "Use",
     "build_snapshot",
+    "text_hash",
 ]
 
 LANGUAGES: tuple[Language[Any], ...] = (PYTHON,)
@@ -132,7 +133,7 @@ class Readings:
     ) -> Reading | Unreadable | None:
         """What is kept of a text, or None; never reads anything."""
 
-        key = _reading_key(path, text)
+        key = (path, text_hash(text))
 
         with self._lock:
             if key in self._kept:
@@ -166,7 +167,7 @@ class Readings:
             found = Unreadable(error.reason)
 
         with self._lock:
-            self._kept[_reading_key(path, text)] = found
+            self._kept[path, text_hash(text)] = found
 
             while len(self._kept) > self._limit:
                 self._kept.popitem(last=False)
@@ -174,14 +175,13 @@ class Readings:
         return found
 
 
-def _reading_key(
-    path: str,
+def text_hash(
     text: str,
-) -> tuple[str, bytes]:
-    # ``surrogatepass``: a text with half a character still has a key.
-    data = text.encode("utf-8", "surrogatepass")
+) -> bytes:
+    """Equal for equal texts only."""
 
-    return path, hashlib.sha256(data).digest()
+    # ``surrogatepass``: a text with half a character has a hash too.
+    return hashlib.sha256(text.encode("utf-8", "surrogatepass")).digest()
 
 
 def build_snapshot(

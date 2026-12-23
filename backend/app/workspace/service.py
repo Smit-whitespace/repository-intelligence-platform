@@ -12,6 +12,7 @@ time cap, and every result says when it was cut short.
 """
 
 import io
+import logging
 import os
 import stat
 import time
@@ -58,6 +59,24 @@ from app.workspace.symbols import (
     PYTHON_SUFFIXES,
     PythonSymbolExtractor,
 )
+
+logger = logging.getLogger(__name__)
+
+_SOURCE_SUFFIXES = frozenset(
+    {
+        ".py",
+        ".ts",
+        ".tsx",
+        ".js",
+        ".jsx",
+        ".mjs",
+        ".cjs",
+        ".mts",
+        ".cts",
+    },
+)
+"""Files the code graph reads, or may come to read."""
+
 
 def _is_secret_like(
     path: Path,
@@ -250,6 +269,37 @@ class RepositoryWorkspace:
         """The resolved project root."""
 
         return self._root
+
+    @property
+    def key(
+        self,
+    ) -> str:
+        """The same text for the same project, however it was opened."""
+
+        return str(
+            self._root,
+        )
+
+    def texts(
+        self,
+    ) -> Iterator[tuple[str, str]]:
+        """Yield (relative_path, text) of every source file.
+
+        For the code graph. The files are those every other tool may
+        read: no ignored, secret-like, oversized or binary ones.
+        """
+
+        try:
+            for _, relative_path, text in self._iter_text_files(
+                suffixes=_SOURCE_SUFFIXES,
+            ):
+                yield relative_path, text
+
+        except _WalkLimitReached:
+            logger.warning(
+                "The code graph covers the first %d entries of a project only.",
+                self.MAX_WALK_ENTRIES,
+            )
 
     # --- Tools -----------------------------------------------------------
 

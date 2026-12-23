@@ -1344,3 +1344,77 @@ def test_nested_gitignore_and_info_exclude_are_honored(
     assert workspace.find_symbols("visible_at_root").symbols
 
     assert not workspace.find_symbols("excluded_locally").symbols
+
+
+# --- Source files for the code graph -------------------------------------
+
+
+def test_texts_yields_only_source_the_graph_can_cover(
+    workspace: RepositoryWorkspace,
+    project: Path,
+) -> None:
+    for name in ("a.ts", "b.tsx", "c.js", "d.jsx", "e.mjs", "f.cjs", "g.mts"):
+        _write(project, f"web/{name}", b"let x\n")
+
+    _write(project, "web/h.cts", b"let x\n")
+    _write(project, "web/i.css", b"a {}\n")
+    _write(project, "app/stub.pyi", b"x: int\n")
+    _write(project, "app/latin.py", b"# \xe9\n")
+    _write(project, "app/big.py", b"#" * 1_000_001)
+    _write(project, ".gitignore", b"generated/\n")
+    _write(project, "generated/schema.py", b"SCHEMA = 1\n")
+
+    texts = dict(workspace.texts())
+
+    assert sorted(texts) == [
+        "app/__init__.py",
+        "app/greeter.py",
+        *(
+            f"web/{name}"
+            for name in (
+                "a.ts",
+                "b.tsx",
+                "c.js",
+                "d.jsx",
+                "e.mjs",
+                "f.cjs",
+                "g.mts",
+                "h.cts",
+            )
+        ),
+    ]
+    assert texts["app/greeter.py"] == PYTHON_SOURCE.decode()
+
+
+def test_texts_never_yields_a_secret_file(
+    workspace: RepositoryWorkspace,
+    project: Path,
+) -> None:
+    _write(project, ".env.py", b"SECRET = 1\n")
+
+    try:
+        os.symlink(project / ".env", project / "app" / "link.py")
+
+    except OSError:
+        pass  # Windows without the right to make links.
+
+    texts = dict(workspace.texts())
+
+    assert "app/greeter.py" in texts
+    assert not any("env" in path or "link" in path for path in texts)
+    assert not any("SECRET" in text for text in texts.values())
+
+
+def test_the_key_is_the_same_for_the_same_project(
+    workspace: RepositoryWorkspace,
+    project: Path,
+    retrieval: MagicMock,
+) -> None:
+    again = RepositoryWorkspace.open(
+        root_directory=project / "app" / "..",
+        retrieval_service=retrieval,
+        symbol_extractor=PythonSymbolExtractor(),
+    )
+
+    assert isinstance(workspace.key, str)
+    assert workspace.key == again.key

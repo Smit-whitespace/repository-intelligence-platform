@@ -293,7 +293,13 @@ class _PythonImports:
         path: str,
         first: str,
     ) -> list[str]:
-        """The folders an absolute import of ``first`` is tried from."""
+        """The folders an absolute import of ``first`` is tried from.
+
+        Known limit: a folder without ``__init__.py`` may hold scripts
+        or be a package all the same. It is searched, so ``import redis``
+        beside a ``redis.py`` there is taken for that file, even if the
+        installed package is meant.
+        """
 
         holders = self._holders.get(first)
 
@@ -322,6 +328,13 @@ class _PythonImports:
         while above[-1]:
             above.append(_parent(above[-1]))
 
+        # A package's own folder is not where its imports are looked for.
+        sources = [
+            item
+            for item in reversed(above)
+            if _join(item, (_INIT,)) not in self._files
+        ]
+
         # Several projects may hold a package of the same name, so the
         # nearest project above the file comes before the others.
         own = [item for item in above if item in self._projects]
@@ -330,7 +343,7 @@ class _PythonImports:
         found = tuple(
             dict.fromkeys(
                 [
-                    *reversed(above),
+                    *sources,
                     *(
                         source
                         for project in projects

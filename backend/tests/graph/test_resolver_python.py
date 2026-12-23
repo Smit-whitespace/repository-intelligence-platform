@@ -121,6 +121,66 @@ def test_module_beside_the_importing_file() -> None:
     ]
 
 
+def test_a_package_folder_is_not_searched() -> None:
+    files = ["adapters/redis.py", "adapters/base.py"]
+    source = "import redis\nfrom redis import Redis\nfrom redis.asyncio import X"
+
+    # Neither an edge nor "not followed": it is the installed package.
+    assert Project([*files, "adapters/__init__.py"]).resolve(
+        "adapters/base.py",
+        source,
+    ) == NOTHING
+
+    # Without __init__.py nothing tells the two apart.
+    assert Project(files).targets("adapters/base.py", "import redis") == [
+        "adapters/redis.py",
+    ]
+
+
+def test_folders_above_a_package_are_searched() -> None:
+    project = Project(
+        [
+            "src/shop/__init__.py",
+            "src/shop/db/__init__.py",
+            "src/shop/db/redis.py",
+            "src/shop/redis.py",
+            "src/tools.py",
+        ],
+    )
+
+    assert project.targets(
+        "src/shop/db/base.py",
+        "import redis\nimport tools\nfrom shop.db import redis\n",
+    ) == ["src/tools.py", "src/shop/db/redis.py"]
+
+
+@pytest.mark.parametrize(
+    ("init", "expected"),
+    [
+        ([], ["tests/helpers.py", "tests/helpers.py"]),
+        (["tests/__init__.py"], ["tests/helpers.py"]),
+    ],
+)
+def test_tests_folder_with_and_without_init(
+    init: list[str],
+    expected: list[str],
+) -> None:
+    project = Project(["tests/helpers.py", "tests/test_a.py", *init])
+
+    assert project.targets(
+        "tests/test_a.py",
+        "from tests.helpers import x\nfrom helpers import x",
+    ) == expected
+
+
+def test_a_project_folder_is_searched_even_if_it_is_a_package() -> None:
+    project = Project(
+        ["lib/pyproject.toml", "lib/__init__.py", "lib/text.py"],
+    )
+
+    assert project.targets("lib/m.py", "import text") == ["lib/text.py"]
+
+
 def test_a_folder_that_lacks_the_module_does_not_end_the_search() -> None:
     project = Project(["app/other.py", "backend/app/chat.py"])
 
@@ -233,9 +293,13 @@ def test_this_repositorys_layout() -> None:
             "pyproject.toml": "",
             "backend/app/main.py": "",
             "backend/app/chat/models.py": "",
+            "backend/app/llm/__init__.py": "",
+            "backend/app/llm/httpx.py": "",
             "backend/app/indexing/__init__.py": "from .indexer import Indexer",
             "backend/app/indexing/indexer.py": "",
             "backend/eval/run.py": "",
+            "backend/tests/__init__.py": "",
+            "backend/tests/chat/__init__.py": "",
             "backend/tests/chat/test_models.py": "",
         },
     )
@@ -257,6 +321,10 @@ def test_this_repositorys_layout() -> None:
             "backend/app/indexing/indexer.py",
             "backend/eval/run.py",
         ]
+
+    assert project.resolve("backend/app/llm/client.py", "import httpx") == (
+        NOTHING
+    )
 
 
 # Outside the project

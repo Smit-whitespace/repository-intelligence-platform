@@ -1,6 +1,6 @@
 # Sprint 20 — Code Graph, Import Rules and Keys
 
-> **In progress.** This report grows with each task and holds only what is true so far (2026-12-23: tasks 1 to 3).
+> **In progress.** This report grows with each task and holds only what is true so far (2026-12-23: tasks 1 to 4).
 
 ## Sprint Objective
 
@@ -30,6 +30,7 @@ Nothing is added to the architecture yet. So far:
 | `docs/reference/dependency-map.md` | Modified | Rewritten from the real imports |
 | `backend/eval/benchmarks.py`, `holdout.py` | Modified | 10 frontend tuning questions; 12 held-out questions, named in `HOLDOUT_SPRINT_20` |
 | `backend/tests/review/`, `backend/tests/eval/` | Modified | Tests for the above |
+| `backend/app/graph/syntax.py`, `python_reader.py`, `backend/app/workspace/symbols.py`, `backend/tests/graph/` | Created / Modified | A reader that turns Python text into definitions, imports and uses of modules; `find_symbols` now uses it |
 | `docs/architecture/backend/review.md`, `retrieval.md`, `chat.md`, this report | Modified / Created | Documentation |
 
 ## Vertical Slices

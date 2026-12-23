@@ -1,0 +1,463 @@
+"""Tests for reading Python source into definitions, imports and uses."""
+
+import sys
+import textwrap
+import warnings
+
+import pytest
+
+from app.graph.python_reader import read_python
+from app.graph.syntax import (
+    Definition,
+    FileSyntax,
+    ImportRef,
+    Parameter,
+    Unreadable,
+)
+
+
+def read(source: str, path: str = "pkg/mod.py") -> FileSyntax:
+    return read_python(path, textwrap.dedent(source).lstrip("\n"))
+
+
+def definition(syntax: FileSyntax, qualified_name: str) -> Definition:
+    (found,) = (
+        item
+        for item in syntax.definitions
+        if item.qualified_name == qualified_name
+    )
+
+    return found
+
+
+def test_parameters_of_every_kind() -> None:
+    syntax = read(
+        """
+        def f(a, /, b=1, *, c, d=2, **k): ...
+        def g(x, *args): ...
+        """,
+    )
+
+    assert definition(syntax, "f").parameters == (
+        Parameter("a", "positional", True),
+        Parameter("b", "positional", False),
+        Parameter("c", "keyword", True),
+        Parameter("d", "keyword", False),
+        Parameter("k", "kwargs", False),
+    )
+    assert definition(syntax, "g").parameters == (
+        Parameter("x", "positional", True),
+        Parameter("args", "args", False),
+    )
+
+
+def test_method_leaves_out_self_and_classmethod_leaves_out_cls() -> None:
+    syntax = read(
+        """
+        class C:
+            def m(self, a): ...
+            @classmethod
+            def c(cls, a): ...
+            @staticmethod
+            def s(first, a): ...
+            def only_star(*args): ...
+        """,
+    )
+
+    assert definition(syntax, "C.m").parameters == (
+        Parameter("a", "positional", True),
+    )
+    assert definition(syntax, "C.c").parameters == (
+        Parameter("a", "positional", True),
+    )
+    assert definition(syntax, "C.s").parameters == (
+        Parameter("first", "positional", True),
+        Parameter("a", "positional", True),
+    )
+    assert definition(syntax, "C.only_star").parameters == (
+        Parameter("args", "args", False),
+    )
+
+
+def test_classes_and_values_have_no_parameters() -> None:
+    syntax = read(
+        """
+        class C: ...
+        X = 1
+        """,
+    )
+
+    assert definition(syntax, "C").parameters is None
+    assert definition(syntax, "X").parameters is None
+
+
+def test_kinds_async_and_lines_with_decorators() -> None:
+    syntax = read(
+        """
+        import functools
+
+        @functools.cache
+        class C:
+            def m(self): ...
+
+        @router.post("/x")
+        @other
+        async def route(a):
+            return a
+        """,
+    )
+
+    klass = definition(syntax, "C")
+    method = definition(syntax, "C.m")
+    route = definition(syntax, "route")
+
+    assert (klass.kind, klass.line, klass.end_line) == ("class", 3, 5)
+    assert (method.kind, method.name, method.line) == ("method", "m", 5)
+    assert route.kind == "function"
+    assert route.is_async
+    assert (route.line, route.end_line) == (7, 10)
+    assert not method.is_async
+
+
+def test_called_by_is_the_first_decorator_written_as_attribute_call() -> None:
+    syntax = read(
+        """
+        @plain
+        @cached()
+        @router.post("/x")
+        @app.get("/y")
+        def route(): ...
+
+        @router.post
+        def not_a_call(): ...
+        """,
+    )
+
+    assert definition(syntax, "route").called_by == "@router.post"
+    assert definition(syntax, "not_a_call").called_by is None
+
+
+def test_definitions_inside_if_try_with_but_not_inside_functions() -> None:
+    syntax = read(
+        """
+        if TYPE_CHECKING:
+            class A: ...
+        try:
+            def b(): ...
+        except ImportError:
+            def c(): ...
+        else:
+            def d(): ...
+        finally:
+            def e(): ...
+        with ctx():
+            def f(): ...
+        def outer():
+            def inner(): ...
+            class Inner: ...
+        class K:
+            if flag:
+                def m(self): ...
+        """,
+    )
+
+    assert [item.qualified_name for item in syntax.definitions] == [
+        "A",
+        "b",
+        "c",
+        "d",
+        "e",
+        "f",
+        "outer",
+        "K",
+        "K.m",
+    ]
+
+
+def test_top_level_assignments_are_values() -> None:
+    syntax = read(
+        """
+        A = 1
+        b, (c, *d) = f()
+        e = g = 2
+        h: int = 3
+        i: int
+        obj.attr = 4
+        items[0] = 5
+        if flag:
+            j = 6
+
+        class K:
+            inside = 1
+
+        def fn():
+            local = 1
+        """,
+    )
+
+    values = [
+        (item.name, item.line)
+        for item in syntax.definitions
+        if item.kind == "value"
+    ]
+
+    assert values == [
+        ("A", 1),
+        ("b", 2),
+        ("c", 2),
+        ("d", 2),
+        ("e", 3),
+        ("g", 3),
+        ("h", 4),
+        ("i", 5),
+        ("j", 9),
+    ]
+    assert definition(syntax, "A").end_line == 1
+
+
+def test_parenthesised_import_gives_one_ref_per_name() -> None:
+    syntax = read(
+        """
+        from app.chat.models import (
+            First,
+            Second as Other,
+            Third,
+        )
+        """,
+    )
+
+    assert syntax.imports == (
+        ImportRef("app.chat.models", 0, "First", None, 2, 5),
+        ImportRef("app.chat.models", 0, "Second", "Other", 3, 5),
+        ImportRef("app.chat.models", 0, "Third", None, 4, 5),
+    )
+
+
+def test_relative_levels() -> None:
+    syntax = read(
+        """
+        from . import sibling
+        from .models import A
+        from .. import up
+        from ...deep.mod import B
+        from . import *
+        """,
+    )
+
+    assert [
+        (item.module, item.level, item.name) for item in syntax.imports
+    ] == [
+        ("", 1, "sibling"),
+        ("models", 1, "A"),
+        ("", 2, "up"),
+        ("deep.mod", 3, "B"),
+        ("", 1, "*"),
+    ]
+
+
+def test_plain_import_and_alias() -> None:
+    syntax = read(
+        """
+        import os, sys as system
+        import a.b as c
+        """,
+    )
+
+    assert syntax.imports == (
+        ImportRef("os", 0, None, None, 1, 1),
+        ImportRef("sys", 0, None, "system", 1, 1),
+        ImportRef("a.b", 0, None, "c", 2, 2),
+    )
+
+
+def test_imports_anywhere_including_functions_and_type_checking() -> None:
+    syntax = read(
+        """
+        from typing import TYPE_CHECKING
+
+        if TYPE_CHECKING:
+            from app.x import Y
+
+        def f():
+            import json
+            class K:
+                def m(self):
+                    from app.z import W
+        """,
+    )
+
+    assert [(item.module, item.name) for item in syntax.imports] == [
+        ("typing", "TYPE_CHECKING"),
+        ("app.x", "Y"),
+        ("json", None),
+        ("app.z", "W"),
+    ]
+
+
+def test_dynamic_imports_with_a_fixed_string() -> None:
+    syntax = read(
+        """
+        import importlib
+
+        a = importlib.import_module("a.b")
+        b = __import__("c.d")
+        name = "e"
+        c = importlib.import_module(name)
+        d = importlib.import_module(f"x.{name}")
+        """,
+    )
+
+    assert syntax.imports[1:] == (
+        ImportRef("a.b", 0, None, None, 3, 3),
+        ImportRef("c.d", 0, None, None, 4, 4),
+    )
+    assert len(syntax.imports) == 3
+
+
+def test_module_use_of_a_from_imported_module() -> None:
+    syntax = read(
+        """
+        from app import indexing
+        import os.path
+        import json as j
+
+        def f():
+            indexing.indexer.X()
+            return os.path.join("a"), j.dumps({})
+        """,
+    )
+
+    assert syntax.module_uses == (
+        ("indexing.indexer.X", 6),
+        ("os.path.join", 7),
+        ("j.dumps", 7),
+    )
+
+
+def test_a_name_that_is_not_an_import_is_not_a_module_use() -> None:
+    syntax = read(
+        """
+        from app import indexing
+
+        def param(indexing):
+            return indexing.x
+
+        def local():
+            indexing = make()
+            return indexing.x
+
+        def comprehension():
+            return [indexing.x for indexing in items]
+
+        def uses_import():
+            return indexing.real
+
+        class K:
+            indexing = 1
+            value = indexing.y
+
+            def method(self):
+                return indexing.fromclassscope
+        """,
+    )
+
+    assert syntax.module_uses == (
+        ("indexing.real", 14),
+        ("indexing.fromclassscope", 21),
+    )
+
+
+def test_plain_attribute_chains_on_other_names_are_not_module_uses() -> None:
+    syntax = read(
+        """
+        from app import indexing
+
+        self.x = 1
+        indexing
+        indexing.make().later.y
+        """,
+    )
+
+    assert syntax.module_uses == (("indexing.make", 5),)
+
+
+def test_exports_stay_empty_and_file_fields() -> None:
+    syntax = read("x = 1\n", path="a/b.py")
+
+    assert syntax.path == "a/b.py"
+    assert syntax.language == "python"
+    assert syntax.exports == ()
+    assert not syntax.partly_read
+
+
+def test_syntax_python_cannot_read_raises_unreadable() -> None:
+    with pytest.raises(Unreadable) as caught:
+        read_python("a.py", "except ValueError, TypeError:\n")
+
+    assert caught.value.reason == "syntax this Python cannot read"
+
+    with pytest.raises(Unreadable):
+        read_python("a.py", "def f(:\n")
+
+    with pytest.raises(Unreadable):
+        read_python("a.py", "x = 1\0\n")
+
+
+def test_py314_unparenthesised_except_is_unreadable_here() -> None:
+    source = "try:\n    pass\nexcept ValueError, TypeError:\n    pass\n"
+
+    if sys.version_info >= (3, 14):
+        read_python("a.py", source)
+
+        return
+
+    with pytest.raises(Unreadable):
+        read_python("a.py", source)
+
+
+def test_extreme_nesting_is_unreadable_not_a_crash() -> None:
+    # Python's parser accepts this long chain; walking its tree runs
+    # past the recursion limit.
+    source = "x = " + " + ".join(["a.b"] * 20000) + "\n"
+
+    with pytest.raises(Unreadable) as caught:
+        read_python("a.py", source)
+
+    assert caught.value.reason == "this file is too deeply nested to read"
+
+
+def test_too_many_brackets_is_unreadable() -> None:
+    source = "x = " + "(" * 3000 + "1" + ")" * 3000 + "\n"
+
+    with pytest.raises(Unreadable):
+        read_python("a.py", source)
+
+
+def test_syntax_warnings_do_not_reach_the_user() -> None:
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+
+        syntax = read_python("a.py", 'x = "\\d"\ny = 1 is 1\n')
+
+    assert [item.name for item in syntax.definitions] == ["x", "y"]
+
+
+def test_crlf_text_keeps_line_numbers() -> None:
+    text = "import os\r\n\r\ndef f(a):\r\n    return a\r\n\r\nX = 1\r\n"
+
+    syntax = read_python("a.py", text)
+
+    assert syntax.imports[0].line == 1
+    assert (definition(syntax, "f").line, definition(syntax, "f").end_line) == (
+        3,
+        4,
+    )
+    assert definition(syntax, "X").line == 6
+
+
+def test_empty_file() -> None:
+    syntax = read_python("a.py", "")
+
+    assert syntax.definitions == ()
+    assert syntax.imports == ()
+    assert syntax.module_uses == ()

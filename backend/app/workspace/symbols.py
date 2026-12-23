@@ -1,15 +1,16 @@
 """Python symbol extraction.
 
-Definitions come from Python's own ``ast`` module, so they are exact for
-Python. Other languages are not covered yet; results say which languages
-were searched, so a client never mistakes "not found" for "does not
-exist".
+Definitions come from the graph's Python reader, which uses Python's own
+``ast`` module, so they are exact for Python. Other languages are not
+covered yet; results say which languages were searched, so a client
+never mistakes "not found" for "does not exist".
 """
 
-import ast
 from dataclasses import dataclass
 from pathlib import Path
 
+from app.graph.python_reader import read_python
+from app.graph.syntax import Unreadable
 from app.workspace.models import (
     Symbol,
     SymbolKind,
@@ -21,42 +22,6 @@ PYTHON_SUFFIXES = frozenset(
         ".pyi",
     },
 )
-
-
-def _conditional_bodies(
-    node: ast.stmt,
-) -> list[list[ast.stmt]]:
-    """Return the statement blocks of an if/try/with statement, else []."""
-
-    if isinstance(
-        node,
-        ast.If,
-    ):
-        return [
-            node.body,
-            node.orelse,
-        ]
-
-    if isinstance(
-        node,
-        (ast.Try, ast.TryStar),
-    ):
-        return [
-            node.body,
-            *(handler.body for handler in node.handlers),
-            node.orelse,
-            node.finalbody,
-        ]
-
-    if isinstance(
-        node,
-        (ast.With, ast.AsyncWith),
-    ):
-        return [
-            node.body,
-        ]
-
-    return []
 
 
 @dataclass(frozen=True)
@@ -105,24 +70,28 @@ class PythonSymbolExtractor:
         symbols: list[Symbol] | None
 
         try:
-            module = ast.parse(
+            syntax = read_python(
+                relative_path,
                 source,
-                filename=relative_path,
             )
 
-        except (SyntaxError, ValueError):
+        except Unreadable:
             symbols = None
 
         else:
-            symbols = []
-
-            self._visit(
-                nodes=module.body,
-                prefix="",
-                inside_class=False,
-                relative_path=relative_path,
-                symbols=symbols,
-            )
+            symbols = [
+                Symbol(
+                    name=definition.name,
+                    qualified_name=definition.qualified_name,
+                    kind=SymbolKind(definition.kind),
+                    is_async=definition.is_async,
+                    path=relative_path,
+                    start_line=definition.line,
+                    end_line=definition.end_line,
+                )
+                for definition in syntax.definitions
+                if definition.kind != "value"
+            ]
 
         self._cache[absolute_path] = (
             key,
@@ -130,92 +99,3 @@ class PythonSymbolExtractor:
         )
 
         return symbols
-
-    def _visit(
-        self,
-        nodes: list[ast.stmt],
-        prefix: str,
-        inside_class: bool,
-        relative_path: str,
-        symbols: list[Symbol],
-    ) -> None:
-        """Collect module-level and class-level definitions.
-
-        Functions nested inside functions are skipped: they cannot be
-        referenced from outside, so they are rarely what a lookup wants.
-        Definitions inside ``if``, ``try`` and ``with`` blocks at module or
-        class level (``if TYPE_CHECKING:``, import fallbacks) are found,
-        because they define names of that module or class.
-        """
-
-        for node in nodes:
-            nested_blocks = _conditional_bodies(
-                node,
-            )
-
-            if nested_blocks:
-                for block in nested_blocks:
-                    self._visit(
-                        nodes=block,
-                        prefix=prefix,
-                        inside_class=inside_class,
-                        relative_path=relative_path,
-                        symbols=symbols,
-                    )
-
-                continue
-
-            if isinstance(
-                node,
-                ast.ClassDef,
-            ):
-                kind = SymbolKind.CLASS
-
-            elif isinstance(
-                node,
-                (ast.FunctionDef, ast.AsyncFunctionDef),
-            ):
-                kind = (
-                    SymbolKind.METHOD
-                    if inside_class
-                    else SymbolKind.FUNCTION
-                )
-
-            else:
-                continue
-
-            qualified_name = f"{prefix}{node.name}"
-
-            start_line = min(
-                [
-                    node.lineno,
-                    *(
-                        decorator.lineno
-                        for decorator in node.decorator_list
-                    ),
-                ],
-            )
-
-            symbols.append(
-                Symbol(
-                    name=node.name,
-                    qualified_name=qualified_name,
-                    kind=kind,
-                    is_async=isinstance(
-                        node,
-                        ast.AsyncFunctionDef,
-                    ),
-                    path=relative_path,
-                    start_line=start_line,
-                    end_line=node.end_lineno or node.lineno,
-                ),
-            )
-
-            if kind is SymbolKind.CLASS:
-                self._visit(
-                    nodes=node.body,
-                    prefix=f"{qualified_name}.",
-                    inside_class=True,
-                    relative_path=relative_path,
-                    symbols=symbols,
-                )

@@ -2,11 +2,14 @@
 
 import sys
 import textwrap
+import threading
 import warnings
+from pathlib import Path
 
 import pytest
 
 from app.graph.python_reader import read_python
+from app.workspace.symbols import PythonSymbolExtractor
 from app.graph.syntax import (
     Definition,
     FileSyntax,
@@ -461,3 +464,177 @@ def test_empty_file() -> None:
     assert syntax.definitions == ()
     assert syntax.imports == ()
     assert syntax.module_uses == ()
+
+
+def _deep_sources() -> dict[str, str]:
+    elifs = "if a:\n    pass\n" + "".join(
+        f"elif a == {index}:\n    pass\n" for index in range(500)
+    )
+
+    return {
+        "terms": "x = " + " + ".join(['"a"'] * 500) + "\n",
+        "elifs": elifs,
+        "calls": "q = r" + ".a()" * 200 + "\n",
+    }
+
+
+@pytest.mark.parametrize("kind", ["terms", "elifs", "calls"])
+def test_one_deep_expression_does_not_hide_the_definitions(kind: str) -> None:
+    source = _deep_sources()[kind] + "\ndef keep(): ...\n"
+
+    syntax = read_python("a.py", source)
+
+    assert definition(syntax, "keep").line > 1
+
+
+@pytest.mark.parametrize("kind", ["terms", "elifs", "calls"])
+def test_deep_expression_on_an_already_deep_stack(kind: str) -> None:
+    source = _deep_sources()[kind] + "\nimport json\ndef keep(): ...\n"
+
+    def go(depth: int) -> FileSyntax:
+        if depth:
+            return go(depth - 1)
+
+        return read_python("a.py", source)
+
+    syntax = go(500)
+
+    assert [item.name for item in syntax.definitions][-1] == "keep"
+    assert syntax.imports[-1].module == "json"
+
+
+def test_symbol_extractor_still_finds_symbols_beside_deep_code(
+    tmp_path: Path,
+) -> None:
+    extractor = PythonSymbolExtractor()
+
+    for kind, body in _deep_sources().items():
+        file = tmp_path / f"{kind}.py"
+        file.write_text(body + "\ndef keep(): ...\n", encoding="utf-8")
+
+        symbols = extractor.extract(file, f"{kind}.py", file.read_text())
+
+        assert symbols is not None
+        assert [symbol.name for symbol in symbols] == ["keep"]
+
+
+def test_deep_module_use_walk_marks_the_file_partly_read() -> None:
+    source = "import m\nx = m" + ".a()" * 400 + "\ndef keep(): ...\n"
+
+    syntax = read_python("a.py", source)
+
+    assert syntax.partly_read
+    assert definition(syntax, "keep")
+    assert syntax.imports[0].module == "m"
+
+
+def test_ordinary_file_is_not_partly_read() -> None:
+    assert not read("import m\nm.f()\n").partly_read
+
+
+def test_threads_leave_the_warning_filters_alone() -> None:
+    before = list(warnings.filters)
+    source = 'x = "\\d"\n' * 3000
+
+    def work() -> None:
+        for _ in range(5):
+            read_python("a.py", source)
+
+    threads = [threading.Thread(target=work) for _ in range(8)]
+
+    for thread in threads:
+        thread.start()
+
+    for thread in threads:
+        thread.join()
+
+    assert warnings.filters == before
+
+
+def test_called_by_is_only_ever_a_chain_of_names() -> None:
+    source = "".join(
+        [
+            '@Client("AI" + "za").route("/x")\n',
+            '@b().c("/y")\n',
+            '@a.b.c("/z")\n',
+            "def f(): ...\n",
+            '@Client("k").route("/x")\n',
+            "def g(): ...\n",
+        ],
+    )
+
+    syntax = read_python("a.py", source)
+
+    assert definition(syntax, "f").called_by == "@a.b.c"
+    assert definition(syntax, "g").called_by is None
+
+
+def test_a_name_imported_in_a_try_is_an_import_even_if_also_assigned() -> None:
+    syntax = read(
+        """
+        try:
+            import json5 as j
+        except ImportError:
+            j = None
+
+        def f():
+            return j.loads("{}")
+        """,
+    )
+
+    assert syntax.module_uses == (("j.loads", 7),)
+
+
+def test_type_parameter_bounds_are_visited() -> None:
+    syntax = read(
+        """
+        import m
+
+        class G[T: m.B]: ...
+
+        def f[T: m.C, U: (m.D, int)](a: T): ...
+
+        def g[m](a): return m.x
+        """,
+    )
+
+    assert syntax.module_uses == (
+        ("m.B", 3),
+        ("m.C", 5),
+        ("m.D", 5),
+    )
+
+
+def test_first_iterable_of_a_comprehension_is_in_the_outer_scope() -> None:
+    syntax = read(
+        """
+        import idx
+
+        a = [idx.x for idx in idx.items]
+        b = [i for i in range(3) for idx in idx.second]
+        """,
+    )
+
+    assert syntax.module_uses == (("idx.items", 3),)
+
+
+def test_a_leading_byte_order_mark_is_dropped() -> None:
+    syntax = read_python("a.py", "\ufeffimport os\nX = 1\n")
+
+    assert syntax.imports[0].line == 1
+    assert definition(syntax, "X").line == 2
+
+
+def test_top_level_type_alias_is_a_value() -> None:
+    syntax = read(
+        """
+        import m
+
+        type T = m.X
+        """,
+    )
+
+    alias = definition(syntax, "T")
+
+    assert (alias.kind, alias.line, alias.parameters) == ("value", 3, None)
+    assert syntax.module_uses == (("m.X", 3),)

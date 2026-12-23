@@ -6,7 +6,10 @@ library only: the commit hook loads this file.
 """
 
 import ast
+import itertools
+import threading
 import warnings
+from collections.abc import Iterator
 
 from app.graph.syntax import (
     Definition,
@@ -18,6 +21,8 @@ from app.graph.syntax import (
 
 _UNREADABLE_SYNTAX = "syntax this Python cannot read"
 _TOO_DEEP = "this file is too deeply nested to read"
+
+_PARSE_LOCK = threading.Lock()
 
 _FUNCTIONS = (ast.FunctionDef, ast.AsyncFunctionDef)
 _SCOPES = (
@@ -38,8 +43,13 @@ def read_python(
 ) -> FileSyntax:
     """Read one file; raise ``Unreadable`` if it cannot be read."""
 
+    if text.startswith("\ufeff"):
+        text = text[1:]
+
     try:
-        with warnings.catch_warnings():
+        # ``catch_warnings`` changes process-wide state, so two threads
+        # in it at once can leave the filter behind for good.
+        with _PARSE_LOCK, warnings.catch_warnings():
             warnings.simplefilter("ignore")
 
             tree = ast.parse(
@@ -47,37 +57,42 @@ def read_python(
                 filename=path,
             )
 
-        definitions: list[Definition] = []
-
-        _collect_definitions(
-            tree.body,
-            prefix="",
-            in_class=False,
-            definitions=definitions,
-        )
-
-        imports = _collect_imports(
-            tree,
-        )
-
-        uses = _ModuleUses()
-
-        uses.run(
-            tree,
-        )
-
     except (SyntaxError, ValueError):
         raise Unreadable(_UNREADABLE_SYNTAX) from None
 
     except (RecursionError, MemoryError):
         raise Unreadable(_TOO_DEEP) from None
 
+    # The walks below keep no depth: a parsed file is always read.
+    definitions = _collect_definitions(
+        tree.body,
+    )
+
+    imports = _collect_imports(
+        tree,
+    )
+
+    uses = _ModuleUses()
+
+    try:
+        uses.run(
+            tree,
+        )
+
+    except RecursionError:
+        # Too deep for the scope-aware walk: keep what it found.
+        partly_read = True
+
+    else:
+        partly_read = False
+
     return FileSyntax(
         path=path,
         language="python",
         definitions=tuple(definitions),
         imports=imports,
-        module_uses=tuple(uses.found),
+        module_uses=tuple(sorted(uses.found, key=lambda item: item[1])),
+        partly_read=partly_read,
     )
 
 
@@ -104,33 +119,41 @@ def _blocks(
 
 
 def _collect_definitions(
-    nodes: list[ast.stmt],
-    prefix: str,
-    in_class: bool,
-    definitions: list[Definition],
-) -> None:
+    body: list[ast.stmt],
+) -> list[Definition]:
     """Classes, functions and methods, and values at module level.
 
     Functions inside functions are skipped. Definitions inside ``if``,
     ``try`` and ``with`` blocks count, because they define names of the
-    module or class.
+    module or class. Walked with an explicit stack, so a deeply nested
+    file costs no recursion.
     """
 
-    for node in nodes:
-        blocks = _blocks(node)
+    definitions: list[Definition] = []
 
-        if blocks:
-            for block in blocks:
-                _collect_definitions(
-                    block,
-                    prefix=prefix,
-                    in_class=in_class,
-                    definitions=definitions,
-                )
+    # (statements still to read, name prefix, inside a class)
+    stack: list[tuple[Iterator[ast.stmt], str, bool]] = [
+        (iter(body), "", False),
+    ]
+
+    while stack:
+        nodes, prefix, in_class = stack[-1]
+
+        node = next(nodes, None)
+
+        if node is None:
+            stack.pop()
 
             continue
 
-        if isinstance(node, ast.ClassDef):
+        blocks = _blocks(node)
+
+        if blocks:
+            stack.append(
+                (itertools.chain.from_iterable(blocks), prefix, in_class),
+            )
+
+        elif isinstance(node, ast.ClassDef):
             qualified_name = f"{prefix}{node.name}"
 
             definitions.append(
@@ -145,12 +168,7 @@ def _collect_definitions(
                 ),
             )
 
-            _collect_definitions(
-                node.body,
-                prefix=f"{qualified_name}.",
-                in_class=True,
-                definitions=definitions,
-            )
+            stack.append((iter(node.body), f"{qualified_name}.", True))
 
         elif isinstance(node, _FUNCTIONS):
             definitions.append(
@@ -166,25 +184,41 @@ def _collect_definitions(
                 ),
             )
 
-        elif not prefix and isinstance(node, (ast.Assign, ast.AnnAssign)):
-            targets = (
-                node.targets
-                if isinstance(node, ast.Assign)
-                else [node.target]
+        elif not prefix:
+            definitions.extend(
+                Definition(
+                    name=name,
+                    qualified_name=name,
+                    kind="value",
+                    line=node.lineno,
+                    end_line=node.end_lineno or node.lineno,
+                    parameters=None,
+                )
+                for name in _value_names(node)
             )
 
-            for target in targets:
-                for name in _assigned_names(target):
-                    definitions.append(
-                        Definition(
-                            name=name,
-                            qualified_name=name,
-                            kind="value",
-                            line=node.lineno,
-                            end_line=node.end_lineno or node.lineno,
-                            parameters=None,
-                        ),
-                    )
+    return definitions
+
+
+def _value_names(
+    node: ast.stmt,
+) -> list[str]:
+    """Names a module-level assignment or ``type`` statement defines."""
+
+    if isinstance(node, ast.Assign):
+        return [
+            name
+            for target in node.targets
+            for name in _assigned_names(target)
+        ]
+
+    if isinstance(node, ast.AnnAssign):
+        return _assigned_names(node.target)
+
+    if isinstance(node, ast.TypeAlias):
+        return _assigned_names(node.name)
+
+    return []
 
 
 def _assigned_names(
@@ -236,17 +270,56 @@ def _decorator_name(
     return None
 
 
+def _type_param_name(
+    type_param: ast.type_param,
+) -> str:
+    if isinstance(
+        type_param,
+        (ast.TypeVar, ast.ParamSpec, ast.TypeVarTuple),
+    ):
+        return type_param.name
+
+    return ""
+
+
+def _dotted_name(
+    expression: ast.expr,
+) -> str | None:
+    """``a.b.c`` for a chain of plain names, else None (never code)."""
+
+    parts: list[str] = []
+
+    while isinstance(expression, ast.Attribute):
+        parts.append(expression.attr)
+
+        expression = expression.value
+
+    if not isinstance(expression, ast.Name):
+        return None
+
+    parts.append(expression.id)
+
+    return ".".join(reversed(parts))
+
+
 def _called_by(
     node: ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef,
 ) -> str | None:
-    """``@router.post`` for the first decorator written as obj.name(...)."""
+    """``@router.post`` for the first decorator written as a.b(...).
+
+    Only a chain of plain names qualifies, so the result never holds
+    code such as a string argument or a call.
+    """
 
     for decorator in node.decorator_list:
         if isinstance(decorator, ast.Call) and isinstance(
             decorator.func,
             ast.Attribute,
         ):
-            return f"@{ast.unparse(decorator.func)}"
+            name = _dotted_name(decorator.func)
+
+            if name is not None:
+                return f"@{name}"
 
     return None
 
@@ -397,7 +470,7 @@ def _dynamic_module(
 def _own_bindings(
     nodes: list[ast.stmt] | list[ast.expr],
 ) -> dict[str, bool]:
-    """Names a scope binds; the value is True if only imports bind it.
+    """Names a scope binds; the value is True if any import binds it.
 
     Looks at the scope's own statements. Nested functions, classes and
     comprehensions are scopes of their own: only their names are bound.
@@ -406,7 +479,7 @@ def _own_bindings(
     names: dict[str, bool] = {}
 
     def bind(name: str, by_import: bool) -> None:
-        names[name] = names.get(name, True) and by_import
+        names[name] = names.get(name, False) or by_import
 
     stack: list[ast.AST] = list(nodes)
 
@@ -476,10 +549,6 @@ class _ModuleUses(ast.NodeVisitor):
         for statement in tree.body:
             self.visit(statement)
 
-        self.found.sort(
-            key=lambda item: item[1],
-        )
-
     def _is_import(
         self,
         name: str,
@@ -525,6 +594,11 @@ class _ModuleUses(ast.NodeVisitor):
     ) -> None:
         arguments = node.args
 
+        type_params = [] if isinstance(node, ast.Lambda) else node.type_params
+
+        for type_param in type_params:
+            self.visit(type_param)
+
         for default in (*arguments.defaults, *arguments.kw_defaults):
             if default is not None:
                 self.visit(default)
@@ -557,6 +631,9 @@ class _ModuleUses(ast.NodeVisitor):
         ):
             names[argument.arg] = False
 
+        for type_param in type_params:
+            names[_type_param_name(type_param)] = False
+
         self._scopes.append((names, False))
 
         for statement in body:
@@ -586,10 +663,18 @@ class _ModuleUses(ast.NodeVisitor):
         self,
         node: ast.ClassDef,
     ) -> None:
+        for type_param in node.type_params:
+            self.visit(type_param)
+
         for outer in (*node.decorator_list, *node.bases, *node.keywords):
             self.visit(outer)
 
-        self._scopes.append((_own_bindings(node.body), True))
+        names = _own_bindings(node.body)
+
+        for type_param in node.type_params:
+            names[_type_param_name(type_param)] = False
+
+        self._scopes.append((names, True))
 
         for statement in node.body:
             self.visit(statement)
@@ -600,13 +685,30 @@ class _ModuleUses(ast.NodeVisitor):
         self,
         node: ast.ListComp | ast.SetComp | ast.DictComp | ast.GeneratorExp,
     ) -> None:
+        # The first iterable is evaluated in the enclosing scope.
+        self.visit(node.generators[0].iter)
+
         names = _own_bindings(
             [generator.target for generator in node.generators],
         )
 
         self._scopes.append((names, False))
 
-        self.generic_visit(node)
+        for index, generator in enumerate(node.generators):
+            if index:
+                self.visit(generator.iter)
+
+            self.visit(generator.target)
+
+            for condition in generator.ifs:
+                self.visit(condition)
+
+        if isinstance(node, ast.DictComp):
+            self.visit(node.key)
+            self.visit(node.value)
+
+        else:
+            self.visit(node.elt)
 
         self._scopes.pop()
 

@@ -9,6 +9,7 @@ from typing import Any
 
 import pytest
 
+from app.graph import aliases
 from app.graph.impact import (
     ChangedFile,
     Impact,
@@ -1056,6 +1057,35 @@ def test_a_removed_typescript_name_that_is_still_imported() -> None:
         ("run", "was removed", ["src/b.tsx:1", "src/index.ts:1"]),
     ]
     assert all(place.is_import for place in impact.items[0].places)
+
+
+def test_the_aliases_are_worked_out_once(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    asked = []
+
+    def counting(*given: Any) -> aliases.Aliases:
+        asked.append(given)
+
+        return aliases.load_aliases(*given)
+
+    monkeypatch.setattr("app.graph.snapshot.load_aliases", counting)
+    monkeypatch.setattr(
+        "app.graph.impact_project.load_aliases",
+        counting,
+        raising=False,
+    )
+    impact = impact_of(
+        {
+            "tsconfig.json": '{"compilerOptions": {"paths": {"@/*": ["./src/*"]}}}',
+            "src/a.ts": TS,
+            "src/b.ts": 'import { run } from "@/a";\n',
+        },
+        {"src/a.ts": "export const x = 1;\n"},
+    )
+
+    assert shown(impact.items) == [("run", "was removed", ["src/b.ts:1"])]
+    assert len(asked) == 1
 
 
 def test_a_moved_typescript_file() -> None:

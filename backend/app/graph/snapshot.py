@@ -12,7 +12,7 @@ from collections.abc import Collection, Iterable, Mapping
 from dataclasses import dataclass, field, replace
 from typing import Any
 
-from app.graph.aliases import load_aliases
+from app.graph.aliases import Aliases, load_aliases
 from app.graph.assets import without_assets
 from app.graph.overrides import Overrides
 from app.graph.python_uses import PYTHON
@@ -215,6 +215,7 @@ def build_snapshot(
     extra_paths: Collection[str] = (),
     not_read: Collection[str] = (),
     deadline: float | None = None,
+    aliases: Aliases | None = None,
 ) -> Snapshot:
     """Join the texts of a project into its graph.
 
@@ -223,7 +224,8 @@ def build_snapshot(
     to although their text is not here, and ``not_read`` those that should
     have had one. ``deadline`` is a ``time.monotonic()``: past it, files
     that are not in ``readings`` yet, and those whose imports or uses were
-    not followed, count as missing.
+    not followed, count as missing. ``aliases`` saves reading those of
+    ``files`` again.
     """
 
     paths = frozenset(files).union(extra_paths, not_read)
@@ -233,7 +235,7 @@ def build_snapshot(
         for found in read.by_language
         for path, reading in found.items()
     }
-    aliases = load_aliases(paths, files.get)
+    aliases = aliases or load_aliases(paths, files.get)
     resolver = Resolver(paths, syntax.get, aliases)
     imports = _follow_imports(syntax.values(), resolver, deadline)
     results = [

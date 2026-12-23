@@ -62,7 +62,6 @@ class Project:
     ) -> None:
         self.index = index
         self.changed = tuple(changed)
-        self.aliases = load_aliases(index, index.get)
         self._head = head
         self._readings = readings
         self._deadline = deadline
@@ -73,20 +72,23 @@ class Project:
         # For ``uses_with_old``, by language.
         self._joined: list[dict[str, Reading]] = []
 
+        without_text = {
+            *not_read,
+            *(
+                file.path
+                for file in self.changed
+                if file.path is not None
+                and _is_source(file.path)
+                and file.path not in index
+            ),
+        }
+        self.aliases = load_aliases({*index, *without_text}, index.get)
         self.now = build_snapshot(
             index,
             readings,
-            not_read={
-                *not_read,
-                *(
-                    file.path
-                    for file in self.changed
-                    if file.path is not None
-                    and _is_source(file.path)
-                    and file.path not in index
-                ),
-            },
+            not_read=without_text,
             deadline=deadline,
+            aliases=self.aliases,
         )
         self.missing = self.now.missing
         self.python = PythonFacts(head, index, readings, self.now)

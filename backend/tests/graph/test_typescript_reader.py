@@ -375,6 +375,7 @@ def test_default_exports(
         ('import type { T } from "m";', [("m", "T", None, False)]),
         ('import { type T as U } from "m";', [("m", "T", "U", False)]),
         ('import fs = require("m");', [("m", None, "fs", False)]),
+        ('import { "a-b" as c } from "m";', [("m", "a-b", "c", False)]),
         (
             'export { a, b as c } from "m";',
             [("m", "a", None, True), ("m", "b", "c", True)],
@@ -391,6 +392,12 @@ def test_default_exports(
             [("m", None, None, False)],
         ),
         ('let a: import("m").T;', [("m", None, None, False)]),
+        ('import(("m"));', [("m", None, None, False)]),
+        ('import("m" as string);', [("m", None, None, False)]),
+        ('require("m" as string);', [("m", None, None, False)]),
+        ('(require)("m");', [("m", None, None, False)]),
+        ('require!("m");', [("m", None, None, False)]),
+        ('(require as any)("m");', [("m", None, None, False)]),
         # Not fixed strings, or not an import.
         ("require(name); import(`m/${name}`); import(name);", []),
         ('api.require("m"); load("m"); require();', []),
@@ -406,6 +413,156 @@ def test_import_forms(
     assert imported(syntax) == expected
     assert syntax.exports == ()
     assert not syntax.partly_read
+
+
+@pytest.mark.parametrize(
+    ("source", "module"),
+    [
+        (r'import a from "./\u0066oo";', "./foo"),
+        (r'import a from "./\u{66}oo";', "./foo"),
+        (r'require("\x6d");', "m"),
+        (r"import(`\x6d`);", "m"),
+        (r"import 'it\'s\-\\';", "it's-\\"),
+        ('import "a\\\nb";', "ab"),
+        (r'import "\ud83d\ude00";', "\U0001f600"),
+    ],
+)
+def test_escapes_in_module_names_are_decoded(
+    source: str,
+    module: str,
+) -> None:
+    assert [item.module for item in read(source).imports] == [module]
+
+
+@pytest.mark.parametrize(
+    "escape",
+    [r"\x6", r"\u12", r"\u{}", r"\u{ffffffffff}", r"\ud800", r"\u{", "\\"],
+)
+def test_bad_escape_does_not_raise(escape: str) -> None:
+    for item in read(f'import "m{escape}";\nimport "n";').imports:
+        item.module.encode("utf-8")
+
+
+ATTRIBUTES = 'with { type: "json" }'
+
+
+@pytest.mark.parametrize("path", ["src/a.ts", "src/a.tsx"])
+@pytest.mark.parametrize("end", [";\n", "\n"])
+@pytest.mark.parametrize(
+    "after",
+    ["", 'import { k } from "k";', "const k = 1;", 'export { k } from "k";'],
+)
+@pytest.mark.parametrize(
+    ("clause", "expected"),
+    [
+        ("{ default as z }", [("./c.json", "default", "z", True)]),
+        (
+            "{ a, b as c }",
+            [("./c.json", "a", None, True), ("./c.json", "b", "c", True)],
+        ),
+        ("*", [("./c.json", "*", None, True)]),
+        ("* as q", [("./c.json", "*", "q", True)]),
+        ("type { A }", [("./c.json", "A", None, True)]),
+    ],
+)
+def test_reexports_with_attributes(
+    path: str,
+    end: str,
+    after: str,
+    clause: str,
+    expected: list[tuple[str, str | None, str | None, bool]],
+) -> None:
+    """The grammar knows attributes on imports, not on re-exports."""
+
+    syntax = read(
+        f'export {clause} from "./c.json" {ATTRIBUTES}{end}{after}',
+        path=path,
+    )
+
+    assert imported(syntax) == expected + imported(read(after))
+    assert syntax.exports == ()
+
+
+def test_attribute_value_is_not_an_export() -> None:
+    syntax = read(
+        'export type { A } from "m" with { "resolution-mode": "import" };',
+    )
+
+    assert imported(syntax) == [("m", "A", None, True)]
+    assert syntax.exports == ()
+
+
+def test_exported_import_require() -> None:
+    syntax = read('export import y = require("n");\nconst a = 1;')
+
+    assert imported(syntax) == [("n", None, "y", False)]
+
+
+@pytest.mark.parametrize(
+    ("source", "expected"),
+    [
+        (
+            'foo(\nimport { a } from "n";\nimport b from "k";',
+            [("n", None, 2), ("k", "default", 3)],
+        ),
+        (
+            "<<<<<<< HEAD\n"
+            'import { a } from "a";\n'
+            "=======\n"
+            'import { b } from "b";\n'
+            ">>>>>>> other\n"
+            'import { c } from "c";',
+            [("a", None, 2), ("b", "b", 4), ("c", "c", 6)],
+        ),
+        (
+            'import {b, from "n"\nimport c from "d"',
+            [("n", None, 1), ("d", None, 2)],
+        ),
+        (
+            "const A = () => <p>Tom & Jerry&nbsp;x</p>;\n"
+            'import "q";\nimport "r";',
+            [("q", None, 2), ("r", None, 3)],
+        ),
+        ('interface A extends import("n").Q {}', [("n", None, 1)]),
+        ('foo(\nexport * from "n";', [("n", "*", 2)]),
+    ],
+)
+def test_imports_near_a_mistake_are_found(
+    source: str,
+    expected: list[tuple[str, str | None, int]],
+) -> None:
+    syntax = read(source, path="src/a.tsx")
+
+    assert syntax.partly_read
+    assert [
+        (item.module, item.name, item.line) for item in syntax.imports
+    ] == expected
+
+
+@pytest.mark.parametrize(
+    "hidden",
+    [
+        '// import "no";',
+        '/*\nimport "no";\n*/',
+        "const a = 'import \"no\"';",
+        'const a = `\nimport "no";\nrequire("no")`;',
+        'const a = /import "no"/;',
+        'const a = <p>\nimport "no" and require("no")\n</p>;',
+        # Damaged text of an element, and what never closes.
+        'const a = <p>A & B&nbsp;\nimport { b, from "no" & c</p>;',
+        'const a = <><b>x</b> A & B&nbsp;\nimport { b, from "no" & c</>;',
+        'const a = /* open\nimport "no";',
+        'const a = b`c;\nconst d = `\nrequire("no"\nimport { e, from "no"\n`;',
+        'load.require("no"); x.import("no"); Array.from "no";',
+    ],
+)
+def test_text_near_a_mistake_is_not_an_import(hidden: str) -> None:
+    source = f'import "yes";\nfoo(\n{hidden}\n'
+
+    syntax = read(source, path="src/a.tsx")
+
+    assert syntax.partly_read
+    assert imported(syntax) == [("yes", None, None, False)]
 
 
 def test_import_lines_and_order() -> None:
@@ -532,6 +689,19 @@ def test_byte_order_mark_windows_lines_and_lone_surrogate() -> None:
         ("b", 3),
     ]
     assert not syntax.partly_read
+
+
+def test_lone_carriage_returns_end_lines() -> None:
+    syntax = read_typescript(
+        "a.ts",
+        '// first\rimport "a";\r\nconst b = 1;\rimport "c";\r',
+    )
+
+    assert [(item.module, item.line) for item in syntax.imports] == [
+        ("a", 2),
+        ("c", 4),
+    ]
+    assert definition(syntax, "b").line == 3
 
 
 def test_empty_file() -> None:

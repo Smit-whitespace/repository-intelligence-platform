@@ -7,6 +7,8 @@ with ``partly_read`` set. Every walk keeps its own stack, so a deeply
 nested file costs no recursion.
 """
 
+import re
+from collections import deque
 from collections.abc import Iterator
 from typing import TYPE_CHECKING, Literal
 
@@ -67,6 +69,31 @@ _PLAIN_NAMES = {
     "type_identifier",
 }
 
+# ``\x41``, ``\u0041``, ``\u{41}``, an escaped line end or any one character.
+_ESCAPE = re.compile(
+    r"\\(?:x([0-9a-fA-F]{2})|u([0-9a-fA-F]{4})|u\{([0-9a-fA-F]+)\}"
+    r"|(\r\n|[\s\S]))",
+)
+_ESCAPED_CHARACTERS = {
+    "b": "\b",
+    "f": "\f",
+    "n": "\n",
+    "r": "\r",
+    "t": "\t",
+    "v": "\v",
+    "0": "\0",
+    "\n": "",
+    "\r": "",
+    "\r\n": "",
+    "\u2028": "",
+    "\u2029": "",
+}
+# ``<Name`` or ``<>``, and the same for the end of an element.
+_OPENING_TAG = re.compile(rb"<([\w.:$-]+|(?=>))")
+_CLOSING_TAG = re.compile(rb"</\s*([\w.:$-]*)")
+# What may stand between ``import`` or ``export`` and the module's name.
+_CLAUSE_WORDS = {"{", "}", ",", "*", "=", "("}
+
 
 class ParserUnavailable(Exception):
     """The TypeScript parser is missing or could not be loaded."""
@@ -119,8 +146,11 @@ def syntax_tree(
         # A native library can fail to load in many ways.
         raise ParserUnavailable(type(error).__name__) from error
 
+    # A lone carriage return ends a line in JavaScript, but not here.
+    lines = re.sub(r"\r(?!\n)", "\n", text.removeprefix("\ufeff"))
+
     return parser.parse(
-        text.removeprefix("\ufeff").encode(
+        lines.encode(
             "utf-8",
             errors="replace",
         ),
@@ -158,7 +188,13 @@ class _Declarations:
         self,
         statement: "Node",
     ) -> None:
-        if statement.child_by_field_name("source") is not None:
+        # Attributes after the module can put ``from`` in an ERROR node.
+        if any(
+            child.type == "from"
+            for part in (statement, *statement.named_children)
+            if part.type in {"export_statement", "ERROR"}
+            for child in part.children
+        ):
             return
 
         is_default = any(
@@ -383,14 +419,38 @@ class _Declarations:
 def _text(
     node: "Node",
 ) -> str:
-    """The node's text, without the quotes of a string."""
+    """The node's text; for a string, the text it stands for."""
 
     text = (node.text or b"").decode("utf-8")
 
     if node.type in {"string", "template_string"}:
-        return text[1:-1]
+        return _unescaped(text[1:-1])
 
     return text
+
+
+def _unescaped(
+    text: str,
+) -> str:
+    if "\\" not in text:
+        return text
+
+    def character(match: re.Match[str]) -> str:
+        digits = match[1] or match[2] or match[3]
+
+        if digits is None:
+            return _ESCAPED_CHARACTERS.get(match[4], match[4])
+
+        code = int(digits, 16)
+
+        return chr(code) if code <= 0x10FFFF else match[0]
+
+    # Two escapes can stand for one character; half of one is replaced.
+    return (
+        _ESCAPE.sub(character, text)
+        .encode("utf-16-le", errors="surrogatepass")
+        .decode("utf-16-le", errors="replace")
+    )
 
 
 def _line(
@@ -543,9 +603,17 @@ def _specifiers(
 
     for clause in statement.named_children:
         if clause.type == clause_type:
-            for specifier in clause.named_children:
-                if specifier.child_by_field_name("name") is not None:
-                    yield specifier
+            yield from _named_parts(clause)
+
+
+def _named_parts(
+    clause: "Node",
+) -> "list[Node]":
+    return [
+        part
+        for part in clause.named_children
+        if part.child_by_field_name("name") is not None
+    ]
 
 
 def _name_and_alias(
@@ -582,6 +650,9 @@ def _collect_imports(
             found.extend(_dynamic_import(node))
 
         stack.extend(reversed(node.named_children))
+
+    if root.has_error:
+        found.extend(_imports_near_mistakes(root, found))
 
     found.sort(
         key=lambda item: (item.line, item.end_line),
@@ -630,23 +701,32 @@ def _static_imports(
 def _reexports(
     statement: "Node",
 ) -> "Iterator[ImportRef]":
-    source = statement.child_by_field_name("source")
+    yield from _references(
+        statement,
+        statement.child_by_field_name("source"),
+        [name for part in statement.children for name in _passed_on(part)],
+        is_reexport=True,
+    )
 
-    names: list[tuple[str | None, str | None, Node]] = [
-        (*_name_and_alias(specifier), specifier)
-        for specifier in _specifiers(statement, "export_clause")
-    ]
 
-    for child in statement.children:
-        if child.type == "*":
-            names.append(("*", None, child))
+def _passed_on(
+    part: "Node",
+) -> "list[tuple[str | None, str | None, Node]]":
+    """The names one part of ``export ... from`` passes on."""
 
-        elif child.type == "namespace_export":
-            names.extend(
-                ("*", _text(name), child) for name in _without_comments(child)
-            )
+    if part.type == "*":
+        return [("*", None, part)]
 
-    yield from _references(statement, source, names, is_reexport=True)
+    if part.type == "namespace_export":
+        return [("*", _text(name), part) for name in _without_comments(part)]
+
+    if part.type == "export_clause":
+        return [
+            (*_name_and_alias(specifier), specifier)
+            for specifier in _named_parts(part)
+        ]
+
+    return []
 
 
 def _references(
@@ -686,12 +766,16 @@ def _dynamic_import(
     if function is None or arguments is None:
         return
 
+    function = _unwrapped(function)
+
     if function.type != "import" and not (
         function.type == "identifier" and _text(function) == "require"
     ):
         return
 
-    for argument in _without_comments(arguments)[:1]:
+    for written in _without_comments(arguments)[:1]:
+        argument = _unwrapped(written)
+
         is_fixed = argument.type == "string" or (
             argument.type == "template_string"
             and all(
@@ -702,3 +786,229 @@ def _dynamic_import(
 
         if is_fixed:
             yield from _references(call, argument, [], is_reexport=False)
+
+
+def _imports_near_mistakes(
+    root: "Node",
+    found: list[ImportRef],
+) -> list[ImportRef]:
+    """Imports the grammar could not read as such, not in ``found``.
+
+    The words of a damaged file are still told apart from its strings and
+    comments, so this looks for an import's words in order. Where text
+    may have been taken for code, nothing is added: a missed import in a
+    file marked ``partly_read`` is better than an invented one. It is no
+    guarantee: with a mistake inside a tag or a comment's first two
+    characters, the text after it looks like code.
+    """
+
+    known: dict[str, list[tuple[int, int]]] = {}
+
+    for item in found:
+        known.setdefault(item.module, []).append((item.line, item.end_line))
+
+    text = root.text or b""
+
+    added: list[ImportRef] = []
+
+    # The last words read, the nearest first.
+    words: deque[str] = deque([""] * 5, maxlen=5)
+
+    # The import or export being written, and the names it passes on.
+    statement: Node | None = None
+    is_export = False
+    names: list[tuple[str | None, str | None, Node]] = []
+
+    # Nothing before this place counts.
+    resume_at = 0
+
+    closed_tags = set(_CLOSING_TAG.findall(text))
+
+    stack = [root]
+
+    while stack:
+        node = stack.pop()
+
+        if node.type in {"comment", "jsx_text", "regex"} or node.is_missing:
+            continue
+
+        start = node.start_byte - root.start_byte
+
+        if node.type == "jsx_opening_element":
+            # An element that was read whole never gets here.
+            if start >= resume_at:
+                resume_at = _element_end(text, start)
+
+            continue
+
+        if statement is not None and is_export:
+            names = names or _passed_on(node)
+
+        if node.type != "string" and node.child_count:
+            stack.extend(reversed(_code_parts(node)))
+
+            continue
+
+        if start < resume_at:
+            statement = None
+
+            continue
+
+        if node.type in {"'", '"', "regex_pattern"}:
+            # A string or pattern without its end: this line is unsure,
+            # and so is the rest if something longer may open on it.
+            line_end = text.find(b"\n", start)
+
+            resume_at = len(text) if line_end < 0 else line_end
+
+            if any(
+                text.find(opening, start, resume_at) >= 0
+                for opening in (b"`", b"/*")
+            ):
+                resume_at = len(text)
+
+        elif text.startswith(b"/*", start):
+            resume_at = len(text)
+
+        elif node.type == "`":
+            # Any earlier one may be the one too many, which would make
+            # text of all the code since, and code of the text.
+            first = text.find(b"`")
+
+            first_line = _line(root) + text.count(b"\n", 0, first)
+
+            return [item for item in added if item.end_line < first_line]
+
+        elif node.type == "<":
+            tag = _OPENING_TAG.match(text, start)
+
+            if tag is not None and tag[1] in closed_tags:
+                resume_at = _element_end(text, start)
+
+        if node.type == "string":
+            place: Node | None = None
+
+            if statement is not None and words[0] in {"from", "import"}:
+                place = statement
+
+            elif (
+                words[0] == "("
+                and words[1] in {"import", "require"}
+                and words[2] not in {".", "?."}
+            ):
+                place = node
+
+                # export import name = require("m")
+                if (
+                    statement is not None
+                    and words[2] == "="
+                    and words[4] == "import"
+                ):
+                    place = statement
+                    names = [(None, words[3], statement)]
+
+            line = _line(node)
+
+            if (
+                place is not None
+                and not node.has_error
+                and not any(
+                    first <= line <= last
+                    for first, last in known.get(_text(node), [])
+                )
+            ):
+                added.extend(
+                    ImportRef(
+                        module=_text(node),
+                        level=0,
+                        name=name,
+                        alias=alias,
+                        line=_line(where),
+                        end_line=line,
+                        is_reexport=is_export and words[0] == "from",
+                    )
+                    for name, alias, where in names or [(None, None, place)]
+                    if _text(node)
+                )
+
+            words.appendleft("")
+
+            if place is not None:
+                statement = None
+                names = []
+
+            continue
+
+        word = _text(node)
+
+        if word in {"import", "export"} and _starts_line(text, node, start):
+            statement = node
+            is_export = word == "export"
+            names = []
+
+        elif word not in _CLAUSE_WORDS and not word.isidentifier():
+            statement = None
+
+        words.appendleft(word)
+
+    return added
+
+
+def _code_parts(
+    node: "Node",
+) -> "list[Node]":
+    """The children that can hold code, not text."""
+
+    if node.type == "template_string":
+        return [
+            child
+            for child in node.children
+            if child.type == "template_substitution"
+        ]
+
+    if node.type == "jsx_element":
+        return [
+            child
+            for child in node.children
+            if child.type in {"jsx_element", "jsx_expression"}
+        ]
+
+    return node.children
+
+
+def _starts_line(
+    text: bytes,
+    node: "Node",
+    start: int,
+) -> bool:
+    before = text[max(0, start - node.start_point.column) : start]
+
+    return not before.strip()
+
+
+def _element_end(
+    text: bytes,
+    start: int,
+) -> int:
+    """Where the JSX element that opens at ``start`` ends, by its tags."""
+
+    opening = _OPENING_TAG.match(text, start)
+
+    if opening is None:
+        return len(text)
+
+    tags = re.compile(
+        rb"<(/?)\s*" + re.escape(opening[1]) + rb"(?![\w.:$-])"
+        if opening[1]
+        else rb"<(/?)>",
+    )
+
+    depth = 0
+
+    for tag in tags.finditer(text, start):
+        depth += -1 if tag[1] else 1
+
+        if depth == 0:
+            return tag.end()
+
+    return len(text)

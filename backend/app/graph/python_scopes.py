@@ -20,13 +20,17 @@ from app.graph.python_reader import parse_python, read_python_tree
 from app.graph.syntax import FileSyntax, ImportRef, Unreadable
 from app.graph.uses import DefinitionKey, UseKind
 
-How = Literal["item", "slice", "element", "entered", "raised"]
+How = Literal["item", "slice", "element", "entered", "raised", "values"]
 
 _CLASS_METHODS = frozenset(
     {"__new__", "__init_subclass__", "__class_getitem__"},
 )
 # ``@size.setter`` above the second ``def size``.
 _ACCESSORS = frozenset({"setter", "deleter", "getter"})
+_PROPERTIES = frozenset({"abstractproperty", "cached_property", "property"})
+_INIT_MAKERS = frozenset(
+    {"attrs", "dataclass", "define", "frozen", "mutable"},
+)
 
 
 # Terms are compared by identity, so each one is worked out only once.
@@ -70,6 +74,8 @@ class Member:
 
     owner: "Term"
     name: str
+    # The class this is written in, for a ``__name`` of that class only.
+    private_to: "ClassFacts | None" = None
 
 
 @dataclass(eq=False, slots=True)
@@ -108,6 +114,8 @@ class Applied:
 
     base: "Term"
     arguments: tuple["Term | None", ...]
+    # ``T`` of ``Callable[[T], T]``, which gives back what it is given.
+    passes_on: "Term | None" = None
 
 
 @dataclass(eq=False, slots=True)
@@ -134,9 +142,10 @@ class Super:
 class Fixture:
     """The test fixture that a parameter of this name receives."""
 
+    path: str
     name: str
     owners: tuple["ClassFacts", ...]
-    asked_by: "FunctionFacts"
+    asked_by: "FunctionFacts | None" = None
 
 
 @dataclass(eq=False, slots=True)
@@ -148,8 +157,13 @@ class Nothing:
 class FunctionFacts:
     path: str
     qualified_name: str
+    line: int
     # More than one if the function is overloaded.
     returns: list["Term | None"] = field(default_factory=list)
+    # From the top down, without the ``@x.setter`` of a property.
+    decorators: tuple["Term | None", ...] = ()
+    # ``T`` of ``def f(x: T) -> T``, which gives back what it is given.
+    passes_on: "Term | None" = None
     is_property: bool = False
     is_context_manager: bool = False
     is_overload: bool = False
@@ -161,9 +175,12 @@ class FunctionFacts:
 class ClassFacts:
     path: str
     qualified_name: str
+    line: int
     bases: tuple["Term | None", ...] = ()
     # Names of the class body, and those assigned to ``self``.
     members: dict[str, Variable] = field(default_factory=dict)
+    # A dataclass: Python writes its __init__.
+    has_made_init: bool = False
 
 
 Term = (
@@ -205,6 +222,8 @@ class PythonFile:
     syntax: FileSyntax
     names: dict[str, Variable]  # of the module
     star_imports: tuple[ImportRef, ...]
+    # The names in ``__all__``, if it is written out.
+    exported: frozenset[str] | None
     classes: tuple[ClassFacts, ...]
     sites: tuple[Site, ...]
 
@@ -240,6 +259,7 @@ def read_python_file(
         syntax=syntax,
         names=walk.module.names,
         star_imports=tuple(walk.star_imports),
+        exported=_exported(tree),
         classes=tuple(walk.classes),
         sites=tuple(
             site
@@ -271,6 +291,10 @@ def _may_lead_somewhere(
 class _Scope:
     names: dict[str, Variable] = field(default_factory=dict)
     is_class: bool = False
+    # Names of a class body that only a ``def`` binds: never a type.
+    methods: frozenset[str] = frozenset()
+    # Holds only ``T`` of ``class A[T]`` or ``def f[T]``.
+    is_types: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -284,6 +308,8 @@ class _Place:
     in_function: bool = False
     # The classes around this place, the nearest first.
     owners: tuple[ClassFacts, ...] = ()
+    # Parameters that a pytest mark around this place fills.
+    given: frozenset[str] = frozenset()
 
 
 _FunctionNode = ast.FunctionDef | ast.AsyncFunctionDef
@@ -365,6 +391,9 @@ class _Walk:
         for name, variable in self.module.names.items():
             variable.key = (self.path, name)
 
+        self._place = _Place(given=self._marks(_body_marks(tree.body), ()))
+        place = self._place
+
         for statement in tree.body:
             try:
                 self._visit(
@@ -375,7 +404,7 @@ class _Walk:
                 # Only this statement is too deep. Keep what it gave.
                 self.stopped = True
                 self._scopes = [self.module]
-                self._place = _Place()
+                self._place = place
 
     # --- Scopes ----------------------------------------------------------
 
@@ -411,13 +440,22 @@ class _Walk:
     def _look_up(
         self,
         name: str,
+        *,
+        as_type: bool = False,
     ) -> Variable | Unbound:
-        innermost = self._scopes[-1]
+        # The scope of ``[T]`` hides nothing of the class around it.
+        innermost = next(
+            scope for scope in reversed(self._scopes) if not scope.is_types
+        )
 
         for scope in reversed(self._scopes):
             # A class body's names are not visible inside its methods.
             if name in scope.names and (
-                not scope.is_class or scope is innermost
+                not scope.is_class
+                or (
+                    scope is innermost
+                    and not (as_type and name in scope.methods)
+                )
             ):
                 return scope.names[name]
 
@@ -596,9 +634,10 @@ class _Walk:
         self,
         node: ast.TypeAlias,
     ) -> None:
-        self._scopes.append(self._type_parameters(node.type_params))
+        depth = len(self._scopes)
+        self._add_type_parameters(node.type_params)
         self._annotation(node.value)
-        self._scopes.pop()
+        del self._scopes[depth:]
         self._bind(node.name, None)
 
     def _for(
@@ -699,6 +738,7 @@ class _Walk:
             prefix=f"{nested}.",
             in_function=before.in_function or owner is None,
             owners=(owner, *before.owners) if owner else before.owners,
+            given=before.given,
         )
 
         return before
@@ -712,7 +752,8 @@ class _Walk:
         facts = FunctionFacts(
             self.path,
             f"{self._place.prefix}{node.name}",
-            is_property=any("property" in name for name in decorators),
+            node.lineno,
+            is_property=not _PROPERTIES.isdisjoint(decorators),
             is_context_manager=not {
                 "contextmanager",
                 "asynccontextmanager",
@@ -723,14 +764,15 @@ class _Walk:
         self._put_function(node.name, facts, decorators)
 
         before = self._enter(node.name)
-        self._visit_all(
-            item
+        facts.decorators = tuple(
+            self._visit(item)
             for item, name in zip(node.decorator_list, decorators, strict=True)
             # Its own name there says nothing about who uses it.
             if name not in _ACCESSORS
         )
         self._visit_all((*node.args.defaults, *node.args.kw_defaults))
-        self._scopes.append(self._type_parameters(node.type_params))
+        depth = len(self._scopes)
+        self._add_type_parameters(node.type_params)
 
         parameters = self._parameters(node.args)
         _set_receiver(node, parameters, owner, decorators)
@@ -743,14 +785,20 @@ class _Walk:
                 else returned,
             )
 
-        self._fixtures(node, facts)
+        facts.passes_on = self._type_passed_on(
+            _first_argument(node, is_method=owner is not None),
+            node.returns,
+        )
+
+        if not before.in_function:
+            self._fixtures(node, facts)
 
         scope = _Scope()
         self._open(scope, node.body)
         scope.names.update(parameters)
         self._scopes.append(scope)
         self._visit_all(node.body)
-        del self._scopes[-2:]
+        del self._scopes[depth:]
         self._place = before
 
     def _put_function(
@@ -803,22 +851,27 @@ class _Walk:
 
         return found
 
-    def _type_parameters(
+    def _add_type_parameters(
         self,
         parameters: Sequence[ast.type_param],
-    ) -> _Scope:
-        """A scope with ``T`` of ``def f[T]``; ``T`` itself is unknown."""
+    ) -> None:
+        """Open a scope for ``T`` of ``def f[T]``, if there is any."""
+
+        if not parameters:
+            return
 
         names = [str(getattr(item, "name", "")) for item in parameters]
-        scope = _Scope(
-            {name: Variable(name, values=[None]) for name in names},
+        self._scopes.append(
+            _Scope(
+                # What ``T`` stands for is unknown.
+                {name: Variable(name, values=[None]) for name in names},
+                is_types=True,
+            ),
         )
 
         for parameter in parameters:
             if isinstance(parameter, ast.TypeVar) and parameter.bound:
                 self._annotation(parameter.bound)
-
-        return scope
 
     def _fixtures(
         self,
@@ -828,46 +881,64 @@ class _Walk:
         """What pytest passes to a test or to another fixture."""
 
         owners = self._place.owners
-
-        for name, line in _strings_of(node.decorator_list, "usefixtures"):
-            self._use(Fixture(name, owners, facts), line, "test")
+        given = self._place.given | self._marks(node.decorator_list, owners)
 
         if facts.fixture_name is None and not node.name.startswith("test"):
             return
 
-        given = {
-            part.strip()
-            for name, _ in _strings_of(node.decorator_list, "parametrize")
-            for part in name.split(",")
-        }
-
-        for argument in (
-            *node.args.posonlyargs,
-            *node.args.args,
-            *node.args.kwonlyargs,
-        ):
+        for argument in _required_arguments(node.args):
             if argument.arg not in given:
                 self._use(
-                    Fixture(argument.arg, owners, facts),
+                    Fixture(self.path, argument.arg, owners, facts),
                     argument.lineno,
                     "test",
                 )
+
+    def _marks(
+        self,
+        marks: Sequence[ast.expr],
+        owners: tuple[ClassFacts, ...],
+    ) -> frozenset[str]:
+        """Read pytest marks; the parameters they give a value to."""
+
+        for name, line in _strings_of(marks, "usefixtures"):
+            self._use(Fixture(self.path, name, owners), line, "test")
+
+        return frozenset(
+            part.strip()
+            for name, _ in _strings_of(marks, "parametrize")
+            for part in name.split(",")
+        )
 
     def _class(
         self,
         node: ast.ClassDef,
     ) -> None:
-        facts = ClassFacts(self.path, f"{self._place.prefix}{node.name}")
+        facts = ClassFacts(
+            self.path,
+            f"{self._place.prefix}{node.name}",
+            node.lineno,
+            has_made_init=any(map(_makes_init, node.decorator_list)),
+        )
         self.classes.append(facts)
         self._put(node.name, facts)
 
         before = self._enter(node.name, owner=facts)
         self._visit_all(node.decorator_list)
-        self._scopes.append(self._type_parameters(node.type_params))
+        self._place = replace(
+            self._place,
+            given=self._place.given
+            | self._marks(
+                [*node.decorator_list, *_body_marks(node.body)],
+                self._place.owners,
+            ),
+        )
+        depth = len(self._scopes)
+        self._add_type_parameters(node.type_params)
         facts.bases = tuple(self._base(base) for base in node.bases)
         self._visit_all(keyword.value for keyword in node.keywords)
 
-        scope = _Scope(is_class=True)
+        scope = _Scope(is_class=True, methods=_only_functions(node.body))
         self._open(scope, node.body)
 
         for name, variable in scope.names.items():
@@ -876,7 +947,7 @@ class _Walk:
 
         self._scopes.append(scope)
         self._visit_all(node.body)
-        del self._scopes[-2:]
+        del self._scopes[depth:]
         self._place = before
 
         for name, variable in scope.names.items():
@@ -930,7 +1001,7 @@ class _Walk:
 
             return None
 
-        term = self._look_up(node.id)
+        term = self._look_up(node.id, as_type=kind in {"type", "base"})
         self._use(term, node.lineno, kind, end_line)
 
         return term
@@ -946,7 +1017,13 @@ class _Walk:
         if owner is None:
             return None
 
-        term = Member(owner, node.attr)
+        term = Member(
+            owner,
+            node.attr,
+            self._place.owners[0]
+            if self._place.owners and is_private(node.attr)
+            else None,
+        )
         # The name is the last thing in ``a.b.c``, maybe lines below a.
         self._use(term, node.end_lineno or node.lineno, kind, end_line)
 
@@ -1014,10 +1091,10 @@ class _Walk:
         name = _last_name(function)
         on_object = isinstance(function, ast.Attribute) and (
             name in {"setattr", "delattr"}
-            or (name == "object" and _last_name(function.value) == "patch")
+            or (name == "object" and _is_patch(function.value))
         )
 
-        if not node.args or not (on_object or name == "patch"):
+        if not node.args or not (on_object or _is_patch(function)):
             return
 
         dotted = _string(node.args[0])
@@ -1105,9 +1182,19 @@ class _Walk:
         self,
         node: ast.List | ast.Set | ast.Tuple,
     ) -> Term | None:
+        has_star = any(isinstance(item, ast.Starred) for item in node.elts)
+
         return Display(
-            "tuple" if isinstance(node, ast.Tuple) else "list",
-            tuple(self._visit(element) for element in node.elts),
+            # After ``*xs`` no place in a tuple is sure.
+            "tuple"
+            if isinstance(node, ast.Tuple) and not has_star
+            else "list",
+            tuple(
+                _part(self._visit(element.value), "element")
+                if isinstance(element, ast.Starred)
+                else self._visit(element)
+                for element in node.elts
+            ),
         )
 
     def _dict(
@@ -1118,7 +1205,12 @@ class _Walk:
 
         return Display(
             "dict",
-            tuple(self._visit(value) for value in node.values),
+            tuple(
+                self._visit(value)
+                if key is not None
+                else _part(self._visit(value), "values")
+                for key, value in zip(node.keys, node.values, strict=True)
+            ),
         )
 
     def _lambda(
@@ -1212,10 +1304,41 @@ class _Walk:
         applied = Applied(
             base,
             tuple(self._annotation(item) for item in types),
+            passes_on=(
+                self._type_passed_on(arguments[0].elts[0], arguments[1])
+                if name == "Callable"
+                and len(arguments) == 2
+                and isinstance(arguments[0], ast.List)
+                and len(arguments[0].elts) == 1
+                else None
+            ),
         )
         self._visit_all(arguments[len(types) :])
 
         return applied
+
+    def _type_passed_on(
+        self,
+        given: ast.expr | None,
+        returned: ast.expr | None,
+    ) -> Term | None:
+        """``T`` if both are ``T``, or both ``Callable[P, T]``."""
+
+        if (
+            given is None
+            or returned is None
+            or ast.dump(given) != ast.dump(returned)
+        ):
+            return None
+
+        while isinstance(returned, ast.Subscript):
+            inner = returned.slice
+            returned = inner.elts[-1] if isinstance(inner, ast.Tuple) else inner
+
+        if not isinstance(returned, ast.Name):
+            return None
+
+        return self._look_up(returned.id)
 
     def _quoted(
         self,
@@ -1289,6 +1412,26 @@ def _bound_names(
     yield from declared
 
 
+def _only_functions(
+    body: Sequence[ast.stmt],
+) -> frozenset[str]:
+    """The names of a class body that nothing but a ``def`` binds."""
+
+    functions = set()
+    others = []
+
+    for node in body:
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            functions.add(node.name)
+
+        else:
+            others.append(node)
+
+    return frozenset(
+        functions.difference(name for name, _ in _bound_names(others)),
+    )
+
+
 def _name_given_by(
     node: ast.AST,
 ) -> str | None:
@@ -1353,6 +1496,117 @@ def _returns_receiver(
     )
 
 
+def _first_argument(
+    node: _FunctionNode,
+    *,
+    is_method: bool,
+) -> ast.expr | None:
+    """The stated type of the first argument a call gives."""
+
+    arguments = [*node.args.posonlyargs, *node.args.args]
+    first = arguments[1:2] if is_method else arguments[:1]
+
+    return first[0].annotation if first else None
+
+
+def _makes_init(
+    decorator: ast.expr,
+) -> bool:
+    """``@dataclass``, or the same of attrs, unless ``init=False``."""
+
+    return _last_name(decorator) in _INIT_MAKERS and not (
+        isinstance(decorator, ast.Call)
+        and any(
+            item.arg == "init"
+            and isinstance(item.value, ast.Constant)
+            and item.value.value is False
+            for item in decorator.keywords
+        )
+    )
+
+
+def is_private(
+    name: str,
+) -> bool:
+    """``__name``, which Python keeps for the class it is written in."""
+
+    return name.startswith("__") and not name.endswith("__")
+
+
+def _is_patch(
+    function: ast.expr,
+) -> bool:
+    """``patch`` of unittest.mock or pytest-mock, not of a web client."""
+
+    if isinstance(function, ast.Attribute):
+        owner = _last_name(function.value)
+
+        return function.attr == "patch" and (
+            owner == "mock" or owner.endswith("mocker")
+        )
+
+    return isinstance(function, ast.Name) and function.id == "patch"
+
+
+def _exported(
+    tree: ast.Module,
+) -> frozenset[str] | None:
+    """The names in ``__all__``; None if there is none or it is built."""
+
+    names: set[str] | None = None
+
+    for node in tree.body:
+        targets = (
+            node.targets
+            if isinstance(node, ast.Assign)
+            else [node.target]
+            if isinstance(node, (ast.AnnAssign, ast.AugAssign))
+            else []
+        )
+
+        if not any(
+            isinstance(item, ast.Name) and item.id == "__all__"
+            for item in targets
+        ):
+            continue
+
+        value = getattr(node, "value", None)
+
+        if not isinstance(value, (ast.List, ast.Tuple)):
+            return None
+
+        texts = [_string(item) for item in value.elts]
+
+        if None in texts:
+            return None
+
+        kept = names if isinstance(node, ast.AugAssign) and names else set()
+        names = kept | {text for text in texts if text is not None}
+
+    return None if names is None else frozenset(names)
+
+
+def _body_marks(
+    body: Sequence[ast.stmt],
+) -> list[ast.expr]:
+    """The marks in ``pytestmark = [...]`` of a file or class."""
+
+    marks: list[ast.expr] = []
+
+    for node in body:
+        if isinstance(node, ast.Assign) and any(
+            isinstance(item, ast.Name) and item.id == "pytestmark"
+            for item in node.targets
+        ):
+            marks.extend(
+                node.value.elts
+                if isinstance(node.value, (ast.List, ast.Tuple))
+                else [node.value],
+            )
+
+    return marks
+
+
 def _part(
     whole: Term | None,
     how: How,
@@ -1414,6 +1668,27 @@ def _all_arguments(
     ]
 
 
+def _required_arguments(
+    arguments: ast.arguments,
+) -> list[ast.arg]:
+    """Those without a default, which pytest leaves alone."""
+
+    positional = [*arguments.posonlyargs, *arguments.args]
+
+    return [
+        *positional[: len(positional) - len(arguments.defaults)],
+        *(
+            argument
+            for argument, default in zip(
+                arguments.kwonlyargs,
+                arguments.kw_defaults,
+                strict=True,
+            )
+            if default is None
+        ),
+    ]
+
+
 def _fixture_name(
     node: _FunctionNode,
 ) -> str | None:
@@ -1456,9 +1731,16 @@ def _strings_of(
         ):
             continue
 
-        first_only = name == "parametrize"
+        arguments = decorator.args
 
-        for argument in decorator.args[:1] if first_only else decorator.args:
+        if name == "parametrize":
+            arguments = arguments[:1] or [
+                item.value
+                for item in decorator.keywords
+                if item.arg == "argnames"
+            ]
+
+        for argument in arguments:
             items = (
                 argument.elts
                 if isinstance(argument, (ast.Tuple, ast.List))

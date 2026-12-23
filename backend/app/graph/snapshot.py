@@ -12,6 +12,7 @@ from collections.abc import Collection, Iterable, Mapping
 from dataclasses import dataclass, field
 from typing import Any
 
+from app.graph.overrides import Overrides
 from app.graph.python_uses import PYTHON
 from app.graph.resolver import ImportEdge, NotFollowed, Resolver
 from app.graph.syntax import FileSyntax, Unreadable
@@ -48,19 +49,21 @@ class Snapshot:
     """The project's files, those in no language of the graph included."""
 
     missing: int
-    """How many files there was no time for."""
+    """How many files there was no time for, or more than can be read."""
+
+    not_read: tuple[str, ...]
+    """Source files that are too large, or that could not be opened."""
 
     not_followed: tuple[NotFollowed, ...]
-    """Imports that lead nowhere, and files that could not be read."""
+    """Imports that lead nowhere, and files that are no valid code."""
 
     partly_read: tuple[str, ...]
 
     _syntax: Mapping[str, FileSyntax] = field(repr=False)
     _uses_of: Mapping[DefinitionKey, tuple[Use, ...]] = field(repr=False)
     _uses_in: Mapping[str, tuple[Use, ...]] = field(repr=False)
-    _related: Mapping[DefinitionKey, tuple[DefinitionKey, ...]] = field(
-        repr=False,
-    )
+    # The two above hold only the uses that name the definition itself.
+    _overrides: Overrides = field(repr=False)
     # A file -> the test files that import it.
     _tests: Mapping[str, frozenset[str]] = field(repr=False)
 
@@ -76,7 +79,14 @@ class Snapshot:
     ) -> tuple[Use, ...]:
         """Who uses a definition: ordinary code first, then tests."""
 
-        return self._uses_of.get(key, ())
+        direct = self._uses_of.get(key, ())
+        others = set(self._overrides.uses_of(key, self._uses_of))
+
+        return (
+            tuple(sorted({*direct, *others}, key=_tests_last))
+            if others
+            else direct
+        )
 
     def uses_in(
         self,
@@ -84,7 +94,14 @@ class Snapshot:
     ) -> tuple[Use, ...]:
         """What a file uses, from top to bottom."""
 
-        return self._uses_in.get(path, ())
+        direct = self._uses_in.get(path, ())
+        others = set(self._overrides.uses_by(direct))
+
+        return (
+            tuple(sorted({*direct, *others}, key=_position))
+            if others
+            else direct
+        )
 
     def related(
         self,
@@ -92,7 +109,7 @@ class Snapshot:
     ) -> tuple[DefinitionKey, ...]:
         """The methods this one overrides, and those that override it."""
 
-        return self._related.get(key, ())
+        return self._overrides.related(key)
 
     def tests_importing(
         self,
@@ -189,16 +206,19 @@ def build_snapshot(
     readings: Readings,
     *,
     extra_paths: Collection[str] = (),
+    not_read: Collection[str] = (),
     deadline: float | None = None,
 ) -> Snapshot:
     """Join the texts of a project into its graph.
 
     ``extra_paths`` are files an import may lead to although their text
-    is not here. ``deadline`` is a ``time.monotonic()``: past it, files
-    that are not in ``readings`` yet count as missing.
+    is not here, and ``not_read`` those that should have had one.
+    ``deadline`` is a ``time.monotonic()``: past it, files
+    that are not in ``readings`` yet, and those whose imports or uses
+    were not followed, count as missing.
     """
 
-    paths = frozenset(files).union(extra_paths)
+    paths = frozenset(files).union(extra_paths, not_read)
     read = _read_all(
         files,
         readings,
@@ -216,7 +236,14 @@ def build_snapshot(
     edges: list[ImportEdge] = []
     not_followed = list(read.unreadable)
 
+    not_reached: set[str] = set()
+
     for item in syntax.values():
+        if deadline is not None and time.monotonic() > deadline:
+            not_reached.add(item.path)
+
+            continue
+
         resolved = resolver.resolve(item)
         edges.extend(resolved.edges)
         not_followed.extend(resolved.not_followed)
@@ -226,9 +253,12 @@ def build_snapshot(
         for language, found in zip(LANGUAGES, read.by_language, strict=True)
     ]
 
+    not_reached.update(*(item.not_reached for item in results))
+
     return Snapshot(
         paths=paths,
-        missing=read.missing + sum(len(item.not_reached) for item in results),
+        missing=read.missing + len(not_reached),
+        not_read=tuple(sorted(not_read)),
         not_followed=tuple(
             sorted(not_followed, key=lambda item: (item.path, item.line)),
         ),
@@ -241,11 +271,7 @@ def build_snapshot(
         _syntax=syntax,
         _uses_of=_by_target(results),
         _uses_in=_by_file(results),
-        _related={
-            key: others
-            for item in results
-            for key, others in item.related.items()
-        },
+        _overrides=Overrides(results),
         _tests=_importing_tests(edges),
     )
 
@@ -278,7 +304,7 @@ def _read_all(
             result.by_language,
             strict=True,
         ):
-            if not path.endswith(language.suffixes):
+            if not path.lower().endswith(language.suffixes):
                 continue
 
             # What is kept costs no time, so it is always used.
@@ -313,12 +339,7 @@ def _by_target(
             grouped.setdefault(use.target, []).append(use)
 
     return {
-        key: tuple(
-            sorted(
-                uses,
-                key=lambda use: (is_test_path(use.path), *_position(use)),
-            ),
-        )
+        key: tuple(sorted(uses, key=_tests_last))
         for key, uses in grouped.items()
     }
 
@@ -336,6 +357,12 @@ def _by_file(
         path: tuple(sorted(uses, key=_position))
         for path, uses in grouped.items()
     }
+
+
+def _tests_last(
+    use: Use,
+) -> tuple[bool, tuple[str, int, int, str, DefinitionKey, str]]:
+    return is_test_path(use.path), _position(use)
 
 
 def _position(

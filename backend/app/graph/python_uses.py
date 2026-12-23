@@ -5,10 +5,20 @@ file joins those answers: it follows imports to the defining file,
 methods through the types the code states, and base classes. Where the
 code does not say, or says two different things, there is no use: a
 wrong use is worse than a missed one. Standard library only.
+
+A limit: a class that satisfies a ``Protocol`` without inheriting it
+gets no uses through that protocol.
 """
 
 import time
-from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
+from collections.abc import (
+    Callable,
+    Hashable,
+    Iterable,
+    Iterator,
+    Mapping,
+    Sequence,
+)
 from dataclasses import dataclass
 
 from app.graph.python_scopes import (
@@ -32,11 +42,12 @@ from app.graph.python_scopes import (
     Term,
     Unbound,
     Variable,
+    is_private,
     read_python_file,
 )
 from app.graph.resolver import Resolver
 from app.graph.syntax import FileSyntax, ImportRef
-from app.graph.uses import DefinitionKey, FoundUses, Language, Use
+from app.graph.uses import DefinitionKey, FoundUses, Language, Use, UseKind
 
 _WRAPPERS = frozenset(
     {
@@ -97,6 +108,30 @@ _ONE_ITEM = frozenset({"max", "min", "next"})
 _NOT_OVERRIDES = frozenset(
     {"__init__", "__init_subclass__", "__new__", "__post_init__"},
 )
+# Decorators that leave what a call gives as it is written down.
+_KEEPERS = frozenset(
+    {
+        "abstractclassmethod",
+        "abstractmethod",
+        "abstractproperty",
+        "abstractstaticmethod",
+        "asynccontextmanager",
+        "cache",
+        "cached_property",
+        "classmethod",
+        "contextmanager",
+        "final",
+        "fixture",
+        "lru_cache",
+        "overload",
+        "override",
+        "property",
+        "staticmethod",
+        "wraps",
+    },
+)
+# Bases with no methods that could hide one of the project.
+_EMPTY_BASES = frozenset({"ABC", "Generic", "Protocol", "object"})
 
 
 # What an expression can turn out to be. ``None`` means unknown.
@@ -163,6 +198,8 @@ class _Maker:
     """A value whose type is ``Callable[..., result]``."""
 
     result: "_Value | None"
+    # Gives back what it is given, as many decorators do.
+    passes_on: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -187,6 +224,16 @@ _Value = (
 _NONE = _Special("None")
 _SELF = _Special("Self")
 _CONTAINERS = (_Several, _Fixed, _Mapping)
+
+
+@dataclass(frozen=True, slots=True)
+class _Outside:
+    """A base class that is not in the project, or not known."""
+
+    name: Hashable
+
+
+_Ancestor = ClassFacts | _Outside
 
 
 @dataclass(frozen=True, slots=True)
@@ -222,31 +269,36 @@ def find_python_uses(
         for item in file.syntax.definitions
     }
     found = FoundUses()
-    uses: dict[Use, None] = {}
+    uses: dict[Use, set[DefinitionKey] | None] = {}
 
     for path, file in files.items():
-        if deadline is not None and time.monotonic() > deadline:
-            found.not_reached.add(path)
-
-            continue
-
         for site in file.sites:
+            if _is_past(deadline):
+                found.not_reached.add(path)
+
+                break
+
             try:
-                uses.update(
-                    dict.fromkeys(
-                        use
-                        for use in _uses_at(names, path, site)
-                        if use.target in definitions
-                    ),
-                )
+                for meaning in _meanings_at(names, site.term, site.kind):
+                    if meaning.target in definitions:
+                        _add_use(uses, meaning, path, site)
 
             except RecursionError:
                 found.partly_read.add(path)
 
     found.uses.extend(uses)
-    found.related.update(
-        _related(names, definitions),
+    found.asked_of.update(
+        (use, tuple(sorted(classes)))
+        for use, classes in uses.items()
+        if classes is not None
     )
+
+    for owner in names.classes:
+        if _is_past(deadline):
+            found.not_reached.add(owner.path)
+
+        else:
+            _add_class(names, owner, definitions, found)
 
     return found
 
@@ -258,85 +310,90 @@ PYTHON = Language(
 )
 
 
-def _uses_at(
+def _is_past(
+    deadline: float | None,
+) -> bool:
+    return deadline is not None and time.monotonic() > deadline
+
+
+def _meanings_at(
     names: "_Names",
-    path: str,
-    site: Site,
-) -> Iterator[Use]:
-    """The uses that one place in the code stands for."""
+    term: Term,
+    kind: UseKind,
+) -> Iterator["_Meaning"]:
+    """The definitions that one place in the code names."""
 
-    def use(target: DefinitionKey, through: str | None = None) -> Use:
-        return Use(
-            target,
-            path,
-            site.line,
-            site.end_line,
-            site.inside,
-            site.kind,
-            through,
-        )
+    meaning = names.meaning(term)
 
-    meaning = names.meaning(site.term)
+    yield meaning
 
-    if meaning.target is not None:
-        yield use(meaning.target)
-
-    if site.kind == "call" and isinstance(meaning.value, _ClassObject):
+    if kind == "call" and isinstance(meaning.value, _ClassObject):
         called = meaning.value.of
 
-        yield use((called.path, called.qualified_name))
+        yield _Meaning(target=_key(called))
+        yield _Meaning(target=names.class_member(called, "__init__").target)
 
-        constructor = names.class_member(called, "__init__").target
 
-        if constructor is not None:
-            yield use(constructor)
+def _add_use(
+    uses: dict[Use, set[DefinitionKey] | None],
+    meaning: "_Meaning",
+    path: str,
+    site: Site,
+) -> None:
+    """Note a use, and for a method the classes it was asked of."""
 
-    owner = meaning.owner
-
-    if owner is None or meaning.target is None:
+    if meaning.target is None:
         return
 
-    method = meaning.target[1].rpartition(".")[2]
+    use = Use(
+        meaning.target,
+        path,
+        site.line,
+        site.end_line,
+        site.inside,
+        site.kind,
+    )
+    asked_of = uses.setdefault(use, None)
 
-    for base in names.bases(owner):
-        if _has_method(base, method):
-            yield use(_key(base, method), base.qualified_name)
+    if meaning.owner is None:
+        return
+
+    if asked_of is None:
+        uses[use] = asked_of = set()
 
     if meaning.asked_of is not None:
-        for below in names.classes_below(meaning.asked_of):
-            if _has_method(below, method):
-                yield use(_key(below, method), owner.qualified_name)
+        asked_of.add(_key(meaning.asked_of))
 
 
-def _related(
+def _add_class(
     names: "_Names",
+    owner: ClassFacts,
     definitions: set[DefinitionKey],
-) -> dict[DefinitionKey, tuple[DefinitionKey, ...]]:
-    """Each method with those it overrides and those that override it."""
+    found: FoundUses,
+) -> None:
+    """Note a class's bases, and its methods that can be overrides."""
 
-    related: dict[DefinitionKey, set[DefinitionKey]] = {}
+    bases = found.bases.setdefault(_key(owner), [])
 
-    for owner in names.classes:
-        for base in names.bases(owner):
-            for method in owner.members.keys() & base.members.keys():
-                pair = (_key(owner, method), _key(base, method))
+    try:
+        bases.extend(_key(base) for base in names.direct_bases(owner))
 
-                if (
-                    _has_method(owner, method)
-                    and _has_method(base, method)
-                    and definitions.issuperset(pair)
-                ):
-                    related.setdefault(pair[0], set()).add(pair[1])
-                    related.setdefault(pair[1], set()).add(pair[0])
+    except RecursionError:
+        found.partly_read.add(owner.path)
 
-    return {key: tuple(sorted(others)) for key, others in related.items()}
+    found.methods.update(
+        method
+        for name in owner.members
+        if _has_method(owner, name)
+        and (method := (owner.path, f"{owner.qualified_name}.{name}"))
+        in definitions
+    )
 
 
 def _key(
     owner: ClassFacts,
-    method: str,
 ) -> DefinitionKey:
-    return owner.path, f"{owner.qualified_name}.{method}"
+    return owner.path, owner.qualified_name
 
 
 def _has_method(
@@ -351,8 +408,7 @@ def _has_method(
         member is not None
         and any(isinstance(value, FunctionFacts) for value in member.values)
         and name not in _NOT_OVERRIDES
-        # ``__name`` belongs to its own class only.
-        and (not name.startswith("__") or name.endswith("__"))
+        and not is_private(name)
     )
 
 
@@ -376,8 +432,11 @@ class _Names:
             if letter == "/"
         }
         self._known: dict[Term, _Meaning] = {}
-        self._orders: dict[ClassFacts, tuple[ClassFacts, ...]] = {}
-        self._below: dict[ClassFacts, list[ClassFacts]] | None = None
+        self._orders: dict[ClassFacts, tuple[_Ancestor, ...]] = {}
+        # What a call of each function gives, before ``Self`` is known.
+        self._results: dict[FunctionFacts, _Value | None] = {}
+        # By the id of a class's or file's names: its fixtures.
+        self._fixtures: dict[int, dict[str, FunctionFacts]] = {}
         self._reached: dict[tuple[str, ImportRef], list[str]] = {}
         self._starred: dict[tuple[str, str], _Meaning | None] = {}
         self._readers: dict[type, Callable[..., _Meaning]] = {
@@ -439,12 +498,8 @@ class _Names:
     def order(
         self,
         owner: ClassFacts,
-    ) -> tuple[ClassFacts, ...]:
-        """The class and its bases, in the order Python searches them.
-
-        Only classes of the project; those of other packages are left
-        out.
-        """
+    ) -> tuple[_Ancestor, ...]:
+        """The class and its bases, in the order Python searches them."""
 
         known = self._orders.get(owner)
 
@@ -456,16 +511,16 @@ class _Names:
 
         try:
             bases = [
-                meaning.value.of
-                for meaning in map(self.meaning, owner.bases)
-                if isinstance(meaning.value, _ClassObject)
+                base for base in map(self._base, owner.bases) if base
+            ]
+            orders = [
+                self.order(base) if isinstance(base, ClassFacts) else (base,)
+                for base in bases
             ]
             above = (
-                self.order(bases[0])
-                if len(bases) == 1
-                else _merged_orders(
-                    [*(list(self.order(base)) for base in bases), bases],
-                )
+                orders[0]
+                if len(orders) == 1
+                else _merged_orders([*orders, bases])
             )
 
         except RecursionError:
@@ -478,32 +533,29 @@ class _Names:
 
         return found
 
-    def bases(
+    def _base(
+        self,
+        term: Term | None,
+    ) -> _Ancestor | None:
+        value = self.meaning(term).value
+
+        if isinstance(value, _ClassObject):
+            return value.of
+
+        if _outside_name(term) in _EMPTY_BASES:
+            return None
+
+        return _Outside(_outside_key(term))
+
+    def direct_bases(
         self,
         owner: ClassFacts,
-    ) -> tuple[ClassFacts, ...]:
-        """Every class above; none if there are too many to follow."""
-
-        try:
-            return self.order(owner)[1:]
-
-        except RecursionError:
-            return ()
-
-    def classes_below(
-        self,
-        owner: ClassFacts,
-    ) -> Sequence[ClassFacts]:
-        if self._below is None:
-            below: dict[ClassFacts, list[ClassFacts]] = {}
-
-            for facts in self.classes:
-                for base in self.bases(facts):
-                    below.setdefault(base, []).append(facts)
-
-            self._below = below
-
-        return self._below.get(owner, ())
+    ) -> list[ClassFacts]:
+        return [
+            base
+            for base in map(self._base, owner.bases)
+            if isinstance(base, ClassFacts)
+        ]
 
     def class_member(
         self,
@@ -519,15 +571,22 @@ class _Names:
         stated_only = False
 
         for facts in self.order(owner)[1 if skip_own else 0 :]:
+            if isinstance(facts, _Outside):
+                # It may have this name, before the classes after it.
+                return _UNKNOWN
+
             member = facts.members.get(name)
 
             if member is None:
+                if name == "__init__" and facts.has_made_init:
+                    return _UNKNOWN
+
                 continue
 
             first = member.values[0] if member.values else None
 
             if isinstance(first, FunctionFacts):
-                if stated_only:
+                if stated_only or _is_replaced(member):
                     return _UNKNOWN
 
                 return _Meaning(
@@ -560,14 +619,35 @@ class _Names:
         owner: ClassFacts,
         on_instance: bool,
     ) -> _Value | None:
-        if any(not isinstance(item, FunctionFacts) for item in member.values):
-            # Something else is assigned over the method.
+        functions = [
+            value
+            for value in member.values
+            # What is put in a property goes to its setter.
+            if isinstance(value, FunctionFacts) or not facts.is_property
+        ]
+
+        if not self._agree(functions):
             return None
 
         if facts.is_property:
             return self._returned(facts, owner) if on_instance else None
 
         return _Function(facts, owner)
+
+    def _agree(
+        self,
+        values: Sequence[Term | None],
+    ) -> bool:
+        """Whether functions of one name can stand for each other."""
+
+        first = values[0]
+
+        return isinstance(first, FunctionFacts) and all(
+            isinstance(other, FunctionFacts)
+            and other.is_property == first.is_property
+            and self._result(other) == self._result(first)
+            for other in values[1:]
+        )
 
     def _special_method(
         self,
@@ -595,6 +675,9 @@ class _Names:
             value for value in term.values if not isinstance(value, Nothing)
         ]
 
+        if self._star_may_replace(term, values):
+            return _UNKNOWN
+
         if values and all(
             isinstance(value, (FunctionFacts, ClassFacts, Imported))
             for value in values
@@ -608,9 +691,52 @@ class _Names:
                 return _UNKNOWN
 
             # The same name defined twice, say under an ``if``.
-            return self._own(self.meaning(values[0]))
+            return (
+                self.meaning(values[0])
+                if self._agree(values)
+                else _Meaning(target=self.meaning(values[0]).target)
+            )
+
+        if _is_replaced(term):
+            return _UNKNOWN
 
         return _Meaning(self._agreed(term, values), term.key)
+
+    def _star_may_replace(
+        self,
+        term: Variable,
+        values: Sequence[Term | None],
+    ) -> bool:
+        """Whether an ``import *`` may have put something else here."""
+
+        path, name = term.key or ("", "")
+        file = self._files.get(path)
+
+        # Only names at the top of a file, which have no dot.
+        if file is None or not file.star_imports or "." in name:
+            return False
+
+        starred = self._from_star(path, name)
+
+        if starred is None:
+            return False
+
+        last = file.star_imports[-1].line
+
+        for value in values:
+            if isinstance(value, (FunctionFacts, ClassFacts)):
+                line = value.line
+
+            elif isinstance(value, Imported):
+                line = value.ref.line
+
+            else:
+                return True
+
+            if line < last and self.meaning(value).target != starred.target:
+                return True
+
+        return False
 
     @staticmethod
     def _own(
@@ -800,7 +926,7 @@ class _Names:
 
         file = self._files.get(path)
 
-        if file is None or not file.star_imports or name.startswith("_"):
+        if file is None or not file.star_imports:
             return None
 
         if (path, name) not in self._starred:
@@ -813,33 +939,36 @@ class _Names:
         path: str,
         name: str,
     ) -> _Meaning | None:
-        """Look through each file once: they may import each other."""
+        """The last ``import *`` that brings a name wins."""
 
-        seen = {path}
-        waiting = [path]
-        found: set[_Meaning] = set()
+        for ref in reversed(self._files[path].star_imports):
+            # Each file once: they may import each other.
+            seen = {path}
+            waiting = list(self._targets(path, ref))
+            found: set[_Meaning] = set()
 
-        while waiting:
-            path = waiting.pop()
+            while waiting:
+                target = waiting.pop()
+                file = self._files.get(target)
 
-            for ref in self._files[path].star_imports:
-                for target in self._targets(path, ref):
-                    if target in seen or target not in self._files:
-                        continue
+                if target in seen or file is None or not _gives(file, name):
+                    continue
 
-                    seen.add(target)
-                    variable = self._files[target].names.get(name)
+                seen.add(target)
+                variable = file.names.get(name)
 
-                    if variable is None:
-                        waiting.append(target)
+                if variable is not None:
+                    found.add(self._own(self.meaning(variable)))
 
-                    else:
-                        found.add(self._own(self.meaning(variable)))
+                    continue
 
-        if not found:
-            return None
+                for inner in file.star_imports:
+                    waiting.extend(self._targets(target, inner))
 
-        return found.pop() if len(found) == 1 else _UNKNOWN
+            if found:
+                return found.pop() if len(found) == 1 else _UNKNOWN
+
+        return None
 
     def _dotted(
         self,
@@ -868,11 +997,12 @@ class _Names:
     ) -> _Meaning:
         """The nearest fixture: the class, the file, then conftest.py."""
 
-        path = term.asked_by.path
+        path = term.path
         places = [
             facts.members
             for owner in term.owners
             for facts in self.order(owner)
+            if isinstance(facts, ClassFacts)
         ]
 
         if path in self._files:
@@ -902,27 +1032,30 @@ class _Names:
         name: str,
     ) -> FunctionFacts | None:
         variable = names.get(name)
-        candidates: list[Term | None] = []
 
         if variable is not None:
             value = self.meaning(variable).value
 
-            if isinstance(value, _Function):
-                candidates.append(value.facts)
-
-        # ``@pytest.fixture(name="x")`` has another name in the file.
-        candidates.extend(
-            value for item in names.values() for value in item.values
-        )
-
-        for candidate in candidates:
             if (
-                isinstance(candidate, FunctionFacts)
-                and candidate.fixture_name == name
+                isinstance(value, _Function)
+                and value.facts.fixture_name == name
             ):
-                return candidate
+                return value.facts
 
-        return None
+        fixtures = self._fixtures.get(id(names))
+
+        if fixtures is None:
+            # ``@pytest.fixture(name="x")`` has another name in the file.
+            fixtures = {}
+
+            for item in names.values():
+                for facts in item.values:
+                    if isinstance(facts, FunctionFacts) and facts.fixture_name:
+                        fixtures.setdefault(facts.fixture_name, facts)
+
+            self._fixtures[id(names)] = fixtures
+
+        return fixtures.get(name)
 
     # --- Expressions -----------------------------------------------------
 
@@ -935,7 +1068,33 @@ class _Names:
         if owner is _CIRCULAR:
             return _CIRCULAR
 
+        if is_private(term.name) and not isinstance(owner.value, _Module):
+            return self._private_member(owner.value, term)
+
         return self._member_of(owner.value, term.name)
+
+    def _private_member(
+        self,
+        value: _Value | None,
+        term: Member,
+    ) -> _Meaning:
+        """``x.__name``: only what the class around it calls that."""
+
+        owner = term.private_to
+
+        if (
+            owner is None
+            or term.name not in owner.members
+            or not isinstance(value, (_Instance, _ClassObject))
+            or owner not in self.order(value.of)
+        ):
+            return _UNKNOWN
+
+        return self.class_member(
+            owner,
+            term.name,
+            on_instance=isinstance(value, _Instance),
+        )
 
     def _member_of(
         self,
@@ -998,24 +1157,39 @@ class _Names:
 
         value = function.value
 
-        if isinstance(value, _ClassObject):
-            return _Meaning(_Instance(value.of))
-
-        if isinstance(value, _Function):
-            return _Meaning(self._returned(value.facts, value.receiver))
-
-        if isinstance(value, _Maker):
-            return _Meaning(value.result)
+        if value is not None:
+            return _Meaning(self._called(value))
 
         if isinstance(term.function, Member):
-            owner = self.meaning(term.function.owner).value
-
-            return _Meaning(_container_method(owner, term.function.name))
+            return _Meaning(
+                _container_method(
+                    self.meaning(term.function.owner).value,
+                    term.function.name,
+                    [self.meaning(item).value for item in term.arguments],
+                ),
+            )
 
         if isinstance(term.function, Unbound) and function == _UNKNOWN:
             return _Meaning(self._builtin(term.function.name, term.arguments))
 
         return _UNKNOWN
+
+    def _called(
+        self,
+        value: _Value | None,
+    ) -> _Value | None:
+        """What calling a value gives."""
+
+        if isinstance(value, _ClassObject):
+            return _Instance(value.of)
+
+        if isinstance(value, _Function):
+            return self._returned(value.facts, value.receiver)
+
+        if isinstance(value, _Maker):
+            return value.result
+
+        return self._special_method(value, "__call__")
 
     def _builtin(
         self,
@@ -1055,8 +1229,97 @@ class _Names:
         facts: FunctionFacts,
         receiver: ClassFacts | None,
     ) -> _Value | None:
-        """What calling a function gives, by its return annotation."""
+        result = self._result(facts)
 
+        return result if receiver is None else _with_self(result, receiver)
+
+    def _result(
+        self,
+        facts: FunctionFacts,
+    ) -> _Value | None:
+        """What calling a function gives, ``Self`` not yet replaced."""
+
+        if facts in self._results:
+            return self._results[facts]
+
+        # Stands meanwhile, for a function that decorates itself.
+        self._results[facts] = None
+
+        try:
+            result = self._decorated_result(facts)
+
+        except RecursionError:
+            del self._results[facts]
+
+            raise
+
+        self._results[facts] = result
+
+        return result
+
+    def _decorated_result(
+        self,
+        facts: FunctionFacts,
+    ) -> _Value | None:
+        """By the outermost decorator that may change the function."""
+
+        for decorator in facts.decorators:
+            if not self._keeps(decorator):
+                made = self._called(self.meaning(decorator).value)
+
+                return self._called(made)
+
+        return self._annotated_result(facts)
+
+    def _keeps(
+        self,
+        decorator: Term | None,
+    ) -> bool:
+        """Whether a decorator gives back a function of the same type."""
+
+        meaning = self.meaning(decorator)
+
+        if isinstance(meaning.value, _Function):
+            return self._is_type_variable(meaning.value.facts.passes_on)
+
+        if isinstance(meaning.value, _Maker):
+            return meaning.value.passes_on
+
+        if isinstance(decorator, Call):
+            decorator = decorator.function
+            meaning = self.meaning(decorator)
+
+        return (
+            _outside_name(decorator) in _KEEPERS
+            and meaning.value is None
+            and meaning.target is None
+        )
+
+    def _is_type_variable(
+        self,
+        term: Term | None,
+    ) -> bool:
+        """``T`` of ``def f[T]``, or ``T = TypeVar("T")`` in any file."""
+
+        target = self.meaning(term).target
+
+        if target is not None and target[0] in self._files:
+            term = self._files[target[0]].names.get(target[1])
+
+        if not isinstance(term, Variable) or len(term.values) != 1:
+            return False
+
+        value = term.values[0]
+
+        if isinstance(value, Call):
+            return _outside_name(value.function) == "TypeVar"
+
+        return value is None and term.key is None
+
+    def _annotated_result(
+        self,
+        facts: FunctionFacts,
+    ) -> _Value | None:
         result: _Value | None = _NONE
 
         for annotation in facts.returns:
@@ -1066,9 +1329,9 @@ class _Names:
             return None
 
         if facts.is_context_manager and isinstance(result, _Several):
-            result = _Context(result.item)
+            return _Context(result.item)
 
-        return result if receiver is None else _with_self(result, receiver)
+        return result
 
     def _part(
         self,
@@ -1096,6 +1359,11 @@ class _Names:
                 _Instance(value.of)
                 if isinstance(value, _ClassObject)
                 else None,
+            )
+
+        if term.how == "values":
+            return _Meaning(
+                value.item if isinstance(value, _Mapping) else None,
             )
 
         if term.how == "slice":
@@ -1248,12 +1516,61 @@ class _Names:
             )
 
         if name == "Callable":
-            return _Maker(types[-1])
+            return _Maker(
+                types[-1],
+                passes_on=self._is_type_variable(term.passes_on),
+            )
 
         if name in {"Awaitable", "Coroutine"}:
             return types[-1]
 
         return _Context(types[0]) if name in _CONTEXTS else None
+
+
+def _gives(
+    file: PythonFile,
+    name: str,
+) -> bool:
+    """Whether ``from file import *`` brings this name, if it is there."""
+
+    if file.exported is None:
+        return not name.startswith("_")
+
+    return name in file.exported
+
+
+def _is_replaced(
+    variable: Variable,
+) -> bool:
+    """Whether something else is assigned over a function or class.
+
+    ``f = wrapped(f)`` still leads to the function.
+    """
+
+    others = [
+        value
+        for value in variable.values
+        if not isinstance(value, (FunctionFacts, ClassFacts, Nothing))
+    ]
+    first = variable.values[0] if variable.values else None
+
+    if isinstance(first, FunctionFacts) and first.is_property:
+        # What is put in a property goes to its setter.
+        return False
+
+    return any(
+        isinstance(value, (FunctionFacts, ClassFacts))
+        for value in variable.values
+    ) and not all(_wraps(value, variable) for value in others)
+
+
+def _wraps(
+    value: Term | None,
+    variable: Variable,
+) -> bool:
+    return isinstance(value, Call) and any(
+        item is variable or _wraps(item, variable) for item in value.arguments
+    )
 
 
 def _stated(
@@ -1321,12 +1638,14 @@ def _with_self(
 def _container_method(
     owner: _Value | None,
     name: str,
+    arguments: Sequence[_Value | None],
 ) -> _Value | None:
     """What a method of a list or dict gives."""
 
     if isinstance(owner, _Mapping):
         if name in {"get", "pop", "setdefault"}:
-            return owner.item
+            # The second argument is given if the key is not there.
+            return _all_merged([owner.item, *arguments[1:]])
 
         if name == "values":
             return _Several(owner.item)
@@ -1357,6 +1676,26 @@ def _outside_name(
     return term.name if isinstance(term, (Unbound, Member)) else None
 
 
+def _outside_key(
+    term: Term | None,
+) -> Hashable:
+    """Equal for two mentions of one class of another package."""
+
+    if isinstance(term, Variable) and len(term.values) == 1:
+        term = term.values[0]
+
+    if isinstance(term, Member):
+        return _outside_key(term.owner), term.name
+
+    if isinstance(term, Imported):
+        ref = term.ref
+
+        return ref.module if ref.name is None else (ref.module, ref.name)
+
+    # Nothing else can be told apart: each stands for itself.
+    return term.name if isinstance(term, Unbound) else object()
+
+
 def _location(
     path: str,
 ) -> str:
@@ -1383,12 +1722,12 @@ def _is_submodule(
 
 
 def _merged_orders(
-    orders: list[list[ClassFacts]],
-) -> Sequence[ClassFacts]:
+    given: Sequence[Sequence[_Ancestor]],
+) -> Sequence[_Ancestor]:
     """Python's own rule (C3) for the order of several base classes."""
 
-    result: list[ClassFacts] = []
-    orders = [list(order) for order in orders if order]
+    result: list[_Ancestor] = []
+    orders = [list(order) for order in given if order]
 
     while orders:
         # The first head that no other list still has further down. An
@@ -1405,7 +1744,7 @@ def _merged_orders(
         orders = [
             rest
             for rest in (
-                [item for item in order if item is not head]
+                [item for item in order if item != head]
                 for order in orders
             )
             if rest

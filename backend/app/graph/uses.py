@@ -45,11 +45,20 @@ ReadingT = TypeVar("ReadingT", bound=Reading)
 class FoundUses:
     """Every use in the files of one language."""
 
+    # Each place once, for the definition it names. Never ``through``:
+    # ``Overrides`` works those out from the three fields below.
     uses: list[Use] = field(default_factory=list)
-    # A method -> the methods it overrides and the ones that override it.
-    related: dict[DefinitionKey, tuple[DefinitionKey, ...]] = field(
+    # For the use of a method that can be an override: the classes it was
+    # asked of, if the object may belong to a class below them.
+    asked_of: dict[Use, tuple[DefinitionKey, ...]] = field(
         default_factory=dict,
     )
+    # A class -> the classes it names as its bases.
+    bases: dict[DefinitionKey, list[DefinitionKey]] = field(
+        default_factory=dict,
+    )
+    # The methods that can override another or be overridden.
+    methods: set[DefinitionKey] = field(default_factory=set)
     # Files that could not be followed to the end; the rest is kept.
     partly_read: set[str] = field(default_factory=set)
     # Files the time ran out for.

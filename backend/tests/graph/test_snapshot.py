@@ -9,7 +9,12 @@ import pytest
 
 from app.graph import python_reader
 from app.graph.resolver import NotFollowed
-from app.graph.snapshot import Readings, Snapshot, build_snapshot
+from app.graph.snapshot import (
+    LANGUAGES,
+    Readings,
+    Snapshot,
+    build_snapshot,
+)
 
 BACKEND = Path(__file__).parents[2]
 
@@ -213,3 +218,136 @@ def test_a_snapshot_does_not_print_the_whole_project() -> None:
     snapshot: Snapshot = build_snapshot(FILES, Readings())
 
     assert "FileSyntax" not in repr(snapshot)
+
+
+def test_suffixes_are_compared_without_case() -> None:
+    snapshot = build_snapshot(
+        {"A.PY": "def f(): ...", "b.Py": "def g(): ...\ng()"},
+        Readings(),
+    )
+
+    assert snapshot.syntax("A.PY") is not None
+    assert [use.line for use in snapshot.uses_of(("b.Py", "g"))] == [2]
+
+
+def test_files_that_were_not_read_are_named_and_can_be_imported() -> None:
+    snapshot = build_snapshot(
+        {"a.py": "import big\nimport gone"},
+        Readings(),
+        not_read=["z.py", "big.py"],
+    )
+
+    assert snapshot.not_read == ("big.py", "z.py")
+    assert snapshot.paths == {"a.py", "big.py", "z.py"}
+    assert snapshot.missing == 0
+
+
+def overridden(count: int, calls: int) -> dict[str, str]:
+    """A base class, ``count`` overrides, and calls through the base."""
+
+    classes = "".join(
+        f"class C{number}(Base):\n    def go(self): ...\n"
+        for number in range(count)
+    )
+
+    return {
+        "base.py": "class Base:\n    def go(self): ...\n",
+        "below.py": f"from base import Base\n{classes}",
+        "main.py": "from base import Base\ndef run(base: Base):\n"
+        + "    base.go()\n" * calls,
+    }
+
+
+def test_uses_through_overrides_agree_both_ways() -> None:
+    files = {
+        "a.py": """\
+class A:
+    def go(self): ...
+class B(A):
+    def go(self): ...
+class C(B):
+    def other(self): ...
+class D(C):
+    def go(self): ...
+class E(A):
+    def go(self): ...
+""",
+        "main.py": """\
+from a import A, B, C, D, E
+def f(a: A, b: B, c: C, d: D, e: E):
+    a.go()
+    b.go()
+    c.go()
+    d.go()
+    e.go()
+    A.go(a)
+""",
+    }
+    snapshot = build_snapshot(files, Readings())
+    methods = [("a.py", f"{name}.go") for name in "ABDE"]
+
+    assert {
+        method[1]: [
+            (use.line, use.through) for use in snapshot.uses_of(method)
+        ]
+        for method in methods
+    } == {
+        "A.go": [(3, None), (4, "A"), (5, "A"), (6, "A"), (7, "A"), (8, None)],
+        "B.go": [(3, "A"), (4, None), (5, None), (6, "B")],
+        "D.go": [(3, "A"), (4, "B"), (5, "B"), (6, None)],
+        "E.go": [(3, "A"), (7, None)],
+    }
+    assert {
+        use for use in snapshot.uses_in("main.py") if use.kind == "call"
+    } == {
+        use
+        for key in [*methods, *(("a.py", name) for name in "ABCDE")]
+        for use in snapshot.uses_of(key)
+        if use.kind == "call"
+    }
+    assert snapshot.related(("a.py", "D.go")) == (
+        ("a.py", "A.go"),
+        ("a.py", "B.go"),
+    )
+
+
+def test_many_overrides_do_not_multiply_the_work() -> None:
+    files = overridden(1500, 1500)
+    readings = Readings()
+
+    for path, text in files.items():
+        readings.read(path, text, LANGUAGES[0])
+
+    start = time.monotonic()
+    snapshot = build_snapshot(files, readings, deadline=start + 2)
+
+    assert time.monotonic() - start < 2
+    assert snapshot.missing == 0
+
+    uses = snapshot.uses_of(("below.py", "C1499.go"))
+
+    assert len(uses) == 1500
+    assert {use.through for use in uses} == {"Base"}
+    assert len(snapshot.related(("base.py", "Base.go"))) == 1500
+
+
+def test_following_uses_stops_at_the_deadline() -> None:
+    files = {
+        "lib.py": "def f(): ...",
+        "main.py": "from lib import f\n" + "f()\n" * 20_000,
+    }
+    readings = Readings()
+
+    for path, text in files.items():
+        readings.read(path, text, LANGUAGES[0])
+
+    whole = build_snapshot(files, readings)
+    part = build_snapshot(
+        files,
+        readings,
+        deadline=time.monotonic() + 0.002,
+    )
+
+    assert whole.missing == 0
+    assert part.missing > 0
+    assert len(part.uses_in("main.py")) < len(whole.uses_in("main.py"))

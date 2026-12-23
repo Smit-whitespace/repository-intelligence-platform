@@ -19,7 +19,7 @@ from app.review.values import (
 )
 
 
-def _added_lines(file: FileDiff) -> Iterator[DiffLine]:
+def added_lines(file: FileDiff) -> Iterator[DiffLine]:
     if file.is_binary or file.is_submodule or file.is_deleted:
         return
     for hunk in file.hunks:
@@ -68,7 +68,7 @@ def check_example_values(files: list[FileDiff]) -> list[Finding]:
         kind = classify_path(file.path)
         if not kind.is_example or kind.is_excluded:
             continue
-        for line in _added_lines(file):
+        for line in added_lines(file):
             message = _example_message(line.text)
             if message is not None:
                 findings.append(
@@ -104,7 +104,7 @@ def check_test_secrets(
         kind = classify_path(file.path)
         if not kind.is_test or kind.is_excluded:
             continue
-        for line in _added_lines(file):
+        for line in added_lines(file):
             message = _test_message(line.text, example_values)
             if message is not None:
                 findings.append(

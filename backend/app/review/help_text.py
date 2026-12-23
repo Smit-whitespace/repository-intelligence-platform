@@ -16,11 +16,18 @@ Accepting a finding on purpose:
   RIP-XN is the check ID shown in the output. Accepted findings are listed
   separately; with --block they still block unless --accept-reviewed is given.
 
+  A key in a .json, .ipynb or .csv file (RIP-S4) needs no note, because those
+  formats have no comments: --accept-reviewed is enough. It stays in the report.
+
   From the pre-commit hook or a GUI git client, where you cannot add the
   flag, commit with RIP_ACCEPT_REVIEWED=1 set in the environment instead,
   after reading the accepted findings yourself. It is the human override:
   an AI agent can set it too, so set it for one commit only and never leave
   it in your shell profile. A staged secret file still blocks.
+
+RIP-S4 looks for keys of a known shape in every text file. In a file with no
+other rules, a note counts only if it matches a finding, so documentation can
+quote it.
 
 These checks catch common forms only. A staged secret file (.env, keys) is
 never read, and always blocks the commit.

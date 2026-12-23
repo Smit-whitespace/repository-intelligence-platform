@@ -21,6 +21,7 @@ from app.review.git import (
     run_git,
     staged_diff,
 )
+from app.review.keys import check_ordinary_keys
 from app.review.models import Finding
 from app.review.paths import (
     classify_path,
@@ -37,6 +38,9 @@ from app.review.secrets import (
 from app.review.values import secret_values
 from app.review.weakening import check_weakening
 
+
+_NOTED_ANYWHERE = frozenset({"RIP-S4", "RIP-B1"})
+"""Checks whose findings a note can accept in files the other checks skip."""
 
 SKIPPED_FOR_SECRET = "a staged secret file already blocks this commit"
 """Why a check that loads a parser is skipped when a secret file is staged."""
@@ -136,6 +140,12 @@ def _review(
             nothing,
         ),
         *run_check(
+            "keys in ordinary files",
+            lambda: check_ordinary_keys(files),
+            not_run,
+            nothing,
+        ),
+        *run_check(
             "weakened tests and errors",
             lambda: check_weakening(
                 files, commit_changes_non_test_code=_changes_non_test_code(files)
@@ -152,13 +162,14 @@ def _review(
         ([_reviewed(finding, None, block, accept_reviewed) for finding in findings], 0),
     )
     counts = run_check(
-        "file counts", lambda: _count(files, staged), not_run, _Counts(0, {}, (), 0, ())
+        "file counts", lambda: _count(files, staged), not_run, _Counts(0, {}, {}, (), 0, ())
     )
     return ReviewReport(
         findings=tuple(reviewed),
         checked_files=counts.checked,
         changed_lines=counts.changed_lines,
         not_checked=counts.not_checked,
+        not_read=counts.not_read,
         generated=counts.generated,
         long_lines=counts.long_lines,
         not_run=tuple(not_run),
@@ -173,16 +184,25 @@ def _apply_notes(
 ) -> tuple[list[ReviewedFinding], int]:
     """Match findings to acceptance notes; also returns the number of valid notes.
 
-    Invalid notes, and notes that match nothing, are added as findings."""
+    Invalid notes, and notes that match nothing, are added as findings, but
+    only in files the older checks look at. Elsewhere they are ignored, so
+    documentation can quote the syntax."""
 
     findings = list(findings)
     notes_by_path: dict[str, list[AcceptanceNote]] = {}
+    may_have_note = {f.path for f in findings if f.check_id in _NOTED_ANYWHERE}
+    quiet: set[str] = set()
     for file in files:
-        if not _checks_examine(file):
+        examined = _checks_examine(file)
+        if not examined and file.path not in may_have_note:
             continue
         notes, invalid = parse_notes(file)
+        if examined:
+            findings += invalid
+        else:
+            notes = [note for note in notes if note.check_id in _NOTED_ANYWHERE]
+            quiet.add(file.path)
         notes_by_path[file.path] = notes
-        findings += invalid
 
     by_path = {file.path: file for file in files}
     used: set[tuple[str, int]] = set()
@@ -199,6 +219,8 @@ def _apply_notes(
             used.add((finding.path, note.line))
         reviewed.append(_reviewed(finding, note, block, accept_reviewed))
     for path, notes in notes_by_path.items():
+        if path in quiet:
+            continue
         for note in notes:
             if (path, note.line) not in used:
                 stray = Finding(
@@ -211,7 +233,8 @@ def _apply_notes(
                     can_accept=False,
                 )
                 reviewed.append(_reviewed(stray, None, block, accept_reviewed))
-    return reviewed, sum(len(notes) for notes in notes_by_path.values())
+    valid = sum(len(notes) for path, notes in notes_by_path.items() if path not in quiet)
+    return reviewed, valid + sum(1 for path, _ in used if path in quiet)
 
 
 def _reviewed(
@@ -219,10 +242,9 @@ def _reviewed(
 ) -> ReviewedFinding:
     accepted = note is not None
     self_accepted = accepted  # every note is on an added line in this sprint
+    passed = accept_reviewed and (accepted or finding.accept_without_note)
     blocks = finding.always_blocks or (
-        block
-        and not finding.informational
-        and (not accepted or (self_accepted and not accept_reviewed))
+        block and not finding.informational and not passed
     )
     return ReviewedFinding(
         finding, accepted, self_accepted, note.reason if note else None, blocks
@@ -296,16 +318,18 @@ def _changes_non_test_code(files: list[FileDiff]) -> bool:
 class _Counts(NamedTuple):
     checked: int
     not_checked: dict[str, int]
+    not_read: dict[str, int]
     generated: tuple[str, ...]
     changed_lines: int
     long_lines: tuple[tuple[str, int], ...]
 
 
 def _count(files: list[FileDiff], staged: list[StagedPath]) -> _Counts:
-    checked, not_checked, generated = _file_counts(files, staged)
+    checked, not_checked, not_read, generated = _file_counts(files, staged)
     return _Counts(
         checked,
         not_checked,
+        not_read,
         generated,
         changed_lines=sum(
             1
@@ -325,8 +349,9 @@ def _count(files: list[FileDiff], staged: list[StagedPath]) -> _Counts:
 
 def _file_counts(
     files: list[FileDiff], staged: list[StagedPath]
-) -> tuple[int, dict[str, int], tuple[str, ...]]:
-    """Checked files, not-checked files by extension, and generated paths.
+) -> tuple[int, dict[str, int], dict[str, int], tuple[str, ...]]:
+    """Checked files, not-checked files by extension, those of them that no
+    check reads at all, and generated paths.
 
     Generated (minified or build-output) code files are listed by path, not
     counted by extension, so a skipped file can always be seen by name."""
@@ -335,6 +360,7 @@ def _file_counts(
     binary = {f.path for f in files if f.is_binary}
     checked = 0
     not_checked: dict[str, int] = {}
+    not_read: dict[str, int] = {}
     generated: list[str] = []
     for item in staged:
         if is_secret_like_name(PurePosixPath(item.path).name):
@@ -344,21 +370,30 @@ def _file_counts(
             if not kind.is_excluded and item.path not in skipped:
                 checked += 1
             continue
-        if (kind.is_code or item.path.lower().endswith(".min.css")) and (
-            is_generated_path(item.path)
-        ):
-            if not kind.is_excluded:
-                generated.append(item.path)
-            continue
-        if kind.is_code:
-            if not kind.is_excluded and item.path not in skipped:
-                checked += 1
-            continue
+        # Code with no text to read (binary) is counted as not checked below.
+        if item.path not in skipped:
+            if (kind.is_code or item.path.lower().endswith(".min.css")) and (
+                is_generated_path(item.path)
+            ):
+                if not kind.is_excluded:
+                    generated.append(item.path)
+                continue
+            if kind.is_code:
+                if not kind.is_excluded:
+                    checked += 1
+                continue
         key = PurePosixPath(item.path).suffix.lower()
         if not key:
             key = "(binary)" if item.path in binary else "(no extension)"
         not_checked[key] = not_checked.get(key, 0) + 1
-    return checked, dict(sorted(not_checked.items())), tuple(sorted(generated))
+        if item.path in skipped or kind.is_excluded:
+            not_read[key] = not_read.get(key, 0) + 1
+    return (
+        checked,
+        dict(sorted(not_checked.items())),
+        dict(sorted(not_read.items())),
+        tuple(sorted(generated)),
+    )
 
 
 def _example_values(root: Path) -> dict[str, str]:

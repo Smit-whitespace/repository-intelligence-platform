@@ -9,7 +9,7 @@ a bidi override cannot add, move or erase rows in a terminal.
 import json
 import re
 import unicodedata
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from app.review.models import Finding
 from app.review.values import credential_tokens, mask_value
@@ -52,6 +52,9 @@ class ReviewReport:
     """Added lines over 1,000 characters that the code checks skipped, as
     (path, staged line number). Listed by location only: the content could
     hold anything, a secret included, so it is never printed."""
+    not_read: dict[str, int] = field(default_factory=dict)
+    """The part of ``not_checked`` that no check reads, not even the one for
+    keys: binary files, submodules and RIP's own check rules."""
     not_run: tuple[NotRun, ...] = ()
     """The checks that could not finish, so "0 findings" is never a pass."""
 
@@ -117,6 +120,11 @@ def _row(item: ReviewedFinding, width: int) -> str:
     return line
 
 
+def _kinds(counts: dict[str, int]) -> str:
+    kinds = ", ".join(terminal_text(kind) for kind in sorted(counts))
+    return f"{sum(counts.values())} files ({kinds})"
+
+
 def render_text(report: ReviewReport) -> str:
     out = ["rip review --staged", ""]
     open_items = [i for i in report.findings if not i.self_accepted]
@@ -151,18 +159,26 @@ def render_text(report: ReviewReport) -> str:
         f"{report.changed_lines} changed lines in {report.seconds:.2f} s."
     )
 
-    skipped = sum(report.not_checked.values())
-    if skipped:
-        kinds = ", ".join(terminal_text(kind) for kind in sorted(report.not_checked))
+    keys_only = {
+        kind: count - report.not_read.get(kind, 0)
+        for kind, count in report.not_checked.items()
+        if count > report.not_read.get(kind, 0)
+    }
+    if keys_only:
         out.append(
-            f"Not checked: {skipped} files ({kinds}) — no rules for these languages."
+            f"Checked for keys only: {_kinds(keys_only)} — no other rules for these files."
+        )
+    if report.not_read:
+        out.append(
+            f"Not checked: {_kinds(report.not_read)} — "
+            "not text, or part of RIP's own check rules."
         )
     if report.generated:
         paths = ", ".join(terminal_text(path) for path in report.generated)
-        out.append(f"Not checked (generated or minified): {paths}")
+        out.append(f"Checked for keys only (generated or minified): {paths}")
     if report.long_lines:
         places = ", ".join(f"{terminal_text(path)}:{line}" for path, line in report.long_lines)
-        out.append(f"Not checked (line over 1,000 characters): {places}")
+        out.append(f"Checked for keys only (line over 1,000 characters): {places}")
 
     if any(i.finding.always_blocks for i in report.findings):
         out.append("A staged secret file blocks the commit in every mode.")
@@ -202,6 +218,7 @@ def render_json(report: ReviewReport, extra: dict[str, object] | None = None) ->
         "checked_files": report.checked_files,
         "changed_lines": report.changed_lines,
         "not_checked": dict(report.not_checked),
+        "not_read": dict(report.not_read),
         "generated": [safe_text(path) for path in report.generated],
         "long_lines": [
             {"path": safe_text(path), "line": line} for path, line in report.long_lines

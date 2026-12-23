@@ -21,6 +21,19 @@ _PLAIN = ["-c", "core.autocrlf=false", "-c", "commit.gpgsign=false"]
 
 # Built at run time so no credential-shaped literal appears in source.
 SK = "sk-" + "aB3dE9" * 8
+KEY_BODY = "a1B2" * 12
+KEYS = {
+    "aws": "AKIA" + "A1B2" * 4,
+    "github": "ghp_" + KEY_BODY,
+    "github-fine-grained": "github_pat_" + KEY_BODY,
+    "sk": SK,
+    "slack": "xoxb-" + KEY_BODY,
+    "private-key": "-----BEGIN " + "PRIVATE KEY-----" + "\\n" + KEY_BODY,
+    "jwt": "eyJ" + ".".join([KEY_BODY] * 3),
+    "google": "AIza" + KEY_BODY[:35],
+    "stripe": "sk_" + "live_" + KEY_BODY,
+    "gitlab": "glpat-" + KEY_BODY,
+}
 PLAIN_VALUE = "Zq81vL" + "m20xKd93Tp"  # secret-like in an example, no known shape
 
 _TEST = "backend/tests/test_sample.py"
@@ -131,6 +144,34 @@ PLANTED: tuple[PlantedCase, ...] = (
         {".env.example": _py("API_TOKEN=changeme"), "docs/environment.md": "notes\n"},
         set(),
         resembles="RIP-S3",
+    ),
+    # --- S4: a key of a known shape in an ordinary file
+    *(
+        PlantedCase(
+            f"s4-{name}", {"config/app.yaml": _py("name: app", f"key: {key}")}, {"RIP-S4"}
+        )
+        for name, key in KEYS.items()
+    ),
+    PlantedCase("s4-code", {_CODE: _py(f'KEY = "{SK}"')}, {"RIP-S4"}),
+    PlantedCase("s4-json", {"settings.json": _py(f'{{"key": "{SK}"}}')}, {"RIP-S4"}),
+    PlantedCase("s4-generated", {"dist/app.min.js": _py(f'var k="{SK}"')}, {"RIP-S4"}),
+    PlantedCase(
+        "s4-long-line", {_JS_CODE: _py(f'const k = "{"x " * 700}{SK}";')}, {"RIP-S4"}
+    ),
+    PlantedCase(
+        "s4-private-key-next-line",
+        {"deploy/notes.txt": _py("-----BEGIN " + "PRIVATE KEY-----", KEY_BODY)},
+        {"RIP-S4"},
+    ),
+    PlantedCase(
+        "s4-clean",
+        {
+            "web/app.css": _py(".sk-folding-cube-container-large { margin: 0; }"),
+            _CODE: _py('is_key = "-----BEGIN ' + 'PRIVATE KEY-----" in text'),
+            "docs/setup.md": _py("Set the key: ghp_" + "example" + KEY_BODY),
+        },
+        set(),
+        resembles="RIP-S4",
     ),
     # --- T1: a test is skipped or switched off
     _skip_case("t1-pytest-mark-skip", "@pytest.mark.skip(reason='later')"),

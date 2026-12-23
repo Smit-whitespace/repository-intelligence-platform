@@ -47,6 +47,7 @@ const CHECKS = {
   checked_files: 2,
   changed_lines: 9,
   not_checked: {},
+  not_read: {},
   generated: [],
   long_lines: [],
   long_lines_skipped: 0,
@@ -803,8 +804,27 @@ describe("ReviewPage states", () => {
     });
 
     expect(
-      screen.getByText("Not checked (line over 1,000 characters): bundle.js:1, src/a.py:9"),
+      screen.getByText("Checked for keys only (line over 1,000 characters): bundle.js:1, src/a.py:9"),
     ).toBeInTheDocument();
+  });
+
+  it("tells files checked for keys only from files nothing reads", () => {
+    render(<ReviewPage />);
+    start();
+    send("checks", {
+      ...CHECKS,
+      not_checked: { ".go": 1, ".md": 2, ".png": 1, ".svg": 2 },
+      not_read: { ".png": 1, ".svg": 1 },
+      generated: ["dist/app.js"],
+    });
+
+    for (const text of [
+      "Checked for keys only: 4 files (.go, .md, .svg) — no other rules for these files.",
+      "Not checked: 2 files (.png, .svg) — not text, or part of RIP's own check rules.",
+      "Checked for keys only (generated or minified): dist/app.js",
+    ]) {
+      expect(screen.getByText(text)).toBeInTheDocument();
+    }
   });
 
   it("lists each finding with its rule id, place and message", () => {

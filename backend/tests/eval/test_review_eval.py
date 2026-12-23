@@ -22,6 +22,7 @@ CHECK_IDS = (
     "RIP-S1",
     "RIP-S2",
     "RIP-S3",
+    "RIP-S4",
     "RIP-T1",
     "RIP-T2",
     "RIP-T3",

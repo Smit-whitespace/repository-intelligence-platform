@@ -433,6 +433,7 @@ def _raise(error: Exception) -> Callable[..., Any]:
         ("_example_values", "secrets in tests"),
         ("check_test_secrets", "secrets in tests"),
         ("check_example_values", "example files"),
+        ("check_ordinary_keys", "keys in ordinary files"),
         ("_changes_non_test_code", "weakened tests and errors"),
         ("check_weakening", "weakened tests and errors"),
         ("parse_notes", "acceptance notes"),

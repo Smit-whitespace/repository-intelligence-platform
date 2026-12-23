@@ -278,6 +278,8 @@ export type ReviewChecks = {
   checked_files: number;
   changed_lines: number;
   not_checked: Record<string, number>;
+  /** The part of `not_checked` that no check reads, not even the one for keys. */
+  not_read: Record<string, number>;
   generated: string[];
   long_lines: { path: string; line: number }[];
   long_lines_skipped: number;

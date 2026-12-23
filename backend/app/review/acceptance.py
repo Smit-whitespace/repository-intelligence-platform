@@ -15,12 +15,17 @@ KNOWN_IDS = frozenset(
         "RIP-S1",
         "RIP-S2",
         "RIP-S3",
+        "RIP-S4",
         "RIP-T1",
         "RIP-T2",
         "RIP-T3",
         "RIP-T4",
         "RIP-E1",
         "RIP-E2",
+        "RIP-B1",
+        "RIP-B2",
+        "RIP-B3",
+        "RIP-G1",
     }
 )
 MIN_REASON_WORDS = 3

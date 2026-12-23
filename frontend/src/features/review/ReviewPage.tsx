@@ -277,7 +277,12 @@ function progressText(run: Run): string {
 
 export function Checks({ checks, root }: { checks: ReviewChecks; root: string }) {
   const openFile = useUiStore((state) => state.openFile);
-  const skipped = Object.values(checks.not_checked).reduce((sum, count) => sum + count, 0);
+  const keysOnly = Object.fromEntries(
+    Object.entries(checks.not_checked)
+      .map(([kind, count]): [string, number] => [kind, count - (checks.not_read[kind] ?? 0)])
+      .filter(([, count]) => count > 0),
+  );
+  const notRead = checks.not_read;
 
   return (
     <section aria-labelledby="review-findings" className="max-w-[72ch] space-y-2">
@@ -308,23 +313,34 @@ export function Checks({ checks, root }: { checks: ReviewChecks; root: string })
           ))}
         </ul>
       ) : null}
-      {skipped ? (
+      {Object.keys(keysOnly).length ? (
         <p className="text-xs text-muted-foreground">
-          {`Not checked: ${formatCount(skipped, "file")} (${Object.keys(checks.not_checked).sort().join(", ")}) — no rules for these languages.`}
+          {`Checked for keys only: ${filesByKind(keysOnly)} — no other rules for these files.`}
+        </p>
+      ) : null}
+      {Object.keys(notRead).length ? (
+        <p className="text-xs text-muted-foreground">
+          {`Not checked: ${filesByKind(notRead)} — not text, or part of RIP's own check rules.`}
         </p>
       ) : null}
       {checks.long_lines.length ? (
         <p className="text-xs text-muted-foreground">
-          {`Not checked (line over 1,000 characters): ${checks.long_lines.map((item) => `${item.path}:${item.line}`).join(", ")}`}
+          {`Checked for keys only (line over 1,000 characters): ${checks.long_lines.map((item) => `${item.path}:${item.line}`).join(", ")}`}
         </p>
       ) : null}
       {checks.generated.length ? (
         <p className="text-xs text-muted-foreground">
-          {`Not checked (generated or minified): ${checks.generated.join(", ")}`}
+          {`Checked for keys only (generated or minified): ${checks.generated.join(", ")}`}
         </p>
       ) : null}
     </section>
   );
+}
+
+function filesByKind(counts: Record<string, number>): string {
+  const total = Object.values(counts).reduce((sum, count) => sum + count, 0);
+
+  return `${formatCount(total, "file")} (${Object.keys(counts).sort().join(", ")})`;
 }
 
 /** The check about a secret file: the workspace never opens such a file. */

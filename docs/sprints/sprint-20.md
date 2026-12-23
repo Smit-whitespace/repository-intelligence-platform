@@ -1,6 +1,6 @@
 # Sprint 20 — Code Graph, Import Rules and Keys
 
-> **In progress.** This report grows with each task and holds only what is true so far (2026-12-22: tasks 1 and 2).
+> **In progress.** This report grows with each task and holds only what is true so far (2026-12-23: tasks 1 to 3).
 
 ## Sprint Objective
 
@@ -15,6 +15,7 @@ Design: [Code graph, import rules and keys](../superpowers/specs/2026-12-22-code
 Nothing is added to the architecture yet. So far:
 
 - **A staged secret file always blocks the commit.** The review looks for secret files first and runs every later step on its own, so a step that fails is reported as "Did not run" and no longer hides the finding. Exit code of `rip review --staged`: 1 if anything blocks, else 2 if a check did not run, else 0.
+- **Keys in ordinary files are flagged (RIP-S4).** A key of a known shape on an added line is found in any text file, generated files and very long lines included. Google, Stripe live and GitLab keys are new shapes, which RIP-S1, RIP-S2 and the masking for the review model know too. The report now says "Checked for keys only" for files without other rules, and "Not checked" only for files nothing reads.
 - **The dependency map matches the code.** It said that Context Assembly and Repository depend on nothing, and left out Workspace, Citations, Review and LLM. It now names the files chat may not import, `indexer.py` and `service.py`, and the three pairs of folders that import each other.
 
 ## Files Changed
@@ -23,7 +24,9 @@ Nothing is added to the architecture yet. So far:
 |------|--------|-------------|
 | `backend/app/review/engine.py`, `report.py`, `git.py`, `secrets.py`, `hook.py`, `help_text.py`, `opinion/change.py`, `backend/app/cli.py` | Modified | Secret files first; checks that did not run; exit codes; secret paths left out of every diff |
 | `backend/eval/review/` | Modified | The measurements stop if a check did not run |
-| `frontend/src/features/review/ReviewPage.tsx`, `types/api.ts`, `rendered/states.tsx` | Modified | The page lists checks that did not run |
+| `backend/app/review/keys.py` | Created | RIP-S4 |
+| `backend/app/review/values.py`, `acceptance.py`, `models.py`, `engine.py`, `report.py`, `help_text.py` | Modified | Three new key shapes; notes for RIP-S4; what is checked for keys only |
+| `frontend/src/features/review/ReviewPage.tsx`, `types/api.ts`, `rendered/states.tsx` | Modified | The page lists checks that did not run, and what is checked for keys only |
 | `docs/reference/dependency-map.md` | Modified | Rewritten from the real imports |
 | `backend/eval/benchmarks.py`, `holdout.py` | Modified | 10 frontend tuning questions; 12 held-out questions, named in `HOLDOUT_SPRINT_20` |
 | `backend/tests/review/`, `backend/tests/eval/` | Modified | Tests for the above |
@@ -35,8 +38,23 @@ Nothing is added to the architecture yet. So far:
 |-------|-------|--------|
 | 1 — Secret files | A staged secret file blocks even when another check, a git call or printing fails | ✅ |
 | 2 — Questions, dependency map, early test for answers | Map corrected; 22 questions added; the test run and decided | ✅ (the answers part stops) |
+| 3 — Key check | A key of a known shape in an ordinary file is flagged | ✅ |
 
 ## Results
+
+### Key check
+
+The limits, set before the measurement: every planted case caught, no false alarm in this history, at most 1 in the external diffs. **RIP-S4 meets them and ships.**
+
+| Set | RIP-S4 | Other checks |
+|---|---|---|
+| Planted: 66 cases (50 before), 13 of them clean | Recall 1.000, 0 false alarms | All as expected |
+| This repository's history | 0 findings in 249 commits | Same counts before and after, over the last 200 commits |
+| External AI-written diffs | 0 findings in 119 diffs | Same counts before and after |
+
+Keys in the external diffs were masked before they were saved, so this shows no false alarm on look-alikes, not how many real keys RIP-S4 finds.
+
+**Speed.** One added line of 5 MB takes about 27 ms and a 5 MB change of ordinary lines about 55 ms. The first version took 620 ms and 710 ms; the patterns now begin with their fixed text, which Python skips to quickly. 200,000 random texts gave the same matches with the old and the new form.
 
 ### Early test for answers
 
@@ -75,13 +93,14 @@ Measured on the 44 tuning questions (34 backend, 10 frontend), which expect 87 f
 | Gate | Result | Notes |
 |------|--------|-------|
 | Ruff | ✅ All checks passed | `ruff check .` |
-| MyPy | ✅ No issues | `mypy app eval`, 180 files |
-| Pytest | ✅ 1,726 passed, 8 skipped | After task 2 |
-| Frontend | ✅ 356 passed | After task 1; task 2 changes no frontend code |
-| Rendered checks (Playwright) | ✅ 96 passed | After task 1 |
+| MyPy | ✅ No issues | `mypy app eval`, 181 files |
+| Pytest | ✅ 1,778 passed, 8 skipped | After task 3 |
+| Frontend | ✅ 357 passed | After task 3 |
+| Rendered checks (Playwright) | ✅ 96 passed | After task 3 |
 
 ## Known Technical Debt
 
+- One long line made of `-eyJ` repeated, with no dots, makes the search for JWTs slow: 1.4 s for 100 KB, and four times that for twice the length. The key check now looks at such lines in every file. No real file with this was seen.
 - Hooks installed before this sprint keep the old wording until they are installed again. They still block on a secret file.
 - A rename or copy too long for one git command on Windows is reported as "Did not run".
 - Chat and Context Assembly, Chat and LLM, and LLM and Indexing import each other. They work, because each side imports a different file.

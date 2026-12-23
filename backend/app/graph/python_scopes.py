@@ -25,6 +25,8 @@ How = Literal["item", "slice", "element", "entered", "raised"]
 _CLASS_METHODS = frozenset(
     {"__new__", "__init_subclass__", "__class_getitem__"},
 )
+# ``@size.setter`` above the second ``def size``.
+_ACCESSORS = frozenset({"setter", "deleter", "getter"})
 
 
 # Terms are compared by identity, so each one is worked out only once.
@@ -721,7 +723,12 @@ class _Walk:
         self._put_function(node.name, facts, decorators)
 
         before = self._enter(node.name)
-        self._visit_all(node.decorator_list)
+        self._visit_all(
+            item
+            for item, name in zip(node.decorator_list, decorators, strict=True)
+            # Its own name there says nothing about who uses it.
+            if name not in _ACCESSORS
+        )
         self._visit_all((*node.args.defaults, *node.args.kw_defaults))
         self._scopes.append(self._type_parameters(node.type_params))
 
@@ -729,7 +736,12 @@ class _Walk:
         _set_receiver(node, parameters, owner, decorators)
 
         if node.returns is not None:
-            facts.returns.append(self._annotation(node.returns))
+            returned = self._annotation(node.returns)
+            facts.returns.append(
+                Unbound(self.path, "Self")
+                if owner is not None and _returns_receiver(node)
+                else returned,
+            )
 
         self._fixtures(node, facts)
 
@@ -757,7 +769,7 @@ class _Walk:
         )
 
         if isinstance(earlier, FunctionFacts):
-            if not {"setter", "deleter", "getter"}.isdisjoint(decorators):
+            if not _ACCESSORS.isdisjoint(decorators):
                 return
 
             if earlier.is_overload:
@@ -958,6 +970,16 @@ class _Walk:
             return Stated(self._annotation(node.args[0]))
 
         function = self._named_thing(node.func, "call", node.end_lineno)
+
+        if function is not None and isinstance(node.func, ast.Call):
+            # ``type(self)(...)`` makes an object without naming its class.
+            self._use(
+                function,
+                node.func.end_lineno or node.lineno,
+                "call",
+                node.end_lineno,
+            )
+
         arguments = tuple(self._visit(argument) for argument in node.args)
         self._visit_all(keyword.value for keyword in node.keywords)
         self._patched(node, arguments)
@@ -1314,6 +1336,21 @@ def _set_receiver(
             ),
         ),
     ]
+
+
+def _returns_receiver(
+    node: _FunctionNode,
+) -> bool:
+    """``def f(self: T) -> T``, the older way to write ``Self``."""
+
+    first = [*node.args.posonlyargs, *node.args.args][:1]
+
+    return (
+        bool(first)
+        and isinstance(first[0].annotation, ast.Name)
+        and isinstance(node.returns, ast.Name)
+        and first[0].annotation.id == node.returns.id
+    )
 
 
 def _part(

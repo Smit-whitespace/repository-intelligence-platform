@@ -379,7 +379,7 @@ class _Names:
         self._orders: dict[ClassFacts, tuple[ClassFacts, ...]] = {}
         self._below: dict[ClassFacts, list[ClassFacts]] | None = None
         self._reached: dict[tuple[str, ImportRef], list[str]] = {}
-        self._looking_up: set[tuple[str, str]] = set()
+        self._starred: dict[tuple[str, str], _Meaning | None] = {}
         self._readers: dict[type, Callable[..., _Meaning]] = {
             Variable: self._variable,
             Unbound: self._unbound,
@@ -460,8 +460,12 @@ class _Names:
                 for meaning in map(self.meaning, owner.bases)
                 if isinstance(meaning.value, _ClassObject)
             ]
-            above = _merged_orders(
-                [*(list(self.order(base)) for base in bases), bases],
+            above = (
+                self.order(bases[0])
+                if len(bases) == 1
+                else _merged_orders(
+                    [*(list(self.order(base)) for base in bases), bases],
+                )
             )
 
         except RecursionError:
@@ -796,26 +800,41 @@ class _Names:
 
         file = self._files.get(path)
 
-        if (
-            file is None
-            or not file.star_imports
-            or name.startswith("_")
-            or (path, name) in self._looking_up
-        ):
+        if file is None or not file.star_imports or name.startswith("_"):
             return None
 
-        self._looking_up.add((path, name))
+        if (path, name) not in self._starred:
+            self._starred[path, name] = self._search_stars(path, name)
 
-        try:
-            found = {
-                meaning
-                for ref in file.star_imports
-                for target in self._targets(path, ref)
-                if (meaning := self._look_up(target, name)) is not None
-            }
+        return self._starred[path, name]
 
-        finally:
-            self._looking_up.discard((path, name))
+    def _search_stars(
+        self,
+        path: str,
+        name: str,
+    ) -> _Meaning | None:
+        """Look through each file once: they may import each other."""
+
+        seen = {path}
+        waiting = [path]
+        found: set[_Meaning] = set()
+
+        while waiting:
+            path = waiting.pop()
+
+            for ref in self._files[path].star_imports:
+                for target in self._targets(path, ref):
+                    if target in seen or target not in self._files:
+                        continue
+
+                    seen.add(target)
+                    variable = self._files[target].names.get(name)
+
+                    if variable is None:
+                        waiting.append(target)
+
+                    else:
+                        found.add(self._own(self.meaning(variable)))
 
         if not found:
             return None
@@ -924,6 +943,9 @@ class _Names:
         name: str,
     ) -> _Meaning:
         if isinstance(value, _Instance):
+            if name == "__class__":
+                return _Meaning(_ClassObject(value.of, exact=False))
+
             return self.class_member(
                 value.of,
                 name,
@@ -1007,6 +1029,15 @@ class _Names:
 
         if len(arguments) == 0:
             return None
+
+        if name == "type" and len(arguments) == 1:
+            value = self.meaning(arguments[0]).value
+
+            return (
+                _ClassObject(value.of, exact=False)
+                if isinstance(value, _Instance)
+                else None
+            )
 
         if name in _SAME_ITEMS:
             return _Several(self._element(arguments[0]))
@@ -1353,7 +1384,7 @@ def _is_submodule(
 
 def _merged_orders(
     orders: list[list[ClassFacts]],
-) -> list[ClassFacts]:
+) -> Sequence[ClassFacts]:
     """Python's own rule (C3) for the order of several base classes."""
 
     result: list[ClassFacts] = []

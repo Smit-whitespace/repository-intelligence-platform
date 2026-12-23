@@ -458,6 +458,64 @@ def test_self_as_a_return_type() -> None:
     ]
 
 
+def test_a_type_variable_for_self_as_a_return_type() -> None:
+    snapshot = graph(
+        {
+            "a.py": """
+            from typing import TypeVar
+
+            T = TypeVar("T", bound="A")
+
+            class A:
+                def __enter__(self: T) -> T: ...
+
+            class B(A):
+                def end(self): ...
+
+            with B() as b:
+                b.end()
+            """,
+        },
+    )
+
+    assert places(snapshot, "a.py", "B.end") == [("a.py", 12, "call")]
+
+
+@pytest.mark.parametrize("written", ["self.__class__", "type(self)"])
+def test_the_class_of_an_object(written: str) -> None:
+    snapshot = graph(
+        {
+            "a.py": f"""
+            class A:
+                def __init__(self, size): ...
+                def copy(self):
+                    return {written}(1)
+            """,
+        },
+    )
+
+    assert places(snapshot, "a.py", "A") == [("a.py", 4, "call")]
+    assert places(snapshot, "a.py", "A.__init__") == [("a.py", 4, "call")]
+
+
+def test_the_setter_of_a_property_is_not_a_use_of_it() -> None:
+    snapshot = graph(
+        {
+            "a.py": """
+            class A:
+                @property
+                def size(self) -> int: ...
+                @size.setter
+                def size(self, value: int) -> None: ...
+
+            A().size = 1
+            """,
+        },
+    )
+
+    assert places(snapshot, "a.py", "A.size") == [("a.py", 7, "name")]
+
+
 def test_a_context_manager_function() -> None:
     source = """
     from contextlib import contextmanager
@@ -923,6 +981,21 @@ def test_files_that_import_each_other() -> None:
     )
 
     assert snapshot.uses_in("a.py") == ()
+
+
+def test_files_that_import_everything_from_each_other() -> None:
+    names = [f"m{number}" for number in range(12)]
+    files = {
+        f"{name}.py": "\n".join(
+            f"from {other} import *" for other in names if other != name
+        )
+        + "\nmissing()\nfound()\n"
+        for name in names
+    }
+    files["m0.py"] += "def found(): ...\n"
+    snapshot = graph(files)
+
+    assert len(snapshot.uses_of(("m0.py", "found"))) == 12
 
 
 def test_module_values_are_used() -> None:

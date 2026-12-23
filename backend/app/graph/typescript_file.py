@@ -231,6 +231,7 @@ def _site(
         role.kind,
         role.builds,
         spaces,
+        role.call,
     )
 
 

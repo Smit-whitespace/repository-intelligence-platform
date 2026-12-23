@@ -31,7 +31,7 @@ from app.graph.typescript_walk import (
     Walk,
     name_role,
 )
-from app.graph.uses import UseKind
+from app.graph.uses import CallShape, UseKind
 
 if TYPE_CHECKING:
     from tree_sitter import Node
@@ -172,7 +172,7 @@ def _call(
     if function is None:
         return
 
-    walk.give_role(function, "call", node)
+    walk.give_role(function, "call", node, call=_call_shape(node))
 
     if function.type == "super":
         walk.note(function, place, VALUE)
@@ -180,6 +180,25 @@ def _call(
     _lazy_component(walk, node, function, place)
     _module_callback(walk, node, function)
     walk.visit(node.named_children, place)
+
+
+def _call_shape(
+    call: "Node",
+) -> CallShape | None:
+    arguments = call.child_by_field_name("arguments")
+
+    if arguments is None:
+        # ``new Store``
+        return CallShape(0)
+
+    # After a mistake, the arguments may not be where they seem to be.
+    if arguments.type != "arguments" or arguments.has_error:
+        return None
+
+    given = parts_of(arguments)
+    spread = sum(part.type == "spread_element" for part in given)
+
+    return CallShape(len(given) - spread, has_star=spread > 0)
 
 
 def _lazy_component(
@@ -256,6 +275,7 @@ def _new(
         "call",
         node,
         builds=True,
+        call=_call_shape(node),
     )
     walk.visit(node.named_children, place)
 

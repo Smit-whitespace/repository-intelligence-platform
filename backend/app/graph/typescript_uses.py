@@ -25,12 +25,19 @@ Known limits:
 
 import time
 from collections.abc import Mapping
+from dataclasses import replace
 
 from app.graph.resolver import Resolver
 from app.graph.typescript_file import read_typescript_file
 from app.graph.typescript_joined import JoinedNames, can_override
 from app.graph.typescript_terms import Site, TypeScriptFile
-from app.graph.uses import DefinitionKey, FoundUses, Language, Use
+from app.graph.uses import (
+    CallShape,
+    DefinitionKey,
+    FoundUses,
+    Language,
+    Use,
+)
 
 
 def find_typescript_uses(
@@ -43,6 +50,8 @@ def find_typescript_uses(
     names = JoinedNames(files, resolver)
     found = FoundUses()
     uses: dict[Use, set[DefinitionKey] | None] = {}
+    # Calls on the same lines are one use, with what all of them give.
+    shapes: dict[Use, CallShape | None] = {}
 
     for path, file in files.items():
         for site in file.sites:
@@ -52,12 +61,17 @@ def find_typescript_uses(
                 break
 
             try:
-                _add_uses(uses, names, path, site)
+                for use in _add_uses(uses, names, path, site):
+                    if shapes.setdefault(use, site.call) != site.call:
+                        shapes[use] = None
 
             except RecursionError:
                 found.partly_read.add(path)
 
-    found.uses.extend(uses)
+    found.uses.extend(
+        replace(use, call=None) if use.call and shapes[use] is None else use
+        for use in uses
+    )
     found.asked_of.update(
         (use, tuple(sorted(classes)))
         for use, classes in uses.items()
@@ -101,8 +115,11 @@ def _add_uses(
     names: JoinedNames,
     path: str,
     site: Site,
-) -> None:
-    """Note a use, and for a method the classes it was asked of."""
+) -> list[Use]:
+    """Note a use, and for a method the classes it was asked of.
+
+    ``new`` is a use of the class and of its constructor.
+    """
 
     meaning = names.meaning(path, site.term)
     target = meaning.value
@@ -111,7 +128,7 @@ def _add_uses(
         target,
         site.spaces,
     ):
-        return
+        return []
 
     use = _use(target, path, site)
     asked_of = uses.setdefault(use, None)
@@ -127,7 +144,12 @@ def _add_uses(
         constructor = names.constructor(target)
 
         if constructor is not None:
-            uses.setdefault(_use(constructor, path, site), None)
+            built = _use(constructor, path, site)
+            uses.setdefault(built, None)
+
+            return [use, built]
+
+    return [use]
 
 
 def _use(
@@ -142,6 +164,7 @@ def _use(
         site.end_line,
         site.inside,
         site.kind,
+        call=site.call,
     )
 
 

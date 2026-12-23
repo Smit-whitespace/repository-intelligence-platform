@@ -19,7 +19,7 @@ from app.graph.typescript_nodes import (
     text_of,
 )
 from app.graph.typescript_scopes import EVERY, VALUE, Binding, Scope, Space
-from app.graph.uses import UseKind
+from app.graph.uses import CallShape, UseKind
 
 if TYPE_CHECKING:
     from tree_sitter import Node
@@ -94,6 +94,7 @@ class Role:
     line: int
     end_line: int
     builds: bool = False
+    call: CallShape | None = None
 
 
 def name_role(
@@ -266,6 +267,7 @@ class Walk:
         whole: "Node | None" = None,
         *,
         builds: bool = False,
+        call: CallShape | None = None,
     ) -> None:
         """Say what a node is used for; ``whole`` gives a call's lines."""
 
@@ -275,6 +277,7 @@ class Walk:
                 line_of(whole or node),
                 end_line_of(whole) if whole is not None else line_of(node),
                 builds,
+                call,
             )
 
     def _damaged(

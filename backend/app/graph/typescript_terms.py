@@ -10,7 +10,7 @@ from dataclasses import dataclass
 
 from app.graph.syntax import FileSyntax
 from app.graph.typescript_scopes import EVERY, Space
-from app.graph.uses import UseKind
+from app.graph.uses import CallShape, UseKind
 
 
 @dataclass(frozen=True, slots=True)
@@ -66,6 +66,8 @@ class Site:
     builds: bool = False
     # It only uses a definition that is one of these.
     spaces: Collection[Space] = EVERY
+    # What a call gives; None for a JSX element or a tagged template.
+    call: CallShape | None = None
 
 
 @dataclass(frozen=True, slots=True)

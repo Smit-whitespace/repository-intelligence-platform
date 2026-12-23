@@ -3,6 +3,7 @@
 import subprocess
 import sys
 import textwrap
+import time
 from concurrent.futures import ThreadPoolExecutor
 
 import pytest
@@ -537,6 +538,66 @@ def test_imports_near_a_mistake_are_found(
     assert [
         (item.module, item.name, item.line) for item in syntax.imports
     ] == expected
+
+
+@pytest.mark.parametrize(
+    ("source", "line"),
+    [
+        ('export { a };\nconst x = require("n"\nconst y = 1;', 2),
+        ('export { a, b };\ninterface A extends import("n").Q {}', 2),
+        (
+            "const a=1;\nexport { a };\n\nclass Z {}\nconst q = 5;\n"
+            'interface A extends import("n").Q {}',
+            6,
+        ),
+        ('export { a }\ninterface A extends import("n").Q {}', 2),
+        ('foo(\nexport { a }\nimport { b, from "n"', 3),
+    ],
+)
+def test_names_of_an_earlier_export_do_not_reach_an_import(
+    source: str,
+    line: int,
+) -> None:
+    syntax = read(source)
+
+    assert [
+        (item.module, item.name, item.line, item.is_reexport)
+        for item in syntax.imports
+    ] == [("n", None, line, False)]
+
+
+@pytest.mark.parametrize(
+    ("before", "repeated", "after"),
+    [
+        ("foo(\n", 'import { a } from "m";\n', ""),
+        ("", 'require("m");\n', "foo("),
+        ("foo(\nimport {\n", "a,\n", '} from "m";'),
+        ("foo(\n", "import ", ""),
+        ("foo(\n", 'const a = <p>A & B&nbsp;</p>; it\'s\n', ""),
+    ],
+    ids=["imports", "requires", "names", "one line", "elements"],
+)
+def test_time_for_a_damaged_file_grows_with_its_size(
+    before: str,
+    repeated: str,
+    after: str,
+) -> None:
+    def seconds(times: int) -> float:
+        source = before + repeated * times + after
+
+        taken = []
+
+        for _ in range(3):
+            start = time.perf_counter()
+
+            read_typescript("a.tsx", source)
+
+            taken.append(time.perf_counter() - start)
+
+        return min(taken)
+
+    # Eight times the text: about 8 times as long, or 64 if quadratic.
+    assert seconds(8_000) < 30 * seconds(1_000)
 
 
 @pytest.mark.parametrize(

@@ -8,6 +8,7 @@ nested file costs no recursion.
 """
 
 import re
+from bisect import bisect_right
 from collections import deque
 from collections.abc import Iterator
 from typing import TYPE_CHECKING, Literal
@@ -802,10 +803,7 @@ def _imports_near_mistakes(
     characters, the text after it looks like code.
     """
 
-    known: dict[str, list[tuple[int, int]]] = {}
-
-    for item in found:
-        known.setdefault(item.module, []).append((item.line, item.end_line))
+    known = _lines_by_module(found)
 
     text = root.text or b""
 
@@ -818,6 +816,7 @@ def _imports_near_mistakes(
     statement: Node | None = None
     is_export = False
     names: list[tuple[str | None, str | None, Node]] = []
+    names_end = 0
 
     # Nothing before this place counts.
     resume_at = 0
@@ -841,8 +840,9 @@ def _imports_near_mistakes(
 
             continue
 
-        if statement is not None and is_export:
-            names = names or _passed_on(node)
+        if statement is not None and is_export and not names:
+            names = _passed_on(node)
+            names_end = node.end_byte - root.start_byte
 
         if node.type != "string" and node.child_count:
             stack.extend(reversed(_code_parts(node)))
@@ -907,19 +907,21 @@ def _imports_near_mistakes(
                     place = statement
                     names = [(None, words[3], statement)]
 
+            module = _text(node)
             line = _line(node)
 
             if (
                 place is not None
+                and module
                 and not node.has_error
-                and not any(
-                    first <= line <= last
-                    for first, last in known.get(_text(node), [])
-                )
+                and not _is_known(known.get(module, []), line)
             ):
+                if place is not statement or not names:
+                    names = [(None, None, place)]
+
                 added.extend(
                     ImportRef(
-                        module=_text(node),
+                        module=module,
                         level=0,
                         name=name,
                         alias=alias,
@@ -927,8 +929,7 @@ def _imports_near_mistakes(
                         end_line=line,
                         is_reexport=is_export and words[0] == "from",
                     )
-                    for name, alias, where in names or [(None, None, place)]
-                    if _text(node)
+                    for name, alias, where in names
                 )
 
             words.appendleft("")
@@ -941,12 +942,15 @@ def _imports_near_mistakes(
 
         word = _text(node)
 
-        if word in {"import", "export"} and _starts_line(text, node, start):
+        if word in {"import", "export"} and _starts_line(text, start):
             statement = node
             is_export = word == "export"
             names = []
 
-        elif word not in _CLAUSE_WORDS and not word.isidentifier():
+        elif (word not in _CLAUSE_WORDS and not word.isidentifier()) or (
+            # After the names comes ``from``, or another statement.
+            names and start >= names_end and word != "from"
+        ):
             statement = None
 
         words.appendleft(word)
@@ -978,12 +982,43 @@ def _code_parts(
 
 def _starts_line(
     text: bytes,
-    node: "Node",
     start: int,
 ) -> bool:
-    before = text[max(0, start - node.start_point.column) : start]
+    # Only the blanks are looked at: a line can be the whole file.
+    while start and text[start - 1] in b" \t\r\f\v":
+        start -= 1
 
-    return not before.strip()
+    return not start or text[start - 1] == ord("\n")
+
+
+def _lines_by_module(
+    found: list[ImportRef],
+) -> dict[str, list[tuple[int, int]]]:
+    """The lines each module is imported on, as sorted separate ranges."""
+
+    ranges: dict[str, list[tuple[int, int]]] = {}
+
+    for item in sorted(found, key=lambda item: item.line):
+        known = ranges.setdefault(item.module, [])
+
+        if known and item.line <= known[-1][1]:
+            first, last = known.pop()
+
+            known.append((first, max(last, item.end_line)))
+
+        else:
+            known.append((item.line, item.end_line))
+
+    return ranges
+
+
+def _is_known(
+    ranges: list[tuple[int, int]],
+    line: int,
+) -> bool:
+    position = bisect_right(ranges, line, key=lambda lines: lines[0])
+
+    return position > 0 and line <= ranges[position - 1][1]
 
 
 def _element_end(

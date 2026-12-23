@@ -6,10 +6,11 @@ from typing import TYPE_CHECKING
 from app.graph.typescript_nodes import (
     CASTS,
     MAX_STEPS,
-    WRAPPERS,
+    SAME_VALUE,
     awaited_module,
     cast_type,
     fixed_name,
+    fixed_string,
     named_type,
     text_of,
     value_inside,
@@ -89,7 +90,7 @@ def term_of(
 
             return Term(InstanceOf(of), tuple(reversed(members)))
 
-        elif node.type in WRAPPERS or node.type in CASTS:
+        elif node.type in SAME_VALUE:
             inner = value_inside(node)
 
             if inner is None:
@@ -113,16 +114,18 @@ def _split_chain(
     if left is None:
         left = node.child_by_field_name("module")
 
-    for field in ("property", "index", "name"):
-        member = node.child_by_field_name(field)
+    index = node.child_by_field_name("index")
 
-        if member is not None:
-            # ``a[b]`` says nothing, unlike ``a["b"]``.
-            is_code = field == "index" and member.type == "identifier"
+    if index is not None:
+        # ``a[b]`` says nothing, unlike ``a["b"]``.
+        return left, fixed_string(index)
 
-            return left, None if is_code else fixed_name(member)
+    member = node.child_by_field_name("property")
 
-    return left, None
+    if member is None:
+        member = node.child_by_field_name("name")
+
+    return left, fixed_name(member)
 
 
 def _start(

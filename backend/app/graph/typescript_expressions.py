@@ -5,9 +5,8 @@ from dataclasses import replace
 from typing import TYPE_CHECKING
 
 from app.graph.typescript_nodes import (
-    CASTS,
     FUNCTIONS,
-    WRAPPERS,
+    SAME_VALUE,
     fixed_string,
     imported_module,
     parts_of,
@@ -468,5 +467,5 @@ EXPRESSIONS: "Mapping[str, Handler]" = {
     "jsx_opening_element": _element,
     "jsx_self_closing_element": _element,
     "jsx_closing_element": _nothing,
-    **dict.fromkeys((*WRAPPERS, *CASTS), _wrapper),
+    **dict.fromkeys(SAME_VALUE, _wrapper),
 }

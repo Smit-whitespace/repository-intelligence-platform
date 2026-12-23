@@ -793,3 +793,11 @@ def test_javascript_files_have_uses_too() -> None:
     )
 
     assert found(snapshot, "b.jsx") == ["2 call go"]
+
+
+def test_strings_with_escapes_are_read_like_the_reader_does() -> None:
+    assert in_main("""\
+import * as lib from "./\\u006cib"
+lib["r\\x75n"]()
+lib[`run`]()
+""") == ["2 call run", "3 call run"]

@@ -1,5 +1,6 @@
 """Small questions about the nodes of a TypeScript syntax tree."""
 
+import re
 from collections.abc import Iterator
 from typing import TYPE_CHECKING
 
@@ -23,36 +24,85 @@ CLASSES = frozenset(
         "class",
     },
 )
-# Around a value without changing what it is: ``(x)``, ``x!``.
-WRAPPERS = frozenset(
-    {
-        "parenthesized_expression",
-        "non_null_expression",
-        "satisfies_expression",
-        "instantiation_expression",
-    },
-)
 CASTS = frozenset({"as_expression", "type_assertion"})
-_NAMES = frozenset(
+# Around a value without changing what it is: ``(x)``, ``x as T``.
+WRAPPERS = CASTS | {
+    "parenthesized_expression",
+    "non_null_expression",
+    "satisfies_expression",
+}
+# ``f<string>`` is still f, but no value that a definition is made of.
+SAME_VALUE = WRAPPERS | {"instantiation_expression"}
+PLAIN_NAMES = frozenset(
     {
         "identifier",
         "property_identifier",
         "private_property_identifier",
         "shorthand_property_identifier",
-        "shorthand_property_identifier_pattern",
         "type_identifier",
     },
 )
 _NO_TYPE = frozenset({"null", "undefined"})
 
-# A value in more wrappers than this is not looked into.
+# Names in longer chains, and types in more brackets, are not explained.
 MAX_STEPS = 32
+
+# ``\x41``, ``\u0041``, ``\u{41}``, an escaped line end or any one character.
+_ESCAPE = re.compile(
+    r"\\(?:x([0-9a-fA-F]{2})|u([0-9a-fA-F]{4})|u\{([0-9a-fA-F]+)\}"
+    r"|(\r\n|[\s\S]))",
+)
+_ESCAPED_CHARACTERS = {
+    "b": "\b",
+    "f": "\f",
+    "n": "\n",
+    "r": "\r",
+    "t": "\t",
+    "v": "\v",
+    "0": "\0",
+    "\n": "",
+    "\r": "",
+    "\r\n": "",
+    "\u2028": "",
+    "\u2029": "",
+}
 
 
 def text_of(
     node: "Node",
 ) -> str:
-    return (node.text or b"").decode("utf-8")
+    """The node's text; for a string, the text it stands for."""
+
+    text = (node.text or b"").decode("utf-8")
+
+    if node.type in {"string", "template_string"}:
+        return _unescaped(text[1:-1])
+
+    return text
+
+
+def _unescaped(
+    text: str,
+) -> str:
+    if "\\" not in text:
+        return text
+
+    def character(match: re.Match[str]) -> str:
+        digits = match[1] or match[2] or match[3]
+
+        if digits is None:
+            return _ESCAPED_CHARACTERS.get(match[4], match[4])
+
+        code = int(digits, 16)
+
+        return chr(code) if code <= 0x10FFFF else match[0]
+
+    # Two escapes can stand for one character; half of one is replaced.
+    return (
+        _ESCAPE.sub(character, text)
+        .encode("utf-16-le", errors="surrogatepass")
+        .decode("utf-16-le", errors="replace")
+    )
 
 
 def line_of(
@@ -87,37 +137,37 @@ def has_word(
 def fixed_string(
     node: "Node",
 ) -> str | None:
-    """The text of a plain string; None with escapes or ``${}``."""
+    """The text a string stands for; None with ``${}`` in it."""
 
-    if node.type not in {"string", "template_string"}:
+    if node.type != "string" and (
+        node.type != "template_string"
+        or any(
+            part.type == "template_substitution"
+            for part in node.named_children
+        )
+    ):
         return None
 
-    if any(part.type != "string_fragment" for part in node.named_children):
-        return None
-
-    return text_of(node)[1:-1]
+    return text_of(node)
 
 
 def fixed_name(
     node: "Node | None",
 ) -> str | None:
-    """The name of a member; None for ``[computed]`` and numbers."""
+    """A fixed member name; None for ``[computed]`` and numbers."""
 
-    if node is None:
+    if node is None or node.type not in {*PLAIN_NAMES, "string"}:
         return None
 
-    return text_of(node) if node.type in _NAMES else fixed_string(node)
+    return text_of(node)
 
 
 def unwrapped(
     node: "Node",
 ) -> "Node":
-    """The value inside parentheses, ``as T``, ``!`` and the like."""
+    """The value inside parentheses, ``as T``, ``<T>`` and the like."""
 
-    for _ in range(MAX_STEPS):
-        if node.type not in WRAPPERS and node.type not in CASTS:
-            break
-
+    while node.type in WRAPPERS:
         inner = value_inside(node)
 
         if inner is None:
@@ -158,17 +208,13 @@ def maker_of(
 ) -> "tuple[Node | None, Node | None]":
     """The type a value is cast to, or else the class in ``new C()``."""
 
-    for _ in range(MAX_STEPS):
+    while value.type in WRAPPERS:
         stated = cast_type(value) if value.type in CASTS else None
 
         if stated is not None:
             return stated, None
 
-        inner = (
-            value_inside(value)
-            if value.type in WRAPPERS or value.type in CASTS
-            else None
-        )
+        inner = value_inside(value)
 
         if inner is None:
             break
@@ -246,7 +292,7 @@ def awaited_module(
 def split_pattern(
     pattern: "Node",
 ) -> "tuple[list[Node], list[Node]]":
-    """The names a pattern binds, and the code in it: defaults, keys."""
+    """The names a pattern binds, in order, and the defaults and keys in it."""
 
     names: list[Node] = []
     code: list[Node] = []
@@ -273,7 +319,7 @@ def split_pattern(
             code.extend([right] if right is not None else [])
 
         elif node.type in {"object_pattern", "array_pattern", "rest_pattern"}:
-            stack.extend(node.named_children)
+            stack.extend(reversed(node.named_children))
 
         elif node.type not in {"property_identifier", "string", "number"}:
             code.append(node)
@@ -295,13 +341,15 @@ def taken_members(
         if part.type == "object_assignment_pattern":
             place = part.child_by_field_name("left")
 
-        elif part.type == "pair_pattern":
-            place = part.child_by_field_name("key")
-
-        elif part.type != "shorthand_property_identifier_pattern":
+        if place is None:
             continue
 
-        name = fixed_name(place)
+        if place.type == "shorthand_property_identifier_pattern":
+            yield text_of(place), place
 
-        if place is not None and name is not None:
-            yield name, place
+        elif part.type == "pair_pattern":
+            key = part.child_by_field_name("key")
+            name = fixed_name(key)
+
+            if key is not None and name is not None:
+                yield name, key

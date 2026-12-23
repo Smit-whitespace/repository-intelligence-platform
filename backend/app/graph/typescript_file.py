@@ -1,17 +1,11 @@
 """Read one TypeScript or JavaScript file into what it says of its names."""
 
-from typing import TYPE_CHECKING
-
 from app.graph.syntax import FileSyntax
 from app.graph.typescript_declarations import DECLARATIONS
 from app.graph.typescript_expressions import EXPRESSIONS
 from app.graph.typescript_names import held_by, path_term, term_of, type_term
 from app.graph.typescript_nodes import maker_of
-from app.graph.typescript_reader import (
-    _collect_imports,
-    _Declarations,
-    syntax_tree,
-)
+from app.graph.typescript_reader import read_typescript_tree, syntax_tree
 from app.graph.typescript_scopes import EVERY, VALUE, Binding, Scope
 from app.graph.typescript_terms import (
     ClassFacts,
@@ -31,9 +25,6 @@ from app.graph.typescript_walk import (
     Walk,
 )
 
-if TYPE_CHECKING:
-    from tree_sitter import Node
-
 _HANDLERS = {**EXPRESSIONS, **DECLARATIONS}
 
 # Whose ``lazy`` renders the default export of the module it is given.
@@ -46,11 +37,11 @@ def read_typescript_file(
 ) -> TypeScriptFile:
     """Raise ``ParserUnavailable`` without the parser."""
 
-    root = syntax_tree(path, text).root_node
-    syntax = _syntax(path, root)
+    tree = syntax_tree(path, text)
+    syntax = read_typescript_tree(path, tree)
     imports = _import_scope(syntax)
     walk = Walk(_HANDLERS, Scope(imports, is_function=True))
-    walk.run(root)
+    walk.run(tree.root_node)
     _forget_assigned(walk)
 
     defined = {item.qualified_name for item in syntax.definitions}
@@ -74,30 +65,6 @@ def read_typescript_file(
             if len(noted) == 1
         },
         values=_values(walk.module),
-    )
-
-
-def _syntax(
-    path: str,
-    root: "Node",
-) -> FileSyntax:
-    """What ``read_typescript`` gives, from a tree that is there already.
-
-    That function parses the text itself, and this file needs the tree
-    too: each text is to be parsed once.
-    """
-
-    declarations = _Declarations()
-    declarations.read(root)
-
-    return FileSyntax(
-        path=path,
-        language="typescript",
-        definitions=tuple(declarations.definitions),
-        imports=_collect_imports(root),
-        module_uses=(),
-        exports=tuple(dict.fromkeys(declarations.exports)),
-        partly_read=root.has_error,
     )
 
 

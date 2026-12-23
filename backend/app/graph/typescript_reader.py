@@ -19,6 +19,19 @@ from app.graph.syntax import (
     ImportRef,
     Parameter,
 )
+from app.graph.typescript_nodes import (
+    CLASSES,
+    FUNCTIONS,
+    PLAIN_NAMES,
+    end_line_of,
+    fixed_name,
+    fixed_string,
+    line_of,
+    parts_of,
+    split_pattern,
+    text_of,
+    unwrapped,
+)
 
 if TYPE_CHECKING:
     from tree_sitter import Node, Tree
@@ -26,19 +39,6 @@ if TYPE_CHECKING:
 # In these, ``<T>value`` is a cast; in every other file it may be JSX.
 _TYPESCRIPT_ONLY = (".ts", ".mts", ".cts")
 
-_FUNCTIONS = {
-    "function_declaration",
-    "generator_function_declaration",
-    "function_signature",
-    "function_expression",
-    "generator_function",
-    "arrow_function",
-}
-_CLASSES = {
-    "class_declaration",
-    "abstract_class_declaration",
-    "class",
-}
 _NAMED_VALUES = {
     "interface_declaration",
     "type_alias_declaration",
@@ -55,40 +55,7 @@ _VARIABLES = {
     "lexical_declaration",
     "variable_declaration",
 }
-# Around a value without changing what it is: ``(x)``, ``x as T``.
-_WRAPPERS = {
-    "parenthesized_expression",
-    "as_expression",
-    "satisfies_expression",
-    "non_null_expression",
-}
-_PLAIN_NAMES = {
-    "identifier",
-    "property_identifier",
-    "private_property_identifier",
-    "shorthand_property_identifier",
-    "type_identifier",
-}
 
-# ``\x41``, ``\u0041``, ``\u{41}``, an escaped line end or any one character.
-_ESCAPE = re.compile(
-    r"\\(?:x([0-9a-fA-F]{2})|u([0-9a-fA-F]{4})|u\{([0-9a-fA-F]+)\}"
-    r"|(\r\n|[\s\S]))",
-)
-_ESCAPED_CHARACTERS = {
-    "b": "\b",
-    "f": "\f",
-    "n": "\n",
-    "r": "\r",
-    "t": "\t",
-    "v": "\v",
-    "0": "\0",
-    "\n": "",
-    "\r": "",
-    "\r\n": "",
-    "\u2028": "",
-    "\u2029": "",
-}
 # ``<Name`` or ``<>``, and the same for the end of an element.
 _OPENING_TAG = re.compile(rb"<([\w.:$-]+|(?=>))")
 _CLOSING_TAG = re.compile(rb"</\s*([\w.:$-]*)")
@@ -106,7 +73,16 @@ def read_typescript(
 ) -> FileSyntax:
     """Read one file; raise ``ParserUnavailable`` without the parser."""
 
-    root = syntax_tree(path, text).root_node
+    return read_typescript_tree(path, syntax_tree(path, text))
+
+
+def read_typescript_tree(
+    path: str,
+    tree: "Tree",
+) -> FileSyntax:
+    """The same for a file that ``syntax_tree`` has parsed already."""
+
+    root = tree.root_node
 
     declarations = _Declarations()
 
@@ -212,10 +188,10 @@ class _Declarations:
             )
 
         elif value is not None:
-            value = _unwrapped(value)
+            value = unwrapped(value)
 
             if value.type == "identifier":
-                self.exports.append(("default", _text(value)))
+                self.exports.append(("default", text_of(value)))
 
             else:
                 self._value("default", value, statement)
@@ -241,7 +217,7 @@ class _Declarations:
         # ``declare`` stands around a declaration, and the grammar puts a
         # bare ``namespace`` inside an expression statement.
         while node.type in {"ambient_declaration", "expression_statement"}:
-            inner = _without_comments(node)
+            inner = parts_of(node)
 
             if not inner:
                 return []
@@ -258,12 +234,12 @@ class _Declarations:
 
         name_node = node.child_by_field_name("name")
 
-        if name_node is None or name_node.type not in _PLAIN_NAMES:
+        if name_node is None or name_node.type not in PLAIN_NAMES:
             return []
 
-        name = _text(name_node)
+        name = text_of(name_node)
 
-        if node.type in _FUNCTIONS or node.type in _CLASSES:
+        if node.type in FUNCTIONS or node.type in CLASSES:
             self._value(name, node, statement)
 
         elif node.type in _NAMED_VALUES:
@@ -286,11 +262,11 @@ class _Declarations:
         value = declarator.child_by_field_name("value")
 
         if target.type == "identifier" and value is not None:
-            self._value(_text(target), _unwrapped(value), declarator)
+            self._value(text_of(target), unwrapped(value), declarator)
 
-            return [_text(target)]
+            return [text_of(target)]
 
-        names = _bound_names(target)
+        names = [text_of(name) for name in split_pattern(target)[0]]
 
         for name in names:
             self._add(name, "value", declarator)
@@ -305,10 +281,10 @@ class _Declarations:
     ) -> None:
         """Add a named function, class, object or other value."""
 
-        if value.type in _FUNCTIONS:
+        if value.type in FUNCTIONS:
             self._add(name, "function", place, value)
 
-        elif value.type in _CLASSES:
+        elif value.type in CLASSES:
             self._add(name, "class", place)
 
             self._class_members(name, value)
@@ -346,7 +322,7 @@ class _Declarations:
             elif member.type not in _METHODS:
                 function = None
 
-            name = _member_name(member.child_by_field_name("name"))
+            name = fixed_name(member.child_by_field_name("name"))
 
             if function is not None and name is not None:
                 self._add(
@@ -369,15 +345,15 @@ class _Declarations:
             function: Node | None = None
 
             if member.type == "method_definition":
-                name = _member_name(member.child_by_field_name("name"))
+                name = fixed_name(member.child_by_field_name("name"))
                 function = member
 
             elif member.type == "pair":
-                name = _member_name(member.child_by_field_name("key"))
+                name = fixed_name(member.child_by_field_name("key"))
                 function = _function_value(member)
 
             elif member.type == "shorthand_property_identifier":
-                name = _text(member)
+                name = text_of(member)
 
             else:
                 continue
@@ -406,8 +382,8 @@ class _Declarations:
                 name=name,
                 qualified_name=name if owner is None else f"{owner}.{name}",
                 kind=kind,
-                line=_line(first or place),
-                end_line=_end_line(place),
+                line=line_of(first or place),
+                end_line=end_line_of(place),
                 parameters=(
                     None if function is None else _parameters(function)
                 ),
@@ -415,82 +391,6 @@ class _Declarations:
                 and any(child.type == "async" for child in function.children),
             ),
         )
-
-
-def _text(
-    node: "Node",
-) -> str:
-    """The node's text; for a string, the text it stands for."""
-
-    text = (node.text or b"").decode("utf-8")
-
-    if node.type in {"string", "template_string"}:
-        return _unescaped(text[1:-1])
-
-    return text
-
-
-def _unescaped(
-    text: str,
-) -> str:
-    if "\\" not in text:
-        return text
-
-    def character(match: re.Match[str]) -> str:
-        digits = match[1] or match[2] or match[3]
-
-        if digits is None:
-            return _ESCAPED_CHARACTERS.get(match[4], match[4])
-
-        code = int(digits, 16)
-
-        return chr(code) if code <= 0x10FFFF else match[0]
-
-    # Two escapes can stand for one character; half of one is replaced.
-    return (
-        _ESCAPE.sub(character, text)
-        .encode("utf-16-le", errors="surrogatepass")
-        .decode("utf-16-le", errors="replace")
-    )
-
-
-def _line(
-    node: "Node",
-) -> int:
-    return node.start_point.row + 1
-
-
-def _end_line(
-    node: "Node",
-) -> int:
-    return node.end_point.row + 1
-
-
-def _unwrapped(
-    value: "Node",
-) -> "Node":
-    """The value inside parentheses, ``as T``, ``<T>`` and the like."""
-
-    while True:
-        if value.type in _WRAPPERS:
-            inner = _without_comments(value)[:1]
-
-        elif value.type == "type_assertion":
-            inner = _without_comments(value)[1:]
-
-        else:
-            return value
-
-        if not inner:
-            return value
-
-        value = inner[0]
-
-
-def _without_comments(
-    node: "Node",
-) -> "list[Node]":
-    return [child for child in node.named_children if child.type != "comment"]
 
 
 def _function_value(
@@ -503,54 +403,9 @@ def _function_value(
     if value is None:
         return None
 
-    value = _unwrapped(value)
+    value = unwrapped(value)
 
-    return value if value.type in _FUNCTIONS else None
-
-
-def _member_name(
-    node: "Node | None",
-) -> str | None:
-    """A fixed member name; None for ``[computed]`` and numbers."""
-
-    if node is None or node.type not in {*_PLAIN_NAMES, "string"}:
-        return None
-
-    return _text(node)
-
-
-def _bound_names(
-    target: "Node",
-) -> list[str]:
-    """The names a variable's target binds, in order."""
-
-    names: list[str] = []
-
-    stack = [target]
-
-    while stack:
-        node = stack.pop()
-
-        if node.type in {
-            "identifier",
-            "shorthand_property_identifier_pattern",
-        }:
-            names.append(_text(node))
-
-        elif node.type == "pair_pattern":
-            value = node.child_by_field_name("value")
-
-            stack.extend([value] if value is not None else [])
-
-        elif node.type in {"assignment_pattern", "object_assignment_pattern"}:
-            left = node.child_by_field_name("left")
-
-            stack.extend([left] if left is not None else [])
-
-        elif node.type in {"object_pattern", "array_pattern", "rest_pattern"}:
-            stack.extend(reversed(node.named_children))
-
-    return names
+    return value if value.type in FUNCTIONS else None
 
 
 def _parameters(
@@ -561,7 +416,7 @@ def _parameters(
     only = function.child_by_field_name("parameter")
 
     if only is not None:
-        return (Parameter(_text(only), "positional", True),)
+        return (Parameter(text_of(only), "positional", True),)
 
     listed = function.child_by_field_name("parameters")
 
@@ -577,12 +432,12 @@ def _parameters(
         is_rest = pattern.type == "rest_pattern"
 
         if is_rest:
-            pattern = next(iter(_without_comments(pattern)), pattern)
+            pattern = next(iter(parts_of(pattern)), pattern)
 
         result.append(
             Parameter(
                 name=(
-                    _text(pattern)
+                    text_of(pattern)
                     if pattern.type == "identifier"
                     else f"{{{len(result) + 1}}}"
                 ),
@@ -624,8 +479,8 @@ def _name_and_alias(
     alias = specifier.child_by_field_name("alias")
 
     return (
-        "" if name is None else _text(name),
-        None if alias is None else _text(alias),
+        "" if name is None else text_of(name),
+        None if alias is None else text_of(alias),
     )
 
 
@@ -675,7 +530,7 @@ def _static_imports(
             source = clause.child_by_field_name("source")
 
             names.extend(
-                (None, _text(child), statement)
+                (None, text_of(child), statement)
                 for child in clause.named_children
                 if child.type == "identifier"
             )
@@ -683,12 +538,12 @@ def _static_imports(
         elif clause.type == "import_clause":
             for child in clause.named_children:
                 if child.type == "identifier":
-                    names.append(("default", _text(child), child))
+                    names.append(("default", text_of(child), child))
 
                 elif child.type == "namespace_import":
                     names.extend(
-                        ("*", _text(name), child)
-                        for name in _without_comments(child)
+                        ("*", text_of(name), child)
+                        for name in parts_of(child)
                     )
 
             names.extend(
@@ -719,7 +574,7 @@ def _passed_on(
         return [("*", None, part)]
 
     if part.type == "namespace_export":
-        return [("*", _text(name), part) for name in _without_comments(part)]
+        return [("*", text_of(name), part) for name in parts_of(part)]
 
     if part.type == "export_clause":
         return [
@@ -739,7 +594,7 @@ def _references(
 ) -> "Iterator[ImportRef]":
     """One reference per name, or one for the whole module without any."""
 
-    module = "" if source is None else _text(source)
+    module = "" if source is None else text_of(source)
 
     if not module:
         return
@@ -750,8 +605,8 @@ def _references(
             level=0,
             name=name,
             alias=alias,
-            line=_line(place),
-            end_line=_end_line(statement),
+            line=line_of(place),
+            end_line=end_line_of(statement),
             is_reexport=is_reexport,
         )
 
@@ -767,25 +622,17 @@ def _dynamic_import(
     if function is None or arguments is None:
         return
 
-    function = _unwrapped(function)
+    function = unwrapped(function)
 
     if function.type != "import" and not (
-        function.type == "identifier" and _text(function) == "require"
+        function.type == "identifier" and text_of(function) == "require"
     ):
         return
 
-    for written in _without_comments(arguments)[:1]:
-        argument = _unwrapped(written)
+    for written in parts_of(arguments)[:1]:
+        argument = unwrapped(written)
 
-        is_fixed = argument.type == "string" or (
-            argument.type == "template_string"
-            and all(
-                part.type != "template_substitution"
-                for part in argument.named_children
-            )
-        )
-
-        if is_fixed:
+        if fixed_string(argument) is not None:
             yield from _references(call, argument, [], is_reexport=False)
 
 
@@ -875,7 +722,7 @@ def _imports_near_mistakes(
             # text of all the code since, and code of the text.
             first = text.find(b"`")
 
-            first_line = _line(root) + text.count(b"\n", 0, first)
+            first_line = line_of(root) + text.count(b"\n", 0, first)
 
             return [item for item in added if item.end_line < first_line]
 
@@ -907,8 +754,8 @@ def _imports_near_mistakes(
                     place = statement
                     names = [(None, words[3], statement)]
 
-            module = _text(node)
-            line = _line(node)
+            module = text_of(node)
+            line = line_of(node)
 
             if (
                 place is not None
@@ -925,7 +772,7 @@ def _imports_near_mistakes(
                         level=0,
                         name=name,
                         alias=alias,
-                        line=_line(where),
+                        line=line_of(where),
                         end_line=line,
                         is_reexport=is_export and words[0] == "from",
                     )
@@ -940,7 +787,7 @@ def _imports_near_mistakes(
 
             continue
 
-        word = _text(node)
+        word = text_of(node)
 
         if word in {"import", "export"} and _starts_line(text, start):
             statement = node

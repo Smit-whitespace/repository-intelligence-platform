@@ -88,11 +88,12 @@ A key is a file and a qualified name: `("backend/app/chat/service.py", "ChatServ
 
 ## Limits
 
-These are known and accepted. The docstrings of the modules named here have the full lists.
+These are known and accepted. The docstrings of the modules named here add details.
 
 **Python** (`python_uses`, `resolver`)
 
 - The type of an object must be stated, or be clear from how it was made. Not followed: a union of two classes, a variable given two types, the parameter of a `lambda`, objects that another package's function returns, `getattr`.
+- What Python calls by itself is no use: `__enter__` in a `with`, `__add__` for a `+`, `__len__` for `len()`. The measurement does not count these either.
 - A class that fits a `Protocol` without inheriting it gets no uses through that protocol.
 - `import *` is followed from an `__init__.py` to a module that has the name, not through a second `import *` in an ordinary module.
 - In a folder without `__init__.py`, `import redis` beside a `redis.py` means that file, even if the installed package is meant.
@@ -117,16 +118,18 @@ cd backend
 uv run python -m eval.graph --root .. [--node-modules PATH] [--json FILE]
 ```
 
-Every use the graph lists is compared with what **mypy** and the **TypeScript compiler** find in the same files. They know all types, so they are the reference, but they are development tools only: the graph itself never uses them. The command is offline and writes nothing into the repository it measures. mypy's cache is in a temporary folder, and mypy plugins are not loaded, since they could be code of the project.
+The uses the graph lists are compared with what **mypy** and the **TypeScript compiler** find in the same files. They know far more types than the graph, so they are the reference, but they are development tools only: the graph itself never uses them. The command is offline and writes nothing into the repository it measures. mypy's cache is in a temporary folder, and mypy plugins are not loaded, since they could be code of the project.
 
 - **A use matches** when file, start line and definition are the same.
 - **Precision:** of the uses the graph lists, how many the reference finds too. **Recall:** of those the reference finds, how many the graph lists.
 - **Needed:** 95% precision in each language. 95% recall for functions, classes, Python constructors and TypeScript top-level names, and 90% for Python methods used outside tests. The other rows are printed without a limit. The limits are at the top of `eval/graph/compare.py`.
-- **Counted apart:** uses that the reference cannot confirm. For mypy these are imports, types, and the fixtures and strings of tests; in both languages, uses `through` an override.
+- **A definition the graph fails to list** counts too: its uses are missed ones.
+- **In neither number:** members of an object whose type the reference does not know, as in `def f(shop): shop.open()`. The command prints how many there are, and how many have the name of a method the graph defines. **In code with few types the recall can look too high**, so read it together with that count.
+- **Counted apart:** listed uses that the reference cannot confirm. For mypy these are imports, types, and the fixtures and strings of tests, so a missed import or annotation is not seen in the rows for functions and classes. In both languages, uses `through` an override. Also counted apart are uses of what the graph leaves out by design, such as fields and local functions, by kind.
 - **Interface methods:** in Python, uses of a method of a `Protocol`. In TypeScript, calls of a member of an interface, which the graph does not list, so its recall there is 0.
-- **Exit code:** 1 if a needed number is missed, else 2 if a language could not be measured (no mypy, `node` or `typescript`), else 0. The other language is measured all the same.
+- **Exit code:** 1 if a needed number is missed, else 2 if a language could not be measured (no mypy, `node` or `typescript`, or one of them broke off), else 0. The other language is measured all the same. A needed number without a single use prints "no cases" and is no miss.
 
-**What the numbers do not say.** They hold for the repository measured. This one states nearly all its types, and its frontend has almost no classes; a project with fewer types gets a lower recall for methods. A difference is not always the graph's mistake either: mypy skips code for other versions of Python, and TypeScript takes the members of a `Record` for no definition. The results are in the [report of Sprint 20](../../sprints/sprint-20.md).
+**What the numbers do not say.** They hold for the repository measured. This one states nearly all its types, and its frontend has almost no classes; in a project with fewer types more uses are in neither number. A difference is not always the graph's mistake either: mypy skips code for other versions of Python, and TypeScript takes the members of a `Record` for no definition. The results are in the [report of Sprint 20](../../sprints/sprint-20.md).
 
 ---
 
@@ -149,3 +152,4 @@ Every use the graph lists is compared with what **mypy** and the **TypeScript co
 |------|--------|
 | `backend/tests/graph/` | Readers, resolver, uses, snapshot, service, rules |
 | `backend/tests/eval/test_graph_eval.py` | The arithmetic and matching of the measurement, on sets made by hand |
+| `backend/tests/eval/test_graph_oracles.py` | A small project measured with the real mypy and TypeScript |

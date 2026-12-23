@@ -477,6 +477,7 @@ def test_secret_files_are_checked_before_any_content_is_read(
     assert report.not_run == (
         NotRun("reading the change", "GitError"),
         NotRun("secrets in tests", "GitError"),
+        NotRun("import rules", "GitError"),
     )
 
 

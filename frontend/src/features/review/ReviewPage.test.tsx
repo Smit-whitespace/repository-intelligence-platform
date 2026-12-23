@@ -53,6 +53,7 @@ const CHECKS = {
   long_lines: [],
   long_lines_skipped: 0,
   not_run: [],
+  not_followed: [],
   seconds: 0.1,
 };
 

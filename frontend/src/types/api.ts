@@ -261,7 +261,8 @@ export type ReviewFinding = {
   check_id: string;
   path: string;
   line: number | null;
-  side: "added" | "removed" | "file";
+  /** `current` is a staged line that the change did not touch. */
+  side: "added" | "removed" | "current" | "file";
   message: string;
   informational: boolean;
   accepted: boolean;
@@ -287,6 +288,8 @@ export type ReviewChecks = {
   keys_only_tests: number;
   /** Checks that could not finish; `reason` never quotes the staged code. */
   not_run: { check: string; reason: string }[];
+  /** Imports the import rules could not follow, and files they could not read (`line` is null). */
+  not_followed: { path: string; line: number | null; what: string }[];
   seconds: number;
 };
 

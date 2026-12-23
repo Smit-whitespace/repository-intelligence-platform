@@ -10,12 +10,20 @@ import json
 import re
 import unicodedata
 from dataclasses import dataclass, field
+from typing import TYPE_CHECKING
 
 from app.review.models import Finding
 from app.review.values import credential_tokens, mask_value
 
+if TYPE_CHECKING:
+    from app.graph.resolver import NotFollowed
+
 _SYNTAX = re.compile(r"rip\s*:\s*accepted", re.IGNORECASE)
 _REDACTED = "[acceptance syntax removed]"
+_NOT_FOLLOWED_SHOWN = 10
+
+SKIPPED_FOR_SECRET = "a staged secret file already blocks this commit"
+"""Why a check that loads a parser is skipped when a secret file is staged."""
 
 
 @dataclass(frozen=True)
@@ -60,6 +68,8 @@ class ReviewReport:
     test files. There RIP-S1 looks, and only at quoted or assigned values."""
     not_run: tuple[NotRun, ...] = ()
     """The checks that could not finish, so "0 findings" is never a pass."""
+    not_followed: "tuple[NotFollowed, ...]" = ()
+    """Imports the import rules could not follow, and files they could not read."""
 
     @property
     def long_lines_skipped(self) -> int:
@@ -128,6 +138,12 @@ def _kinds(counts: dict[str, int]) -> str:
     return f"{sum(counts.values())} files ({kinds})"
 
 
+def not_followed_row(item: "NotFollowed") -> str:
+    # Line 0 stands for a whole file that could not be read.
+    where = f"{item.path}:{item.line}" if item.line else item.path
+    return f"  {terminal_text(where)}  {terminal_text(item.what)}"
+
+
 def render_text(report: ReviewReport) -> str:
     out = ["rip review --staged", ""]
     open_items = [i for i in report.findings if not i.self_accepted]
@@ -185,6 +201,13 @@ def render_text(report: ReviewReport) -> str:
     if report.keys_only_tests:
         out.append("In test files, only quoted or assigned values are checked for keys.")
 
+    if report.not_followed:
+        out.append("Not checked by the import rules, because RIP could not follow or read it:")
+        out.extend(map(not_followed_row, report.not_followed[:_NOT_FOLLOWED_SHOWN]))
+        more = len(report.not_followed) - _NOT_FOLLOWED_SHOWN
+        if more > 0:
+            out.append(f"  and {more} more")
+
     if any(i.finding.always_blocks for i in report.findings):
         out.append("A staged secret file blocks the commit in every mode.")
     if not report.blocking_requested:
@@ -233,6 +256,14 @@ def render_json(report: ReviewReport, extra: dict[str, object] | None = None) ->
         "not_run": [
             {"check": safe_text(item.check), "reason": safe_text(item.reason)}
             for item in report.not_run
+        ],
+        "not_followed": [
+            {
+                "path": safe_text(item.path),
+                "line": item.line or None,
+                "what": safe_text(item.what),
+            }
+            for item in report.not_followed
         ],
         "notes": report.notes,
         "seconds": round(report.seconds, 3),

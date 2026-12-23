@@ -30,7 +30,7 @@ ACCEPT_REVIEWED_ENV = "RIP_ACCEPT_REVIEWED"
 
 
 def _parser() -> argparse.ArgumentParser:
-    from app.review.help_text import EPILOG
+    from app.review.help_text import BOUNDARIES_EPILOG, EPILOG
 
     parser = argparse.ArgumentParser(
         prog="rip", description="Repository Intelligence Platform"
@@ -75,6 +75,19 @@ def _parser() -> argparse.ArgumentParser:
     )
     review.add_argument(
         "--uninstall-hook", action="store_true", help="remove the hook RIP installed"
+    )
+
+    boundaries = commands.add_parser(
+        "boundaries",
+        help="check every tracked file against the import rules in rip-rules.toml",
+        description="Check every tracked file against the import rules in rip-rules.toml.",
+        epilog=BOUNDARIES_EPILOG,
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+    )
+    boundaries.add_argument(
+        "--init",
+        action="store_true",
+        help="write a rip-rules.toml with one example, switched off",
     )
     return parser
 
@@ -194,6 +207,29 @@ def _run(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
         return 1
 
 
+def _boundaries(args: argparse.Namespace) -> int:
+    from app.review.import_rules import (
+        RULES_FILE,
+        check_everything,
+        create_rules_file,
+        render_boundaries,
+    )
+
+    if args.init:
+        if not create_rules_file(Path.cwd()):
+            _write(f"{RULES_FILE} already exists; nothing was changed.\n")
+            return 2
+        _write(
+            f"Created {RULES_FILE} with one example, switched off. "
+            'Write a rule of your own in it, then run "rip boundaries".\n'
+        )
+        return 0
+
+    report = check_everything(Path.cwd())
+    _write(render_boundaries(report))
+    return report.exit_code
+
+
 def _say_what_blocks(report: "ReviewReport", error: Exception) -> None:
     """The report could not be shown, but the commit is blocked all the same:
     name the staged secret files on stderr, if that still works."""
@@ -272,7 +308,7 @@ def main(argv: list[str] | None = None) -> int:
     try:
         parser = _parser()
         args = parser.parse_args(argv)
-        return _run(args, parser)
+        return _boundaries(args) if args.command == "boundaries" else _run(args, parser)
     except Exception as error:  # a broken install or a bug must not look like a finding
         _error(error)
         return 2
@@ -284,7 +320,7 @@ def _error(error: Exception) -> None:
     exception is named by type only, since its text could quote content."""
 
     message = _git_error_message(error) or (
-        f"the review did not run ({type(error).__name__}). "
+        f"the check did not run ({type(error).__name__}). "
         "Reinstall RIP, or report the problem if it persists."
     )
     sys.stderr.write(f"rip: {message}\n")

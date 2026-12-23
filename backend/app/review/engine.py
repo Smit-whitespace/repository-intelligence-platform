@@ -21,6 +21,8 @@ from app.review.git import (
     run_git,
     staged_diff,
 )
+from app.review.import_rules import CHECK_NAME as IMPORT_RULES
+from app.review.import_rules import RuleCheck, check_import_rules
 from app.review.keys import check_ordinary_keys
 from app.review.models import Finding
 from app.review.paths import (
@@ -41,9 +43,6 @@ from app.review.weakening import check_weakening
 
 _NOTED_ANYWHERE = frozenset({"RIP-S4", "RIP-B1"})
 """Checks whose findings a note can accept in files the other checks skip."""
-
-SKIPPED_FOR_SECRET = "a staged secret file already blocks this commit"
-"""Why a check that loads a parser is skipped when a secret file is staged."""
 
 
 def run_check[T](
@@ -82,6 +81,13 @@ def review_staged(repo: Path, *, block: bool, accept_reviewed: bool) -> ReviewRe
     example_values: dict[str, str] = run_check(
         "secrets in tests", lambda: _example_values(root, staged), not_run, {}
     )
+    rules = run_check(
+        IMPORT_RULES,
+        lambda: check_import_rules(root, staged, files or []),
+        not_run,
+        RuleCheck(),
+    )
+    not_run += rules.not_run
     return _review(
         secret_files,
         files or [],
@@ -89,6 +95,7 @@ def review_staged(repo: Path, *, block: bool, accept_reviewed: bool) -> ReviewRe
         staged if files is not None else [],
         example_values,
         not_run,
+        rules,
         block=block,
         accept_reviewed=accept_reviewed,
         seconds=time.perf_counter() - started,
@@ -110,6 +117,7 @@ def review_parsed(
         staged,
         example_values,
         [],
+        RuleCheck(),
         block=block,
         accept_reviewed=accept_reviewed,
         seconds=seconds,
@@ -122,6 +130,7 @@ def _review(
     staged: list[StagedPath],
     example_values: dict[str, str],
     not_run: list[NotRun],
+    rules: RuleCheck,
     *,
     block: bool,
     accept_reviewed: bool,
@@ -153,6 +162,7 @@ def _review(
             not_run,
             nothing,
         ),
+        *rules.findings,
     ]
     # If the notes cannot be read, nothing counts as accepted.
     reviewed, valid_notes = run_check(
@@ -174,6 +184,7 @@ def _review(
         long_lines=counts.long_lines,
         keys_only_tests=counts.keys_only_tests,
         not_run=tuple(not_run),
+        not_followed=tuple(rules.not_followed),
         notes=valid_notes,
         seconds=seconds,
         blocking_requested=block,
@@ -264,7 +275,7 @@ def _matching_note(
             return None
         lines = {ln.number for ln in hunk.lines if ln.side == "added"}
         return next((n for n in notes if n.line in lines), None)
-    if finding.side == "added":
+    if finding.side in ("added", "current"):
         return next(
             (n for n in notes if n.line in (finding.line, finding.line - 1)), None
         )

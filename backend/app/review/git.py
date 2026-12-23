@@ -1,6 +1,6 @@
 """Read staged changes from git without ever touching secret files.
 
-Every git call goes through ``run_git``: an argument list (never a
+Every git call goes through ``run_git_bytes``: an argument list (never a
 shell), no optional locks, and options that stop repository settings
 from running commands or changing the output format. The inherited
 environment is kept on purpose: ``GIT_INDEX_FILE`` is how
@@ -93,7 +93,7 @@ REPOSITORY_VARIABLES = (
 def forget_repository_variables() -> None:
     """Remove the variables that tell git which repository to use from this process.
 
-    ``run_git`` passes the environment on, because ``git commit -a`` hands a hook
+    ``run_git_bytes`` passes the environment on, because ``git commit -a`` hands a hook
     its temporary index through ``GIT_INDEX_FILE``; the command and the hook keep
     them. A long-running process (the MCP server, the API) is tied to one folder
     and may be started from a hook or an editor's git shell: with ``GIT_DIR`` set
@@ -108,9 +108,24 @@ def run_git(
     repo: Path,
     args: list[str],
 ) -> str:
-    """Run one git command in ``repo`` and return its standard output.
+    """Run one git command in ``repo`` and return its standard output as text.
 
     Raises ``GitError`` when git is not installed or exits non-zero.
+    """
+
+    return _decode(run_git_bytes(repo, args))
+
+
+def run_git_bytes(
+    repo: Path,
+    args: list[str],
+    stdin: bytes | None = None,
+) -> bytes:
+    """Run one git command in ``repo`` and return its standard output unchanged.
+
+    ``stdin`` is sent while the output is read, so neither side can block the
+    other however long both are. Raises ``GitError`` when git is not installed
+    or exits non-zero.
     """
 
     command = ["git", *_SAFE_OPTIONS, *args]
@@ -121,6 +136,7 @@ def run_git(
             command,
             cwd=repo,
             env=environment,
+            input=stdin,
             capture_output=True,
             check=False,
         )
@@ -146,7 +162,24 @@ def run_git(
 
         raise GitError(detail or f"git {args[0]} failed")
 
-    return _decode(completed.stdout)
+    return completed.stdout
+
+
+def has_head(
+    repo: Path,
+) -> bool:
+    """False when the repository has no commit yet.
+
+    Raises ``GitError`` when ``repo`` is not a repository git can read.
+    """
+
+    try:
+        run_git(repo, ["rev-parse", "--verify", "--quiet", "HEAD"])
+    except GitError:
+        run_git(repo, ["rev-parse", "--git-dir"])
+        return False
+
+    return True
 
 
 def repo_root(
@@ -271,6 +304,12 @@ def _allowed_pathspecs(
     ]
 
 
+def literal_pathspecs(paths: Iterable[str]) -> list[list[str]]:
+    """Pathspecs that name exactly ``paths``, in batches that fit a command line."""
+
+    return _batches([[f":(literal){path}"] for path in paths])
+
+
 def _batches(groups: list[list[str]]) -> list[list[str]]:
     """Join groups into batches of at most ``MAX_PATHSPEC_CHARACTERS``. A group
     is never split, so one that is longer than that is a batch of its own."""
@@ -291,6 +330,24 @@ def _batches(groups: list[list[str]]) -> list[list[str]]:
     return batches
 
 
+def refusal(
+    path: str,
+) -> str | None:
+    """Why the content of ``path`` is never requested, or None if it may be."""
+
+    posix = PurePosixPath(path)
+
+    if ":" in path or posix.is_absolute() or ".." in posix.parts:
+        # ``:`` would let ``0:.env`` or ``HEAD:.env`` through as git
+        # revision syntax, and ``..`` hides the real file name.
+        return f"{path} is not a plain repository-relative path"
+
+    if is_secret_like_name(posix.name):
+        return f"{path} looks like a secret file and is never read"
+
+    return None
+
+
 def read_staged_file(
     repo: Path,
     path: str,
@@ -300,15 +357,10 @@ def read_staged_file(
     Refuses secret-like paths: their content is never requested.
     """
 
-    posix = PurePosixPath(path)
+    reason = refusal(path)
 
-    if ":" in path or posix.is_absolute() or ".." in posix.parts:
-        # ``:`` would let ``0:.env`` or ``HEAD:.env`` through as git
-        # revision syntax, and ``..`` hides the real file name.
-        raise GitError(f"{path} is not a plain repository-relative path")
-
-    if is_secret_like_name(posix.name):
-        raise GitError(f"{path} looks like a secret file and is never read")
+    if reason is not None:
+        raise GitError(reason)
 
     return run_git(repo, ["show", f":{path}"])
 

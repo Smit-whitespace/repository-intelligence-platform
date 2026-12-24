@@ -116,6 +116,9 @@ def test_a_file_renamed_from_a_secret_one_still_skips_the_rules(both: Path, stag
         (BUTTON, PARTLY_READ + 'import "@/features/chat"\n', 'import "@/features/chat";\n'),
         (BUTTON, PARTLY_READ + 'export * from "@/features/chat"\n', 'export * from "@/features/chat";\n'),
         (SERVICE, "import index.writer\nprint 'old'\n", "import index.writer\n"),
+        # After a byte order mark.
+        (SERVICE, "\ufeffimport index.writer\nprint 'old'\n", "import index.writer\n"),
+        (BUTTON, "\ufeff" + BAD + PARTLY_READ, BAD),
         (SERVICE, "import store, index.writer as w\nprint 'old'\n", "import index.writer\n"),
         (
             SERVICE,
@@ -165,6 +168,12 @@ def test_an_import_named_in_an_unreadable_old_version_is_not_new(
         (BUTTON, PARTLY_READ + "/*\n" + BAD + "*/\n", BAD),
         (BUTTON, PARTLY_READ + f"const text = '{BAD.strip()}';\n", BAD),
         (BUTTON, PARTLY_READ + f"const text = `\n{BAD}`;\n", BAD),
+        # Text in a string is never an import.
+        (BUTTON, PARTLY_READ + "const s = \"require('@/features/chat')\";\n", 'import "@/features/chat";\n'),
+        (BUTTON, PARTLY_READ + "const s = \"import{send}from'@/features/chat'\";\n", BAD),
+        (BUTTON, PARTLY_READ + "const s = `import{send}from'@/features/chat'`;\n", BAD),
+        (SERVICE, "s = \"import_module('index.writer')\"\nprint 'old'\n", "import index.writer\n"),
+        (SERVICE, "s = \"\"\"\\\nimport index.writer\n\"\"\"\nprint 'old'\n", "import index.writer\n"),
         (
             SERVICE,
             "from index.writer import Other\nWriter = 2\nprint 'old'\n",
@@ -246,14 +255,30 @@ def test_an_alias_whose_extended_or_referenced_configuration_was_repaired_is_not
         assert places(review(both)) == []
 
 
-@pytest.mark.parametrize("unit", ['"\\', "`\\", "'\\", "from x import (", "import {", "/*", '"""'])
+_UNITS = (
+    " ", "\t", "\n", "\r\n", ".", ",", "a", "a ", "a,", "a.", "{", "}", "(", ")", "*", "$", ";", ":", "=",
+    '"', "'", "`", "\\", '"\\', "'\\", "`\\", "\\\n", '"""', "'''", "#", "//", "/", "/*", "/* */",
+    "import ", "export ", "from ", "type ", "as ", "require(", "import(", "import_module(",
+    "import {", "import a,", "import type ", "export * ", "import\n", ": import a,", "import a from ",
+    "from x import (", "from x import (\n", "from . ", "from a.", "\nfrom ", ":from a import b,",
+)  # fmt: skip
+
+
+@pytest.mark.parametrize("unit", _UNITS)
 def test_a_text_made_to_be_slow_is_read_quickly(unit: str) -> None:
-    started = time.perf_counter()
+    """The commit hook waits for this, so the time must grow with the length only."""
 
-    for read in (old_imports._in_typescript, old_imports._in_python):
-        list(read(unit * 60_000))
+    body = unit * (1_000_000 // len(unit))
 
-    assert time.perf_counter() - started < 3
+    for read, starts, end in (
+        (old_imports._in_typescript, ("import type ", "import {"), ' } from "x"'),
+        (old_imports._in_python, ("from ", "from x import ("), " x import y"),
+    ):
+        # A text that starts and never ends is the one that makes a pattern try again.
+        for text in (start + body + close for start in starts for close in ("", end)):
+            started = time.perf_counter()
+            list(read(text))
+            assert time.perf_counter() - started < 2
 
 
 def test_a_broken_configuration_of_another_folder_explains_nothing(

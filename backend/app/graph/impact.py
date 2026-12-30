@@ -75,6 +75,11 @@ class Impact:
     missing: int
     untracked: int = 0
     not_read: tuple[str, ...] = ()
+    not_compared: tuple[str, ...] = ()
+    """Changed files without a readable version on one of the two sides.
+
+    Like ``untracked``, set by the caller.
+    """
 
 
 def find_impact(

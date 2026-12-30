@@ -408,3 +408,14 @@ def _decode(
     data: bytes,
 ) -> str:
     return data.decode("utf-8", errors="replace")
+
+
+def untracked_files(
+    repo: Path,
+) -> list[str]:
+    """The files that git neither tracks nor ignores, by name only."""
+
+    listing = run_git(repo, ["ls-files", "--others", "--exclude-standard", "-z"])
+
+    # A name that ends with a slash is another repository.
+    return [path for path in listing.split("\0") if path and not path.endswith("/")]

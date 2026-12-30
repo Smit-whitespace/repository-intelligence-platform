@@ -476,6 +476,7 @@ class B(A):
         ("def f(c: type[A]):\n    c().go()", True),
         ("def f():\n    A().same().go()", True),
         ("def f():\n    xs = [A()]\n    fill(xs)\n    xs[0].go()", True),
+        ("def f():\n    xs = list((A(),))\n    fill(xs)\n    xs[0].go()", True),
         ("def f():\n    d = {1: A()}\n    fill(d)\n    d[1].go()", True),
         # Another file may put something else in these.
         ("a = A()\na.go()", True),
@@ -623,31 +624,151 @@ def test_a_value_on_self_hides_an_inherited_method() -> None:
 # __all__
 
 
-@pytest.mark.parametrize(
-    "change",
-    [
-        '__all__.append("go")',
-        '__all__.extend(["go"])',
-        '__all__.insert(0, "go")',
-        '__all__.remove("z")',
-        '__all__[0] = "go"',
-        "del __all__[0]",
-        'if x:\n    __all__ += ["go"]',
-        'if x:\n    __all__ = ["go"]',
-        'try:\n    __all__.append("go")\nexcept Exception: ...',
-        'for name in x:\n    __all__.append(name)',
-        '__all__ += x',
-    ],
-)
-def test_a_changed_all_is_not_known(change: str) -> None:
+def star(written: str, main: str) -> dict[str, list[int]]:
+    """The lines of main.py that use each ``go``, ``open`` or ``_p``.
+
+    ``written`` is what a.py does with its ``__all__``.
+    """
+
+    names = "def go(): ...\ndef open(): ...\ndef _p(): ...\ndef z(): ...\n"
     snapshot = graph(
         {
-            "a.py": f'__all__ = ["z"]\nz = 1\ndef go(): ...\n{change}\n',
-            "main.py": "from a import *\ngo()",
+            "a.py": f"{names}{written}\n",
+            "b.py": "def go(): ...",
+            "main.py": main,
         },
     )
 
-    assert places(snapshot, "a.py", "go") == [("main.py", 2, "call")]
+    return {
+        f"{path}:{name}": found
+        for path in ("a.py", "b.py", "main.py")
+        for name in ("go", "open", "_p", "z")
+        if (
+            found := [
+                line
+                for _, line, kind in places(snapshot, path, name)
+                if kind == "call"
+            ]
+        )
+    }
+
+
+KNOWN = [
+    '__all__ = ["z"]\n__all__.append("_p")',
+    '__all__ = ["z"]\n__all__.extend(["_p"])',
+    '__all__ = ["z"]\n__all__.extend(("_p",))',
+    '__all__ = ["z"]\n__all__.insert(0, "_p")',
+    '__all__ = ["z"]\n__all__ += ["_p"]',
+    '__all__ = ["z"]\n__all__ = __all__ + ["_p"]',
+    '__all__ = ["z"] + ["_p"]',
+    '__all__ = ["z", "go", "_p"]\n__all__.remove("go")',
+    '__all__: list[str] = ["_p"]\n__all__.append("z")',
+    'if x:\n    __all__ = ["go"]\n__all__ = ["z", "_p"]',
+]
+NOT_COMPLETE = [
+    '__all__ = ["z", "_p"]\n__all__.extend(x)',
+    '__all__ = ["z", "_p"]\n__all__.append(x)',
+    '__all__ = ["z", "_p"]\n__all__ += x',
+    '__all__ = ["z", "_p"] + x.__all__',
+    '__all__ = ["z", "_p", *x.__all__]',
+    '__all__ = ["z", "_p"]\nif x:\n    __all__ += ["go"]',
+    '__all__ = ["z", "_p"]\nif x:\n    __all__.append("go")',
+    '__all__ = ["z", "_p"]\ntry:\n    __all__.append("go")\nexcept E: ...',
+    '__all__ = ["z", "_p"]\nfor name in x:\n    __all__.append(name)',
+    'def add(f): __all__.append(f)\n__all__ = ["z", "_p"]',
+]
+
+
+@pytest.mark.parametrize("written", [*KNOWN, *NOT_COMPLETE])
+def test_a_name_that_all_does_not_surely_have(written: str) -> None:
+    both = star(written, "from b import *\nfrom a import *\ngo()")
+
+    assert both == ({"b.py:go": [3]} if written in KNOWN else {})
+    assert star(written, "from a import *\nopen()") == {}
+    assert star(written, "def go(): ...\nfrom a import *\ngo()") == {
+        "main.py:go": [3],
+    }
+    assert star(written, "from b import go\nfrom a import *\ngo()") == {
+        "b.py:go": [3],
+    }
+    assert star(written, "from a import *\n_p()\nz()") == {
+        "a.py:_p": [2],
+        "a.py:z": [3],
+    }
+
+
+@pytest.mark.parametrize(
+    "written",
+    [
+        '__all__ = ["z"]\n__all__.append("go")',
+        '__all__ = ["z"]\n__all__ += ("go",)',
+        '__all__ = ["go"] + x.__all__',
+        '__all__ = x\n__all__.append("go")',
+        '__all__ = ["go"]\n__all__ += x',
+        'from x import __all__\n__all__ += ["go"]',
+    ],
+)
+def test_a_name_that_all_surely_has(written: str) -> None:
+    assert star(written, "from b import *\nfrom a import *\ngo()") == {
+        "a.py:go": [3],
+    }
+    assert star(written, "from a import *\ndef go(): ...\ngo()") == {
+        "main.py:go": [3],
+    }
+    # It replaces these, so they are not used.
+    assert "main.py:go" not in star(
+        written,
+        "def go(): ...\nfrom a import *\ngo()",
+    )
+    assert "b.py:go" not in star(
+        written,
+        "from b import go\nfrom a import *\ngo()",
+    )
+
+
+@pytest.mark.parametrize(
+    "written",
+    [
+        '__all__ = ["go"]\n__all__.remove(x)',
+        '__all__ = ["go"]\ndel __all__[0]',
+        '__all__ = ["go"]\n__all__[0] = "z"',
+        '__all__ = ["go"]\n__all__.pop()',
+        '__all__ = ["go"]\n__all__.clear()',
+        '__all__ = ["go"]\nif x:\n    __all__.remove("go")',
+        '__all__ = ["go"]\nif x:\n    __all__ = ["z"]',
+        "from x import __all__",
+        "__all__ = sorted(x)",
+    ],
+)
+def test_a_name_that_may_have_left_all_is_not_surely_there(
+    written: str,
+) -> None:
+    assert star(written, "from b import *\nfrom a import *\ngo()") == {}
+
+
+def test_an_unsure_name_further_down_is_unsure_too() -> None:
+    snapshot = graph(
+        {
+            "a.py": "from c import *\n__all__ = x",
+            "b.py": "def go(): ...\ndef other(): ...",
+            "c.py": "def go(): ...",
+            "main.py": "from b import *\nfrom a import *\ngo()\nother()",
+        },
+    )
+
+    assert places(snapshot, "b.py", "go") == []
+    assert places(snapshot, "c.py", "go") == []
+    # Nothing that ``a`` reaches has this name.
+    assert places(snapshot, "b.py", "other") == [("main.py", 4, "call")]
+
+
+def test_a_name_like_a_builtin_that_a_star_may_bring() -> None:
+    snapshot = read(
+        "from other import *\ndef f(xs: list[Foo]): list(xs)[0].m()",
+        other="__all__ = x\ndef list(xs): ...",
+    )
+
+    assert lines(snapshot, "lib.py", "Foo.m") == []
 
 
 @pytest.mark.parametrize(
@@ -669,13 +790,155 @@ def test_reading_all_leaves_it_known(read_only: str) -> None:
     assert places(snapshot, "a.py", "go") == []
 
 
-def test_an_all_that_starts_elsewhere_is_not_known() -> None:
+# Classes that are kept somewhere
+
+
+HELD = """\
+class A:
+    @classmethod
+    def make(cls) -> "A": ...
+    def go(self): ...
+    class Inner:
+        def run(self): ...
+class B(A):
+    @classmethod
+    def make(cls) -> "A": ...
+    def go(self): ...
+class Last(A.Inner):
+    def run(self): ...
+"""
+
+
+@pytest.mark.parametrize(
+    ("source", "found"),
+    [
+        ("class C:\n    k = A\n    def f(self): self.k().go()", True),
+        (
+            "class C:\n    def __init__(self): self.k = A\n"
+            "    def f(self): self.k().go()",
+            True,
+        ),
+        ("def f(self):\n    ks = {1: A}\n    ks[1]().go()", True),
+        ("def f(self):\n    ks = [A]\n    ks[0]().go()", True),
+        ("def f(self):\n    ks = [A]\n    for k in ks: k().go()", True),
+        ("K = A\nK().go()", True),
+        ("KS = (A,)\nKS[0]().go()", True),
+        ("class C:\n    k = A\ndef f():\n    k = C.k\n    k().go()", True),
+        ("def f():\n    k = A\n    k().go()", False),
+        ("import held\nheld.A().go()", False),
+        ("def f(x):\n    k = A if x else A\n    k().go()", False),
+    ],
+)
+def test_a_class_kept_where_it_can_be_replaced_makes_any_object(
+    source: str,
+    found: bool,
+) -> None:
+    snapshot = graph(
+        {"held.py": HELD, "main.py": f"from held import A\n{source}\n"},
+    )
+
+    assert len(places(snapshot, "held.py", "A.go")) == 1
+    assert len(places(snapshot, "held.py", "B.go")) == int(found)
+
+
+def test_a_method_of_a_class_that_is_kept_gains_no_uses() -> None:
     snapshot = graph(
         {
-            "a.py": 'from b import __all__\n__all__ += ["z"]\ndef go(): ...',
-            "b.py": '__all__ = ["go"]',
-            "main.py": "from a import *\ngo()",
+            "held.py": HELD,
+            "main.py": "from held import A\nclass C:\n    k = A\n"
+            "    def f(self): self.k.make()",
         },
     )
 
-    assert places(snapshot, "a.py", "go") == [("main.py", 2, "call")]
+    assert len(places(snapshot, "held.py", "A.make")) == 1
+    assert places(snapshot, "held.py", "B.make") == []
+
+
+@pytest.mark.parametrize(
+    ("source", "found"),
+    [
+        ("A.Inner().run()", False),
+        # A class below A may have an Inner of its own.
+        ("def f(a: A): a.Inner().run()", True),
+    ],
+)
+def test_a_class_inside_a_class(source: str, found: bool) -> None:
+    snapshot = graph(
+        {"held.py": HELD, "main.py": f"from held import A\n{source}"},
+    )
+
+    assert len(places(snapshot, "held.py", "A.Inner.run")) == 1
+    assert len(places(snapshot, "held.py", "Last.run")) == int(found)
+
+
+@pytest.mark.parametrize(
+    ("before", "base", "body", "found"),
+    [
+        ("", "", "def __new__(cls): ...", True),
+        ("class Top:\n    def __new__(cls): ...", "Top", "", True),
+        (
+            "class M(type):\n    def __call__(cls): ...\n"
+            "class Top(metaclass=M): ...",
+            "Top",
+            "",
+            True,
+        ),
+        (
+            "class N(type):\n    def __call__(cls): ...\n"
+            "class M(N): ...\nclass Top(metaclass=M): ...",
+            "Top",
+            "",
+            True,
+        ),
+        ("class Top(metaclass=lib.M): ...", "Top", "", True),
+        ("class M(type): ...\nclass Top(metaclass=M): ...", "Top", "", False),
+        ("class Top(metaclass=ABCMeta): ...", "Top", "", False),
+        ("@registered\nclass Top: ...", "Top", "", False),
+        ("class Top: ...", "Top", "", False),
+    ],
+)
+def test_a_class_whose_call_may_give_another_object(
+    before: str,
+    base: str,
+    body: str,
+    found: bool,
+) -> None:
+    snapshot = graph(
+        {
+            "main.py": f"""\
+from abc import ABCMeta
+import lib
+{before}
+class A({base}):
+    {body or "pass"}
+    def go(self): ...
+class B(A):
+    def go(self): ...
+A().go()""",
+        },
+    )
+
+    assert len(places(snapshot, "main.py", "A.go")) == 1
+    assert len(places(snapshot, "main.py", "B.go")) == int(found)
+
+
+def test_a_cached_property_is_hidden_by_a_value_on_self() -> None:
+    snapshot = graph(
+        {
+            "main.py": """\
+from functools import cached_property
+class A:
+    @cached_property
+    def size(self) -> int: ...
+class B(A):
+    def __init__(self): self.size = 1
+    def f(self): return self.size
+def g(a: A): a.size
+""",
+        },
+    )
+
+    assert [
+        (use.line, use.through)
+        for use in snapshot.uses_of(("main.py", "A.size"))
+    ] == [(8, None)]

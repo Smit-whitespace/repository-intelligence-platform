@@ -6,6 +6,7 @@ Two layers of ``python_names.Names``. Standard library only.
 from collections.abc import Hashable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 
+from app.graph.python_nodes import PLAIN_METACLASSES
 from app.graph.python_terms import (
     Call,
     ClassFacts,
@@ -134,6 +135,44 @@ class Classes(Types):
             if isinstance(base, ClassFacts)
         ]
 
+    def _makes_its_own(
+        self,
+        owner: ClassFacts,
+    ) -> bool:
+        """Whether calling a class surely gives an object of that class.
+
+        A base class of another package is taken to do so.
+        """
+
+        return not owner.is_remade and not any(
+            "__new__" in facts.members
+            or not all(map(self._is_plain_metaclass, facts.metaclasses))
+            for facts in self.order(owner)
+            if isinstance(facts, ClassFacts)
+        )
+
+    def _is_plain_metaclass(
+        self,
+        term: Term | None,
+    ) -> bool:
+        """Whether a metaclass surely has no ``__call__`` of its own."""
+
+        value = self.meaning(term).value
+
+        if not isinstance(value, ClassObject):
+            return outside_name(term) in PLAIN_METACLASSES
+
+        return not any(
+            "__call__" in facts.members
+            or not all(
+                isinstance(self._base(base), ClassFacts)
+                or outside_name(base) in PLAIN_METACLASSES
+                for base in facts.bases
+            )
+            for facts in self.order(value.of)
+            if isinstance(facts, ClassFacts)
+        )
+
 
 class Members(Classes):
     """The members of classes, and what a call gives."""
@@ -194,19 +233,18 @@ class Members(Classes):
                     asked_of=None if exact or skip_own else owner,
                 )
 
-            if (stated_only and not stated_in(member.values)) or (
-                # ``self.name = x`` goes to the setter further up.
-                member.key is None
-                and _is_property(name, order[position:])
-            ):
+            if (
+                stated_only and not stated_in(member.values)
+            ) or _goes_to_setter(member, order[position:]):
                 continue
 
             meaning = self.meaning(member)
 
             if meaning.value is not None or meaning.target != member.key:
+                value = with_self(meaning.value, owner)
+
                 return Meaning(
-                    # It may be given another object from anywhere.
-                    loosened(with_self(meaning.value, owner)),
+                    value if exact and _is_class(first) else loosened(value),
                     meaning.target,
                 )
 
@@ -226,7 +264,7 @@ class Members(Classes):
             value
             for value in member.values
             # What is put in a property goes to its setter.
-            if isinstance(value, FunctionFacts) or not facts.is_property
+            if isinstance(value, FunctionFacts) or not _has_setter(facts)
         ]
 
         if not self._agree(functions):
@@ -356,8 +394,9 @@ class Members(Classes):
         if isinstance(value, ClassObject):
             return Instance(
                 value.of,
-                # A decorator may have put another class in its place.
-                exact=value.exact and not value.of.is_remade,
+                exact=value.exact
+                and value.by_name
+                and self._makes_its_own(value.of),
             )
 
         if isinstance(value, Function):
@@ -447,7 +486,7 @@ def is_replaced(
     ]
     first = variable.values[0] if variable.values else None
 
-    if isinstance(first, FunctionFacts) and first.is_property:
+    if _has_setter(first):
         # What is put in a property goes to its setter.
         return False
 
@@ -457,23 +496,47 @@ def is_replaced(
     ) and not all(_wraps(value, variable) for value in others)
 
 
-def _is_property(
-    name: str,
-    classes: Iterable[_Ancestor],
+def _is_class(
+    value: Term | None,
 ) -> bool:
-    """Whether the first of these classes with this name has a property."""
+    """Whether a member is a class written in the body of its class.
 
-    for facts in classes:
+    Any other field may be given another object from anywhere.
+    """
+
+    return isinstance(value, ClassFacts)
+
+
+def _has_setter(
+    value: Term | None,
+) -> bool:
+    """Whether this is a property, so that nothing can take its place."""
+
+    return (
+        isinstance(value, FunctionFacts)
+        and value.is_property
+        and not value.is_cached
+    )
+
+
+def _goes_to_setter(
+    variable: Variable,
+    above: Iterable[_Ancestor],
+) -> bool:
+    """Whether ``self.name = x`` is for a property of a class above."""
+
+    if variable.key is not None:
+        return False
+
+    for facts in above:
         if isinstance(facts, _Outside):
             return False
 
-        member = facts.members.get(name)
+        member = facts.members.get(variable.name)
 
         # Without a key it is only put on ``self`` there as well.
         if member is not None and member.key is not None:
-            first = member.values[0] if member.values else None
-
-            return isinstance(first, FunctionFacts) and first.is_property
+            return bool(member.values) and _has_setter(member.values[0])
 
     return False
 

@@ -1,11 +1,11 @@
 """Small questions about the tree of one Python file.
 
-What a statement binds, how a function is written, which names a file
-exports. Standard library only.
+What a statement binds, how a function is written, what may change a
+class. Standard library only.
 """
 
 import ast
-from collections.abc import Collection, Iterator, Sequence
+from collections.abc import Iterator, Sequence
 from typing import Literal
 
 FunctionNode = ast.FunctionDef | ast.AsyncFunctionDef
@@ -20,12 +20,8 @@ _PLAIN_CLASS_DECORATORS = frozenset(
     {"dataclass_transform", "final", "runtime_checkable", "total_ordering"},
 )
 
-_PLAIN_METACLASSES = frozenset({"ABCMeta", "type"})
-
-# Methods that change a list.
-_LIST_CHANGES = frozenset(
-    {"append", "clear", "extend", "insert", "pop", "remove"},
-)
+# Metaclasses that leave it to the class what calling it gives.
+PLAIN_METACLASSES = frozenset({"ABCMeta", "type"})
 
 
 def bound_names(
@@ -186,91 +182,9 @@ def is_remade(
         for item in node.decorator_list
     ) or any(
         item.arg == "metaclass"
-        and last_name(item.value) not in _PLAIN_METACLASSES
+        and last_name(item.value) not in PLAIN_METACLASSES
         for item in node.keywords
     )
-
-
-def exported_names(
-    tree: ast.Module,
-) -> frozenset[str] | None:
-    """The names in ``__all__``; None if there is none or it is built."""
-
-    names: set[str] | None = None
-    written: set[ast.expr] = set()
-
-    for node in tree.body:
-        targets = (
-            node.targets
-            if isinstance(node, ast.Assign)
-            else [node.target]
-            if isinstance(node, (ast.AnnAssign, ast.AugAssign))
-            else []
-        )
-
-        if not any(
-            isinstance(item, ast.Name) and item.id == "__all__"
-            for item in targets
-        ):
-            continue
-
-        value = getattr(node, "value", None)
-
-        if not isinstance(value, (ast.List, ast.Tuple)):
-            return None
-
-        if isinstance(node, ast.AugAssign) and names is None:
-            # It starts in another file.
-            return None
-
-        texts = [string_in(item) for item in value.elts]
-
-        if None in texts:
-            return None
-
-        kept = names if isinstance(node, ast.AugAssign) and names else set()
-        names = kept | {text for text in texts if text is not None}
-        written.update(targets)
-
-    if names is None or _is_changed(tree, "__all__", written):
-        return None
-
-    return frozenset(names)
-
-
-def _is_changed(
-    tree: ast.Module,
-    name: str,
-    known: Collection[ast.expr],
-) -> bool:
-    """Whether a list is changed anywhere but at these places."""
-
-    for node in ast.walk(tree):
-        if isinstance(node, ast.Name):
-            changed: ast.expr = node
-
-            if isinstance(node.ctx, ast.Load) or node in known:
-                continue
-
-        elif isinstance(node, ast.Attribute):
-            if node.attr not in _LIST_CHANGES:
-                continue
-
-            changed = node.value
-
-        elif isinstance(node, ast.Subscript):
-            if isinstance(node.ctx, ast.Load):
-                continue
-
-            changed = node.value
-
-        else:
-            continue
-
-        if isinstance(changed, ast.Name) and changed.id == name:
-            return True
-
-    return False
 
 
 def operands_of(

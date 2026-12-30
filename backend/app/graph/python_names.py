@@ -320,7 +320,9 @@ class Names(Variables):
                 ),
             )
 
-        if isinstance(term.function, Unbound) and function == UNKNOWN:
+        if isinstance(term.function, Unbound) and not self.is_starred(
+            term.function,
+        ):
             return Meaning(self._builtin(term.function.name, term.arguments))
 
         return UNKNOWN
@@ -348,7 +350,8 @@ class Names(Variables):
             )
 
         if name in _SAME_ITEMS:
-            return Several(self._element(arguments[0]))
+            # More may be put in it later.
+            return Several(loosened(self._element(arguments[0])))
 
         if name == "enumerate":
             return Several(Fixed((None, self._element(arguments[0]))))

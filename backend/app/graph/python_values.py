@@ -29,6 +29,10 @@ class ClassObject:
     of: ClassFacts
     # False for ``cls`` and ``type[X]``, which may be a class below it.
     exact: bool = True
+    # Reached by its own name. What a field, list or dict holds may have
+    # been replaced, in a class below as well, so calling that may give
+    # an object of a class below this one.
+    by_name: bool = True
 
 
 @dataclass(frozen=True, slots=True)
@@ -119,6 +123,9 @@ UNKNOWN = Meaning()
 # A distinct object: the value depends on itself (``x = x.parent``).
 CIRCULAR = Meaning()
 
+# Another one: an ``import *`` may have brought this name, or not.
+UNSURE = Meaning()
+
 
 def merged(
     one: Value | None,
@@ -160,6 +167,9 @@ def loosened(
 
     if isinstance(value, Instance):
         return Instance(value.of)
+
+    if isinstance(value, ClassObject):
+        return ClassObject(value.of, value.exact, by_name=False)
 
     if isinstance(value, Several):
         return Several(loosened(value.item))

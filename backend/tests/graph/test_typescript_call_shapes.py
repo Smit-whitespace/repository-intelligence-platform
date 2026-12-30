@@ -170,23 +170,15 @@ def test_a_call_that_means_the_same(
 
 
 def test_a_type_parameter_may_be_another_type() -> None:
-    def of(text: str) -> tuple[Parameter, ...]:
-        [item] = read_typescript("a.ts", text).definitions
+    old = "export function run<T extends A>(a: T, b?: B) {}\n"
+    same = "export function run<T extends A>(a: T) {}\n"
+    other = "export function run<T extends C>(a: T) {}\n"
+    calls = 'import { run } from "./a"\nrun(1)\n'
 
-        return item.parameters or ()
-
-    old = of("function f<T extends A>(a: T, b?: B) {}")
-
-    assert call_fits_by_place(
-        CallShape(1),
-        old,
-        of("function f<T extends A>(a: T) {}"),
-    )
-    assert not call_fits_by_place(
-        CallShape(1),
-        old,
-        of("function f<T extends C>(a: T) {}"),
-    )
+    assert listed(change_of(old, same, calls)) == []
+    assert listed(change_of(old, other, calls)) == [
+        ("run", 'no longer takes "b"', [2]),
+    ]
 
 
 @pytest.mark.parametrize("shape", [None, CallShape(1, has_star=True)])
@@ -340,7 +332,7 @@ def test_an_overloaded_method_above_can_not_be_told() -> None:
     impact = impact_of(
         {
             "src/base.ts": "export class A {\n  go(a: A): void\n"
-            "  go(a: A, b?: B) {}\n}\n",
+            "  go(a: A, b: B): void\n  go(a: A, b?: B) {}\n}\n",
             "src/a.ts": below.format("a: A, b?: B"),
             "src/b.ts": 'import { A } from "./base"\n'
             "function f(x: A) {\n  x.go(1)\n}\n",

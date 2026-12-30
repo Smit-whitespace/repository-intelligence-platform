@@ -84,6 +84,8 @@ class ClassFacts:
     """A class at the top level of a file."""
 
     base: Term | None
+    # Also when it is not known which one.
+    has_base: bool
     # By name, and whether the member is static.
     members: Mapping[tuple[str, bool], Member]
 

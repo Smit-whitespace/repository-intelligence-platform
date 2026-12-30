@@ -1,0 +1,399 @@
+"""Tests for whose TypeScript calls a new signature reaches."""
+
+import pytest
+
+from app.graph.call_change import change_for_callers
+from tests.graph.test_impact import impact_of
+from tests.graph.test_typescript_call_shapes import (
+    FUNCTION,
+    change_of,
+    listed,
+    parameters,
+)
+
+RUN = 'import { run } from "./a"\n'
+NEW = 'import { S, B } from "./a"\n'
+
+
+def overloads(*visible: str, inside: str = "x: any, y?: any") -> str:
+    return "".join(
+        [
+            *(f"export function run({item}): void\n" for item in visible),
+            FUNCTION.format(inside),
+        ],
+    )
+
+
+def in_class(text: str) -> str:
+    lines = text.replace("export function run", "go").splitlines()
+
+    return "\n".join(["export class S {", *lines, "}", ""])
+
+
+@pytest.mark.parametrize("is_method", [False, True])
+@pytest.mark.parametrize(
+    ("old", "new", "what", "lines"),
+    [
+        # The implementation, which no caller sees, stayed as it was.
+        (
+            overloads("x: string"),
+            overloads("x: string, y: number"),
+            'now requires "y"',
+            [2, 3],
+        ),
+        (
+            overloads("x: string", "x: number, y: string"),
+            overloads("x: string"),
+            'no longer takes "y"',
+            [2, 3],
+        ),
+        (
+            overloads("x: string", "x: number"),
+            overloads("x: string"),
+            "no longer has one of its signatures",
+            [2, 3],
+        ),
+        (
+            overloads("x: string", "x: number", "x: boolean"),
+            overloads("x: string", "x: Date"),
+            "no longer has one of its signatures",
+            [2, 3],
+        ),
+        (
+            overloads("x: string", "x: number, y: string"),
+            overloads("x: string", "y: string, x: number"),
+            "takes its arguments in a different order",
+            [2, 3],
+        ),
+        (
+            FUNCTION.format("x: any, y?: any"),
+            overloads("x: any"),
+            'no longer takes "y"',
+            [3],
+        ),
+        (
+            overloads("x: any, y?: any"),
+            FUNCTION.format("x: any"),
+            'no longer takes "y"',
+            [3],
+        ),
+    ],
+)
+def test_only_the_visible_signatures_count(
+    old: str,
+    new: str,
+    what: str,
+    lines: list[int],
+    is_method: bool,
+) -> None:
+    calls = 'run("s")\nrun(1, "s")\n'
+
+    if is_method:
+        impact = change_of(
+            in_class(old),
+            in_class(new),
+            NEW + calls.replace("run", "new S().go"),
+        )
+
+        assert listed(impact) == [("S.go", what, lines)]
+
+    else:
+        impact = change_of(old, new, RUN + calls)
+
+        assert listed(impact) == [("run", what, lines)]
+
+
+@pytest.mark.parametrize(
+    ("old", "new"),
+    [
+        # Only what callers don't see.
+        (
+            overloads("x: string", inside="x: any"),
+            overloads("x: string", inside="z: any, y?: any"),
+        ),
+        # One more, an order of their own, a wider one, new names.
+        (overloads("x: string"), overloads("x: number", "x: string")),
+        (
+            overloads("x: string", "x: number"),
+            overloads("x: number", "x: string"),
+        ),
+        (
+            overloads("x: string", "x: string, y?: number"),
+            overloads("x: string, y?: number"),
+        ),
+        (
+            overloads("x: string", "x: number"),
+            overloads("a: string", "b: number"),
+        ),
+        (FUNCTION.format("x: any"), overloads("x: any", "x: any, y: any")),
+    ],
+)
+def test_overloads_that_still_suit_every_caller(old: str, new: str) -> None:
+    impact = change_of(old, new, RUN + 'run("s")\n')
+
+    assert listed(impact) == []
+
+
+def test_signatures_without_an_implementation_are_all_visible() -> None:
+    first = "export declare function run(x: string): void\n"
+    second = "export declare function run(x: string, y: number): void\n"
+
+    impact = change_of(first + second, second, RUN + 'run("s")\n')
+
+    assert [name for name, _, _ in listed(impact)] == ["run"]
+
+
+@pytest.mark.parametrize(
+    ("old", "new", "call"),
+    [
+        ("<T>(x?: T, y?: number)", "(x?: string)", "run<string>()"),
+        ("<T>(y?: number)", "<T, U>()", "run<string>()"),
+        ("(this: A, x: number, y?: B)", "(this: B, x: number)", "run(1)"),
+        ("(x: number, y?: B)", "(this: B, x: number)", "run(1)"),
+        ('(x: "a  b", y?: B)', '(x: "a b")', 'run("a  b")'),
+        ("(x: `a  ${B}`, y?: B)", "(x: `a ${B}`)", 'run("a  b")'),
+    ],
+)
+def test_what_a_call_can_not_show(old: str, new: str, call: str) -> None:
+    impact = change_of(
+        f"export function run{old} {{}}\n",
+        f"export function run{new} {{}}\n",
+        f"{RUN}{call}\n",
+    )
+
+    assert [lines for _, _, lines in listed(impact)] == [[2]]
+
+
+@pytest.mark.parametrize(
+    ("old", "new"),
+    [
+        ("(this: A, x: number, y?: B)", "(this:  A, x: number)"),
+        ("<T  extends A>(x: T, y?: B)", "<T extends A>(x: T)"),
+        ('(x: "a  b" |\n  "c", y?: B)', '(x: "a  b" | "c")'),
+    ],
+)
+def test_the_same_types_written_with_other_spaces(old: str, new: str) -> None:
+    impact = change_of(
+        f"export function run{old} {{}}\n",
+        f"export function run{new} {{}}\n",
+        f"{RUN}run(1)\n",
+    )
+
+    assert listed(impact) == []
+
+
+def test_the_type_parameters_of_a_class_are_those_of_its_constructor() -> None:
+    impact = change_of(
+        "export class S<T> { constructor(x?: T, y?: B) {} }\n",
+        "export class S { constructor(x?: string) {} }\n",
+        f"{NEW}new S<string>()\n",
+    )
+
+    assert [lines for _, _, lines in listed(impact)] == [[2]]
+
+
+@pytest.mark.parametrize(
+    ("old", "new", "change"),
+    [
+        ("id: string", "options: { id: string }", 'now requires "options"'),
+        ("id?: string", "options?: Options", 'no longer takes "id"'),
+        ("a: A, b: B", "a: A, c: C", 'now requires "c"'),
+        ("b: B, h: H", "e: H, k: B", 'now requires "e"'),
+        ("...a: A[]", "...b: B[]", 'no longer takes "...a"'),
+        # A rename: the same type, or one that isn't stated.
+        ("id: string", "key: string", None),
+        ("id", "key: string", None),
+        ("id: string", "key", None),
+        ("id = 1", "key?: string", None),
+        ("id = 1", 'key = "a"', None),
+        ("...a: A[]", "...b: A[]", None),
+        # The type alone is not looked at.
+        ("id: string", "id: number", None),
+        ("...a: A[]", "...a: B[]", None),
+    ],
+)
+def test_a_new_name_with_a_new_type_is_another_parameter(
+    old: str,
+    new: str,
+    change: str | None,
+) -> None:
+    assert (
+        change_for_callers(parameters(old), parameters(new), "typescript")
+        == change
+    )
+
+
+def test_calls_that_give_a_replaced_parameter_are_listed() -> None:
+    impact = change_of(
+        FUNCTION.format("a: A, id?: string"),
+        FUNCTION.format("a: A, options?: { id: string }"),
+        f'{RUN}run(1)\nrun(1, "s")\n',
+    )
+
+    assert listed(impact) == [("run", 'no longer takes "id"', [3])]
+
+
+def test_an_override_may_state_its_types_in_its_own_words() -> None:
+    impact = impact_of(
+        {
+            "src/a.ts": "export class S<T> { go(item: T, y?: B) {} }\n",
+            "src/b.ts": 'import { S } from "./a"\n'
+            "export class U extends S<User> { go(user: User) {} }\n",
+        },
+        {"src/a.ts": "export class S<T> { go(item: T) {} }\n"},
+    )
+
+    assert listed(impact) == []
+
+
+CLASS = "export class S {{ {} }}\n"
+BELOW = CLASS + "export class B extends S {{}}\n"
+
+
+@pytest.mark.parametrize(
+    ("old", "new", "what", "lines"),
+    [
+        ("", "constructor(x: number) {}", 'now requires "x"', [2, 4]),
+        ("", "constructor(x?: number) {}", None, []),
+        ("", "constructor() {}", None, []),
+        ("constructor(x?: number) {}", "", 'no longer takes "x"', [3, 5]),
+        ("constructor() {}", "", None, []),
+    ],
+)
+def test_a_constructor_that_appears_or_goes(
+    old: str,
+    new: str,
+    what: str | None,
+    lines: list[int],
+) -> None:
+    calls = "new S()\nnew S(1)\nnew B()\nnew B(1)\n"
+
+    if not old:
+        # Without a constructor, a value was wrong before as well.
+        calls = calls.replace("(1)", ".x")
+
+    impact = change_of(BELOW.format(old), BELOW.format(new), NEW + calls)
+
+    assert listed(impact) == (
+        [] if what is None else [("S.constructor", what, lines)]
+    )
+
+
+BASE = "export class A { constructor(x: number, y?: number) {} }\n"
+
+
+@pytest.mark.parametrize("is_other_file", [False, True])
+@pytest.mark.parametrize(
+    ("old", "new", "what", "lines"),
+    [
+        ("", "constructor(x: number) {}", 'no longer takes "y"', [3]),
+        ("", "constructor(x: number, y?: number) {}", None, []),
+        ("constructor(x: number, y?: number) {}", "", None, []),
+        ("constructor() {}", "", 'now requires "x"', [2, 3]),
+        (
+            "",
+            "constructor(x: string, y?: number) {}",
+            "has a constructor with other types now",
+            [2, 3],
+        ),
+    ],
+)
+def test_a_constructor_in_place_of_an_inherited_one(
+    old: str,
+    new: str,
+    what: str | None,
+    lines: list[int],
+    is_other_file: bool,
+) -> None:
+    text = "export class S extends A {{ {} }}\n"
+    before = {"src/b.ts": f"{NEW}new S(1)\nnew S(1, 2)\n"}
+
+    if is_other_file:
+        before["src/base.ts"] = BASE
+        text = 'import {{ A }} from "./base"\n' + text
+
+    else:
+        text = BASE.replace("{", "{{").replace("}", "}}") + text
+
+    impact = impact_of(
+        {**before, "src/a.ts": text.format(old)},
+        {"src/a.ts": text.format(new)},
+    )
+
+    assert listed(impact) == (
+        [] if what is None else [("S.constructor", what, lines)]
+    )
+
+
+@pytest.mark.parametrize("base", ["External", "mixin(S)"])
+def test_a_constructor_in_place_of_an_unknown_one(base: str) -> None:
+    text = f"export class S extends {base} {{{{ {{}} }}}}\n"
+    without = text.format("")
+    own = text.format("constructor(x?: number) {}")
+    calls = f"{NEW}new S()\nnew S(1)\n"
+
+    assert listed(change_of(without, own, calls)) == [
+        ("S.constructor", "has a constructor of its own now", [2, 3]),
+    ]
+    assert listed(change_of(own, without, calls)) == [
+        ("S.constructor", "no longer has a constructor of its own", [2, 3]),
+    ]
+
+
+def test_super_and_elements_when_a_constructor_goes() -> None:
+    impact = impact_of(
+        {
+            "src/a.tsx": CLASS.format("constructor(x?: number) {}"),
+            "src/b.tsx": 'import { S } from "./a"\n'
+            "class C extends S {\n"
+            "  constructor() {\n"
+            "    super(1)\n"
+            "  }\n"
+            "}\n"
+            "class D extends S {\n"
+            "  constructor() {\n"
+            "    super()\n"
+            "  }\n"
+            "}\n"
+            "new C(1)\n"
+            "const x = <S />\n"
+            "new S(); new S(1)\n",
+        },
+        {"src/a.tsx": CLASS.format("")},
+    )
+
+    assert listed(impact) == [
+        ("S.constructor", 'no longer takes "x"', [4, 14]),
+    ]
+
+
+def test_a_base_that_changed_in_the_same_change() -> None:
+    impact = impact_of(
+        {
+            "src/base.ts": BASE,
+            "src/a.ts": 'import { A } from "./base"\n'
+            "export class S extends A {}\n",
+            "src/b.ts": f"{NEW}new S(1)\nnew S(1, 2)\n",
+        },
+        {
+            "src/base.ts": "export class A {}\n",
+            "src/a.ts": 'import { A } from "./base"\n'
+            "export class S extends A { constructor(x: number) {} }\n",
+        },
+    )
+
+    # Until now, S had the constructor that its base had until now.
+    assert listed(impact) == [("S.constructor", 'no longer takes "y"', [3])]
+
+
+def test_a_python_method_called_constructor_is_an_ordinary_one() -> None:
+    text = "class S:\n    x = 1\n{}"
+    impact = impact_of(
+        {
+            "app/a.py": text.format(""),
+            "app/b.py": "from app.a import S\nS()\n",
+        },
+        {"app/a.py": text.format("    def constructor(self, x): ...\n")},
+    )
+
+    assert listed(impact) == []

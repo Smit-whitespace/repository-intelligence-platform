@@ -40,11 +40,15 @@ def change_for_callers(
     old: Parameters,
     new: Parameters,
     language: Literal["python", "typescript"],
+    *,
+    is_override: bool = False,
 ) -> str | None:
     """``call_change``, by what a caller in this language can see.
 
     A TypeScript caller never writes a parameter's name, so a new name in
     the same place is no change, and ``...rest`` takes all that follows.
+    With another type as well it is another parameter, but not in an
+    override, which may state its types in its own words.
     """
 
     if language == "python":
@@ -56,10 +60,18 @@ def change_for_callers(
     )
     seen = tuple(
         item
-        for index, item in enumerate(_with_new_names(old, new, every=True))
+        for index, item in enumerate(
+            _with_new_names(old, new, every=True, by_type=not is_override),
+        )
         if rest is None or index < rest or item.kind == "args"
     )
-    change = call_change(seen, new)
+    # A new name alone is never told: no caller writes it.
+    change = (
+        _required(seen, new)
+        or _missing(seen, new)
+        or (None if is_override else _replaced_rest(old, new))
+        or _moved(seen, new)
+    )
 
     return None if change is None else change.replace('"*', '"...')
 
@@ -169,6 +181,49 @@ def taken_by_rest(
     return None
 
 
+def same_types(
+    old: Parameters,
+    new: Parameters,
+) -> bool:
+    """Whether each place states the type it had."""
+
+    return all(
+        (after := _at(new, index)) is not None
+        and before.stated_type == after.stated_type
+        for index, before in enumerate(old)
+    )
+
+
+def _states_another_type(
+    old: Parameter,
+    new: Parameter,
+) -> bool:
+    """Whether both state a type, not only a default, and not the same."""
+
+    return (
+        old.stated_type != new.stated_type
+        and old.stated_type.startswith(":")
+        and new.stated_type.startswith(":")
+    )
+
+
+def _replaced_rest(
+    old: Parameters,
+    new: Parameters,
+) -> str | None:
+    """Another ``...rest`` in the place of the old one."""
+
+    for before, after in zip(old, new, strict=False):
+        if (
+            before.kind == after.kind == "args"
+            and before.name != after.name
+            and _states_another_type(before, after)
+        ):
+            return f'no longer takes "*{before.name}"'
+
+    return None
+
+
 def _only_names_changed(
     old: Parameters,
     new: Parameters,
@@ -244,11 +299,12 @@ def _with_new_names(
     new: Parameters,
     *,
     every: bool,
+    by_type: bool = False,
 ) -> Parameters:
     """The old parameters, by the name that is now in the same place.
 
     Of those that no caller can name: ``every`` one, or the positional
-    only ones.
+    only ones. With ``by_type`` not if they state another type.
     """
 
     names = {item.name for item in new}
@@ -261,6 +317,7 @@ def _with_new_names(
         and new[index].kind == item.kind
         and item.name not in names
         and new[index].name not in old_names
+        and not (by_type and _states_another_type(item, new[index]))
         else item
         for index, item in enumerate(old)
     )

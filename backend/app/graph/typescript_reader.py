@@ -51,6 +51,11 @@ _METHODS = {
     "method_signature",
     "abstract_method_signature",
 }
+_SIGNATURES = {
+    "function_signature",
+    "method_signature",
+    "abstract_method_signature",
+}
 _VARIABLES = {
     "lexical_declaration",
     "variable_declaration",
@@ -59,6 +64,9 @@ _VARIABLES = {
 # ``<Name`` or ``<>``, and the same for the end of an element.
 _OPENING_TAG = re.compile(rb"<([\w.:$-]+|(?=>))")
 _CLOSING_TAG = re.compile(rb"</\s*([\w.:$-]*)")
+_QUOTE = re.compile(rb"[\"'`]")
+# Code in which every space counts.
+_WITH_SPACES = {"string", "template_string", "template_literal_type"}
 # What may stand between ``import`` or ``export`` and the module's name.
 _CLAUSE_WORDS = {"{", "}", ",", "*", "=", "("}
 
@@ -332,6 +340,11 @@ class _Declarations:
                     function,
                     owner=class_name,
                     first=first,
+                    generic=(
+                        node.child_by_field_name("type_parameters")
+                        if name == "constructor"
+                        else None
+                    ),
                 )
 
             first = None
@@ -376,7 +389,10 @@ class _Declarations:
         *,
         owner: str | None = None,
         first: "Node | None" = None,
+        generic: "Node | None" = None,
     ) -> None:
+        """``generic`` has type parameters that are not the function's."""
+
         self.definitions.append(
             Definition(
                 name=name,
@@ -389,6 +405,12 @@ class _Declarations:
                 ),
                 is_async=function is not None
                 and any(child.type == "async" for child in function.children),
+                other_types=(
+                    ""
+                    if function is None
+                    else _in_one_line(generic) + _other_types(function)
+                ),
+                has_body=function is None or function.type not in _SIGNATURES,
             ),
         )
 
@@ -419,9 +441,6 @@ def _parameters(
         return (Parameter(text_of(only), "positional", True),)
 
     listed = function.child_by_field_name("parameters")
-    # ``<T extends A>`` is a part of the type that uses T.
-    generic = _in_one_line(function.child_by_field_name("type_parameters"))
-
     result: list[Parameter] = []
 
     for node in listed.named_children if listed is not None else []:
@@ -447,23 +466,71 @@ def _parameters(
                 required=not is_rest
                 and node.type == "required_parameter"
                 and node.child_by_field_name("value") is None,
-                stated_type=generic
-                + _in_one_line(
-                    node.child_by_field_name("type")
-                    or node.child_by_field_name("value"),
-                ),
+                stated_type=_stated_type(node),
             ),
         )
 
     return tuple(result)
 
 
+def _stated_type(
+    parameter: "Node",
+) -> str:
+    stated = parameter.child_by_field_name("type")
+
+    if stated is not None:
+        return _in_one_line(stated)
+
+    value = parameter.child_by_field_name("value")
+
+    return "" if value is None else f"= {_in_one_line(value)}"
+
+
+def _other_types(
+    function: "Node",
+) -> str:
+    """The type parameters, and what ``this`` has to be."""
+
+    generic = _in_one_line(function.child_by_field_name("type_parameters"))
+    listed = function.child_by_field_name("parameters")
+
+    for node in listed.named_children if listed is not None else []:
+        pattern = node.child_by_field_name("pattern")
+
+        if pattern is not None:
+            # Only the first can be ``this``.
+            return (
+                f"{generic} this{_stated_type(node)}"
+                if pattern.type == "this"
+                else generic
+            )
+
+    return generic
+
+
 def _in_one_line(
     node: "Node | None",
 ) -> str:
+    """The code of a node; only spaces in its strings count."""
+
     text = b"" if node is None else node.text or b""
 
-    return " ".join(text.decode("utf-8").split())
+    if node is None or _QUOTE.search(text) is None:
+        return b" ".join(text.split()).decode("utf-8")
+
+    parts: list[bytes] = []
+    waiting = [node]
+
+    while waiting:
+        item = waiting.pop()
+
+        if item.type in _WITH_SPACES or not item.children:
+            parts.append(item.text or b"")
+
+        else:
+            waiting.extend(reversed(item.children))
+
+    return b" ".join(parts).decode("utf-8")
 
 
 def _specifiers(

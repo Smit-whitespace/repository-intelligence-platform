@@ -16,8 +16,8 @@ class Parameter:
     required: bool
     # Before ``/``: a Python caller can't use its name.
     is_positional_only: bool = False
-    # TypeScript: the type as it is written, or a default that gives it.
-    # It is only good for telling whether it changed.
+    # TypeScript: ``: string``, as it is written, or the default that gives
+    # the type, ``= 1``. It is only good for telling whether it changed.
     stated_type: str = field(default="", compare=False)
 
 
@@ -33,6 +33,11 @@ class Definition:
     is_async: bool = False
     # "@router.post" for a decorator written as obj.name(...)
     called_by: str | None = None
+    # TypeScript: the type parameters and the type of ``this``, which no
+    # parameter shows. Like ``Parameter.stated_type``.
+    other_types: str = field(default="", compare=False)
+    # TypeScript: False for ``function f(): void;``, a signature only.
+    has_body: bool = field(default=True, compare=False)
 
 
 @dataclass(frozen=True)

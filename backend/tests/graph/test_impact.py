@@ -1326,10 +1326,12 @@ GUARDED = "try:\n    from app.t import count\nexcept ImportError:\n    count = N
 @pytest.mark.parametrize(
     ("rest", "lines"),
     [
-        ("import app.t\n\ncount(1)\napp.t.count(1)\n", [8]),
-        ("import app.t\n\ncount(1)\napp.t.other(1)\n", []),
-        ("from app import t\n\nt.count(1)\n", [7]),
-        ("\ndef f():\n    from app.t import count\n    count(1)\n", [7]),
+        ("import app.t\n\ncount = app.t.count(1)  # count\n", [2]),
+        ("import app.t\n", [2]),
+        ("from app import t\n\nt.count(1)\n", [2]),
+        ("\ndef f():\n    from app.t import count\n    count(1)\n", [2]),
+        ("from app.front import count as c\nc(1)\n", [2]),
+        ("from app.t import other\n\ncount(1)\n", []),
         ("\nalias = count\nalias(1)\n", []),
     ],
 )
@@ -1337,9 +1339,12 @@ def test_a_guarded_import_beside_another_one(
     rest: str,
     lines: list[int],
 ) -> None:
+    """If any import of it is broken, the guarded ones say nothing."""
+
     impact = impact_of(
         {
             "app/__init__.py": "",
+            "app/front.py": "from app.t import count\n",
             "app/t.py": "def count(n): ...\ndef other(n): ...\n",
             "app/user.py": GUARDED + rest,
         },
@@ -1347,7 +1352,10 @@ def test_a_guarded_import_beside_another_one(
     )
 
     assert [
-        place.line for item in impact.items for place in item.places
+        place.line
+        for item in impact.items
+        for place in item.places
+        if place.path == "app/user.py"
     ] == lines
 
 
@@ -1361,4 +1369,57 @@ def test_a_guarded_import_of_a_file_that_is_gone_beside_another_one() -> None:
         {"app/t.py": None},
     )
 
-    assert shown(impact.items) == [("t.py", "was removed", ["app/user.py:5"])]
+    assert shown(impact.items) == [("count", "was removed", ["app/user.py:2"])]
+
+
+@pytest.mark.parametrize(
+    ("user", "new", "lines"),
+    [
+        ("import app.t\n{}app.t.count(1)", "def other(): ...\n", [6]),
+        ("from app import t\n{}t.count(1)", "def other(): ...\n", [6]),
+        ("import app.t as z\n{}z.count(1)", "def other(): ...\n", [6]),
+        ("import app.t as z\n{}z.count(1)", None, []),
+        ("from app.front import count\n{}count(1)", "def other(): ...\n", []),
+        ("from app.front import count\n{}count(1)", None, []),
+        ("from app.t import Foo\n{}Foo().m()", "class Foo: ...\n", [6]),
+    ],
+)
+def test_a_guarded_import_that_works_or_fails(
+    user: str,
+    new: str | None,
+    lines: list[int],
+) -> None:
+    before = {
+        "app/__init__.py": "",
+        "app/front.py": "from app.t import count\n",
+        "app/t.py": (
+            "def count(n): ...\nclass Foo:\n    def m(self): ...\n"
+        ),
+        "app/user.py": (
+            "try:\n    " + user.format("except ImportError:\n    x = 1\n\n")
+        ),
+    }
+    impact = impact_of(before, {"app/t.py": new})
+
+    assert [
+        place.line
+        for item in impact.items
+        for place in item.places
+        if place.path == "app/user.py"
+    ] == lines
+
+
+@pytest.mark.parametrize(("new", "listed"), [("x = 1\n", True), (None, False)])
+def test_a_guard_for_a_missing_module_alone(
+    new: str | None,
+    listed: bool,
+) -> None:
+    impact = impact_of(
+        {
+            "app/t.py": "def count(n): ...\n",
+            "app/user.py": GUARDED.replace("ImportE", "ModuleNotFoundE"),
+        },
+        {"app/t.py": new},
+    )
+
+    assert bool(impact.items) is listed

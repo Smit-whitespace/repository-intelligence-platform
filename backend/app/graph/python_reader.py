@@ -15,6 +15,7 @@ from app.graph.python_nodes import bound_names, last_name
 from app.graph.syntax import (
     Definition,
     FileSyntax,
+    ImportFailure,
     ImportRef,
     Parameter,
     Unreadable,
@@ -26,6 +27,12 @@ _TOO_DEEP = "this file is too deeply nested to read"
 _PARSE_LOCK = threading.Lock()
 
 _FUNCTIONS = (ast.FunctionDef, ast.AsyncFunctionDef)
+# Which errors, named in a handler, take a failed import.
+_TAKES_IMPORT_ERRORS: dict[ImportFailure, frozenset[str]] = {
+    "file": frozenset({"ImportError", "ModuleNotFoundError"}),
+    "name": frozenset({"ImportError"}),
+}
+_TAKE_ALL = frozenset({"Exception", "BaseException"})
 _LOOKED_AT = (
     ast.AsyncWith,
     ast.Call,
@@ -224,35 +231,11 @@ def _collect_definitions(
             )
 
         elif isinstance(node, ast.ClassDef):
-            qualified_name = f"{prefix}{node.name}"
-
-            definitions.append(
-                Definition(
-                    name=node.name,
-                    qualified_name=qualified_name,
-                    kind="class",
-                    line=_first_line(node),
-                    end_line=node.end_lineno or node.lineno,
-                    parameters=None,
-                    called_by=_called_by(node),
-                ),
-            )
-
-            stack.append((iter(node.body), f"{qualified_name}.", True))
+            definitions.append(_class_definition(node, prefix))
+            stack.append((iter(node.body), f"{prefix}{node.name}.", True))
 
         elif isinstance(node, _FUNCTIONS):
-            definitions.append(
-                Definition(
-                    name=node.name,
-                    qualified_name=f"{prefix}{node.name}",
-                    kind="method" if in_class else "function",
-                    line=_first_line(node),
-                    end_line=node.end_lineno or node.lineno,
-                    parameters=_parameters(node, in_class),
-                    is_async=isinstance(node, ast.AsyncFunctionDef),
-                    called_by=_called_by(node),
-                ),
-            )
+            definitions.append(_function_definition(node, prefix, in_class))
 
         elif not prefix:
             definitions.extend(
@@ -268,6 +251,38 @@ def _collect_definitions(
             )
 
     return definitions
+
+
+def _class_definition(
+    node: ast.ClassDef,
+    prefix: str,
+) -> Definition:
+    return Definition(
+        name=node.name,
+        qualified_name=f"{prefix}{node.name}",
+        kind="class",
+        line=_first_line(node),
+        end_line=node.end_lineno or node.lineno,
+        parameters=None,
+        called_by=_called_by(node),
+    )
+
+
+def _function_definition(
+    node: ast.FunctionDef | ast.AsyncFunctionDef,
+    prefix: str,
+    in_class: bool,
+) -> Definition:
+    return Definition(
+        name=node.name,
+        qualified_name=f"{prefix}{node.name}",
+        kind="method" if in_class else "function",
+        line=_first_line(node),
+        end_line=node.end_lineno or node.lineno,
+        parameters=_parameters(node, in_class),
+        is_async=isinstance(node, ast.AsyncFunctionDef),
+        called_by=_called_by(node),
+    )
 
 
 def _value_names(
@@ -464,7 +479,7 @@ def _collect_imports(
                     alias=alias.asname,
                     line=alias.lineno,
                     end_line=end_line or alias.lineno,
-                    may_fail=node in may_fail,
+                    may_fail=frozenset(may_fail.get(node, ())),
                 )
                 for alias in node.names
             )
@@ -478,7 +493,7 @@ def _collect_imports(
                     alias=alias.asname,
                     line=alias.lineno,
                     end_line=end_line or alias.lineno,
-                    may_fail=node in may_fail,
+                    may_fail=frozenset(may_fail.get(node, ())),
                 )
                 for alias in node.names
             )
@@ -495,7 +510,7 @@ def _collect_imports(
                         alias=None,
                         line=node.lineno,
                         end_line=end_line or node.lineno,
-                        may_fail=node in may_fail,
+                        may_fail=frozenset(may_fail.get(node, ())),
                     ),
                 )
 
@@ -508,56 +523,91 @@ def _collect_imports(
 
 def _imports_that_may_fail(
     nodes: Sequence[ast.AST],
-) -> set[ast.AST]:
+) -> dict[ast.AST, set[ImportFailure]]:
     """What is under ``except ImportError`` or ``suppress(ImportError)``.
 
-    Only if the code goes on after it. A wider ``except Exception`` is
-    there for other errors, and a handler that raises tells of this one.
+    With the failures after which the code goes on. A handler that raises
+    tells of the error, and a wider ``except Exception`` is there for
+    other ones. What an inner block takes never gets to the outer one.
     """
 
-    stack: list[ast.AST] = []
+    found: dict[ast.AST, set[ImportFailure]] = {}
 
-    for node in nodes:
-        if (
-            isinstance(node, (ast.Try, ast.TryStar))
-            and _goes_on_without(node.handlers)
-        ) or (
-            isinstance(node, (ast.With, ast.AsyncWith))
-            and any(
-                isinstance(item.context_expr, ast.Call)
-                and last_name(item.context_expr) == "suppress"
-                and any(map(_catches_imports, item.context_expr.args))
-                for item in node.items
-            )
-        ):
-            stack.extend(node.body)
+    # Outer blocks come before those inside them.
+    for block in nodes:
+        if isinstance(block, (ast.Try, ast.TryStar)):
+            taken = {
+                failure: _goes_on_after(failure, block.handlers)
+                for failure in _TAKES_IMPORT_ERRORS
+            }
 
-    found: set[ast.AST] = set()
+        elif isinstance(block, (ast.With, ast.AsyncWith)):
+            taken = {
+                failure: _is_suppressed(failure, block)
+                for failure in _TAKES_IMPORT_ERRORS
+            }
 
-    while stack:
-        node = stack.pop()
+        else:
+            continue
 
-        # A function's body runs later.
-        if node not in found and not isinstance(
-            node,
-            (*_FUNCTIONS, ast.Lambda),
-        ):
-            found.add(node)
+        if not any(goes_on is not None for goes_on in taken.values()):
+            continue
+
+        stack: list[ast.AST] = [*block.body]
+
+        while stack:
+            node = stack.pop()
+
+            # A function's body runs later.
+            if isinstance(node, (*_FUNCTIONS, ast.Lambda)):
+                continue
+
             stack.extend(ast.iter_child_nodes(node))
+
+            for failure, goes_on in taken.items():
+                if goes_on:
+                    found.setdefault(node, set()).add(failure)
+
+                elif goes_on is not None and node in found:
+                    found[node].discard(failure)
 
     return found
 
 
-def _goes_on_without(
+def _goes_on_after(
+    failure: ImportFailure,
     handlers: Sequence[ast.ExceptHandler],
-) -> bool:
-    caught = [
-        handler
-        for handler in handlers
-        if handler.type is not None and _catches_imports(handler.type)
-    ]
+) -> bool | None:
+    """What the first handler that takes it does; None if none does."""
 
-    return bool(caught) and not any(map(_raises, caught))
+    for handler in handlers:
+        names = _caught_names(handler.type)
+
+        if not names.isdisjoint(_TAKES_IMPORT_ERRORS[failure] | _TAKE_ALL):
+            return not _raises(handler) and not names.isdisjoint(
+                _TAKES_IMPORT_ERRORS[failure],
+            )
+
+    return None
+
+
+def _is_suppressed(
+    failure: ImportFailure,
+    block: ast.With | ast.AsyncWith,
+) -> bool | None:
+    names = {
+        name
+        for item in block.items
+        if isinstance(item.context_expr, ast.Call)
+        and last_name(item.context_expr) == "suppress"
+        for argument in item.context_expr.args
+        for name in _caught_names(argument)
+    }
+
+    if not names.isdisjoint(_TAKES_IMPORT_ERRORS[failure]):
+        return True
+
+    return None if names.isdisjoint(_TAKE_ALL) else False
 
 
 def _raises(
@@ -577,15 +627,17 @@ def _raises(
     return False
 
 
-def _catches_imports(
-    caught: ast.expr,
-) -> bool:
+def _caught_names(
+    caught: ast.expr | None,
+) -> set[str]:
+    """The last names of the errors; a bare ``except`` takes all."""
+
+    if caught is None:
+        return {"BaseException"}
+
     types = caught.elts if isinstance(caught, ast.Tuple) else [caught]
 
-    return any(
-        last_name(item) in {"ImportError", "ModuleNotFoundError"}
-        for item in types
-    )
+    return {name for item in types if (name := last_name(item)) is not None}
 
 
 def _dynamic_module(

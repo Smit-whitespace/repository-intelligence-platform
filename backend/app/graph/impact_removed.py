@@ -23,7 +23,7 @@ from collections.abc import Collection, Iterator, Mapping
 from dataclasses import dataclass, replace
 
 from app.graph.edges import ImportEdge
-from app.graph.impact_guarded import without_guarded
+from app.graph.guards import Guards, Version
 from app.graph.impact_project import (
     Affected,
     Edges,
@@ -42,6 +42,16 @@ from app.graph.syntax import Definition, FileSyntax
 from app.graph.uses import DefinitionKey, Use
 
 _REMOVED = "was removed"
+
+
+@dataclass(frozen=True)
+class _Change:
+    """A changed file, before and now."""
+
+    path: str
+    at: str
+    old: FileSyntax
+    new: FileSyntax | None
 
 
 @dataclass(frozen=True)
@@ -64,10 +74,12 @@ def removed_and_used(
     project: Project,
 ) -> list[Affected]:
     edges = Edges(project)
+    changes = _changes(project)
+    guards = _guards(project, changes)
     found: list[Affected] = []
 
-    for group in _groups(_lost_files(project, edges)):
-        search = _Search(project, group, edges)
+    for group in _groups(_lost_files(project, changes, edges, guards)):
+        search = _Search(project, group, edges, guards)
 
         for file in group:
             found.extend(search.affected(file))
@@ -131,11 +143,12 @@ def _can_share(
     )
 
 
-def _lost_files(
+def _changes(
     project: Project,
-    edges: Edges,
-) -> list[_Lost]:
-    there: list[tuple[str, str, FileSyntax, FileSyntax | None]] = []
+) -> list[_Change]:
+    """The files that could be read, each with its place now."""
+
+    found: list[_Change] = []
 
     for file in project.changed:
         path = file.old_path
@@ -153,23 +166,52 @@ def _lost_files(
 
         # Otherwise the file is there, but could not be read.
         if new is not None or at not in project.now.paths:
-            there.append((path, at, old, new))
+            found.append(_Change(path, at, old, new))
 
+    return found
+
+
+def _guards(
+    project: Project,
+    changes: list[_Change],
+) -> Guards:
+    old = {item.at: replace(item.old, path=item.at) for item in changes}
+
+    return Guards(
+        before=Version(
+            project.now.paths.union(old),
+            lambda path: old.get(path) or project.syntax(path),
+        ),
+        now=Version(project.now.paths, project.syntax),
+    )
+
+
+def _lost_files(
+    project: Project,
+    changes: list[_Change],
+    edges: Edges,
+    guards: Guards,
+) -> list[_Lost]:
     # Without its old text, no import leads to a file that is gone.
     edges_before = Edges(
         project,
-        {at: replace(old, path=at) for _, at, old, new in there if new is None},
+        {
+            item.at: replace(item.old, path=item.at)
+            for item in changes
+            if item.new is None
+        },
     )
     found: list[_Lost] = []
 
-    for path, at, old, new in there:
+    for change in changes:
+        path, at, old, new = change.path, change.at, change.old, change.new
         definitions = tuple(
             item
             for item in removed_definitions(old, new)
             if _can_be_told(project, at, old, item)
         )
         # Of a file that is gone, every import is looked at anyway.
-        dropped = {} if new is None else _dropped(project, at, old, new, edges)
+        dropped = {} if new is None else _dropped(project, change, new, edges, guards)
 
         if new is None or definitions or dropped:
             names = frozenset(dropped).union(
@@ -257,20 +299,21 @@ def _can_be_told(
 
 def _dropped(
     project: Project,
-    at: str,
-    old: FileSyntax,
+    change: _Change,
     new: FileSyntax,
     edges: Edges,
+    guards: Guards,
 ) -> dict[str, tuple[Use, ...]]:
     """Names a file no longer passes on, with the imports of them."""
 
-    names = dropped_names(old, new)
+    at = change.at
+    names = dropped_names(change.old, new)
 
     if not names:
         return {}
 
     has_star = "*" in names
-    before = Edges(project, {at: replace(old, path=at)})
+    before = Edges(project, {at: replace(change.old, path=at)})
     found: dict[str, list[Use]] = {}
 
     for path in sorted(project.index):
@@ -282,16 +325,18 @@ def _dropped(
                 or name is None
                 # It does not say what it is for.
                 or name == "*"
-                or project.is_allowed_to_fail(path, edge.line)
             ):
                 continue
 
-            if name in names or (
-                has_star
-                and not offers(new, name)
-                # The star led to a file that has it.
-                and before.targets(edge) - edges.targets(edge)
-            ):
+            if (
+                name in names
+                or (
+                    has_star
+                    and not offers(new, name)
+                    # The star led to a file that has it.
+                    and before.targets(edge) - edges.targets(edge)
+                )
+            ) and not guards.goes_on_without(path, at, name):
                 found.setdefault(name, []).append(_import(edge, name))
 
     return {name: tuple(uses) for name, uses in found.items()}
@@ -305,8 +350,10 @@ class _Search:
         project: Project,
         files: list[_Lost],
         edges_now: Edges,
+        guards: Guards,
     ) -> None:
         self._project = project
+        self._guards = guards
         self._old = {
             file.at: replace(file.old, path=file.at) for file in files
         }
@@ -332,12 +379,7 @@ class _Search:
 
         for item in file.definitions:
             name = item.qualified_name
-            uses = without_guarded(
-                project=self._project,
-                edges=self._edges_before,
-                target=file.at,
-                uses=self._uses(file, item),
-            )
+            uses = self._uses(file, item)
             uses.extend(self._passed_on(file, name, dropped.pop(name, ())))
             uses = list(dict.fromkeys(uses))
             covered.update(use.path for use in uses)
@@ -386,12 +428,22 @@ class _Search:
             if use.path not in self._old and not self._leads_elsewhere(use)
         }
 
-        if file.old.language == "typescript" and "." not in name:
+        if "." in name:
+            # The class is still there, so no import fails.
+            return list(found)
+
+        if file.old.language == "typescript":
             found.update(
                 dict.fromkeys(self._typescript_imports(file, definition)),
             )
 
-        return list(found)
+        guarded = {
+            path
+            for path in {use.path for use in found}
+            if self._guards.goes_on_without(path, file.at, name)
+        }
+
+        return [use for use in found if use.path not in guarded]
 
     def _passed_on(
         self,
@@ -502,18 +554,15 @@ class _Search:
         self,
         file: _Lost,
     ) -> dict[str, Use]:
-        """The first import of a file that is gone, in each other file.
-
-        One that the code goes on without is not broken.
-        """
+        """The first import of a file that is gone, in each other file."""
 
         found: dict[str, Use] = {}
 
         for edge in self._edges_to(file, self._project.index):
             if (
                 edge.path not in found
-                and not self._project.is_allowed_to_fail(edge.path, edge.line)
                 and self._is_broken(file, edge)
+                and not self._guards.goes_on_without(edge.path, file.at, None)
             ):
                 found[edge.path] = _import(edge, "")
 

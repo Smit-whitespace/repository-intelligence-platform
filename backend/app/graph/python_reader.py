@@ -509,17 +509,18 @@ def _collect_imports(
 def _imports_that_may_fail(
     nodes: Sequence[ast.AST],
 ) -> set[ast.AST]:
-    """What is under ``except ImportError`` or ``suppress(ImportError)``."""
+    """What is under ``except ImportError`` or ``suppress(ImportError)``.
+
+    Only if the code goes on after it. A wider ``except Exception`` is
+    there for other errors, and a handler that raises tells of this one.
+    """
 
     stack: list[ast.AST] = []
 
     for node in nodes:
         if (
             isinstance(node, (ast.Try, ast.TryStar))
-            and any(
-                handler.type is None or _catches_imports(handler.type)
-                for handler in node.handlers
-            )
+            and _goes_on_without(node.handlers)
         ) or (
             isinstance(node, (ast.With, ast.AsyncWith))
             and any(
@@ -547,19 +548,42 @@ def _imports_that_may_fail(
     return found
 
 
+def _goes_on_without(
+    handlers: Sequence[ast.ExceptHandler],
+) -> bool:
+    caught = [
+        handler
+        for handler in handlers
+        if handler.type is not None and _catches_imports(handler.type)
+    ]
+
+    return bool(caught) and not any(map(_raises, caught))
+
+
+def _raises(
+    handler: ast.ExceptHandler,
+) -> bool:
+    stack: list[ast.AST] = [*handler.body]
+
+    while stack:
+        node = stack.pop()
+
+        if isinstance(node, ast.Raise):
+            return True
+
+        if not isinstance(node, (*_FUNCTIONS, ast.Lambda)):
+            stack.extend(ast.iter_child_nodes(node))
+
+    return False
+
+
 def _catches_imports(
     caught: ast.expr,
 ) -> bool:
     types = caught.elts if isinstance(caught, ast.Tuple) else [caught]
 
     return any(
-        last_name(item)
-        in {
-            "BaseException",
-            "Exception",
-            "ImportError",
-            "ModuleNotFoundError",
-        }
+        last_name(item) in {"ImportError", "ModuleNotFoundError"}
         for item in types
     )
 

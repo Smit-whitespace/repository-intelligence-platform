@@ -3,7 +3,7 @@
 import pytest
 
 from app.graph.call_change import change_for_callers
-from tests.graph.test_impact import impact_of
+from tests.graph.test_impact import impact_of, shown
 from tests.graph.test_typescript_call_shapes import (
     FUNCTION,
     change_of,
@@ -397,3 +397,183 @@ def test_a_python_method_called_constructor_is_an_ordinary_one() -> None:
     )
 
     assert listed(impact) == []
+
+
+@pytest.mark.parametrize("is_method", [False, True])
+@pytest.mark.parametrize(
+    ("old", "new", "what"),
+    [
+        # It goes with the one of its own type, not with the new one.
+        (
+            FUNCTION.format("x: string"),
+            overloads("x: string, y: number", "x: number"),
+            'now requires "y"',
+        ),
+        (
+            overloads("x: string", "x: number"),
+            overloads("x: string, y: number", "x: number", "x: boolean"),
+            'now requires "y"',
+        ),
+        (
+            FUNCTION.format("x: string, y: number"),
+            overloads("x: number, y: number", "x: string, y: number, z: Z"),
+            'now requires "z"',
+        ),
+        # Here one is new or gone, so it isn't the same one with a new type.
+        (
+            FUNCTION.format("x: string"),
+            overloads("x: number", "x: boolean"),
+            "no longer has one of its signatures",
+        ),
+        (
+            overloads("x: string", "x: number"),
+            FUNCTION.format("x: boolean"),
+            "no longer has one of its signatures",
+        ),
+    ],
+)
+def test_an_old_signature_goes_with_the_one_of_its_types(
+    old: str,
+    new: str,
+    what: str,
+    is_method: bool,
+) -> None:
+    name, call = ("S.go", "new S().go") if is_method else ("run", "run")
+
+    if is_method:
+        old, new = in_class(old), in_class(new)
+
+    impact = change_of(old, new, f'import {{ S, run }} from "./a"\n{call}("s")\n')
+
+    assert listed(impact) == [(name, what, [2])]
+
+
+def test_as_many_signatures_with_other_types_is_a_change_of_type() -> None:
+    impact = change_of(
+        overloads("x: string", "x: number"),
+        overloads("x: Date", "x: number"),
+        f'{RUN}run("s")\n',
+    )
+
+    assert listed(impact) == []
+
+
+ACCESS = """\
+export class S {{
+  {}
+  static make() {{
+    return new S()
+  }}
+}}
+export const other = () => new S()
+"""
+USERS = """\
+import { S } from "./a"
+new S()
+class Q extends S {
+  constructor() {
+    super()
+  }
+}
+class B extends S {}
+new B()
+new Q()
+const x: S = S.make()
+"""
+
+
+@pytest.mark.parametrize(
+    ("old", "new", "what", "places"),
+    [
+        ("", "private constructor() {}", "is now private", ["a:7", 2, 5, 9]),
+        ("", "protected constructor() {}", "is now protected", ["a:7", 2, 9]),
+        (
+            "constructor() {}",
+            "private constructor() {}",
+            "is now private",
+            ["a:7", 2, 5, 9],
+        ),
+        (
+            "public constructor() {}",
+            "protected constructor() {}",
+            "is now protected",
+            ["a:7", 2, 9],
+        ),
+        (
+            "protected constructor() {}",
+            "private constructor() {}",
+            "is now private",
+            ["a:7", 2, 5, 9],
+        ),
+        # With another change, the calls inside may break too.
+        (
+            "",
+            "private constructor(x: number) {}",
+            "is now private",
+            ["a:4", "a:7", 2, 5, 9],
+        ),
+        ("private constructor() {}", "constructor() {}", None, []),
+        ("private constructor() {}", "protected constructor() {}", None, []),
+        ("private constructor() {}", "", None, []),
+        ("", "public constructor() {}", None, []),
+    ],
+)
+def test_who_may_call_a_constructor(
+    old: str,
+    new: str,
+    what: str | None,
+    places: list[str | int],
+) -> None:
+    impact = change_of(ACCESS.format(old), ACCESS.format(new), USERS)
+    expected = [
+        f"src/{place.replace(':', '.ts:')}"
+        if isinstance(place, str)
+        else f"src/b.ts:{place}"
+        for place in places
+    ]
+
+    assert shown(impact.items) == (
+        [] if what is None else [("S.constructor", what, expected)]
+    )
+
+
+def test_a_constructor_that_goes_leaves_a_protected_one() -> None:
+    base = "export class A {{ protected constructor() {{}} }}\n"
+    text = base + "export class S extends A {{ {} }}\n"
+
+    impact = change_of(
+        text.format("constructor() { super() }"),
+        text.format(""),
+        f"{NEW}new S()\n",
+    )
+
+    assert listed(impact) == [("S.constructor", "is now protected", [2])]
+
+
+def test_a_namespace_of_the_same_name_is_not_in_the_class() -> None:
+    text = (
+        "export class S {{ {} }}\n"
+        "export namespace S {{\n"
+        "  export const one = new S()\n"
+        "}}\n"
+    )
+
+    impact = change_of(
+        text.format(""),
+        text.format("private constructor() {}"),
+        "",
+    )
+
+    assert listed(impact) == [("S.constructor", "is now private", [3])]
+
+
+def test_the_type_parameters_of_a_class_that_stayed() -> None:
+    text = "export class S<T> {{ v?: T; {} }}\n"
+    calls = f"{NEW}new S<number>()\n"
+    own = text.format("constructor(x?: T) {}")
+    other = own.replace("<T>", "<T, U>")
+
+    assert listed(change_of(text.format(""), own, calls)) == []
+    assert [
+        lines for _, _, lines in listed(change_of(text.format(""), other, calls))
+    ] == [[2]]

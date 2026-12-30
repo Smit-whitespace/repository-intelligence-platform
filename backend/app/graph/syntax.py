@@ -34,10 +34,16 @@ class Definition:
     # "@router.post" for a decorator written as obj.name(...)
     called_by: str | None = None
     # TypeScript: the type parameters and the type of ``this``, which no
-    # parameter shows. Like ``Parameter.stated_type``.
+    # parameter shows. Like ``Parameter.stated_type``. A constructor has
+    # those of its class.
     other_types: str = field(default="", compare=False)
     # TypeScript: False for ``function f(): void;``, a signature only.
     has_body: bool = field(default=True, compare=False)
+    # TypeScript: who may use a member of a class.
+    access: Literal["public", "protected", "private"] = field(
+        default="public",
+        compare=False,
+    )
 
 
 @dataclass(frozen=True)

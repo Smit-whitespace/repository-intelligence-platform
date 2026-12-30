@@ -14,14 +14,16 @@ Known limits:
 And in TypeScript, where these don't count as a change of the signature,
 though a call may break:
 
-- another type for a parameter that keeps its name, a type that changed
+- another type for a parameter that keeps its name, a change of only the
+  type parameters or of the type of ``this``, a type that changed
   where it is declared, also as a type parameter of the class, and
   another type for what is returned;
 - another default, or none, for a parameter whose type is stated;
 - two parameters of the same type that changed places and have new names,
   and a new name when one of the two types isn't stated;
 - a class without a constructor of its own that extends another class
-  now.
+  now;
+- the methods of interfaces and object types, which are no definitions.
 """
 
 from collections.abc import Iterator
@@ -38,6 +40,7 @@ from app.graph.impact_typescript import (
     CONSTRUCTOR,
     Signature,
     constructor_change,
+    is_class,
     signature_change,
     signatures_of,
 )
@@ -67,6 +70,10 @@ class _Changed:
     is_by_place: bool = False
     # There, when nothing says which signature a call means.
     is_unsure: bool = False
+    # Of a constructor: calls from where it can't be called now, and
+    # whether that is all that changed.
+    closed: frozenset[Use] = frozenset()
+    is_only_closed: bool = False
 
     def suits(
         self,
@@ -74,6 +81,9 @@ class _Changed:
         written_for: Signature,
     ) -> bool:
         """Whether a call can stay as it is."""
+
+        if use in self.closed or self.is_only_closed:
+            return use not in self.closed
 
         if self.is_by_place:
             return (
@@ -202,12 +212,7 @@ def _compare(
         if name.endswith(suffix)
         and (owner := name.removesuffix(suffix)) in pair.before
         and owner in pair.after
-        and (
-            suffix == _INIT
-            or pair.before[owner][-1].kind
-            == pair.after[owner][-1].kind
-            == "class"
-        )
+        and (suffix == _INIT or is_class(owner, pair.before, pair.after))
     }
 
     for name in dict.fromkeys([*pair.after, *sorted(constructors)]):
@@ -261,34 +266,36 @@ def _changed(
             frozenset({"call" if is_property else "name"}),
         )
 
-    is_typescript = pair.new.language == "typescript"
-    what: str | None
+    what = (
+        constructor_change(old, new)
+        if (name in pair.before) != (name in pair.after)
+        and pair.new.language == "typescript"
+        else _call_change(old, new, pair.new)
+    )
+    access = project.typescript.new_access(
+        name,
+        (pair.old.path, pair.before),
+        (path, pair.after),
+    )
 
-    if is_typescript and (name in pair.before) != (name in pair.after):
-        # A constructor, in place of one that may not be known.
-        if not old:
-            what = "has a constructor of its own now"
+    closed: frozenset[Use] = frozenset()
 
-        elif not new:
-            what = "no longer has a constructor of its own"
+    if access is not None:
+        closed = project.typescript.closed_calls((path, owner))
 
-        else:
-            what = constructor_change(old, new)
-
-    else:
-        what = _call_change(old, new, pair.new)
-
-    if what is None or project.python.is_fixture(path, name):
+    if (what or access) is None or project.python.is_fixture(path, name):
         return None
 
     return _Changed(
-        what,
+        access or what or "",
         called_by,
         _CALLS,
         old[-1] if old else Signature(()),
         tuple(new),
-        is_by_place=is_typescript,
+        is_by_place=pair.new.language == "typescript",
         is_unsure=len(old) != 1 or len(new) != 1,
+        closed=closed,
+        is_only_closed=what is None,
     )
 
 

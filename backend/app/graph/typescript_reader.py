@@ -26,6 +26,7 @@ from app.graph.typescript_nodes import (
     end_line_of,
     fixed_name,
     fixed_string,
+    has_word,
     line_of,
     parts_of,
     split_pattern,
@@ -293,7 +294,12 @@ class _Declarations:
             self._add(name, "function", place, value)
 
         elif value.type in CLASSES:
-            self._add(name, "class", place)
+            self._add(
+                name,
+                "class",
+                place,
+                generic=value.child_by_field_name("type_parameters"),
+            )
 
             self._class_members(name, value)
 
@@ -391,7 +397,7 @@ class _Declarations:
         first: "Node | None" = None,
         generic: "Node | None" = None,
     ) -> None:
-        """``generic`` has type parameters that are not the function's."""
+        """``generic`` has the type parameters of a class."""
 
         self.definitions.append(
             Definition(
@@ -405,12 +411,10 @@ class _Declarations:
                 ),
                 is_async=function is not None
                 and any(child.type == "async" for child in function.children),
-                other_types=(
-                    ""
-                    if function is None
-                    else _in_one_line(generic) + _other_types(function)
-                ),
+                other_types=_in_one_line(generic)
+                + ("" if function is None else _other_types(function)),
                 has_body=function is None or function.type not in _SIGNATURES,
+                access="public" if owner is None else _access(place),
             ),
         )
 
@@ -471,6 +475,20 @@ def _parameters(
         )
 
     return tuple(result)
+
+
+def _access(
+    member: "Node",
+) -> Literal["public", "protected", "private"]:
+    for child in member.children:
+        if child.type == "accessibility_modifier":
+            if has_word(child, "private"):
+                return "private"
+
+            if has_word(child, "protected"):
+                return "protected"
+
+    return "public"
 
 
 def _stated_type(

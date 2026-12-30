@@ -26,6 +26,12 @@ CONSTRUCTOR = ".constructor"
 # Among the members of a class that has one of its own.
 _WRITTEN = ("constructor", False)
 
+# From the most callers to the fewest.
+_ACCESS = ("public", "protected", "private")
+
+# Of one file: qualified name -> its definitions.
+ByName = Mapping[str, Sequence[Definition]]
+
 
 @dataclass(frozen=True)
 class Signature:
@@ -34,6 +40,18 @@ class Signature:
     parameters: Parameters
     # See ``Definition.other_types``.
     other_types: str = field(default="", compare=False)
+
+
+def is_class(
+    name: str,
+    *versions: ByName,
+) -> bool:
+    """Whether this is a class in each version, by its definitions."""
+
+    return all(
+        any(item.kind == "class" for item in items.get(name, ()))
+        for items in versions
+    )
 
 
 def signatures_of(
@@ -59,8 +77,9 @@ def signature_change(
 ) -> str | None:
     """What a caller of any old signature has to know.
 
-    Each old one needs a new one that suits its callers: one with the
-    same types, or else one that no other old signature is left with.
+    Each old one needs a new one that suits its callers. It goes with the
+    one that shares the most types from the left. That may state other
+    types only if it is no other old one, and none was added or removed.
     """
 
     texts = {_as_text(item) for item in old}
@@ -71,24 +90,29 @@ def signature_change(
 
     for index, before in enumerate(old):
         changes = [_change(before, after) for after in new]
-        suiting = [place for place, item in enumerate(changes) if item is None]
 
-        if any(_has_same_types(before, new[place]) for place in suiting):
+        if any(
+            change is None and _has_same_types(before, after)
+            for change, after in zip(changes, new, strict=True)
+        ):
             continue
 
-        other = next((place for place in suiting if place in free), None)
-
-        if other is not None:
-            free.remove(other)
-
-            continue
-
-        told = changes[index if len(old) == len(new) else -1]
-
-        return told or next(
-            (item for item in changes if item is not None),
-            "no longer has one of its signatures",
+        # Of those that share as many: one that fits, then the same place.
+        best = max(
+            range(len(new)),
+            key=lambda place: (
+                _types_shared(before, new[place]),
+                changes[place] is None and place in free,
+                place == index,
+            ),
         )
+
+        if changes[best] is None and best in free and len(old) == len(new):
+            free.remove(best)
+
+            continue
+
+        return changes[best] or "no longer has one of its signatures"
 
     return None
 
@@ -99,8 +123,15 @@ def constructor_change(
 ) -> str | None:
     """``signature_change`` when another constructor is written elsewhere.
 
-    So no type was edited, and other types mean other callers.
+    So no type was edited, and other types mean other callers. Either may
+    not be known.
     """
+
+    if not old:
+        return "has a constructor of its own now"
+
+    if not new:
+        return "no longer has a constructor of its own"
 
     change = signature_change(old, new)
 
@@ -131,6 +162,23 @@ def _has_same_types(
         old.parameters,
         new.parameters,
     )
+
+
+def _types_shared(
+    old: Signature,
+    new: Signature,
+) -> int:
+    """How many of the first parameters state the same type."""
+
+    count = 0
+
+    for before, after in zip(old.parameters, new.parameters, strict=False):
+        if not before.stated_type or before.stated_type != after.stated_type:
+            break
+
+        count += 1
+
+    return count
 
 
 def _as_text(
@@ -178,7 +226,56 @@ class TypeScriptFacts:
         inherit from it, and ``super()`` right below them.
         """
 
-        return self._classes(old=False).calls_of(owner)
+        return list(self._classes(old=False).calls_of(owner))
+
+    def new_access(
+        self,
+        name: str,
+        old: tuple[str, ByName],
+        new: tuple[str, ByName],
+    ) -> str | None:
+        """Whether fewer places may call a constructor now.
+
+        ``old`` and ``new`` are the definitions of its file, by name.
+        """
+
+        owner = name.removesuffix(CONSTRUCTOR)
+
+        if (
+            owner == name
+            or not new[0].lower().endswith(TYPESCRIPT.suffixes)
+            or not is_class(owner, old[1], new[1])
+        ):
+            return None
+
+        found = []
+
+        for (path, items), is_old in ((old, True), (new, False)):
+            # Joining the files is only worth it for an inherited one.
+            written = items.get(name) or self._classes(old=is_old).written(
+                (path, owner),
+            )[1]
+            found.append(written[-1].access if written else _ACCESS[0])
+
+        before, after = found
+
+        return (
+            f"is now {after}"
+            if _ACCESS.index(after) > _ACCESS.index(before)
+            else None
+        )
+
+    def closed_calls(
+        self,
+        owner: DefinitionKey,
+    ) -> frozenset[Use]:
+        """The calls of a constructor from where it may not be called.
+
+        ``new`` outside the class it is written in, and ``super()`` there
+        if it is private.
+        """
+
+        return self._classes(old=False).closed_calls(owner)
 
     def _classes(
         self,
@@ -223,6 +320,33 @@ class _Classes:
         self,
         owner: DefinitionKey,
     ) -> list[Signature]:
+        """With the type parameters of the class that is asked for."""
+
+        place, items = self.written(owner)
+
+        if place is None:
+            return []
+
+        own = "".join(
+            item.other_types
+            for item in self._definitions(owner)
+            if item.kind == "class"
+        )
+
+        return [
+            replace(item, other_types=own)
+            for item in (signatures_of(items) if items else [Signature(())])
+        ]
+
+    def written(
+        self,
+        owner: DefinitionKey,
+    ) -> tuple[DefinitionKey | None, list[Definition]]:
+        """The class that has the constructor, and its definitions.
+
+        None if that isn't known, and no definitions if none is written.
+        """
+
         seen: set[DefinitionKey] = set()
         current: DefinitionKey | None = owner
 
@@ -231,33 +355,68 @@ class _Classes:
             file = self._files.get(path)
             facts = None if file is None else file.classes.get(name)
 
-            if file is None or facts is None:
-                return []
+            if facts is None:
+                return None, []
 
             if _WRITTEN in facts.members:
-                return signatures_of(
-                    [
-                        item
-                        for item in file.syntax.definitions
-                        if item.qualified_name == f"{name}{CONSTRUCTOR}"
-                    ],
+                return current, self._definitions(
+                    (path, f"{name}{CONSTRUCTOR}"),
                 )
 
             if not facts.has_base:
-                return [Signature(())]
+                return current, []
 
             seen.add(current)
             current = self._base(current)
 
-        return []
+        return None, []
+
+    def _definitions(
+        self,
+        key: DefinitionKey,
+    ) -> list[Definition]:
+        return [
+            item
+            for item in self._files[key[0]].syntax.definitions
+            if item.qualified_name == key[1]
+        ]
+
+    def closed_calls(
+        self,
+        owner: DefinitionKey,
+    ) -> frozenset[Use]:
+        place, items = self.written(owner)
+
+        if place is None or not items or items[-1].access == "public":
+            return frozenset()
+
+        bodies = [
+            range(item.line, item.end_line + 1)
+            for item in self._definitions(place)
+            if item.kind == "class"
+        ]
+
+        return frozenset(
+            use
+            for use, has_new in self.calls_of(owner).items()
+            if (has_new or items[-1].access == "private")
+            and not (
+                use.path == place[0]
+                and f"{use.inside}.".startswith(f"{place[1]}.")
+                and any(use.line in lines for lines in bodies)
+            )
+        )
 
     def calls_of(
         self,
         owner: DefinitionKey,
-    ) -> list[Use]:
+    ) -> dict[Use, bool]:
+        """Each call, and whether it is ``new``, not only ``super()``."""
+
         owners = self._inheriting(owner)
         target = (owner[0], f"{owner[1]}{CONSTRUCTOR}")
         found: dict[Use, CallShape | None] = {}
+        with_new: set[Use] = set()
 
         for path, file in self._files.items():
             for site in file.sites:
@@ -277,10 +436,16 @@ class _Classes:
                 if found.setdefault(use, site.call) != site.call:
                     found[use] = None
 
-        return sorted(
-            (replace(use, call=call) for use, call in found.items()),
-            key=lambda use: (is_test_path(use.path), use.path, use.line),
-        )
+                if site.builds:
+                    with_new.add(use)
+
+        return {
+            use: use in with_new
+            for use in sorted(
+                (replace(use, call=call) for use, call in found.items()),
+                key=lambda use: (is_test_path(use.path), use.path, use.line),
+            )
+        }
 
     def _inheriting(
         self,

@@ -78,6 +78,7 @@ files = [
     "backend/app/graph/assets.py",
     "backend/app/graph/call_change.py",
     "backend/app/graph/edges.py",
+    "backend/app/graph/guards.py",
     "backend/app/graph/impact*.py",
     "backend/app/graph/module_names.py",
     "backend/app/graph/overrides.py",

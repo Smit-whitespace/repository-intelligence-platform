@@ -473,6 +473,27 @@ def test_a_guarded_import(stage: Stage, edit: Edit) -> None:
     ]  # fmt: skip
 
 
+@pytest.mark.parametrize(
+    ("change", "expected"), [({TOKENS: KEPT}, [SERVICE]), ({TOKENS: None}, [])]
+)
+def test_a_guard_for_missing_modules_only(
+    stage: Stage, edit: Edit, change: dict[str, str | None], expected: list[str]
+) -> None:
+    text = "try:\n    from app.tokens import count\nexcept ModuleNotFoundError:\n    pass\n"
+    stage(PYTHON | {SERVICE: text})
+
+    assert [item[0] for item in found(edit(change))] == expected
+
+
+def test_a_guarded_import_of_a_name_that_a_package_still_says(stage: Stage, edit: Edit) -> None:
+    # Followed through files that git grep did not name.
+    text = "try:\n    from app.front import count\nexcept ImportError:\n    pass\n"
+    front = "from app.tokens import *\n"
+    stage(PYTHON | {SERVICE: text, "app/front/__init__.py": front})
+
+    assert found(edit({TOKENS: KEPT})) == []
+
+
 def test_a_guarded_import_of_a_deleted_file(stage: Stage, edit: Edit) -> None:
     stage(PYTHON | {SERVICE: "try:\n    import app.tokens\nexcept ImportError:\n    pass\n"})
 

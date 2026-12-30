@@ -6,7 +6,7 @@ answers into findings. The graph code is imported only when there is a rules
 file, so a project without one pays for a single git call.
 """
 
-from collections.abc import Collection, Iterable, Mapping
+from collections.abc import Callable, Collection, Iterable, Mapping
 from dataclasses import dataclass, field, replace
 from functools import partial
 from pathlib import Path
@@ -600,11 +600,8 @@ class SourceFiles:
         """The imports of ``paths``, which were loaded before.
 
         ``instead`` has files to put in the place of others, or beside them, for
-        an import to lead to.
-
-        The resolver asks for a file that may pass a name on, such as an
-        ``__init__.py``. All it asks for are read together and it starts again,
-        because one git call for each would slow the hook down.
+        an import to lead to. The resolver asks for a file that may pass a name
+        on, such as an ``__init__.py``.
         """
 
         from app.graph.resolver import Resolved, Resolver
@@ -615,18 +612,31 @@ class SourceFiles:
         all_paths = self.paths | others.keys()
         aliases = self._aliases(all_paths) if has_typescript else None
 
-        def read(path: str) -> "FileSyntax | None":
-            return others.get(path) or self._known(path)
+        def resolve(read: "Callable[[str], FileSyntax | None]") -> "list[Resolved]":
+            resolver = Resolver(
+                all_paths, lambda path: others.get(path) or read(path), aliases
+            )
+            return [resolver.resolve(syntax) for syntax in files]
+
+        found = self.settled(resolve)
+
+        return Resolved(
+            tuple(edge for item in found for edge in item.edges),
+            tuple(miss for item in found for miss in item.not_followed),
+        )
+
+    def settled[T](self, work: "Callable[[Callable[[str], FileSyntax | None]], T]") -> T:
+        """The answer of ``work``, which is given a function that reads a file.
+
+        All the files it asks for are read together and it starts again, until it
+        asks for no new one: one git call for each would slow the hook down.
+        """
 
         while True:
-            resolver = Resolver(all_paths, read, aliases)
-            found = [resolver.resolve(syntax) for syntax in files]
+            answer = work(self._known)
 
             if not self._asked:
-                return Resolved(
-                    tuple(edge for item in found for edge in item.edges),
-                    tuple(miss for item in found for miss in item.not_followed),
-                )
+                return answer
 
             self._load_asked()
 

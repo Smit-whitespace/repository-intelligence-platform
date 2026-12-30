@@ -16,7 +16,7 @@ Known limits, on purpose:
 
 import json
 import re
-from collections.abc import Collection, Iterable, Iterator, Mapping
+from collections.abc import Callable, Collection, Iterable, Iterator, Mapping
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -314,28 +314,64 @@ class _Check:
         old = {item.at: replace(item.old, path=item.at) for item in lost}
         before = _by_file(self._index.follow(importers, old).edges)
         now = _by_file(self._index.follow(importers).edges)
-        found: list[Finding] = []
+        broken = [
+            _Broken(path, item, line, name)
+            for path in importers
+            if (syntax := self._index.syntax(path))
+            for item in lost
+            for line, name in _Imports(
+                syntax, item, before.get(path, {}), now.get(path, {}), self._index
+            ).broken()
+        ]
+        by_place: dict[tuple[str, str], list[_Broken]] = {}
 
-        for path in importers:
-            syntax = self._index.syntax(path)
+        for one in self._without_guarded(broken, old):
+            by_place.setdefault((one.path, one.lost.path), []).append(one)
 
-            if syntax is None:
-                continue
+        return sorted(
+            map(_finding, by_place.values()),
+            key=lambda item: (item.path, item.line or 0, item.message),
+        )
 
-            for item in lost:
-                broken = _Imports(
-                    syntax, item, before.get(path, {}), now.get(path, {}), self._index
-                ).broken()
+    def _without_guarded(
+        self, broken: "list[_Broken]", old: "Mapping[str, FileSyntax]"
+    ) -> "list[_Broken]":
+        """Leave out what the importing file goes on without."""
 
-                if broken:
-                    found.append(_finding(path, item, broken))
+        from app.graph.guards import Guards, Version
 
-        return sorted(found, key=lambda item: (item.path, item.line or 0, item.message))
+        paths = self._index.paths
+
+        def judge(read: "Callable[[str], FileSyntax | None]") -> list[_Broken]:
+            guards = Guards(
+                before=Version(paths | old.keys(), lambda path: old.get(path) or read(path)),
+                now=Version(paths, read),
+            )
+            return [
+                one
+                for one in broken
+                if not guards.goes_on_without(
+                    one.path, one.lost.at, None if one.lost.is_gone else one.name
+                )
+            ]
+
+        return self._index.settled(judge) if broken else []
 
     def _note_unread_importer(self, path: str) -> None:
         # Of a file read in part, the imports are nearly always found.
         if self._index.syntax(path) is None:
             self._note_unread(self._index, path, "{}")
+
+
+@dataclass(frozen=True)
+class _Broken:
+    """An import, or a use through a module, of something that is gone."""
+
+    path: str
+    lost: _Lost
+    line: int
+    name: str | None
+    """None if the import is of the whole file."""
 
 
 def _compared(path: str, at: str, old: "FileSyntax", new: "FileSyntax | None") -> _Lost:
@@ -403,10 +439,7 @@ class _Imports:
         if not self._lost.is_gone:
             found.update(self._through_the_module())
 
-        return sorted(
-            (item for item in found if not self._goes_on_without(item[1])),
-            key=lambda item: (item[0], item[1] or ""),
-        )
+        return sorted(found, key=lambda item: (item[0], item[1] or ""))
 
     def _is_lost(self, name: str | None, before: set[str], now: set[str]) -> bool:
         from app.graph.removed import offers
@@ -489,35 +522,22 @@ class _Imports:
                 if use.startswith(f"{start}.") and name in self._lost.shown:
                     yield line, name
 
-    def _goes_on_without(self, name: str | None) -> bool:
-        """Whether every import that leads to what is gone may fail, and does.
 
-        This is the one place that decides about guarded imports. It is to become
-        a call of the function that ``--impact`` uses.
-        """
+def _finding(broken: list[_Broken]) -> Finding:
+    """One finding for all that a file imports from one other file."""
 
-        is_gone = self._lost.is_gone
-        leading = [
-            ref
-            for ref in self._syntax.imports
-            if any((ref.line, ref.name) == (line, said) for line, _, said in self._leading)
-            and (is_gone or ref.name in (name, None, "*"))
-        ]
-
-        return bool(leading) and all(
-            ref.may_fail and (is_gone or ref.name == name) for ref in leading
-        )
-
-
-def _finding(path: str, lost: _Lost, broken: list[tuple[int, str | None]]) -> Finding:
+    first = broken[0]
+    lost = first.lost
     names = list(
-        dict.fromkeys(_called(lost.shown.get(name, name)) for _, name in broken if name)
+        dict.fromkeys(
+            _called(lost.shown.get(one.name, one.name)) for one in broken if one.name
+        )
     )
 
     return Finding(
         "RIP-G1",
-        path,
-        broken[0][0],
+        first.path,
+        first.line,
         "current",
         f"uses {_listed(names)}, which this commit removes from {lost.path}"
         if names

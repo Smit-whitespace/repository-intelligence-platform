@@ -148,32 +148,9 @@ def _review(
     accept_reviewed: bool,
     seconds: float,
 ) -> ReviewReport:
-    nothing: list[Finding] = []
     findings = [
         *secret_files,
-        *run_check(
-            "example files", lambda: check_example_values(files), not_run, nothing
-        ),
-        *run_check(
-            "secrets in tests",
-            lambda: check_test_secrets(files, example_values),
-            not_run,
-            nothing,
-        ),
-        *run_check(
-            "keys in ordinary files",
-            lambda: check_ordinary_keys(files),
-            not_run,
-            nothing,
-        ),
-        *run_check(
-            "weakened tests and errors",
-            lambda: check_weakening(
-                files, commit_changes_non_test_code=_changes_non_test_code(files)
-            ),
-            not_run,
-            nothing,
-        ),
+        *_line_findings(files, example_values, not_run),
         *rules.findings,
         *removed.findings,
     ]
@@ -207,6 +184,39 @@ def _review(
         seconds=seconds,
         blocking_requested=block,
     )
+
+
+def _line_findings(
+    files: list[FileDiff], example_values: dict[str, str], not_run: list[NotRun]
+) -> list[Finding]:
+    """What the checks find that look at the changed lines alone."""
+
+    nothing: list[Finding] = []
+    return [
+        *run_check(
+            "example files", lambda: check_example_values(files), not_run, nothing
+        ),
+        *run_check(
+            "secrets in tests",
+            lambda: check_test_secrets(files, example_values),
+            not_run,
+            nothing,
+        ),
+        *run_check(
+            "keys in ordinary files",
+            lambda: check_ordinary_keys(files),
+            not_run,
+            nothing,
+        ),
+        *run_check(
+            "weakened tests and errors",
+            lambda: check_weakening(
+                files, commit_changes_non_test_code=_changes_non_test_code(files)
+            ),
+            not_run,
+            nothing,
+        ),
+    ]
 
 
 def _apply_notes(

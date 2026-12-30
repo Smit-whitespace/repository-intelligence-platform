@@ -582,7 +582,8 @@ class _PythonImports:
             bound = self._bound(file, name, steps, seen)
 
             if bound:
-                return _Named(tuple(bound), file)
+                # Without repeats: each is followed on its own.
+                return _Named(tuple(dict.fromkeys(bound)), file)
 
         child = self._child(module.folders, name)
 
@@ -685,7 +686,8 @@ class _PythonImports:
             return []
 
         if _is_init(module.file):
-            return self._bound(module.file, name, steps, seen)
+            # Out of steps, nobody looked whether it has the name at all.
+            return self._bound(module.file, name, steps, seen) if steps else []
 
         syntax = self._read(module.file)
 

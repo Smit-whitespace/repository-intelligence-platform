@@ -155,6 +155,8 @@ In TypeScript and JavaScript: `import` in every form, `import type` included; `e
 
 In both, the import is old, and not reported, only if one import statement of the old version has the same name from a module written the same way. A default import, `* as x` and `import "x"` are names of their own. If a file with a finding had an old version that could not be read, or only in part, the report says so, because the import may not be new. Without any text, as in a binary file, RIP can't tell and reports it.
 
+RIP takes such an old version apart without a parser. If it holds the very same import only as text, inside a nested template string or a regular expression, that text may count as an old import, and the real one is then not reported. `rip boundaries` still reports it.
+
 An import that can't be followed and a file that can't be read are listed, with the reason, at most 10 in a review's text, and never block. If a staged secret file blocks the commit the check is skipped. Deleting a secret file blocks nothing, so then the check runs.
 
 The review can't see an unchanged file that starts to break a rule because an `__init__.py`, an `index.ts` or a `tsconfig.json` changed. `rip boundaries` does.

@@ -133,8 +133,12 @@ def _without_an_edge(old: "FileSyntax", edges: "Collection[ImportEdge]") -> set[
 # every character once, and no statement is read past the start of the next one:
 # the time grows with the length of the text only.
 
-# A string that is not closed ends with its line.
-_STRING = r"""(?:"(?:[^"\\\n]|\\.)*+"?|'(?:[^'\\\n]|\\.)*+'?)"""
+# A string ends with its line, closed or not, unless a backslash is the last
+# character of the line: then it goes on in the next one.
+_STRING = (
+    r"""(?:"(?:[^"\\\n]|\\(?:\r\n|.))*+"?"""
+    r"""|'(?:[^'\\\n]|\\(?:\r\n|.))*+'?)"""
+)
 
 _TYPESCRIPT_TOKEN = re.compile(
     rf"[\w$]++|{_STRING}|`(?:[^`\\]|\\.)*+`?|//[^\n]*+|/\*(?:[^*]|\*(?!/))*+(?:\*/)?|\S",
@@ -157,14 +161,14 @@ def _in_typescript(text: str) -> Iterator[Written]:
         if not token.startswith(("//", "/*"))
     ]
     # So that looking ahead needs no check for the end.
-    tokens += ["", ""]
+    tokens += ["", "", ""]
 
     for at, token in enumerate(tokens):
         if token not in ("import", "export", "require") or (at and tokens[at - 1] == "."):
             continue
 
         if token != "export" and tokens[at + 1] == "(":
-            if module := _quoted(tokens[at + 2]):
+            if (module := _quoted(tokens[at + 2])) and tokens[at + 3] in (",", ")"):
                 yield module, None
 
         elif token == "import" and (module := _quoted(tokens[at + 1])):
@@ -224,11 +228,14 @@ def _in_python(text: str) -> Iterator[Written]:
 
     for at, token in enumerate(tokens):
         if token in ("import_module", "__import__") and tokens[at + 1] == "(":
-            argument = at + 2
-            while tokens[argument] == "\n" and argument < len(tokens) - 1:
-                argument += 1
+            argument = _after_lines(tokens, at + 2)
+            module = _quoted(tokens[argument])
 
-            if module := _quoted(tokens[argument]):
+            if (
+                module
+                and tokens[_after_lines(tokens, argument + 1)] in (",", ")")
+                and _is_the_importer(tokens, at)
+            ):
                 yield module, None
 
         elif at and tokens[at - 1] not in ("\n", ":", ";"):
@@ -249,6 +256,28 @@ def _in_python(text: str) -> Iterator[Written]:
                 stop = "()" if is_open else "\n:;("
                 for name in _first_names(tokens, end + 1 + is_open, stop):
                     yield module, name
+
+
+def _after_lines(tokens: list[str], at: int) -> int:
+    """The place of the first token from ``at`` on that is no line end."""
+
+    while at < len(tokens) - 1 and tokens[at] == "\n":
+        at += 1
+
+    return at
+
+
+def _is_the_importer(tokens: list[str], at: int) -> bool:
+    """Whether the word is Python's own function, and not ``other.import_module``."""
+
+    if not at or tokens[at - 1] != ".":
+        return True
+
+    return (
+        tokens[at] == "import_module"
+        and tokens[max(at - 2, 0)] == "importlib"
+        and tokens[max(at - 3, 0)] != "."
+    )
 
 
 def _first_names(tokens: list[str], start: int, stop: str) -> Iterator[str]:

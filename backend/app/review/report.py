@@ -75,6 +75,8 @@ class ReviewReport:
     """The checks that could not finish, so "0 findings" is never a pass."""
     not_followed: "tuple[NotFollowed, ...]" = ()
     """Imports the import rules could not follow, and files they could not read."""
+    names_not_compared: "tuple[NotFollowed, ...]" = ()
+    """Files that could not be read when looking for uses of removed names."""
 
     @property
     def long_lines_skipped(self) -> int:
@@ -226,12 +228,15 @@ def render_text(report: ReviewReport) -> str:
     if report.keys_only_tests:
         out.append("In test files, only quoted or assigned values are checked for keys.")
 
-    if report.not_followed:
-        out.append("Not checked by the import rules, because RIP could not follow or read it:")
-        out.extend(map(not_followed_row, report.not_followed[:_NOT_FOLLOWED_SHOWN]))
-        more = len(report.not_followed) - _NOT_FOLLOWED_SHOWN
-        if more > 0:
-            out.append(f"  and {more} more")
+    for what, items in (
+        ("by the import rules, because RIP could not follow or read it", report.not_followed),
+        ("for removed names, because RIP could not read it", report.names_not_compared),
+    ):
+        if items:
+            out.append(f"Not checked {what}:")
+            out.extend(map(not_followed_row, items[:_NOT_FOLLOWED_SHOWN]))
+        if len(items) > _NOT_FOLLOWED_SHOWN:
+            out.append(f"  and {len(items) - _NOT_FOLLOWED_SHOWN} more")
 
     if any(i.finding.always_blocks for i in report.findings):
         out.append("A staged secret file blocks the commit in every mode.")
@@ -291,6 +296,10 @@ def render_json(report: ReviewReport, extra: dict[str, object] | None = None) ->
                 "what": safe_text(item.what),
             }
             for item in report.not_followed
+        ],
+        "names_not_compared": [
+            {"path": safe_text(item.path), "what": safe_text(item.what)}
+            for item in report.names_not_compared
         ],
         "notes": report.notes,
         "seconds": round(report.seconds, 3),

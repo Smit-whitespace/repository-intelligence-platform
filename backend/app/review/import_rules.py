@@ -6,7 +6,7 @@ answers into findings. The graph code is imported only when there is a rules
 file, so a project without one pays for a single git call.
 """
 
-from collections.abc import Collection, Iterable
+from collections.abc import Collection, Iterable, Mapping
 from dataclasses import dataclass, field, replace
 from functools import partial
 from pathlib import Path
@@ -120,9 +120,9 @@ def check_import_rules(
     from app.graph.rules import Rules, loosened
 
     change = _changed(staged)
-    index = _Files(repo, "index", [RULES_FILE, *change.sources])
+    index = SourceFiles(repo, "index", [RULES_FILE, *change.sources])
     head = (
-        _Files(repo, "HEAD", [RULES_FILE, *change.old_sources.values()])
+        SourceFiles(repo, "HEAD", [RULES_FILE, *change.old_sources.values()])
         if change.old_sources or rules_changed
         else None
     )
@@ -170,8 +170,8 @@ def _is_ruled(path: str, old: "Rules", new: "Rules") -> bool:
 
 def _new_violations(
     change: "_Change",
-    index: "_Files",
-    head: "_Files | None",
+    index: "SourceFiles",
+    head: "SourceFiles | None",
     after: "Resolved",
     old: "Rules",
     new: "Rules",
@@ -247,18 +247,18 @@ def _changed(staged: list[StagedPath]) -> _Change:
         },
         deleted=deleted,
         sources=[
-            item.path for item in staged if item.path not in deleted and _is_source(item.path)
+            item.path for item in staged if item.path not in deleted and is_source(item.path)
         ],
         # An added file or a copy has no earlier version.
         old_sources={
             item.path: path
             for item in staged
-            if item.status[0] not in "ACD" and _is_source(path := item.old_path or item.path)
+            if item.status[0] not in "ACD" and is_source(path := item.old_path or item.path)
         },
     )
 
 
-def _rules_before(head: "_Files") -> "tuple[Rules, list[NotRun]]":
+def _rules_before(head: "SourceFiles") -> "tuple[Rules, list[NotRun]]":
     """The rules as they were, or none and why nobody can say what they forbade."""
 
     from app.graph.rules import Rules, parse_rules
@@ -272,7 +272,7 @@ def _rules_before(head: "_Files") -> "tuple[Rules, list[NotRun]]":
     return parse_rules(text), []
 
 
-def _not_checked(index: "_Files", after: "Resolved") -> "list[NotFollowed]":
+def _not_checked(index: "SourceFiles", after: "Resolved") -> "list[NotFollowed]":
     """What a review could not read or follow, a problem with the aliases included."""
 
     from app.graph.edges import NotFollowed
@@ -324,13 +324,13 @@ def check_everything(repo: Path) -> BoundariesReport:
     from app.graph.rules import broken, is_about
 
     rules = _parsed(_working_copy(rules_path))
-    index = _Files(root, "index", ())
+    index = SourceFiles(root, "index", ())
     problems = tuple(item.message for item in _rules_file_findings(rules, index.paths))
 
     if not rules.rules:
         return BoundariesReport(problems=problems)
 
-    sources = sorted(path for path in index.paths if _is_source(path))
+    sources = sorted(path for path in index.paths if is_source(path))
     index.load(sources)
     followed = index.follow(sources)
 
@@ -530,7 +530,7 @@ class _NoText:
     reason: str
 
 
-class _Files:
+class SourceFiles:
     """The source files of one version of the repository, read in few git calls.
 
     ``paths`` holds every tracked name, also of files RIP never reads: a rule
@@ -545,6 +545,7 @@ class _Files:
         self._texts: dict[str, str] = {}
         self._reasons = dict(tracked.refused)
         self._syntax: dict[str, FileSyntax | None] = {}
+        self._known_aliases: dict[frozenset[str], Aliases] = {}
         self._asked: set[str] = set()
         self.not_read: list[NotFollowed] = []
         self.partly_read: list[str] = []
@@ -591,10 +592,15 @@ class _Files:
         )
         self._texts |= found.texts
         self._reasons |= found.left_out
-        self._parse(path for path in paths if _is_source(path))
+        self._parse(path for path in paths if is_source(path))
 
-    def follow(self, paths: Iterable[str]) -> "Resolved":
+    def follow(
+        self, paths: Iterable[str], instead: "Mapping[str, FileSyntax] | None" = None
+    ) -> "Resolved":
         """The imports of ``paths``, which were loaded before.
+
+        ``instead`` has files to put in the place of others, or beside them, for
+        an import to lead to.
 
         The resolver asks for a file that may pass a name on, such as an
         ``__init__.py``. All it asks for are read together and it starts again,
@@ -605,10 +611,15 @@ class _Files:
 
         files = [syntax for path in paths if (syntax := self._syntax.get(path))]
         has_typescript = any(syntax.language == "typescript" for syntax in files)
-        aliases = self._aliases() if has_typescript else None
+        others = instead or {}
+        all_paths = self.paths | others.keys()
+        aliases = self._aliases(all_paths) if has_typescript else None
+
+        def read(path: str) -> "FileSyntax | None":
+            return others.get(path) or self._known(path)
 
         while True:
-            resolver = Resolver(self.paths, self._known, aliases)
+            resolver = Resolver(all_paths, read, aliases)
             found = [resolver.resolve(syntax) for syntax in files]
 
             if not self._asked:
@@ -619,7 +630,7 @@ class _Files:
 
             self._load_asked()
 
-    def _aliases(self) -> "Aliases":
+    def _aliases(self, paths: Collection[str]) -> "Aliases":
         """The import names of the TypeScript configuration in this version.
 
         A configuration can extend a file of any name, so this starts again
@@ -628,14 +639,18 @@ class _Files:
 
         from app.graph.aliases import load_aliases
 
-        while True:
-            aliases = load_aliases(self.paths, self._known_text)
+        key = frozenset(paths)
 
-            if not self._asked:
+        while key not in self._known_aliases:
+            aliases = load_aliases(paths, self._known_text)
+
+            if self._asked:
+                self._load_asked()
+            else:
                 self.alias_problems = aliases.problems
-                return aliases
+                self._known_aliases[key] = aliases
 
-            self._load_asked()
+        return self._known_aliases[key]
 
     def _load_asked(self) -> None:
         asked, self._asked = self._asked, set()
@@ -645,7 +660,7 @@ class _Files:
         return path in self._texts or path in self._reasons
 
     def _known_text(self, path: str) -> str | None:
-        if not self._is_loaded(path):
+        if path in self.paths and not self._is_loaded(path):
             self._asked.add(path)
 
         return self._texts.get(path)
@@ -685,7 +700,7 @@ class _Files:
                 self.partly_read.append(path)
 
 
-def _is_source(path: str) -> bool:
+def is_source(path: str) -> bool:
     return path.endswith(_PYTHON) or _is_typescript(path)
 
 

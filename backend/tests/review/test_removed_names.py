@@ -1,0 +1,760 @@
+"""RIP-G1 in ``rip review --staged``: a commit removes what another file imports."""
+
+import json
+import os
+import subprocess
+import sys
+import time
+from collections.abc import Callable
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from app.graph.impact import ChangedFile, find_impact
+from app.graph.snapshot import Readings
+from app.review import git as review_git
+from app.review import removed_names
+from app.review.git import grep_index, list_staged
+from app.review.index_files import list_tracked, read_blobs
+from app.review.report import NotRun, ReviewReport, render_json, render_text
+from tests.review.conftest import git, stage_entry
+from tests.review.test_import_rules import RULES, commit, review, rule
+
+Stage = Callable[[dict[str, str]], None]
+Edit = Callable[[dict[str, str | None]], ReviewReport]
+
+BACKEND = Path(__file__).resolve().parents[2]
+HEAVY = ("pydantic", "pathspec", "chromadb", "fastapi", "ollama", "tiktoken")
+
+TOKENS = "app/tokens.py"
+SERVICE = "app/service.py"
+PYTHON = {
+    "app/__init__.py": "",
+    TOKENS: "import json\n\n\ndef count(text):\n    return len(text)\n\n\ndef keep():\n    return 2\n",
+    SERVICE: "import os\n\nfrom app.tokens import count\n\nprint(count('x'), os.sep)\n",
+}
+KEPT = "def keep():\n    return 2\n"
+
+LIB = "web/lib/tokens.ts"
+PANEL = "web/ui/Panel.tsx"
+TYPESCRIPT = {
+    "web/tsconfig.json": '{"compilerOptions": {"paths": {"@/*": ["./*"]}}}',
+    LIB: "export function count(text: string) {\n  return text.length;\n}\nexport const keep = 2;\n",
+    PANEL: 'import { count } from "@/lib/tokens";\n\nexport const size = count("x");\n',
+}
+TS_KEPT = "export const keep = 2;\n"
+
+
+@pytest.fixture
+def edit(repo: Path, stage: Stage) -> Edit:
+    """Stage changes on top of what was staged before; None deletes a file."""
+
+    def _edit(files: dict[str, str | None]) -> ReviewReport:
+        commit(repo)
+        for path, text in files.items():
+            if text is None:
+                git(repo, "rm", "-q", path)
+        stage({path: text for path, text in files.items() if text is not None})
+        return review(repo)
+
+    return _edit
+
+
+def found(report: ReviewReport) -> list[tuple[str, int | None, str]]:
+    assert report.not_run == ()
+    return [
+        (item.finding.path, item.finding.line, item.finding.message)
+        for item in report.findings
+        if item.finding.check_id == "RIP-G1"
+    ]
+
+
+def uses(names: str, path: str) -> str:
+    return f"uses {names}, which this commit removes from {path}"
+
+
+def impact_files(repo: Path) -> set[str]:
+    """The files in which ``--impact`` shows a place that imports what was removed."""
+
+    staged = list_staged(repo)
+    index = read_blobs(repo, list_tracked(repo, "index").blobs)
+    head = read_blobs(repo, list_tracked(repo, "HEAD").blobs)
+    changed = [
+        ChangedFile(
+            None if item.status[0] in "AC" else item.old_path or item.path,
+            None if item.status[0] == "D" else item.path,
+            frozenset(),
+        )
+        for item in staged
+    ]
+    old_paths = {file.old_path for file in changed}
+    impact = find_impact(
+        {path: text for path, text in head.texts.items() if path in old_paths},
+        index.texts,
+        changed,
+        {},
+        Readings(),
+    )
+    return {
+        place.path
+        for item in impact.items
+        if item.what == "was removed"
+        for place in item.places
+    }
+
+
+# --- removed and still imported --------------------------------------------------------
+
+
+def test_a_removed_function_that_is_still_imported(stage: Stage, edit: Edit) -> None:
+    stage(PYTHON)
+
+    report = edit({TOKENS: KEPT})
+
+    assert found(report) == [(SERVICE, 3, uses("count", TOKENS))]
+    finding = next(i.finding for i in report.findings if i.finding.check_id == "RIP-G1")
+    assert finding.side == "current"
+    assert finding.informational and not finding.can_accept
+    assert report.exit_code == 0
+
+
+def test_a_removed_typescript_function_that_is_still_imported(stage: Stage, edit: Edit) -> None:
+    stage(TYPESCRIPT)
+
+    assert found(edit({LIB: TS_KEPT})) == [(PANEL, 1, uses("count", LIB))]
+
+
+def test_block_does_not_block_on_it(repo: Path, stage: Stage, edit: Edit) -> None:
+    stage(PYTHON)
+    edit({TOKENS: KEPT})
+
+    report = review(repo, block=True)
+
+    assert len(found(report)) == 1
+    assert report.exit_code == 0
+
+
+@pytest.mark.parametrize(
+    ("old", "new", "name"),
+    [
+        ("count = 1\n", "other = 1\n", "count"),
+        ("count: int = 1\n", "", "count"),
+        ("count, other = 1, 2\n", "other = 2\n", "count"),
+        ("(count, other) = 1, 2\n", "other = 2\n", "count"),
+        ("type count = int\n", "", "count"),
+        ("class count:\n    def a(self): ...\n", "class total:\n    def a(self): ...\n", "count"),
+        ("async def count(): ...\n", "async def total(): ...\n", "count"),
+        ("@cache\ndef count(): ...\n", "", "count"),
+    ],
+)
+def test_every_kind_of_python_definition(
+    stage: Stage, edit: Edit, old: str, new: str, name: str
+) -> None:
+    stage(PYTHON | {TOKENS: old})
+
+    assert found(edit({TOKENS: new})) == [(SERVICE, 3, uses(name, TOKENS))]
+
+
+@pytest.mark.parametrize(
+    "old",
+    [
+        "export const count = 1;\n",
+        "export let count = 1;\n",
+        "export async function count() {}\n",
+        "export abstract class count {}\n",
+        "export type count = string;\n",
+        "export interface count {}\n",
+        "export enum count { a }\n",
+        "const count = 1;\nexport { count };\n",
+        "const a = 1;\nexport {\n  a as count,\n};\n",
+    ],
+)
+def test_every_kind_of_typescript_definition(stage: Stage, edit: Edit, old: str) -> None:
+    stage(TYPESCRIPT | {LIB: old})
+
+    [(path, line, _)] = found(edit({LIB: "export const other = 1;\n"}))
+
+    assert (path, line) == (PANEL, 1)
+
+
+def test_a_removed_default_export(stage: Stage, edit: Edit) -> None:
+    stage(
+        TYPESCRIPT
+        | {
+            LIB: "export default function count() {}\n",
+            PANEL: 'import total from "../lib/tokens";\n',
+        }
+    )
+
+    assert found(edit({LIB: "export function count() {}\n"})) == [(PANEL, 1, uses("count", LIB))]
+
+
+@pytest.mark.parametrize("text", ['"."', '"./index"', '"../panels"'])
+def test_a_removed_default_export_of_an_index_file(stage: Stage, edit: Edit, text: str) -> None:
+    index = "web/panels/index.ts"
+    stage({index: "export default class Go {}\n", "web/panels/a.ts": f"import go from {text};\n"})
+
+    assert found(edit({index: "export class Go {}\n"})) == [("web/panels/a.ts", 1, uses("Go", index))]
+
+
+def test_a_workspace_package(stage: Stage, edit: Edit) -> None:
+    index = "packages/ui/src/index.ts"
+    stage(
+        {
+            # RIP follows a package's name only where the configuration says how.
+            "tsconfig.json": '{"compilerOptions": {"paths": {"@acme/ui": ["./packages/ui/src"]}}}',
+            "packages/ui/package.json": '{"name": "@acme/ui", "main": "./src/index.ts"}',
+            index: "export const Button = 1;\nexport default 1;\n",
+            "packages/app/package.json": '{"name": "@acme/app"}',
+            "packages/app/a.ts": 'import { Button } from "@acme/ui";\n',
+            "packages/app/b.ts": 'import ui from "@acme/ui";\n',
+        }
+    )
+
+    assert [item[0] for item in found(edit({index: "export const Panel = 1;\n"}))] == [
+        "packages/app/a.ts",
+        "packages/app/b.ts",
+    ]
+
+
+def test_two_names_of_one_file_are_one_finding(stage: Stage, edit: Edit) -> None:
+    text = "from app.tokens import keep\nfrom app.tokens import count, keep as k\n"
+    stage(PYTHON | {SERVICE: text})
+
+    assert found(edit({TOKENS: "x = 1\n"})) == [(SERVICE, 1, uses("keep and count", TOKENS))]
+
+
+def test_a_name_that_was_imported_and_defined_is_told_once(stage: Stage, edit: Edit) -> None:
+    both = "try:\n    from fast import count\nexcept ImportError:\n    def count(): ...\n"
+    stage(PYTHON | {TOKENS: both + "def old(): ...\n"})
+
+    assert found(edit({TOKENS: "x = 1\n"})) == [(SERVICE, 3, uses("count", TOKENS))]
+
+
+def test_a_name_used_through_its_module(stage: Stage, edit: Edit) -> None:
+    stage(
+        PYTHON
+        | {
+            SERVICE: "",
+            "app/a.py": "from app import tokens\n\nprint(tokens.count('x'))\n",
+            "app/b.py": "import app.tokens as t\n\nprint(t.count.x, t.keep)\n",
+            "app/c.py": "import app.tokens\n\nprint(app.tokens.count('x'))\n",
+            "app/d.py": "from app import tokens\n\nprint(tokens.keep(), tokens.counted)\n",
+        }
+    )
+
+    assert [item[:2] for item in found(edit({TOKENS: KEPT}))] == [
+        ("app/a.py", 3), ("app/b.py", 3), ("app/c.py", 3),
+    ]  # fmt: skip
+
+
+# --- re-exports ---------------------------------------------------------------------
+
+
+def test_a_dropped_reexport_that_is_still_imported(stage: Stage, edit: Edit) -> None:
+    stage(
+        PYTHON
+        | {
+            "app/__init__.py": "from app.tokens import (\n    count,\n    keep,\n)\n",
+            SERVICE: "from app import count\n",
+        }
+    )
+
+    report = edit({"app/__init__.py": "from app.tokens import (\n    keep,\n)\n"})
+
+    assert found(report) == [(SERVICE, 1, uses("count", "app/__init__.py"))]
+
+
+@pytest.mark.parametrize(
+    "old", ['export { count } from "./tokens";\n', 'export * from "./tokens";\n']
+)
+def test_a_dropped_typescript_reexport(stage: Stage, edit: Edit, old: str) -> None:
+    index = "web/lib/index.ts"
+    stage(TYPESCRIPT | {index: old, PANEL: 'import { count } from "@/lib";\n'})
+
+    assert found(edit({index: "export const a = 1;\n"})) == [(PANEL, 1, uses("count", index))]
+
+
+def test_a_dropped_import_that_nobody_took_from_there(stage: Stage, edit: Edit) -> None:
+    stage(PYTHON | {"app/other.py": "import json\nfrom app import tokens\n\nprint(tokens.keep())\n"})
+
+    assert found(edit({TOKENS: PYTHON[TOKENS].removeprefix("import json\n")})) == []
+
+
+def test_a_name_that_everybody_has_is_looked_for_beside_its_module(
+    stage: Stage, edit: Edit, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(removed_names, "MAX_FILES", 3)
+    monkeypatch.setattr(removed_names, "FEW_FILES", 2)
+    stage(PYTHON | {f"app/x{n}.py": "import json\n" for n in range(5)})
+    stage({SERVICE: "from app.tokens import json\n"})
+
+    report = edit({TOKENS: PYTHON[TOKENS].removeprefix("import json\n")})
+
+    assert found(report) == [(SERVICE, 1, uses("json", TOKENS))]
+
+
+def test_what_a_package_passes_on_is_followed(stage: Stage, edit: Edit) -> None:
+    stage(
+        PYTHON
+        | {"app/__init__.py": "from app.tokens import count\n", SERVICE: "from app import count\n"}
+    )
+
+    assert [item[0] for item in found(edit({TOKENS: KEPT}))] == ["app/__init__.py", SERVICE]
+
+
+def test_what_a_star_in_an_index_file_passes_on_is_followed(stage: Stage, edit: Edit) -> None:
+    stage(
+        TYPESCRIPT
+        | {"web/lib/index.ts": 'export * from "./tokens";\n', PANEL: 'import { count } from "@/lib";\n'}
+    )
+
+    assert found(edit({LIB: TS_KEPT})) == [(PANEL, 1, uses("count", LIB))]
+
+
+# --- files that are gone ---------------------------------------------------------------
+
+
+def test_a_deleted_file(stage: Stage, edit: Edit) -> None:
+    stage(
+        PYTHON
+        | {
+            "app/whole.py": "import app.tokens\n",
+            "app/star.py": "from app.tokens import *\n",
+            "app/from.py": "from app import tokens\n",
+        }
+    )
+
+    gone = f"imports {TOKENS}, which this commit removes"
+    assert found(edit({TOKENS: None})) == [
+        ("app/from.py", 1, gone),
+        (SERVICE, 3, uses("count", TOKENS)),
+        ("app/star.py", 1, gone),
+        ("app/whole.py", 1, gone),
+    ]
+
+
+def test_a_moved_file(repo: Path, stage: Stage, edit: Edit) -> None:
+    stage(PYTHON)
+    commit(repo)
+    git(repo, "mv", TOKENS, "app/text.py")
+
+    assert found(review(repo)) == [(SERVICE, 3, uses("count", TOKENS))]
+
+    stage({SERVICE: "from app.text import count\n"})
+    assert found(review(repo)) == []
+
+
+def test_a_moved_typescript_file(repo: Path, stage: Stage) -> None:
+    stage(TYPESCRIPT | {"web/ui/b.ts": 'import "../lib/tokens";\nimport * as t from "@/lib/tokens";\n'})
+    commit(repo)
+    git(repo, "mv", LIB, "web/lib/text.ts")
+
+    assert found(review(repo)) == [
+        (PANEL, 1, uses("count", LIB)),
+        ("web/ui/b.ts", 1, f"imports {LIB}, which this commit removes"),
+    ]
+
+
+def test_a_module_that_became_a_package(repo: Path, stage: Stage) -> None:
+    stage(PYTHON | TYPESCRIPT)
+    commit(repo)
+    git(repo, "rm", "-q", TOKENS, LIB)
+    stage({"app/tokens/__init__.py": PYTHON[TOKENS], "web/lib/tokens.tsx": TYPESCRIPT[LIB]})
+    assert found(review(repo)) == []
+
+    stage({"app/tokens/__init__.py": KEPT, "web/lib/tokens.tsx": TS_KEPT})
+    assert [item[0] for item in found(review(repo))] == [SERVICE, PANEL]
+
+
+def test_a_package_that_lost_only_its_init_file(stage: Stage, edit: Edit) -> None:
+    stage(PYTHON | {"app/all.py": "import app\nfrom app import tokens\n"})
+
+    assert found(edit({"app/__init__.py": None})) == []
+
+
+# --- silent --------------------------------------------------------------------------------
+
+
+def test_an_importer_updated_in_the_same_commit(stage: Stage, edit: Edit) -> None:
+    stage(PYTHON | TYPESCRIPT)
+
+    report = edit(
+        {TOKENS: KEPT, SERVICE: "count = 1\n", LIB: TS_KEPT, PANEL: "const count = 1;\n"}
+    )
+
+    assert found(report) == []
+
+
+def test_an_importer_fixed_but_not_staged(repo: Path, stage: Stage, edit: Edit) -> None:
+    stage(PYTHON)
+    edit({TOKENS: KEPT})
+    (repo / SERVICE).write_text("", encoding="utf-8")
+
+    assert [item[0] for item in found(review(repo))] == [SERVICE]
+
+
+def test_a_name_that_is_imported_now(stage: Stage, edit: Edit) -> None:
+    stage(PYTHON | TYPESCRIPT)
+
+    report = edit(
+        {
+            TOKENS: "from app.text import count\n" + KEPT,
+            "app/text.py": "def count(text): ...\n",
+            LIB: 'export { count } from "./text";\n',
+            "web/lib/text.ts": "export const count = 1;\n",
+        }
+    )
+
+    assert found(report) == []
+
+
+def test_the_same_name_from_elsewhere(stage: Stage, edit: Edit) -> None:
+    stage(
+        PYTHON
+        | TYPESCRIPT
+        | {
+            SERVICE: "from app.other import count\n",
+            "app/other.py": "count = 1\n",
+            "app/local.py": "import app.tokens\n\ncount = 'app.tokens.count'\n",
+            PANEL: 'import { count } from "./other";\nimport { keep } from "@/lib/tokens";\n',
+            "web/ui/other.ts": "export const count = 1;\n",
+        }
+    )
+
+    assert found(edit({TOKENS: KEPT, LIB: TS_KEPT})) == []
+
+
+def test_a_name_that_moved_to_another_file_of_the_same_index(stage: Stage, edit: Edit) -> None:
+    index = 'export * from "./tokens";\nexport * from "./text";\n'
+    stage(
+        TYPESCRIPT
+        | {
+            "web/lib/index.ts": index,
+            "web/lib/text.ts": "export const a = 1;\n",
+            PANEL: 'import { count } from "@/lib";\n',
+        }
+    )
+
+    assert found(edit({LIB: TS_KEPT, "web/lib/text.ts": "export const count = 1;\n"})) == []
+
+
+def test_a_submodule_that_the_package_no_longer_imports(stage: Stage, edit: Edit) -> None:
+    stage(
+        PYTHON
+        | {"app/__init__.py": "from app import tokens\n", SERVICE: "from app import tokens\n"}
+    )
+
+    assert found(edit({"app/__init__.py": "x = 1\n"})) == []
+
+
+def test_a_method_is_left_to_impact(stage: Stage, edit: Edit) -> None:
+    text = "class count:\n    def a(self): ...\n    def b(self): ...\n"
+    stage(PYTHON | {TOKENS: text})
+
+    assert found(edit({TOKENS: text.replace("    def b(self): ...\n", "")})) == []
+
+
+def test_a_guarded_import(stage: Stage, edit: Edit) -> None:
+    guarded = "try:\n    from app.tokens import count\nexcept ImportError:\n    count = None\n"
+    stage(
+        PYTHON
+        | {
+            SERVICE: guarded,
+            "app/raises.py": guarded.replace("count = None", "raise"),
+            "app/broad.py": guarded.replace("ImportError", "Exception"),
+            "app/also.py": guarded + "from app.tokens import count\n",
+        }
+    )
+
+    assert [item[0] for item in found(edit({TOKENS: KEPT}))] == [
+        "app/also.py", "app/broad.py", "app/raises.py",
+    ]  # fmt: skip
+
+
+def test_a_guarded_import_of_a_deleted_file(stage: Stage, edit: Edit) -> None:
+    stage(PYTHON | {SERVICE: "try:\n    import app.tokens\nexcept ImportError:\n    pass\n"})
+
+    assert found(edit({TOKENS: None})) == []
+
+
+def test_a_repository_without_a_commit(repo: Path, stage: Stage) -> None:
+    stage(PYTHON)
+
+    assert found(review(repo)) == []
+
+
+# --- --impact names the same files ------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("project", "change"),
+    [
+        (
+            PYTHON
+            | {
+                "app/__init__.py": "from app.tokens import count\n",
+                "app/a.py": "from app import count\n",
+                "app/b.py": "from app import tokens\n\nprint(tokens.count('x'))\n",
+                "app/c.py": "from app.tokens import keep\n",
+            },
+            {TOKENS: KEPT},
+        ),
+        (
+            PYTHON | {"app/a.py": "import app.tokens\n", "app/b.py": "from .tokens import keep\n"},
+            {TOKENS: None, "app/text.py": KEPT, "app/b.py": "from .text import keep\n"},
+        ),
+        (
+            TYPESCRIPT
+            | {
+                "web/lib/index.ts": 'export * from "./tokens";\nexport { x } from "./x";\n',
+                "web/lib/x.ts": "export const x = 1;\n",
+                "web/ui/a.ts": 'import { count } from "@/lib";\n',
+                "web/ui/b.ts": 'import { x } from "../lib";\n',
+                "web/ui/c.ts": 'import { keep } from "@/lib/tokens";\n',
+            },
+            {LIB: TS_KEPT, "web/lib/index.ts": 'export * from "./tokens";\n'},
+        ),
+    ],
+)
+def test_impact_names_the_same_files(
+    repo: Path,
+    stage: Stage,
+    edit: Edit,
+    project: dict[str, str],
+    change: dict[str, str | None],
+) -> None:
+    stage(project)
+
+    ours = {item[0] for item in found(edit(change))}
+
+    assert len(ours) >= 2
+    assert ours == impact_files(repo)
+
+
+# --- what is started, read and loaded -----------------------------------------------------
+
+
+def _git_calls(monkeypatch: pytest.MonkeyPatch) -> list[tuple[list[str], bytes]]:
+    calls: list[tuple[list[str], bytes]] = []
+    real_run = review_git.subprocess.run
+
+    def recorded(args: list[str], **kwargs: Any) -> Any:
+        completed = real_run(args, **kwargs)
+        calls.append((args, completed.stdout))
+        return completed
+
+    monkeypatch.setattr(review_git.subprocess, "run", recorded)
+    return calls
+
+
+def _modules(repo: Path, *, returncode: int = 0) -> set[str]:
+    """What a fresh process loads for the real command."""
+
+    result = subprocess.run(
+        [sys.executable, "-X", "importtime", "-P", "-m", "app.cli", "review", "--staged"],
+        cwd=repo,
+        env={**os.environ, "PYTHONPATH": str(BACKEND)},
+        capture_output=True,
+        check=False,
+    )
+    assert result.returncode == returncode, result.stderr[-2000:]
+    return {
+        line.split("|")[-1].strip()
+        for line in result.stderr.decode("utf-8", "replace").splitlines()
+        if "|" in line
+    }
+
+
+def test_a_commit_that_removes_nothing_starts_nothing(
+    repo: Path, stage: Stage, edit: Edit, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    stage(PYTHON | TYPESCRIPT | {"notes.md": "count = 1\n"})
+    calls = _git_calls(monkeypatch)
+
+    edit(
+        {
+            TOKENS: PYTHON[TOKENS].replace("return 2", "return 3") + "def new(): ...\n",
+            LIB: TYPESCRIPT[LIB].replace("  return", "  // x\n  return") + "export const n = 1;\n",
+            "notes.md": "",
+        }
+    )
+
+    assert not any("grep" in args or "cat-file" in args for args, _ in calls)
+    assert not any(name.startswith("app.graph") for name in _modules(repo))
+
+
+@pytest.mark.parametrize("language", ["python", "typescript"])
+def test_the_real_command_loads_only_light_modules(
+    repo: Path, stage: Stage, edit: Edit, language: str
+) -> None:
+    stage(PYTHON | TYPESCRIPT)
+    report = edit({TOKENS: KEPT} if language == "python" else {LIB: TS_KEPT})
+
+    assert len(found(report)) == 1
+    loaded = _modules(repo)
+    assert "app.graph.removed" in loaded
+    assert ("tree_sitter" in loaded) == (language == "typescript")
+    assert [name for name in loaded if name.startswith(HEAVY)] == []
+
+
+def test_secret_files_are_never_read(
+    repo: Path, stage: Stage, edit: Edit, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    hidden = 'import { count } from "@/lib/tokens"; // HIDDEN_TEXT\n'
+    stage(TYPESCRIPT | {"web/.env.ts": hidden, "web/id_rsa.js": hidden})
+    calls = _git_calls(monkeypatch)
+
+    report = edit({LIB: TS_KEPT})
+
+    assert [item[0] for item in found(report)] == [PANEL]
+    [grep] = [(args, output) for args, output in calls if "grep" in args]
+    assert ":(exclude,literal)web/.env.ts" in grep[0]
+    assert b".env.ts" not in grep[1] and b"id_rsa" not in grep[1]
+    assert not any(b"HIDDEN_TEXT" in output for _, output in calls)
+
+
+def test_a_staged_secret_file_skips_the_check(repo: Path, stage: Stage, edit: Edit) -> None:
+    stage(PYTHON)
+    report = edit({TOKENS: KEPT, ".env": "A=1\n"})
+
+    assert report.not_run == (
+        NotRun("removed names", "a staged secret file already blocks this commit"),
+    )
+    assert report.exit_code == 1
+
+
+def test_no_line_of_code_and_no_control_character_is_shown(stage: Stage, edit: Edit) -> None:
+    odd = "app/od\u202ed.py"
+    stage(PYTHON | {odd: "from app.tokens import count  # CODE_TEXT\n"})
+
+    report = edit({TOKENS: KEPT})
+
+    text = render_text(report)
+    assert "RIP-G1  app/od\\u{202e}d.py:1 " in text
+    for output in (text, render_json(report)):
+        assert "\u202e" not in output and "CODE_TEXT" not in output
+
+
+# --- did not run, could not read ----------------------------------------------------------
+
+
+def test_too_many_files(stage: Stage, edit: Edit, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(removed_names, "MAX_FILES", 3)
+    stage(PYTHON | {f"app/x{n}.py": "count = 1\n" for n in range(3)})
+
+    report = edit({TOKENS: KEPT})
+
+    assert report.not_run == (NotRun("removed names", "too many files mention them"),)
+    assert report.exit_code == 2
+
+
+def test_a_failure_is_named_by_its_type_only(
+    stage: Stage, edit: Edit, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def explode(*_: object, **__: object) -> list[str]:
+        raise ValueError("CODE_TEXT")
+
+    stage(PYTHON)
+    monkeypatch.setattr(removed_names, "grep_index", explode)
+
+    report = edit({TOKENS: KEPT})
+
+    assert report.not_run == (NotRun("removed names", "ValueError"),)
+    assert report.exit_code == 2
+
+
+def test_without_the_parser_python_is_still_checked(
+    stage: Stage, edit: Edit, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    stage(PYTHON | TYPESCRIPT)
+    monkeypatch.setitem(sys.modules, "tree_sitter", None)
+
+    report = edit({TOKENS: KEPT, LIB: TS_KEPT})
+
+    assert report.not_run == (
+        NotRun("removed names in TypeScript", "the parser could not load"),
+    )
+    assert [i.finding.path for i in report.findings if i.finding.check_id == "RIP-G1"] == [SERVICE]
+
+
+def test_files_that_could_not_be_read_are_named(stage: Stage, edit: Edit) -> None:
+    broken = "from app.tokens import count\nprint 'old'\n"
+    stage(PYTHON | {"app/old.py": broken, "app/was.py": "def gone(): ...\nprint 'x'\n"})
+
+    report = edit({TOKENS: KEPT, "app/was.py": "print('x')\n"})
+
+    assert [item[0] for item in found(report)] == [SERVICE]
+    reason = "syntax this Python cannot read"
+    assert [(item.path, item.what) for item in report.names_not_compared] == [
+        ("app/old.py", reason),
+        ("app/was.py", f"the version before this change: {reason}"),
+    ]
+    assert "Not checked for removed names, because RIP could not read it:\n  app/old.py  " in (
+        render_text(report)
+    )
+    assert json.loads(render_json(report))["names_not_compared"][0]["path"] == "app/old.py"
+    assert report.exit_code == 0
+
+
+def test_a_file_that_became_a_link_is_named(repo: Path, stage: Stage, edit: Edit) -> None:
+    stage(PYTHON)
+    commit(repo)
+    stage_entry(repo, "120000", TOKENS, "x.py")
+
+    assert [(i.path, i.what) for i in review(repo).names_not_compared] == [(TOKENS, "a link")]
+
+
+def test_it_runs_beside_the_import_rules(stage: Stage, edit: Edit) -> None:
+    stage(PYTHON | {RULES: rule(files=("app/service.py",), cannot_import=("app/tokens.py",))})
+
+    report = edit({TOKENS: KEPT, SERVICE: PYTHON[SERVICE] + "from app.tokens import keep\n"})
+
+    assert [i.finding.check_id for i in report.findings] == ["RIP-B1", "RIP-G1"]
+
+
+# --- grep_index ---------------------------------------------------------------------------
+
+
+def test_grep_finds_whole_words_in_staged_source_files(repo: Path, stage: Stage) -> None:
+    stage(
+        {
+            "a.py": "count\n", "b.TSX": "x.count()\n", "c.py": "counts\n", "d.md": "count\n",
+            "e.js": "$store\n", "ö [x].mts": "count\n", "f.py": "a\nb*\n",
+        }
+    )  # fmt: skip
+    (Path(repo) / "g.py").write_text("count\n", encoding="utf-8")
+
+    assert grep_index(repo, ["count"]) == ["a.py", "b.TSX", "ö [x].mts"]
+    assert grep_index(repo, ["$store", "count"], leave_out=["a.py"]) == ["b.TSX", "e.js", "ö [x].mts"]
+    assert grep_index(repo, ["missing"]) == []
+    assert grep_index(repo, []) == []
+
+
+def test_grep_is_split_into_commands_that_fit(
+    repo: Path, stage: Stage, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    stage({"a.py": "w1\n", "b.py": "w8999\n"})
+    calls = _git_calls(monkeypatch)
+
+    assert grep_index(repo, [f"w{n}" for n in range(9000)]) == ["a.py", "b.py"]
+
+    assert len(calls) > 2
+    assert all(sum(len(item) + 1 for item in args) < 21_000 for args, _ in calls)
+
+
+def test_grep_failing_is_an_error(tmp_path: Path) -> None:
+    with pytest.raises(review_git.GitError):
+        grep_index(tmp_path, ["count"])
+
+
+def test_many_removed_names_are_quick(stage: Stage, edit: Edit) -> None:
+    names = [f"name_{n}" for n in range(3000)]
+    stage(PYTHON | {TOKENS: "".join(f"{name} = 1\n" for name in names)})
+    started = time.perf_counter()
+
+    report = edit({TOKENS: "x = 1\n", SERVICE: "from app.tokens import name_7\n"})
+
+    assert [item[0] for item in found(report)] == [SERVICE]
+    assert time.perf_counter() - started < 15

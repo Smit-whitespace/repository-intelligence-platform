@@ -32,6 +32,7 @@ CHECK_IDS = (
     "RIP-T4",
     "RIP-E1",
     "RIP-E2",
+    "RIP-G1",
 )
 REPO_ROOT = Path(__file__).resolve().parents[3]
 
@@ -52,6 +53,12 @@ def test_import_rules_have_cases_in_both_languages() -> None:
     for number in (1, 2, 3):
         for language in ("python", "typescript"):
             assert {f"b{number}-{language}", f"b{number}-{language}-clean"} <= names
+
+
+def test_removed_names_have_cases_in_both_languages() -> None:
+    names = {case.name for case in PLANTED}
+    for language in ("python", "typescript"):
+        assert {f"g1-{language}", f"g1-{language}-moved", f"g1-{language}-clean"} <= names
 
 
 def test_required_named_cases_exist() -> None:

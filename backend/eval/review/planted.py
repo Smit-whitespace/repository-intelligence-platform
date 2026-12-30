@@ -99,6 +99,19 @@ _TS_PROJECT = {
     "web/store/prices.ts": _py("export const price = 1;"),
 }
 
+_PY_USED = {
+    "shop/__init__.py": "",
+    "shop/prices.py": _py("def price():", "    return 1", "", "def tax():", "    return 2"),
+    "shop/cart.py": _py("from shop.prices import price", "", "print(price())"),
+}
+_TS_USED = {
+    "web/tsconfig.json": '{"compilerOptions": {"paths": {"@/*": ["./*"]}}}',
+    "web/lib/prices.ts": _py("export const price = 1;", "export const tax = 2;"),
+    "web/pages/Cart.tsx": _py('import { price } from "@/lib/prices";', "export const p = price;"),
+}
+_PY_TAX = _py("def tax():", "    return 2")
+_TS_TAX = _py("export const tax = 2;")
+
 PLANTED: tuple[PlantedCase, ...] = (
     # --- S1: a test asserts a secret value
     PlantedCase("s1-credential-shape", {_TEST: _py(f'KEY = "{SK}"')}, {"RIP-S1"}),
@@ -485,6 +498,86 @@ PLANTED: tuple[PlantedCase, ...] = (
         prior=_TS_PROJECT,
         renames=(("web/store/orders.ts", "web/store/sales.ts"),),
         resembles="RIP-B3",
+    ),
+    # --- G1: the commit removes what another file still imports
+    PlantedCase("g1-python", {"shop/prices.py": _PY_TAX}, {"RIP-G1"}, prior=_PY_USED),
+    PlantedCase("g1-typescript", {"web/lib/prices.ts": _TS_TAX}, {"RIP-G1"}, prior=_TS_USED),
+    PlantedCase("g1-python-deleted", {"shop/prices.py": ""}, {"RIP-G1"}, prior=_PY_USED),
+    PlantedCase("g1-typescript-deleted", {"web/lib/prices.ts": ""}, {"RIP-G1"}, prior=_TS_USED),
+    PlantedCase(
+        "g1-python-moved",
+        {},
+        {"RIP-G1"},
+        prior=_PY_USED,
+        renames=(("shop/prices.py", "shop/costs.py"),),
+    ),
+    PlantedCase(
+        "g1-typescript-moved",
+        {},
+        {"RIP-G1"},
+        prior=_TS_USED,
+        renames=(("web/lib/prices.ts", "web/lib/costs.ts"),),
+    ),
+    PlantedCase(
+        "g1-python-reexport",
+        {"shop/__init__.py": _py("from shop.prices import tax")},
+        {"RIP-G1"},
+        prior=_PY_USED
+        | {
+            "shop/__init__.py": _py("from shop.prices import price, tax"),
+            "shop/cart.py": _py("from shop import price"),
+        },
+    ),
+    PlantedCase(
+        "g1-typescript-reexport",
+        {"web/lib/index.ts": _py('export { tax } from "./prices";')},
+        {"RIP-G1"},
+        prior=_TS_USED
+        | {
+            "web/lib/index.ts": _py('export { price, tax } from "./prices";'),
+            "web/pages/Cart.tsx": _py('import { price } from "@/lib";'),
+        },
+    ),
+    PlantedCase(
+        "g1-typescript-default",
+        {"web/lib/prices.ts": _TS_TAX},
+        {"RIP-G1"},
+        prior=_TS_USED
+        | {
+            "web/lib/prices.ts": _py("export default function price() {}"),
+            "web/pages/Cart.tsx": _py('import cost from "../lib/prices";'),
+        },
+    ),
+    PlantedCase(
+        "g1-python-clean",
+        {
+            "shop/prices.py": _py("from shop.costs import price") + _PY_TAX,
+            "shop/costs.py": _py("def price():", "    return 1"),
+        },
+        set(),
+        prior=_PY_USED,
+        resembles="RIP-G1",
+    ),
+    PlantedCase(
+        "g1-typescript-clean",
+        {
+            "web/lib/prices.ts": _TS_TAX,
+            "web/pages/Cart.tsx": _py('import { tax } from "@/lib/prices";', "const price = tax;"),
+        },
+        set(),
+        prior=_TS_USED,
+        resembles="RIP-G1",
+    ),
+    PlantedCase(
+        "g1-python-same-name-clean",
+        {"shop/prices.py": _PY_TAX},
+        set(),
+        prior=_PY_USED
+        | {
+            "shop/costs.py": _py("def price():", "    return 1"),
+            "shop/cart.py": _py("from shop.costs import price", "from shop.prices import tax"),
+        },
+        resembles="RIP-G1",
     ),
     # --- git behaviour
     PlantedCase(

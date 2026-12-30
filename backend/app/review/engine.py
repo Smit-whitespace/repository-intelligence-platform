@@ -31,6 +31,8 @@ from app.review.paths import (
     is_long_line,
     long_added_lines,
 )
+from app.review.removed_names import CHECK_NAME as REMOVED_NAMES
+from app.review.removed_names import RemovedCheck, check_removed_names
 from app.review.report import NotRun, ReviewedFinding, ReviewReport
 from app.review.secrets import (
     check_example_values,
@@ -88,6 +90,13 @@ def review_staged(repo: Path, *, block: bool, accept_reviewed: bool) -> ReviewRe
         RuleCheck(),
     )
     not_run += rules.not_run
+    removed = run_check(
+        REMOVED_NAMES,
+        lambda: check_removed_names(root, staged, files or []),
+        not_run,
+        RemovedCheck(),
+    )
+    not_run += removed.not_run
     return _review(
         secret_files,
         files or [],
@@ -96,6 +105,7 @@ def review_staged(repo: Path, *, block: bool, accept_reviewed: bool) -> ReviewRe
         example_values,
         not_run,
         rules,
+        removed,
         block=block,
         accept_reviewed=accept_reviewed,
         seconds=time.perf_counter() - started,
@@ -118,6 +128,7 @@ def review_parsed(
         example_values,
         [],
         RuleCheck(),
+        RemovedCheck(),
         block=block,
         accept_reviewed=accept_reviewed,
         seconds=seconds,
@@ -131,6 +142,7 @@ def _review(
     example_values: dict[str, str],
     not_run: list[NotRun],
     rules: RuleCheck,
+    removed: RemovedCheck,
     *,
     block: bool,
     accept_reviewed: bool,
@@ -163,6 +175,7 @@ def _review(
             nothing,
         ),
         *rules.findings,
+        *removed.findings,
     ]
     # If the notes cannot be read, nothing counts as accepted.
     reviewed, valid_notes = run_check(
@@ -189,6 +202,7 @@ def _review(
         import_rules_only=counts.import_rules_only,
         not_run=tuple(not_run),
         not_followed=tuple(rules.not_followed),
+        names_not_compared=tuple(removed.not_read),
         notes=valid_notes,
         seconds=seconds,
         blocking_requested=block,

@@ -129,12 +129,15 @@ def run_git_bytes(
     repo: Path,
     args: list[str],
     stdin: bytes | None = None,
+    *,
+    no_answer: int | None = None,
 ) -> bytes:
     """Run one git command in ``repo`` and return its standard output unchanged.
 
     ``stdin`` is sent while the output is read, so neither side can block the
     other however long both are. Raises ``GitError`` when git is not installed
-    or exits non-zero.
+    or exits non-zero, unless with ``no_answer`` and without a message: the
+    code with which ``git grep``, for one, says that it found nothing.
     """
 
     command = ["git", *_SAFE_OPTIONS, *args]
@@ -165,7 +168,11 @@ def run_git_bytes(
             f"git could not be started ({type(error).__name__}: {error.strerror or 'unknown'})"
         ) from None
 
-    if completed.returncode != 0:
+    is_answer = completed.returncode == 0 or (
+        completed.returncode == no_answer and not completed.stderr
+    )
+
+    if not is_answer:
         detail = _decode(completed.stderr).strip()
         logger.debug("git %s failed: %s", args, detail)
 
@@ -408,3 +415,41 @@ def _decode(
     data: bytes,
 ) -> str:
     return data.decode("utf-8", errors="replace")
+
+
+_SOURCE_PATHS = (
+    "*.py",
+    *(
+        f":(icase)*.{ending}"
+        for ending in ("ts", "tsx", "js", "jsx", "mts", "cts", "mjs", "cjs")
+    ),
+)
+
+
+def grep_index(
+    repo: Path,
+    words: list[str],
+    *,
+    leave_out: Iterable[str] = (),
+) -> list[str]:
+    """The staged source files that hold one of ``words``, by path only.
+
+    The words are looked for as they are, and as whole words. ``leave_out`` names
+    the files that git must not open, which is where the secret ones go.
+    """
+
+    if not words:
+        return []
+
+    options = (
+        "grep", "--cached", "-l", "-w", "-F", "-z", "-I",
+        "--no-color", "--no-textconv", "--no-recurse-submodules",
+    )  # fmt: skip
+    paths = ["--", *_SOURCE_PATHS, *(_exclude(path) for path in leave_out)]
+    found: set[str] = set()
+
+    for batch in _batches([["-e", word] for word in dict.fromkeys(words)]):
+        output = _decode(run_git_bytes(repo, [*options, *batch, *paths], no_answer=1))
+        found.update(filter(None, output.split("\0")))
+
+    return sorted(found)

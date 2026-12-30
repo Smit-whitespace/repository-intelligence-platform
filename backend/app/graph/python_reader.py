@@ -231,35 +231,11 @@ def _collect_definitions(
             )
 
         elif isinstance(node, ast.ClassDef):
-            qualified_name = f"{prefix}{node.name}"
-
-            definitions.append(
-                Definition(
-                    name=node.name,
-                    qualified_name=qualified_name,
-                    kind="class",
-                    line=_first_line(node),
-                    end_line=node.end_lineno or node.lineno,
-                    parameters=None,
-                    called_by=_called_by(node),
-                ),
-            )
-
-            stack.append((iter(node.body), f"{qualified_name}.", True))
+            definitions.append(_class_definition(node, prefix))
+            stack.append((iter(node.body), f"{prefix}{node.name}.", True))
 
         elif isinstance(node, _FUNCTIONS):
-            definitions.append(
-                Definition(
-                    name=node.name,
-                    qualified_name=f"{prefix}{node.name}",
-                    kind="method" if in_class else "function",
-                    line=_first_line(node),
-                    end_line=node.end_lineno or node.lineno,
-                    parameters=_parameters(node, in_class),
-                    is_async=isinstance(node, ast.AsyncFunctionDef),
-                    called_by=_called_by(node),
-                ),
-            )
+            definitions.append(_function_definition(node, prefix, in_class))
 
         elif not prefix:
             definitions.extend(
@@ -275,6 +251,38 @@ def _collect_definitions(
             )
 
     return definitions
+
+
+def _class_definition(
+    node: ast.ClassDef,
+    prefix: str,
+) -> Definition:
+    return Definition(
+        name=node.name,
+        qualified_name=f"{prefix}{node.name}",
+        kind="class",
+        line=_first_line(node),
+        end_line=node.end_lineno or node.lineno,
+        parameters=None,
+        called_by=_called_by(node),
+    )
+
+
+def _function_definition(
+    node: ast.FunctionDef | ast.AsyncFunctionDef,
+    prefix: str,
+    in_class: bool,
+) -> Definition:
+    return Definition(
+        name=node.name,
+        qualified_name=f"{prefix}{node.name}",
+        kind="method" if in_class else "function",
+        line=_first_line(node),
+        end_line=node.end_lineno or node.lineno,
+        parameters=_parameters(node, in_class),
+        is_async=isinstance(node, ast.AsyncFunctionDef),
+        called_by=_called_by(node),
+    )
 
 
 def _value_names(

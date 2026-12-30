@@ -202,7 +202,8 @@ def test_the_names_that_others_import_it_by() -> None:
         ("def f():\n    from app.b import x", "", set()),
         # ``removed_definitions`` tells of that.
         ("def x(): ...", "", set()),
-        ("from app.b import x\ndef x(): ...", "", set()),
+        # An import and a definition, as with ``except ImportError``.
+        ("from app.b import x\ndef x(): ...", "", {"x"}),
     ],
 )
 def test_names_a_python_file_no_longer_passes_on(

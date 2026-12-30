@@ -638,3 +638,55 @@ def test_top_level_type_alias_is_a_value() -> None:
 
     assert (alias.kind, alias.line, alias.parameters) == ("value", 3, None)
     assert syntax.module_uses == (("m.X", 3),)
+
+
+@pytest.mark.parametrize(
+    ("handler", "may_fail"),
+    [
+        ("except ImportError: x = None", True),
+        ("except ModuleNotFoundError: x = None", True),
+        ("except (KeyError, ImportError): x = None", True),
+        ("except builtins.ImportError: x = None", True),
+        ("except ImportError:\n    def x(): raise KeyError", True),
+        ("except KeyError: raise\nexcept ImportError: x = None", True),
+        # It is told that the import is missing, not left to go on.
+        ("except ImportError: raise", False),
+        ("except ImportError as e: raise RuntimeError('no') from e", False),
+        ("except ImportError:\n    if y: raise\n    x = None", False),
+        ("except ModuleNotFoundError: raise\nexcept ImportError: ...", False),
+        # Those are there for other errors.
+        ("except Exception: x = None", False),
+        ("except BaseException: x = None", False),
+        ("except: x = None", False),
+        ("except KeyError: x = None", False),
+        ("finally: x = None", False),
+    ],
+)
+def test_an_import_that_the_code_goes_on_without(
+    handler: str,
+    may_fail: bool,
+) -> None:
+    syntax = read_python("a.py", f"try:\n    from b import x\n{handler}\n")
+
+    assert [ref.may_fail for ref in syntax.imports] == [may_fail]
+
+
+@pytest.mark.parametrize(
+    ("errors", "may_fail"),
+    [
+        ("ImportError", True),
+        ("KeyError, ModuleNotFoundError", True),
+        ("Exception", False),
+        ("KeyError", False),
+    ],
+)
+def test_an_import_whose_error_is_suppressed(
+    errors: str,
+    may_fail: bool,
+) -> None:
+    syntax = read_python(
+        "a.py",
+        f"with contextlib.suppress({errors}):\n    from b import x\n",
+    )
+
+    assert [ref.may_fail for ref in syntax.imports] == [may_fail]

@@ -400,14 +400,6 @@ def module_name(
     return _module(path).rpartition("/")[2]
 
 
-def module_word(
-    path: str,
-) -> str:
-    """The longest word of ``module_name``, for a search by words."""
-
-    return max(_WORD.findall(module_name(path)), key=len, default="")
-
-
 def same_module(
     path: str,
     paths: Collection[str],

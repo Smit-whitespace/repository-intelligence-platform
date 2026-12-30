@@ -59,7 +59,7 @@ If RIP cannot start, or git cannot list the staged paths, RIP does not know what
 | Mode | Blocks the commit |
 |------|-------------------|
 | Default (warn) | Only a staged secret file (RIP-S3) |
-| `--block` | Every open finding except informational ones (RIP-T4 and notes), and a finding accepted by a note in the same commit, unless `--accept-reviewed` is given or `RIP_ACCEPT_REVIEWED=1` is set |
+| `--block` | Every open finding except informational ones (RIP-T4, RIP-G1 and notes), and a finding accepted by a note in the same commit, unless `--accept-reviewed` is given or `RIP_ACCEPT_REVIEWED=1` is set |
 
 ---
 
@@ -90,6 +90,7 @@ Which files each check looks at:
 | RIP-B1 | Import a rule forbids | An import in a changed Python, TypeScript or JavaScript file breaks a rule of `rip-rules.toml` now and did not before (see [Import rules](#import-rules)) | yes |
 | RIP-B2 | Rule loosened | The commit changes `rip-rules.toml` so that an import the old rules forbade is allowed. One finding for each such rule | yes, until `--accept-reviewed` |
 | RIP-B3 | Rule that does not work | `rip-rules.toml` can't be read, has a missing or unknown key, or names a path that matches no staged file. Informational if the file only has no active rule | yes; cannot be accepted |
+| RIP-G1 | Removed but still imported | The commit takes away a name, or a whole file, that another staged Python, TypeScript or JavaScript file still imports (see [Removed but still imported](#removed-but-still-imported)) | never (informational) |
 
 A finding also appears as **RIP-NOTE** (informational, never blocks) when an acceptance note is invalid, or when a valid note matches no finding.
 
@@ -179,6 +180,39 @@ The rules file is read with Python's own TOML parser and Python code with its ow
 
 The code is in `backend/app/review/import_rules.py` and `backend/app/graph/`.
 
+### Removed but still imported
+
+```
+RIP-G1  backend/app/context_assembly/service.py:19  uses count_tokens, which this commit removes from backend/app/core/tokens.py
+```
+
+RIP-G1 is a warning: it never blocks and can't be accepted by a note. It is judged on what is staged, so an importer that you fixed but did not stage is still named. There is one finding for each file that still imports something and each file it came from, at the first such import.
+
+**How it works.** RIP first looks at the removed lines, without parsing. If none of them can be a definition, an assignment or an import, and no source file was deleted or renamed, the check ends there. Otherwise it reads those files as they were in `HEAD` and as they are staged, and works out which names others can no longer import. `git grep` finds the staged source files that say such a name, and RIP parses only those, to confirm that an import really leads there. A file of the same name elsewhere, or a local variable, is not reported.
+
+**What counts as removed:**
+
+- a definition or assignment at the top level of a file, or in TypeScript an export, that is gone or has another name;
+- a name that the file only passed on, such as an import in an `__init__.py` or an `export … from`, if another file still imports it from there;
+- everything in a file that was deleted or moved. If `a.py` became `a/__init__.py`, or `a.ts` became `a.tsx`, imports lead to the new file and that one is looked at.
+
+A name that the file still offers by an import, after its definition moved elsewhere, was not removed. An import under `except ImportError` that the code goes on without is not reported.
+
+**Limits:**
+
+- Methods are left out: whether one is still used depends on the type of an object.
+- `import * as x` in TypeScript, followed by `x.name`, is not seen while the file is still there. In Python, `module.name` is.
+- If a file in between passes a name on under another one, that file is reported, and those that use the new name are not.
+- An import of one of the repository's own packages by its name is followed only if `paths` in a `tsconfig.json` says where it leads.
+- A name in a string, such as `monkeypatch.setattr("app.tokens.count_tokens", …)`, is not an import.
+- A name that a file only passed on and that more than 50 files say, such as `Path`, is looked for only in files that also say the name of the module it was dropped from.
+- If more than 200 files say one of the names, the check reports `Did not run: removed names (too many files mention them)`. That can happen when a file with a common name, such as `models.py`, is moved in a large repository.
+- A definition that stands indented, under an `if` for example, is looked at only if another removed line, or the file being gone, starts the check.
+
+Files that could not be read, before or after the change, or that say a removed name but can't be parsed, are listed under "Not checked for removed names". Secret-like files are left out of the search, so git does not open them either. If a staged secret file blocks the commit, the check is skipped. If tree-sitter can't load, Python files are still checked and the report says `Did not run: removed names in TypeScript (the parser could not load)`.
+
+The code is in `backend/app/review/removed_names.py`, `backend/app/graph/removed.py` and `guards.py`.
+
 ### Limits to know about
 
 - **RIP-S4 finds whole keys of a known shape only.** A password, a key of another provider, or a key split over two strings gets past it.
@@ -238,7 +272,7 @@ The lines above are an illustration of the layout; the exact message wording is 
 - **Escaping.** A staged path is text anyone can choose. In the text output, control and format characters in paths, messages and reasons (C0, DEL and C1 controls, and Unicode categories Cc and Cf, including bidi overrides, plus line and paragraph separators) are shown as `\xNN` (up to U+00FF) or `\u{XXXX}`, so a file name cannot add, move or erase rows in a terminal. The JSON output gives them standard `\u` escapes.
 - **Did not run.** Each check that failed has a line `Did not run: <check> (<reason>)` after the findings. The Review page shows them above the finding count.
 - **Warn mode** says in its last lines that it only warned, because GUI git clients hide the output of a hook that succeeds.
-- **`--json`** gives the same data: for each finding `check_id`, `path`, `line`, `side`, `message`, `informational`, `accepted`, `self_accepted`, `reason` and `blocks`, plus `checked_files`, `changed_lines`, `not_checked` (files with no rules but the key check, and files nothing reads, by extension; not the files in the two `import_rules` lists), `not_read` (the part of `not_checked` that nothing reads), `generated` (the generated files' paths), `long_lines` (`path` and `line` of each skipped long line), `long_lines_skipped` (their count), `keys_only_tests` (how many files checked for keys only are test files), `import_rules_and_keys` (files, or `path:line` for a long line, that only the import rules and the key check looked at), `import_rules_only` (files that only the import rules looked at), `not_run` (`check` and `reason` of each check that failed), `not_followed` (`path`, `line` and `what` of each import the import rules could not follow; `line` is null for a file they could not read, or only in part), `notes`, `seconds`, `blocking_requested` and `exit_code`.
+- **`--json`** gives the same data: for each finding `check_id`, `path`, `line`, `side`, `message`, `informational`, `accepted`, `self_accepted`, `reason` and `blocks`, plus `checked_files`, `changed_lines`, `not_checked` (files with no rules but the key check, and files nothing reads, by extension; not the files in the two `import_rules` lists), `not_read` (the part of `not_checked` that nothing reads), `generated` (the generated files' paths), `long_lines` (`path` and `line` of each skipped long line), `long_lines_skipped` (their count), `keys_only_tests` (how many files checked for keys only are test files), `import_rules_and_keys` (files, or `path:line` for a long line, that only the import rules and the key check looked at), `import_rules_only` (files that only the import rules looked at), `not_run` (`check` and `reason` of each check that failed), `not_followed` (`path`, `line` and `what` of each import the import rules could not follow; `line` is null for a file they could not read, or only in part), `names_not_compared` (`path` and `what` of each file that RIP-G1 could not read), `notes`, `seconds`, `blocking_requested` and `exit_code`.
 
 ---
 
@@ -248,6 +282,7 @@ The lines above are an illustration of the layout; the exact message wording is 
 - **Repository settings cannot run commands or change the output format.** Every call passes `-c core.fsmonitor=false` and `-c core.quotepath=off`, and the diff calls pass `--no-ext-diff`, `--no-textconv`, `--no-color`, `--src-prefix=a/` and `--dst-prefix=b/`.
 - **Output is read as bytes** and decoded as UTF-8, replacing invalid bytes.
 - **Two steps.** First `git diff --cached --name-status -z -M -C` lists staged paths without any content. Then `git diff --cached -M -C` requests content, with a `:(exclude,literal)` pathspec for every secret-like path (and the old path of a rename or copy from one). If those take more than 20,000 characters, too many for one Windows command line, RIP asks for the other paths by name (`:(literal)`) in several commands instead, keeping both paths of a rename or copy in the same one. A staged `.env` is reported by name, and its content never enters RIP; a test proves it.
+- **Searching for removed names** uses `git grep --cached` for file names only, never for lines, on source files, with every secret-like path excluded by name.
 - **Example files** are read from the index with `git show :<path>`, only for example files, never for secret-like paths.
 - **Binary files and submodules** are skipped and counted as not checked.
 
@@ -449,6 +484,7 @@ Code measured: the instructions "wording 0", the ones on the branch before tunin
 | `app/review/secrets.py` | RIP-S1, RIP-S2, RIP-S3 |
 | `app/review/keys.py` | RIP-S4 |
 | `app/review/import_rules.py`, `index_files.py`, `old_imports.py` | RIP-B1 to RIP-B3 and `rip boundaries`; reading many files from git; imports whose old version could not be read |
+| `app/review/removed_names.py` | RIP-G1 |
 | `app/review/weakening.py` | RIP-T1 to RIP-T4, RIP-E1, RIP-E2 |
 | `app/review/values.py` | Placeholders, credential shapes, masking |
 | `app/review/acceptance.py` | Reads acceptance notes |

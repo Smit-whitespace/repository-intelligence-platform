@@ -70,9 +70,9 @@ class _Changed:
     is_by_place: bool = False
     # There, when nothing says which signature a call means.
     is_unsure: bool = False
-    # Of a constructor: calls from where it can't be called now, and
+    # Of a constructor: places from where it can't be used now, and
     # whether that is all that changed.
-    closed: frozenset[Use] = frozenset()
+    closed: tuple[Use, ...] = ()
     is_only_closed: bool = False
 
     def suits(
@@ -153,7 +153,14 @@ def changed_calls(
     calls = []
 
     for (path, name), changed in found.calls.items():
-        uses = tuple(_calls_of(project, path, name, changed.kinds))
+        uses = tuple(
+            dict.fromkeys(
+                [
+                    *_calls_of(project, path, name, changed.kinds),
+                    *changed.closed,
+                ],
+            ),
+        )
         calls.append(
             Affected(
                 path=path,
@@ -278,7 +285,7 @@ def _changed(
         (path, pair.after),
     )
 
-    closed: frozenset[Use] = frozenset()
+    closed: tuple[Use, ...] = ()
 
     if access is not None:
         closed = project.typescript.closed_calls((path, owner))

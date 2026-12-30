@@ -485,13 +485,13 @@ const x: S = S.make()
 @pytest.mark.parametrize(
     ("old", "new", "what", "places"),
     [
-        ("", "private constructor() {}", "is now private", ["a:7", 2, 5, 9]),
+        ("", "private constructor() {}", "is now private", ["a:7", 2, 5, 8, 9]),
         ("", "protected constructor() {}", "is now protected", ["a:7", 2, 9]),
         (
             "constructor() {}",
             "private constructor() {}",
             "is now private",
-            ["a:7", 2, 5, 9],
+            ["a:7", 2, 5, 8, 9],
         ),
         (
             "public constructor() {}",
@@ -503,14 +503,14 @@ const x: S = S.make()
             "protected constructor() {}",
             "private constructor() {}",
             "is now private",
-            ["a:7", 2, 5, 9],
+            ["a:7", 2, 5, 8, 9],
         ),
         # With another change, the calls inside may break too.
         (
             "",
             "private constructor(x: number) {}",
             "is now private",
-            ["a:4", "a:7", 2, 5, 9],
+            ["a:4", "a:7", 2, 5, 8, 9],
         ),
         ("private constructor() {}", "constructor() {}", None, []),
         ("private constructor() {}", "protected constructor() {}", None, []),
@@ -577,3 +577,66 @@ def test_the_type_parameters_of_a_class_that_stayed() -> None:
     assert [
         lines for _, _, lines in listed(change_of(text.format(""), other, calls))
     ] == [[2]]
+
+
+SUBCLASSES = """\
+import { S } from "./a"
+export class Q extends S {
+  constructor(x: boolean) {
+    if (x) super()
+    else super()
+  }
+  static make() {
+    return new S()
+  }
+}
+export namespace Q {
+  export const one = new S()
+}
+export class R extends Q {
+  static make = () => new S()
+}
+export class Other implements S {
+  static make() {
+    return new S()
+  }
+}
+export class B extends S {
+  static make() {
+    return new B()
+  }
+}
+export class C extends B {
+}
+export function local() {
+  return class extends S {}
+}
+"""
+
+
+@pytest.mark.parametrize(
+    ("access", "lines"),
+    [
+        # A subclass may use ``new``, also one further below.
+        ("protected", [12, 19]),
+        # Each class that extends it is broken, and listed once.
+        ("private", [4, 8, 12, 15, 19, 22, 24, 27, 30]),
+    ],
+)
+def test_a_constructor_closed_to_subclasses(
+    access: str,
+    lines: list[int],
+) -> None:
+    impact = impact_of(
+        {
+            "src/a.ts": "export class S { constructor() {} }\n",
+            "src/b.ts": SUBCLASSES,
+        },
+        {"src/a.ts": f"export class S {{ {access} constructor() {{}} }}\n"},
+        places_per_item=None,
+    )
+
+    [(_, what, found)] = listed(impact)
+
+    assert what == f"is now {access}"
+    assert sorted(found) == lines

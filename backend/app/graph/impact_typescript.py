@@ -3,7 +3,7 @@
 Standard library only.
 """
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 
 from app.graph.aliases import Aliases
@@ -17,7 +17,8 @@ from app.graph.resolver import Resolver
 from app.graph.snapshot import Readings
 from app.graph.syntax import Definition
 from app.graph.typescript_joined import JoinedNames
-from app.graph.typescript_terms import Above, Site, TypeScriptFile
+from app.graph.typescript_scopes import VALUE
+from app.graph.typescript_terms import Above, Site, Term, TypeScriptFile
 from app.graph.typescript_uses import TYPESCRIPT
 from app.graph.uses import CallShape, DefinitionKey, Use, is_test_path
 
@@ -268,11 +269,14 @@ class TypeScriptFacts:
     def closed_calls(
         self,
         owner: DefinitionKey,
-    ) -> frozenset[Use]:
-        """The calls of a constructor from where it may not be called.
+    ) -> tuple[Use, ...]:
+        """Places that may not use a private or protected constructor.
 
-        ``new`` outside the class it is written in, and ``super()`` there
-        if it is private.
+        That is ``new``: of a protected one outside the class it is
+        written in and those that extend it, of a private one outside
+        the class. No class outside may extend one with a private one: of
+        each, ``super()`` is given, or ``extends`` if it has none. Not
+        seen: ``new`` in a class that is written inside a subclass.
         """
 
         return self._classes(old=False).closed_calls(owner)
@@ -384,28 +388,110 @@ class _Classes:
     def closed_calls(
         self,
         owner: DefinitionKey,
-    ) -> frozenset[Use]:
+    ) -> tuple[Use, ...]:
         place, items = self.written(owner)
 
         if place is None or not items or items[-1].access == "public":
-            return frozenset()
+            return ()
 
-        bodies = [
-            range(item.line, item.end_line + 1)
-            for item in self._definitions(place)
-            if item.kind == "class"
+        is_private = items[-1].access == "private"
+        calls = self.calls_of(owner)
+        found = [
+            use
+            for use, has_new in calls.items()
+            if has_new and not self._is_open_to(use, place, is_private)
         ]
 
-        return frozenset(
-            use
-            for use, has_new in self.calls_of(owner).items()
-            if (has_new or items[-1].access == "private")
-            and not (
-                use.path == place[0]
-                and f"{use.inside}.".startswith(f"{place[1]}.")
-                and any(use.line in lines for lines in bodies)
+        if is_private:
+            found += [
+                use
+                for use in self._extending(owner, calls)
+                if not self._is_within(use, place)
+            ]
+
+        return tuple(dict.fromkeys(found))
+
+    def _is_open_to(
+        self,
+        use: Use,
+        place: DefinitionKey,
+        is_private: bool,
+    ) -> bool:
+        """Whether a use is in the class, or in one that extends it."""
+
+        if is_private:
+            return self._is_within(use, place)
+
+        for name in self._files[use.path].classes:
+            current: DefinitionKey | None = (use.path, name)
+
+            if not self._is_within(use, (use.path, name)):
+                continue
+
+            seen: set[DefinitionKey] = set()
+
+            while current is not None and current not in seen:
+                if current == place:
+                    return True
+
+                seen.add(current)
+                current = self._base(current)
+
+        return False
+
+    def _is_within(
+        self,
+        use: Use,
+        owner: DefinitionKey,
+    ) -> bool:
+        """Whether a use is in a class, not in a namespace of its name."""
+
+        return (
+            use.path == owner[0]
+            and f"{use.inside}.".startswith(f"{owner[1]}.")
+            and any(
+                item.line <= use.line <= item.end_line
+                for item in self._definitions(owner)
+                if item.kind == "class"
             )
         )
+
+    def _extending(
+        self,
+        owner: DefinitionKey,
+        calls: Iterable[Use],
+    ) -> Iterator[Use]:
+        """One place for each class that gets its constructor from here."""
+
+        owners = self._inheriting(owner)
+        first: dict[DefinitionKey, Use] = {}
+
+        for use in calls:
+            first.setdefault((use.path, use.inside), use)
+
+        for path, file in self._files.items():
+            for site in file.sites:
+                # Only a class extends a value; others say types.
+                if (
+                    site.kind != "base"
+                    or site.spaces != VALUE
+                    or self._meant(path, site.term) not in owners
+                ):
+                    continue
+
+                extends = Use(
+                    (owner[0], f"{owner[1]}{CONSTRUCTOR}"),
+                    path,
+                    site.line,
+                    site.end_line,
+                    site.inside,
+                    "base",
+                )
+                # Taken out, so a class around another counts apart.
+                yield first.pop(
+                    (path, f"{site.inside}{CONSTRUCTOR}"),
+                    extends,
+                )
 
     def calls_of(
         self,
@@ -491,6 +577,13 @@ class _Classes:
         if not site.builds:
             return None
 
+        return self._meant(path, term)
+
+    def _meant(
+        self,
+        path: str,
+        term: Term,
+    ) -> DefinitionKey | None:
         try:
             value = self._names.meaning(path, term).value
 

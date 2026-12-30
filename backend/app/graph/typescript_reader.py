@@ -608,7 +608,7 @@ def _collect_imports(
         stack.extend(reversed(node.named_children))
 
     if root.has_error:
-        found.extend(_imports_near_mistakes(root, found))
+        found.extend(_NearMistakes(root, found).imports())
 
     found.sort(
         key=lambda item: (item.line, item.end_line),
@@ -736,10 +736,7 @@ def _dynamic_import(
             yield from _references(call, argument, [], is_reexport=False)
 
 
-def _imports_near_mistakes(
-    root: "Node",
-    found: list[ImportRef],
-) -> list[ImportRef]:
+class _NearMistakes:
     """Imports the grammar could not read as such, not in ``found``.
 
     The words of a damaged file are still told apart from its strings and
@@ -750,159 +747,212 @@ def _imports_near_mistakes(
     characters, the text after it looks like code.
     """
 
-    known = _lines_by_module(found)
+    def __init__(
+        self,
+        root: "Node",
+        found: list[ImportRef],
+    ) -> None:
+        self._root = root
+        self._text = root.text or b""
+        self._known = _lines_by_module(found)
+        self._closed_tags = set(_CLOSING_TAG.findall(self._text))
+        self._added: list[ImportRef] = []
 
-    text = root.text or b""
+        # The last words read, the nearest first.
+        self._words: deque[str] = deque([""] * 5, maxlen=5)
 
-    added: list[ImportRef] = []
+        # The import or export being written, and the names it passes on.
+        self._statement: Node | None = None
+        self._is_export = False
+        self._names: list[tuple[str | None, str | None, Node]] = []
+        self._names_end = 0
 
-    # The last words read, the nearest first.
-    words: deque[str] = deque([""] * 5, maxlen=5)
+        # Nothing before this place counts.
+        self._resume_at = 0
 
-    # The import or export being written, and the names it passes on.
-    statement: Node | None = None
-    is_export = False
-    names: list[tuple[str | None, str | None, Node]] = []
-    names_end = 0
+    def imports(
+        self,
+    ) -> list[ImportRef]:
+        stack = [self._root]
 
-    # Nothing before this place counts.
-    resume_at = 0
+        while stack:
+            node = stack.pop()
 
-    closed_tags = set(_CLOSING_TAG.findall(text))
+            if (
+                node.type in {"comment", "jsx_text", "regex"}
+                or node.is_missing
+            ):
+                continue
 
-    stack = [root]
+            start = node.start_byte - self._root.start_byte
 
-    while stack:
-        node = stack.pop()
+            if node.type == "jsx_opening_element":
+                # An element that was read whole never gets here.
+                if start >= self._resume_at:
+                    self._resume_at = _element_end(self._text, start)
 
-        if node.type in {"comment", "jsx_text", "regex"} or node.is_missing:
-            continue
+                continue
 
-        start = node.start_byte - root.start_byte
+            if (
+                self._statement is not None
+                and self._is_export
+                and not self._names
+            ):
+                self._names = _passed_on(node)
+                self._names_end = node.end_byte - self._root.start_byte
 
-        if node.type == "jsx_opening_element":
-            # An element that was read whole never gets here.
-            if start >= resume_at:
-                resume_at = _element_end(text, start)
+            if node.type != "string" and node.child_count:
+                stack.extend(reversed(_code_parts(node)))
 
-            continue
+            elif start < self._resume_at:
+                self._statement = None
 
-        if statement is not None and is_export and not names:
-            names = _passed_on(node)
-            names_end = node.end_byte - root.start_byte
+            elif node.type == "`":
+                return self._before_templates()
 
-        if node.type != "string" and node.child_count:
-            stack.extend(reversed(_code_parts(node)))
+            else:
+                self._skip_unsure(node, start)
 
-            continue
+                if node.type == "string":
+                    self._read_string(node)
 
-        if start < resume_at:
-            statement = None
+                else:
+                    self._read_word(node, start)
 
-            continue
+        return self._added
+
+    def _before_templates(
+        self,
+    ) -> list[ImportRef]:
+        """What was added before the file's first backtick.
+
+        Any earlier one may be the one too many, which would make text of
+        all the code since, and code of the text.
+        """
+
+        first = self._text.find(b"`")
+        first_line = line_of(self._root) + self._text.count(b"\n", 0, first)
+
+        return [item for item in self._added if item.end_line < first_line]
+
+    def _skip_unsure(
+        self,
+        node: "Node",
+        start: int,
+    ) -> None:
+        """Pass over what may be text from this place on."""
+
+        text = self._text
 
         if node.type in {"'", '"', "regex_pattern"}:
             # A string or pattern without its end: this line is unsure,
             # and so is the rest if something longer may open on it.
             line_end = text.find(b"\n", start)
 
-            resume_at = len(text) if line_end < 0 else line_end
+            self._resume_at = len(text) if line_end < 0 else line_end
 
             if any(
-                text.find(opening, start, resume_at) >= 0
+                text.find(opening, start, self._resume_at) >= 0
                 for opening in (b"`", b"/*")
             ):
-                resume_at = len(text)
+                self._resume_at = len(text)
 
         elif text.startswith(b"/*", start):
-            resume_at = len(text)
-
-        elif node.type == "`":
-            # Any earlier one may be the one too many, which would make
-            # text of all the code since, and code of the text.
-            first = text.find(b"`")
-
-            first_line = line_of(root) + text.count(b"\n", 0, first)
-
-            return [item for item in added if item.end_line < first_line]
+            self._resume_at = len(text)
 
         elif node.type == "<":
             tag = _OPENING_TAG.match(text, start)
 
-            if tag is not None and tag[1] in closed_tags:
-                resume_at = _element_end(text, start)
+            if tag is not None and tag[1] in self._closed_tags:
+                self._resume_at = _element_end(text, start)
 
-        if node.type == "string":
-            place: Node | None = None
+    def _read_string(
+        self,
+        node: "Node",
+    ) -> None:
+        """Add the import whose module this is, if it is one."""
 
-            if statement is not None and words[0] in {"from", "import"}:
-                place = statement
+        place = self._import_before(node)
+        module = text_of(node)
+        line = line_of(node)
 
-            elif (
-                words[0] == "("
-                and words[1] in {"import", "require"}
-                and words[2] not in {".", "?."}
-            ):
-                place = node
+        if (
+            place is not None
+            and module
+            and not node.has_error
+            and not _is_known(self._known.get(module, []), line)
+        ):
+            if place is not self._statement or not self._names:
+                self._names = [(None, None, place)]
 
-                # export import name = require("m")
-                if (
-                    statement is not None
-                    and words[2] == "="
-                    and words[4] == "import"
-                ):
-                    place = statement
-                    names = [(None, words[3], statement)]
-
-            module = text_of(node)
-            line = line_of(node)
-
-            if (
-                place is not None
-                and module
-                and not node.has_error
-                and not _is_known(known.get(module, []), line)
-            ):
-                if place is not statement or not names:
-                    names = [(None, None, place)]
-
-                added.extend(
-                    ImportRef(
-                        module=module,
-                        level=0,
-                        name=name,
-                        alias=alias,
-                        line=line_of(where),
-                        end_line=line,
-                        is_reexport=is_export and words[0] == "from",
-                    )
-                    for name, alias, where in names
+            self._added.extend(
+                ImportRef(
+                    module=module,
+                    level=0,
+                    name=name,
+                    alias=alias,
+                    line=line_of(where),
+                    end_line=line,
+                    is_reexport=self._is_export and self._words[0] == "from",
                 )
+                for name, alias, where in self._names
+            )
 
-            words.appendleft("")
+        self._words.appendleft("")
 
-            if place is not None:
-                statement = None
-                names = []
+        if place is not None:
+            self._statement = None
+            self._names = []
 
-            continue
+    def _import_before(
+        self,
+        node: "Node",
+    ) -> "Node | None":
+        """Where the import starts that the last words make, if they do."""
 
+        words = self._words
+
+        if self._statement is not None and words[0] in {"from", "import"}:
+            return self._statement
+
+        if (
+            words[0] != "("
+            or words[1] not in {"import", "require"}
+            or words[2] in {".", "?."}
+        ):
+            return None
+
+        # export import name = require("m")
+        if (
+            self._statement is not None
+            and words[2] == "="
+            and words[4] == "import"
+        ):
+            self._names = [(None, words[3], self._statement)]
+
+            return self._statement
+
+        return node
+
+    def _read_word(
+        self,
+        node: "Node",
+        start: int,
+    ) -> None:
         word = text_of(node)
 
-        if word in {"import", "export"} and _starts_line(text, start):
-            statement = node
-            is_export = word == "export"
-            names = []
+        if word in {"import", "export"} and _starts_line(self._text, start):
+            self._statement = node
+            self._is_export = word == "export"
+            self._names = []
 
         elif (word not in _CLAUSE_WORDS and not word.isidentifier()) or (
             # After the names comes ``from``, or another statement.
-            names and start >= names_end and word != "from"
+            self._names and start >= self._names_end and word != "from"
         ):
-            statement = None
+            self._statement = None
 
-        words.appendleft(word)
-
-    return added
+        self._words.appendleft(word)
 
 
 def _code_parts(

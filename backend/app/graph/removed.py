@@ -95,7 +95,7 @@ def dropped_names(
         if old.language == "typescript" and not ref.is_reexport:
             continue
 
-        if _is_inside_a_definition(old, ref):
+        if is_inside_a_definition(old, ref):
             continue
 
         if ref.name == "*" and ref.alias is None:
@@ -142,7 +142,7 @@ def offers(
         or any(item.qualified_name in names for item in syntax.definitions)
         or any(
             any(_binds(ref, item) for item in names)
-            and not _is_inside_a_definition(syntax, ref)
+            and not is_inside_a_definition(syntax, ref)
             for ref in syntax.imports
         )
     )
@@ -199,7 +199,7 @@ def bound_name(
     return ref.alias or ref.name or ref.module.partition(".")[0]
 
 
-def _is_inside_a_definition(
+def is_inside_a_definition(
     syntax: FileSyntax,
     ref: ImportRef,
 ) -> bool:

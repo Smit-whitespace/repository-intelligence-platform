@@ -32,6 +32,11 @@ class Definition:
     called_by: str | None = None
 
 
+# The file is not there, or it lacks the name. Python raises a
+# ModuleNotFoundError for the first and an ImportError for the second.
+ImportFailure = Literal["file", "name"]
+
+
 @dataclass(frozen=True)
 class ImportRef:
     module: str  # "app.chat.models", "../lib/x"
@@ -42,8 +47,9 @@ class ImportRef:
     line: int
     end_line: int
     is_reexport: bool = False  # TypeScript `export ... from`
-    # Python: the code goes on without it, by `except ImportError`.
-    may_fail: bool = False
+    # Python: failures that the code goes on after, by an
+    # `except ImportError`, for example.
+    may_fail: frozenset[ImportFailure] = frozenset()
 
 
 @dataclass(frozen=True)

@@ -210,19 +210,6 @@ class Project:
 
         return found
 
-    def is_allowed_to_fail(
-        self,
-        path: str,
-        line: int,
-    ) -> bool:
-        """Whether the code goes on without the import on this line."""
-
-        syntax = self.syntax(path)
-
-        return syntax is not None and any(
-            ref.may_fail for ref in syntax.imports if ref.line == line
-        )
-
     def old_text(
         self,
         path: str,

@@ -19,11 +19,11 @@ Known limits:
   ``from app import *`` got from there.
 """
 
-import re
 from collections.abc import Collection, Iterator, Mapping
 from dataclasses import dataclass, replace
 
 from app.graph.edges import ImportEdge
+from app.graph.impact_guarded import without_guarded
 from app.graph.impact_project import (
     Affected,
     Edges,
@@ -38,7 +38,7 @@ from app.graph.removed import (
     offers,
     removed_definitions,
 )
-from app.graph.syntax import Definition, FileSyntax, ImportRef
+from app.graph.syntax import Definition, FileSyntax
 from app.graph.uses import DefinitionKey, Use
 
 _REMOVED = "was removed"
@@ -279,8 +279,9 @@ def _dropped(
 
             if (
                 edge.target != at
-                # ``import *`` does not say what it is for.
-                or name in {None, "*"}
+                or name is None
+                # It does not say what it is for.
+                or name == "*"
                 or project.is_allowed_to_fail(path, edge.line)
             ):
                 continue
@@ -331,7 +332,12 @@ class _Search:
 
         for item in file.definitions:
             name = item.qualified_name
-            uses = self._without_guarded(file, self._uses(file, item))
+            uses = without_guarded(
+                project=self._project,
+                edges=self._edges_before,
+                target=file.at,
+                uses=self._uses(file, item),
+            )
             uses.extend(self._passed_on(file, name, dropped.pop(name, ())))
             uses = list(dict.fromkeys(uses))
             covered.update(use.path for use in uses)
@@ -386,77 +392,6 @@ class _Search:
             )
 
         return list(found)
-
-    def _without_guarded(
-        self,
-        file: _Lost,
-        uses: list[Use],
-    ) -> list[Use]:
-        """Leave out what the code goes on without, as it says itself."""
-
-        found: list[Use] = []
-        known: dict[str, tuple[list[ImportRef], list[ImportRef]]] = {}
-
-        for use in uses:
-            path = use.path
-
-            if path not in known:
-                known[path] = self._imports_of(file, path)
-
-            guarded, others = known[path]
-
-            if not guarded or (
-                others and not self._is_through(use, guarded, others)
-            ):
-                found.append(use)
-
-        return found
-
-    def _imports_of(
-        self,
-        file: _Lost,
-        path: str,
-    ) -> tuple[list[ImportRef], list[ImportRef]]:
-        """The imports that lead to a file: guarded ones, and others."""
-
-        syntax = self._project.syntax(path)
-        edges = {
-            (edge.line, edge.name)
-            for edge in self._edges_before.of(path)
-            if edge.target == file.at
-        }
-        refs = [
-            ref
-            for ref in (() if syntax is None else syntax.imports)
-            if (ref.line, ref.name) in edges
-        ]
-
-        return (
-            [ref for ref in refs if ref.may_fail],
-            [ref for ref in refs if not ref.may_fail],
-        )
-
-    def _is_through(
-        self,
-        use: Use,
-        guarded: list[ImportRef],
-        others: list[ImportRef],
-    ) -> bool:
-        """Whether a use has its name from a guarded import only."""
-
-        if use.kind == "import":
-            return use.line in {ref.line for ref in guarded}
-
-        names = {bound_name(ref) for ref in guarded}.difference(
-            bound_name(ref) for ref in others
-        )
-        lines = self._project.index[use.path].splitlines()
-        text = "\n".join(lines[use.line - 1 : use.end_line])
-
-        return any(
-            re.search(rf"(?<![\w.]){re.escape(name)}(?!\w)", text)
-            for name in names
-        )
 
     def _passed_on(
         self,

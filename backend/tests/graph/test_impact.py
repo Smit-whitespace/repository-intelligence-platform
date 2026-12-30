@@ -550,7 +550,9 @@ def test_an_import_that_may_fail_is_not_broken() -> None:
             "app/a.py": user.format("ImportError"),
             "app/b.py": user.format("(KeyError, ModuleNotFoundError)"),
             "app/c.py": user.format("KeyError"),
-            "app/d.py": "try:\n    import app.tokens\nexcept: ...\n",
+            "app/d.py": (
+                "try:\n    import app.tokens\nexcept ImportError: ...\n"
+            ),
         },
         {"app/tokens.py": None},
     )
@@ -1104,3 +1106,229 @@ def test_the_graph_stays_light() -> None:
     )
 
     assert result.stdout.strip() == "[]"
+
+
+def test_a_name_imported_where_any_error_is_caught() -> None:
+    """As in ``app/cli.py``: the handler is there for other errors."""
+
+    impact = impact_of(
+        {
+            "app/report.py": "def printable(text): ...\n",
+            "app/cli.py": (
+                "def message(error):\n"
+                "    try:\n"
+                "        from app.report import printable\n"
+                "    except Exception:\n"
+                "        return None\n"
+                "    return printable(str(error))\n"
+            ),
+        },
+        {"app/report.py": "def readable(text): ...\n"},
+    )
+
+    assert shown(impact.items) == [
+        ("printable", "was removed", ["app/cli.py:3"]),
+    ]
+
+
+@pytest.mark.parametrize("gone", [False, True])
+@pytest.mark.parametrize(
+    ("file", "source"),
+    [
+        ("src/index.ts", "./index"),
+        ("src/index.ts", "."),
+        ("src/part/index.ts", "./part"),
+        ("src/part/index.ts", "./part/index"),
+        ("src/front.ts", "./front"),
+    ],
+)
+@pytest.mark.parametrize(
+    "offered",
+    [
+        'export {{ default }} from "{}";\n',
+        "export default function run() {{}}\n",
+    ],
+)
+def test_a_default_that_is_no_longer_offered(
+    offered: str,
+    file: str,
+    source: str,
+    gone: bool,
+) -> None:
+    impact = impact_of(
+        {
+            "src/a.ts": "export default function run() {}\n",
+            file: offered.format("../a" if "part" in file else "./a"),
+            "src/b.ts": f'import go from "{source}";\n',
+            "src/c.ts": 'import go from "./a";\n',
+        },
+        {file: None if gone else "export const x = 1;\n"},
+    )
+
+    assert [
+        place.path for item in impact.items for place in item.places
+    ] == ["src/b.ts"]
+
+
+def test_a_name_that_was_imported_or_defined() -> None:
+    impact = impact_of(
+        {
+            "app/tokens.py": TOKENS,
+            "app/front.py": (
+                "try:\n    from app.tokens import count\n"
+                "except ImportError:\n    def count(text): ...\n"
+            ),
+            "app/user.py": "from app.front import count\n\ncount(1)\n",
+        },
+        {"app/front.py": "x = 1\n"},
+    )
+
+    assert shown(impact.items) == [
+        ("count", "was removed", ["app/user.py:1"]),
+    ]
+
+
+def test_a_star_import_is_not_said_to_have_lost_something() -> None:
+    impact = impact_of(
+        {
+            "app/__init__.py": (
+                "from app.tokens import *\nx = 1\ndef other(): ...\n"
+            ),
+            "app/tokens.py": TOKENS,
+            "app/user.py": "from app import *\n\nx\n",
+            "app/a.py": "from app import other\n",
+        },
+        {"app/__init__.py": "x = 1\n"},
+    )
+
+    assert shown(impact.items) == [("other", "was removed", ["app/a.py:1"])]
+
+
+@pytest.mark.parametrize(
+    "offered",
+    [
+        "from app.tokens import count, cut\n",
+        "from app.tokens import tally as count, cut\n",
+        "from app.tokens import *\n",
+    ],
+)
+def test_more_uses_are_those_of_the_name_alone(offered: str) -> None:
+    impact = impact_of(
+        {
+            "app/__init__.py": offered,
+            "app/tokens.py": (
+                "def cut(): ...\n"
+                f"def {'tally' if 'tally' in offered else 'count'}(): ...\n"
+            ),
+            "app/user.py": (
+                "from app import count, cut\n\ncount()\ncut()\ncut()\n"
+            ),
+        },
+        {"app/__init__.py": ""},
+    )
+
+    assert [
+        (item.name, place.line, place.more_uses)
+        for item in impact.items
+        for place in item.places
+    ] == [("count", 1, 1), ("cut", 1, 2)]
+
+
+@pytest.mark.parametrize("gone", [False, True])
+def test_two_files_that_lost_the_same_name(gone: bool) -> None:
+    before = {
+        "app/a.py": "def lost(): ...\n",
+        "app/b.py": "def lost(): ...\n",
+        "app/user.py": (
+            "from app.a import *\nfrom app.b import *\n\nlost()\n"
+        ),
+    }
+    new = None if gone else "x = 1\n"
+
+    for order in (("app/a.py", "app/b.py"), ("app/b.py", "app/a.py")):
+        impact = impact_of(before, dict.fromkeys(order, new))
+
+        # Asked about together, only the last import would have the name.
+        assert [
+            (item.path, item.name, place.line)
+            for item in impact.items
+            for place in item.places
+        ] == [
+            ("app/a.py", "lost", 1 if gone else 4),
+            ("app/b.py", "lost", 2 if gone else 4),
+        ]
+
+
+def test_groups_do_not_depend_on_the_order_of_the_files(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    joined: list[list[str]] = []
+    uses_with_old = Project.uses_with_old
+
+    def noted(self: Project, old: Any, *rest: Any) -> Any:
+        joined.append(sorted(old))
+
+        return uses_with_old(self, old, *rest)
+
+    monkeypatch.setattr(Project, "uses_with_old", noted)
+
+    names = ("a", "b", "c")
+    before = {
+        **{f"app/{name}.py": f"def lost_{name}(): ...\n" for name in names},
+        "app/user.py": "".join(
+            f"from app.{name} import lost_{name}\n" for name in names
+        ),
+    }
+    change = {f"app/{name}.py": "x = 1\n" for name in names}
+    change["app/b.py"] = "from app.a import lost_a\n"
+    impacts = [
+        impact_of(before, {path: change[path] for path in order})
+        for order in (sorted(change), sorted(change, reverse=True))
+    ]
+
+    assert joined[: len(joined) // 2] == joined[len(joined) // 2 :]
+    assert impacts[0] == impacts[1]
+
+
+GUARDED = "try:\n    from app.t import count\nexcept ImportError:\n    count = None\n"
+
+
+@pytest.mark.parametrize(
+    ("rest", "lines"),
+    [
+        ("import app.t\n\ncount(1)\napp.t.count(1)\n", [8]),
+        ("import app.t\n\ncount(1)\napp.t.other(1)\n", []),
+        ("from app import t\n\nt.count(1)\n", [7]),
+        ("\ndef f():\n    from app.t import count\n    count(1)\n", [7]),
+        ("\nalias = count\nalias(1)\n", []),
+    ],
+)
+def test_a_guarded_import_beside_another_one(
+    rest: str,
+    lines: list[int],
+) -> None:
+    impact = impact_of(
+        {
+            "app/__init__.py": "",
+            "app/t.py": "def count(n): ...\ndef other(n): ...\n",
+            "app/user.py": GUARDED + rest,
+        },
+        {"app/t.py": "def other(n): ...\n"},
+    )
+
+    assert [
+        place.line for item in impact.items for place in item.places
+    ] == lines
+
+
+def test_a_guarded_import_of_a_file_that_is_gone_beside_another_one() -> None:
+    impact = impact_of(
+        {
+            "app/__init__.py": "",
+            "app/t.py": "def count(n): ...\n",
+            "app/user.py": GUARDED + "import app.t\n",
+        },
+        {"app/t.py": None},
+    )
+
+    assert shown(impact.items) == [("t.py", "was removed", ["app/user.py:5"])]

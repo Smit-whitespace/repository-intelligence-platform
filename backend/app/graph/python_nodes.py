@@ -5,7 +5,7 @@ exports. Standard library only.
 """
 
 import ast
-from collections.abc import Iterator, Sequence
+from collections.abc import Collection, Iterator, Sequence
 from typing import Literal
 
 FunctionNode = ast.FunctionDef | ast.AsyncFunctionDef
@@ -21,6 +21,11 @@ _PLAIN_CLASS_DECORATORS = frozenset(
 )
 
 _PLAIN_METACLASSES = frozenset({"ABCMeta", "type"})
+
+# Methods that change a list.
+_LIST_CHANGES = frozenset(
+    {"append", "clear", "extend", "insert", "pop", "remove"},
+)
 
 
 def bound_names(
@@ -192,6 +197,7 @@ def exported_names(
     """The names in ``__all__``; None if there is none or it is built."""
 
     names: set[str] | None = None
+    written: set[ast.expr] = set()
 
     for node in tree.body:
         targets = (
@@ -213,6 +219,10 @@ def exported_names(
         if not isinstance(value, (ast.List, ast.Tuple)):
             return None
 
+        if isinstance(node, ast.AugAssign) and names is None:
+            # It starts in another file.
+            return None
+
         texts = [string_in(item) for item in value.elts]
 
         if None in texts:
@@ -220,8 +230,47 @@ def exported_names(
 
         kept = names if isinstance(node, ast.AugAssign) and names else set()
         names = kept | {text for text in texts if text is not None}
+        written.update(targets)
 
-    return None if names is None else frozenset(names)
+    if names is None or _is_changed(tree, "__all__", written):
+        return None
+
+    return frozenset(names)
+
+
+def _is_changed(
+    tree: ast.Module,
+    name: str,
+    known: Collection[ast.expr],
+) -> bool:
+    """Whether a list is changed anywhere but at these places."""
+
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Name):
+            changed: ast.expr = node
+
+            if isinstance(node.ctx, ast.Load) or node in known:
+                continue
+
+        elif isinstance(node, ast.Attribute):
+            if node.attr not in _LIST_CHANGES:
+                continue
+
+            changed = node.value
+
+        elif isinstance(node, ast.Subscript):
+            if isinstance(node.ctx, ast.Load):
+                continue
+
+            changed = node.value
+
+        else:
+            continue
+
+        if isinstance(changed, ast.Name) and changed.id == name:
+            return True
+
+    return False
 
 
 def operands_of(

@@ -34,6 +34,7 @@ from app.graph.python_values import (
     Meaning,
     Module,
     Value,
+    loosened,
     with_self,
 )
 from app.graph.resolver import Resolver
@@ -165,8 +166,9 @@ class Members(Classes):
         """``name`` of a class, its instance, or its bases only."""
 
         stated_only = False
+        order = self.order(owner)[1 if skip_own else 0 :]
 
-        for facts in self.order(owner)[1 if skip_own else 0 :]:
+        for position, facts in enumerate(order, start=1):
             if isinstance(facts, _Outside):
                 # It may have this name, before the classes after it.
                 return UNKNOWN
@@ -192,14 +194,19 @@ class Members(Classes):
                     asked_of=None if exact or skip_own else owner,
                 )
 
-            if stated_only and not stated_in(member.values):
+            if (stated_only and not stated_in(member.values)) or (
+                # ``self.name = x`` goes to the setter further up.
+                member.key is None
+                and _is_property(name, order[position:])
+            ):
                 continue
 
             meaning = self.meaning(member)
 
             if meaning.value is not None or meaning.target != member.key:
                 return Meaning(
-                    with_self(meaning.value, owner),
+                    # It may be given another object from anywhere.
+                    loosened(with_self(meaning.value, owner)),
                     meaning.target,
                 )
 
@@ -311,7 +318,7 @@ class Members(Classes):
                 value.of,
                 name,
                 on_instance=True,
-                exact=False,
+                exact=value.exact,
             )
 
         if isinstance(value, ClassObject):
@@ -347,7 +354,11 @@ class Members(Classes):
         """What calling a value gives."""
 
         if isinstance(value, ClassObject):
-            return Instance(value.of)
+            return Instance(
+                value.of,
+                # A decorator may have put another class in its place.
+                exact=value.exact and not value.of.is_remade,
+            )
 
         if isinstance(value, Function):
             return self._returned(value.facts, value.receiver)
@@ -444,6 +455,27 @@ def is_replaced(
         isinstance(value, (FunctionFacts, ClassFacts))
         for value in variable.values
     ) and not all(_wraps(value, variable) for value in others)
+
+
+def _is_property(
+    name: str,
+    classes: Iterable[_Ancestor],
+) -> bool:
+    """Whether the first of these classes with this name has a property."""
+
+    for facts in classes:
+        if isinstance(facts, _Outside):
+            return False
+
+        member = facts.members.get(name)
+
+        # Without a key it is only put on ``self`` there as well.
+        if member is not None and member.key is not None:
+            first = member.values[0] if member.values else None
+
+            return isinstance(first, FunctionFacts) and first.is_property
+
+    return False
 
 
 def _wraps(

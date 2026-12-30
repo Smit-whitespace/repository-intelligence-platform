@@ -19,6 +19,9 @@ class Module:
 @dataclass(frozen=True, slots=True)
 class Instance:
     of: ClassFacts
+    # True for an object just made by its class. Any other object may
+    # belong to a class below it.
+    exact: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -132,6 +135,12 @@ def merged(
     if other is NONE:
         return one
 
+    # An exact and an ordinary X are an ordinary X.
+    one, other = loosened(one), loosened(other)
+
+    if one == other:
+        return one
+
     if isinstance(one, Several) and isinstance(other, Several):
         return Several(merged(one.item, other.item))
 
@@ -142,6 +151,26 @@ def merged(
         )
 
     return None
+
+
+def loosened(
+    value: Value | None,
+) -> Value | None:
+    """The same type, but its objects may belong to classes below it."""
+
+    if isinstance(value, Instance):
+        return Instance(value.of)
+
+    if isinstance(value, Several):
+        return Several(loosened(value.item))
+
+    if isinstance(value, Fixed):
+        return Fixed(tuple(map(loosened, value.items)))
+
+    if isinstance(value, Keyed):
+        return Keyed(loosened(value.key), loosened(value.item))
+
+    return value
 
 
 def all_merged(

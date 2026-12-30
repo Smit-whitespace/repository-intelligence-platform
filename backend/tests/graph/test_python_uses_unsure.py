@@ -442,3 +442,240 @@ A(1).go.m()""",
 
     assert lines(snapshot, "main.py", "A.go") == [3, 8]
     assert lines(snapshot, "lib.py", "Foo.m") == [8]
+
+
+# Objects of exactly one class
+
+
+KINDS = """\
+class A:
+    def go(self): ...
+    def same(self) -> "A": ...
+class B(A):
+    def go(self): ...
+"""
+
+
+@pytest.mark.parametrize(
+    ("source", "found"),
+    [
+        ("A().go()", False),
+        ("def f():\n    a = A()\n    a.go()", False),
+        ("def f():\n    a = None\n    a = A()\n    a.go()", False),
+        ("def f(x):\n    a = A() if x else A()\n    a.go()", False),
+        ("def f():\n    a, b = A(), 1\n    a.go()", False),
+        ("def f():\n    a = b = A()\n    b.go()", False),
+        ("def f():\n    if (a := A()):\n        a.go()", False),
+        # Any of these may be a B.
+        ("def f(a: A):\n    a.go()", True),
+        ("def f(a: A):\n    a = A()\n    a.go()", True),
+        ("def f(a: A | None = None):\n    a = a or A()\n    a.go()", True),
+        ("def f(c: A):\n    a = A()\n    a = c\n    a.go()", True),
+        ("def f():\n    a = A()\n    a = a.same()\n    a.go()", True),
+        ("def f(c: A, x):\n    a = A() if x else c\n    a.go()", True),
+        ("def f(c: type[A]):\n    c().go()", True),
+        ("def f():\n    A().same().go()", True),
+        ("def f():\n    xs = [A()]\n    fill(xs)\n    xs[0].go()", True),
+        ("def f():\n    d = {1: A()}\n    fill(d)\n    d[1].go()", True),
+        # Another file may put something else in these.
+        ("a = A()\na.go()", True),
+        ("a = A()\ndef f():\n    a.go()", True),
+        (
+            "class C:\n    def __init__(self): self.a = A()\n"
+            "    def f(self): self.a.go()",
+            True,
+        ),
+        ("class C:\n    a = A()\n    def f(self): self.a.go()", True),
+    ],
+)
+def test_an_object_just_made_has_exactly_that_class(
+    source: str,
+    found: bool,
+) -> None:
+    snapshot = graph(
+        {"kinds.py": KINDS, "main.py": f"from kinds import A\n{source}\n"},
+    )
+
+    assert len(places(snapshot, "kinds.py", "A.go")) == 1
+    assert [
+        use.through for use in snapshot.uses_of(("kinds.py", "B.go"))
+    ] == (["A"] if found else [])
+
+
+def test_a_class_made_anew_by_a_decorator_may_be_another() -> None:
+    kinds = KINDS.replace("class A:", "@registered\nclass A:")
+    snapshot = graph(
+        {"kinds.py": kinds, "main.py": "from kinds import A\nA().go()"},
+    )
+
+    assert len(places(snapshot, "kinds.py", "B.go")) == 1
+
+
+def test_an_exact_and_an_ordinary_object_are_of_one_class() -> None:
+    snapshot = read(
+        """\
+def f(foo: Foo, pair: tuple[Foo, int], x):
+    a = (Foo(), 1) if x else pair
+    a[0].m()
+    b = [Foo(), foo]
+    b[0].m()
+    c = {1: Foo()} if x else {1: foo}
+    c[1].m()""",
+    )
+
+    assert lines(snapshot, "lib.py", "Foo.m") == [4, 6, 8]
+
+
+# Kinds
+
+
+@pytest.mark.parametrize(
+    "stated",
+    [
+        "def f(x: Outer.Inner): ...",
+        "def f() -> Outer.Inner: ...",
+        "x: Outer.Inner",
+        "x: list[Outer.Inner]",
+        "x: 'Outer.Inner'",
+        "x: Outer.Inner.Last | None",
+    ],
+)
+def test_every_name_in_a_type_is_used_as_a_type(stated: str) -> None:
+    snapshot = graph(
+        {
+            "main.py": "class Outer:\n    class Inner:\n"
+            f"        class Last: ...\n{stated}\n",
+        },
+    )
+
+    assert places(snapshot, "main.py", "Outer") == [("main.py", 4, "type")]
+    assert places(snapshot, "main.py", "Outer.Inner") == [
+        ("main.py", 4, "type"),
+    ]
+
+
+def test_a_parameter_specification_is_used_as_a_type() -> None:
+    snapshot = graph(
+        {
+            "main.py": """\
+from typing import ParamSpec
+P = ParamSpec("P")
+def f(*args: P.args, **kwargs: P.kwargs): ...
+""",
+        },
+    )
+
+    assert places(snapshot, "main.py", "P") == [("main.py", 3, "type")]
+
+
+# Inherited properties
+
+
+@pytest.mark.parametrize(
+    ("bases", "own", "found"),
+    [
+        ("A", "", [9, 11]),
+        ("Middle", "", [9, 11]),
+        # What the class body has replaces the property.
+        ("A", "size = 3", []),
+        ("A", "size: int", []),
+        # Another package's class may have it first.
+        ("Unknown, A", "", []),
+    ],
+)
+def test_a_value_on_self_does_not_hide_an_inherited_property(
+    bases: str,
+    own: str,
+    found: list[int],
+) -> None:
+    snapshot = graph(
+        {
+            "main.py": f"""\
+class A:
+    @property
+    def size(self) -> "A": ...
+    @size.setter
+    def size(self, value): ...
+class Middle(A):
+    def other(self): self.size = 2
+class B({bases}):
+    def __init__(self, x): self.size = x
+    {own or "pass"}
+B(1).size""",
+        },
+    )
+
+    assert [
+        use.line
+        for use in snapshot.uses_of(("main.py", "A.size"))
+        if use.line > 7
+    ] == found
+
+
+def test_a_value_on_self_hides_an_inherited_method() -> None:
+    snapshot = read(
+        "class C(Foo):\n    def __init__(self, x): self.m = x\nC(1).m()",
+    )
+
+    assert lines(snapshot, "lib.py", "Foo.m") == []
+
+
+# __all__
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        '__all__.append("go")',
+        '__all__.extend(["go"])',
+        '__all__.insert(0, "go")',
+        '__all__.remove("z")',
+        '__all__[0] = "go"',
+        "del __all__[0]",
+        'if x:\n    __all__ += ["go"]',
+        'if x:\n    __all__ = ["go"]',
+        'try:\n    __all__.append("go")\nexcept Exception: ...',
+        'for name in x:\n    __all__.append(name)',
+        '__all__ += x',
+    ],
+)
+def test_a_changed_all_is_not_known(change: str) -> None:
+    snapshot = graph(
+        {
+            "a.py": f'__all__ = ["z"]\nz = 1\ndef go(): ...\n{change}\n',
+            "main.py": "from a import *\ngo()",
+        },
+    )
+
+    assert places(snapshot, "a.py", "go") == [("main.py", 2, "call")]
+
+
+@pytest.mark.parametrize(
+    "read_only",
+    [
+        "print(len(__all__), __all__[0], sorted(__all__))",
+        '__all__ += ["w"]',
+        "for name in __all__: print(name)",
+    ],
+)
+def test_reading_all_leaves_it_known(read_only: str) -> None:
+    snapshot = graph(
+        {
+            "a.py": f'__all__ = ["z"]\nz = 1\ndef go(): ...\n{read_only}\n',
+            "main.py": "from a import *\ngo()",
+        },
+    )
+
+    assert places(snapshot, "a.py", "go") == []
+
+
+def test_an_all_that_starts_elsewhere_is_not_known() -> None:
+    snapshot = graph(
+        {
+            "a.py": 'from b import __all__\n__all__ += ["z"]\ndef go(): ...',
+            "b.py": '__all__ = ["go"]',
+            "main.py": "from a import *\ngo()",
+        },
+    )
+
+    assert places(snapshot, "a.py", "go") == [("main.py", 2, "call")]

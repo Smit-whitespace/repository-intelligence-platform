@@ -105,7 +105,11 @@ class NameReader(Scopes):
         kind: UseKind = "name",
         end_line: int | None = None,
     ) -> Term | None:
-        owner = self._visit(node.value)
+        # In a type, ``a`` of ``a.b`` is part of the type too.
+        owner = self._named_thing(
+            node.value,
+            "type" if kind == "type" else "name",
+        )
 
         if owner is None:
             return None

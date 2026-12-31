@@ -190,15 +190,17 @@ RIP-G1  backend/app/context_assembly/service.py:19  uses count_tokens, which thi
 
 RIP-G1 is a warning: it never blocks and can't be accepted by a note. It is judged on what is staged, so an importer that you fixed but did not stage is still named. There is one finding for each file that still imports something and each file it came from, at the first such import.
 
-**How it works.** RIP first looks at the removed lines, without parsing. If none of them can be a definition, an assignment or an import, and no source file was deleted or renamed, the check ends there. Otherwise it reads those files as they were in `HEAD` and as they are staged, and works out which names others can no longer import. `git grep` finds the staged source files that say such a name, and RIP parses only those, to confirm that an import really leads there. A file of the same name elsewhere, or a local variable, is not reported.
+**How it works.** RIP first looks at the removed lines, without parsing. If none of them can be a definition, an assignment or a part of an import, and no source file was deleted or renamed, the check ends there. A source file whose lines git doesn't show, because `.gitattributes` calls it `binary` or `-diff`, is always looked at. Otherwise it reads those files as they were in `HEAD` and as they are staged, and works out which names others can no longer import. `git grep` finds the staged source files that say such a name, and RIP parses only those, to confirm that an import really leads there. A file of the same name elsewhere, or a local variable, is not reported. Uses that no import names, `tokens.count()` after `from app import tokens` and `count()` after `from app.tokens import *`, are followed in Python by the same scope rules as `--impact`: if the file gives `tokens` another value, nothing is said.
 
 **What counts as removed:**
 
 - a definition or assignment at the top level of a file, or in TypeScript an export, that is gone or has another name;
 - a name that the file only passed on, such as an import in an `__init__.py` or an `export … from`, if another file still imports it from there;
-- everything in a file that was deleted or moved. If `a.py` became `a/__init__.py`, or `a.ts` became `a.tsx`, imports lead to the new file and that one is looked at.
+- everything in a file that was deleted or moved. If `a.py` became `a/__init__.py`, or `a.ts` became `a.tsx`, imports lead to the new file and that one is looked at. If `a.py` became a folder `a/` without an `__init__.py`, `import a` still works and only what is taken from it is reported.
 
 A name that the file still offers by an import, after its definition moved elsewhere, was not removed. A file that guards its imports is not reported if it goes on without what is gone: every import in it that leads there, directly or through other files, has to be guarded, and the guard has to fit. `except ImportError` fits a name and a file that is gone; `except ModuleNotFoundError` alone fits only a file. When RIP can't tell, it reports the file.
+
+Some files make names that their text does not show. In Python they write to `globals()` or to `sys.modules[__name__]`, or call `exec` at the top level; in TypeScript and JavaScript they use `module.exports`, `exports.x` or `export =`. Of such a file as it is staged, no name is called removed. That holds for `--impact` too.
 
 **Limits:**
 
@@ -208,12 +210,17 @@ A name that the file still offers by an import, after its definition moved elsew
 - An import of one of the repository's own packages by its name is followed only if `paths` in a `tsconfig.json` says where it leads.
 - A name in a string, such as `monkeypatch.setattr("app.tokens.count_tokens", …)`, is not an import.
 - A name that a file only passed on and that more than 50 files say, such as `Path`, is looked for only in files that also say the name of the module it was dropped from.
-- If more than 200 files say one of the names, the check reports `Did not run: removed names (too many files mention them)`. That can happen when a file with a common name, such as `models.py`, is moved in a large repository.
+- If more than 200 files say one of the names, the check reports `Did not run: removed names (more than 200 files mention a removed name)`. That can happen when a file with a common name, such as `models.py`, is moved in a large repository.
 - A definition that stands indented, under an `if` for example, is looked at only if another removed line, or the file being gone, starts the check.
+- Names that a `for` or `with` at the top level of a file gives, and the keys of a `module.exports = { … }` over several lines, do not start the check either.
+- `import("./x").y` as a type, and `importlib.import_module("app.tokens")`, are not seen.
+- Only the guards above count. A use is reported also if `hasattr`, `except AttributeError`, `except Exception` or `pytest.raises` stands around it, or if the import is in the `except` branch of another one that works now.
+- A file that hands its `globals()` to a function is not known to make names.
+- If the commit changes or deletes the `tsconfig.json` that gives an alias, the imports that this breaks are not reported here.
 
-Files that could not be read, before or after the change, or that say a removed name but can't be parsed, are listed under "Not checked for removed names". Secret-like files are left out of the search, so git does not open them either. If a staged secret file blocks the commit, the check is skipped. If tree-sitter can't load, Python files are still checked and the report says `Did not run: removed names in TypeScript (the parser could not load)`.
+Files that could not be read, before or after the change, or that say a removed name but can't be parsed, are listed under "Not checked for removed names". So is a `tsconfig.json` that can't be read, if an import could mean what was removed. Secret-like source files are left out of the search, so git does not open them either; if something was removed, they are listed there too. If a staged secret file blocks the commit, the check is skipped. If tree-sitter can't load, Python files are still checked and the report says `Did not run: removed names in TypeScript (the parser could not load)`.
 
-The code is in `backend/app/review/removed_names.py`, `backend/app/graph/removed.py` and `guards.py`.
+The code is in `backend/app/review/removed_names.py`, and in `removed.py`, `guards.py`, `python_lost_uses.py`, `python_made_names.py` and `typescript_made_exports.py` in `backend/app/graph/`.
 
 ### Limits to know about
 

@@ -579,6 +579,119 @@ PLANTED: tuple[PlantedCase, ...] = (
         },
         resembles="RIP-G1",
     ),
+    PlantedCase(
+        "g1-python-folder-clean",
+        {"shop/fees.py": _PY_TAX},
+        set(),
+        prior=_PY_USED
+        | {"shop/cart.py": _py("from shop import prices", "", "print(prices)")},
+        renames=(("shop/prices.py", "shop/prices/costs.py"),),
+        resembles="RIP-G1",
+    ),
+    PlantedCase(
+        "g1-python-folder-name",
+        {"shop/fees.py": _PY_TAX},
+        {"RIP-G1"},
+        prior=_PY_USED,
+        renames=(("shop/prices.py", "shop/prices/costs.py"),),
+    ),
+    PlantedCase(
+        "g1-python-rebound-clean",
+        {"shop/prices.py": _PY_TAX},
+        set(),
+        prior=_PY_USED
+        | {
+            "shop/cart.py": _py(
+                "from shop import prices", "", "prices = prices.tax()", "prices.price()"
+            )
+        },
+        resembles="RIP-G1",
+    ),
+    PlantedCase(
+        "g1-python-module-use",
+        {"shop/prices.py": _PY_TAX},
+        {"RIP-G1"},
+        prior=_PY_USED | {"shop/cart.py": _py("from shop import prices", "", "prices.price()")},
+    ),
+    PlantedCase(
+        "g1-python-run-time-name-clean",
+        {"shop/prices.py": _PY_TAX + _py("globals()['price'] = tax")},
+        set(),
+        prior=_PY_USED,
+        resembles="RIP-G1",
+    ),
+    PlantedCase(
+        "g1-python-own-dictionary",
+        {"shop/prices.py": _PY_TAX + _py("names = {}", "names['price'] = tax")},
+        {"RIP-G1"},
+        prior=_PY_USED,
+    ),
+    PlantedCase(
+        "g1-typescript-module-exports-clean",
+        {"web/lib/prices.ts": _TS_TAX + _py("module.exports = { price: tax };")},
+        set(),
+        prior=_TS_USED,
+        resembles="RIP-G1",
+    ),
+    PlantedCase(
+        "g1-typescript-page-exports",
+        {"web/lib/prices.ts": _TS_TAX + _py("page.exports = { price: tax };")},
+        {"RIP-G1"},
+        prior=_TS_USED,
+    ),
+    PlantedCase(
+        "g1-python-no-diff",
+        {"shop/prices.py": _PY_TAX},
+        {"RIP-G1"},
+        prior=_PY_USED | {".gitattributes": _py("*.py -diff")},
+    ),
+    PlantedCase(
+        "g1-typescript-broken-config-clean",
+        {"web/lib/prices.ts": _TS_TAX},
+        set(),
+        prior=_TS_USED | {"web/tsconfig.json": "{ broken"},
+        resembles="RIP-G1",
+    ),
+    PlantedCase(
+        "g1-python-long-blank-line",
+        {"shop/prices.py": _PY_TAX},
+        {"RIP-G1"},
+        prior=_PY_USED
+        | {"shop/prices.py": _py("def price():", "    return 1", " " * 60_000 + "# x") + _PY_TAX},
+    ),
+    PlantedCase(
+        "g1-python-star",
+        {"shop/prices.py": _PY_TAX},
+        {"RIP-G1"},
+        prior=_PY_USED | {"shop/cart.py": _py("from shop.prices import *", "", "print(price())")},
+    ),
+    PlantedCase(
+        "g1-python-star-other-clean",
+        {"shop/prices.py": _PY_TAX},
+        set(),
+        prior=_PY_USED | {"shop/cart.py": _py("from shop.prices import *", "", "print(tax())")},
+        resembles="RIP-G1",
+    ),
+    PlantedCase(
+        "g1-python-import-list",
+        {"shop/__init__.py": _py("from shop.prices import (", "    tax,", ")")},
+        {"RIP-G1"},
+        prior=_PY_USED
+        | {
+            "shop/__init__.py": _py("from shop.prices import (", "    price, tax,", ")"),
+            "shop/cart.py": _py("from shop import price"),
+        },
+    ),
+    PlantedCase(
+        "g1-typescript-export-list",
+        {"web/lib/index.ts": _py("export {", "  tax,", '} from "./prices";')},
+        {"RIP-G1"},
+        prior=_TS_USED
+        | {
+            "web/lib/index.ts": _py("export {", "  price, tax,", '} from "./prices";'),
+            "web/pages/Cart.tsx": _py('import { price } from "@/lib";'),
+        },
+    ),
     # --- git behaviour
     PlantedCase(
         "pathspec-commit",
@@ -676,6 +789,7 @@ def _found_ids(case: PlantedCase) -> frozenset[str]:
             _git(root, ["commit", "-q", "--allow-empty", "-m", "prior"])
 
         for old, new in case.renames:
+            (root / new).parent.mkdir(parents=True, exist_ok=True)
             _git(root, ["mv", old, new])
 
         if case.pathspec:

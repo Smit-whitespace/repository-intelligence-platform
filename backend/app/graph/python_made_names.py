@@ -1,35 +1,52 @@
-"""Whether a Python file makes names that its text does not show.
+"""Names that a Python file makes when it runs.
 
-``globals()["count"] = f``, ``setattr(sys.modules[__name__], …)`` or
-``exec`` can give a module any name, so nobody can say what it lacks.
-Standard library only: the commit hook loads this file.
+``globals()["count"] = f`` and ``setattr(sys.modules[__name__], …)`` give
+a module names, and so can ``exec``. If the text says which, those are
+known. Otherwise nobody can say what the module lacks. Standard library
+only: the commit hook loads this file.
 
-Known limit: a function that is handed ``globals()`` may write to it,
-which is not seen.
+Known limits:
+
+- A function that is handed ``globals()`` may write to it, which is not
+  seen.
+- A variable that an import or a definition gives a new meaning is still
+  taken for what was put in it.
 """
 
 import ast
 from collections.abc import Iterator, Sequence
+from dataclasses import dataclass, field
 from typing import Literal
 
 from app.graph.python_nodes import last_name
 
 _NAMESPACES = frozenset({"globals", "vars", "locals"})
-_ADDING = frozenset({"update", "setdefault", "__setitem__"})
 
-_SCOPES = (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef, ast.Lambda)
+_FUNCTIONS = (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda)
 
 # The module itself, or the dictionary with its names.
 _Kind = Literal["module", "names"]
 
 
-def makes_names(
+@dataclass(frozen=True)
+class MadeNames:
+    """``is_open`` if there can be others than ``names``."""
+
+    names: frozenset[str] = frozenset()
+    is_open: bool = False
+
+
+_NONE = MadeNames()
+_ANY = MadeNames(is_open=True)
+
+
+def made_names(
     tree: ast.Module,
     nodes: Sequence[ast.AST],
-) -> bool:
+) -> MadeNames:
     """``nodes`` are at least the calls and subscripts of ``tree``."""
 
-    return any(map(_is_hint, nodes)) and _Search(tree).finds_one()
+    return _Search(tree).made() if any(map(_is_hint, nodes)) else _NONE
 
 
 def _is_hint(
@@ -58,90 +75,163 @@ def _is_this_module(
     )
 
 
+@dataclass(eq=False)
+class _Scope:
+    """The file, a class or a function, with its variables."""
+
+    outer: "_Scope | None" = None
+    is_class: bool = False
+    # What a variable stands for; None for anything else.
+    variables: dict[str, _Kind | None] = field(default_factory=dict)
+    # Those of ``global x``.
+    of_module: set[str] = field(default_factory=set)
+
+    def holder(
+        self,
+        name: str,
+    ) -> "_Scope":
+        """The scope in which an assignment here puts a variable."""
+
+        scope = self
+
+        while name in self.of_module and scope.outer is not None:
+            scope = scope.outer
+
+        return scope
+
+    def kind(
+        self,
+        name: str,
+    ) -> _Kind | None:
+        scope: _Scope | None = self
+
+        while scope is not None:
+            # A method does not see the variables of its class.
+            if name in scope.variables and (
+                scope is self or not scope.is_class
+            ):
+                return scope.variables[name]
+
+            scope = scope.outer
+
+        return None
+
+
 class _Search:
     def __init__(
         self,
         tree: ast.Module,
     ) -> None:
-        # With each node: whether it is at the top level of the file,
-        # where ``vars()`` and ``exec`` mean the names of the module.
-        self._nodes = list(_with_level(tree))
-        # Variables that stand for one of the two.
-        self._variables: dict[str, _Kind] = {}
+        self._nodes = list(_with_scopes(tree))
 
-        for node, is_top in self._nodes:
-            if isinstance(node, (ast.Assign, ast.AnnAssign, ast.NamedExpr)):
-                kind = self._kind(node.value, is_top)
-                targets = (
-                    node.targets
-                    if isinstance(node, ast.Assign)
-                    else [node.target]
-                )
+        for node, scope in self._nodes:
+            if isinstance(node, ast.Global):
+                scope.of_module.update(node.names)
 
-                if kind is not None:
-                    self._variables.update(
-                        (target.id, kind)
-                        for target in targets
-                        if isinstance(target, ast.Name)
-                    )
+            elif isinstance(node, (ast.Assign, ast.AnnAssign, ast.NamedExpr)):
+                self._note(node, scope)
 
-    def finds_one(self) -> bool:
-        return any(self._makes_one(*item) for item in self._nodes)
+            elif isinstance(node, ast.arg):
+                scope.variables.setdefault(node.arg, None)
 
-    def _makes_one(
+            elif isinstance(node, ast.Name) and isinstance(
+                node.ctx,
+                ast.Store,
+            ):
+                scope.holder(node.id).variables.setdefault(node.id, None)
+
+    def _note(
+        self,
+        node: ast.Assign | ast.AnnAssign | ast.NamedExpr,
+        scope: _Scope,
+    ) -> None:
+        kind = self._kind(node.value, scope)
+        targets = (
+            node.targets if isinstance(node, ast.Assign) else [node.target]
+        )
+
+        if kind is not None:
+            for target in targets:
+                if isinstance(target, ast.Name):
+                    scope.holder(target.id).variables[target.id] = kind
+
+    def made(self) -> MadeNames:
+        names: set[str] = set()
+
+        for item in self._nodes:
+            made = self._made_by(*item)
+
+            if made.is_open:
+                return made
+
+            names |= made.names
+
+        return MadeNames(frozenset(names))
+
+    def _made_by(
         self,
         node: ast.AST,
-        is_top: bool,
-    ) -> bool:
+        scope: _Scope,
+    ) -> MadeNames:
         if isinstance(node, ast.Subscript) and isinstance(node.ctx, ast.Store):
-            return (
-                _is_this_module(node)
-                or self._kind(node.value, is_top) == "names"
-            )
+            if _is_this_module(node):
+                return _ANY
 
-        if isinstance(node, ast.Attribute) and isinstance(node.ctx, ast.Store):
-            return self._kind(node.value, is_top) == "module"
+            if self._kind(node.value, scope) == "names":
+                return _named(node.slice)
 
-        if isinstance(node, ast.AugAssign):
-            return self._kind(node.target, is_top) == "names"
+        elif isinstance(node, ast.Attribute) and isinstance(
+            node.ctx,
+            ast.Store,
+        ):
+            if self._kind(node.value, scope) == "module":
+                return MadeNames(frozenset({node.attr}))
 
-        return isinstance(node, ast.Call) and self._is_adding(node, is_top)
+        elif isinstance(node, ast.AugAssign):
+            if self._kind(node.target, scope) == "names":
+                return _keys_of(node.value)
 
-    def _is_adding(
+        elif isinstance(node, ast.Call):
+            return self._made_by_call(node, scope)
+
+        return _NONE
+
+    def _made_by_call(
         self,
         call: ast.Call,
-        is_top: bool,
-    ) -> bool:
+        scope: _Scope,
+    ) -> MadeNames:
         function = call.func
+        arguments = call.args
 
         if isinstance(function, ast.Attribute):
-            return (
-                function.attr in _ADDING
-                and self._kind(function.value, is_top) == "names"
-            )
+            if self._kind(function.value, scope) != "names":
+                return _NONE
 
-        if not isinstance(function, ast.Name):
-            return False
+            if function.attr == "update":
+                return _updated(call)
 
-        if function.id == "setattr":
-            return bool(call.args) and (
-                self._kind(call.args[0], is_top) == "module"
-            )
+            if function.attr in {"setdefault", "__setitem__"}:
+                return _named(arguments[0] if arguments else None)
 
-        if function.id != "exec":
-            return False
+        elif isinstance(function, ast.Name) and arguments:
+            if function.id == "setattr":
+                if self._kind(arguments[0], scope) == "module":
+                    return _named(arguments[1] if len(arguments) > 1 else None)
 
-        if len(call.args) == 1:
-            return is_top
+            elif function.id == "exec" and (
+                scope.outer is None
+                if len(arguments) == 1
+                else self._kind(arguments[1], scope) == "names"
+            ):
+                return _ANY
 
-        return len(call.args) > 1 and (
-            self._kind(call.args[1], is_top) == "names"
-        )
+        return _NONE
 
     def _kind(
         self,
         node: ast.expr | None,
-        is_top: bool,
+        scope: _Scope,
     ) -> _Kind | None:
         if node is None:
             return None
@@ -150,13 +240,13 @@ class _Search:
             return "module"
 
         if isinstance(node, ast.Name):
-            return self._variables.get(node.id)
+            return scope.kind(node.id)
 
         if isinstance(node, ast.Attribute):
             return (
                 "names"
                 if node.attr == "__dict__"
-                and self._kind(node.value, is_top) == "module"
+                and self._kind(node.value, scope) == "module"
                 else None
             )
 
@@ -166,29 +256,71 @@ class _Search:
             and node.func.id in _NAMESPACES
         ):
             if node.args:
-                is_ours = self._kind(node.args[0], is_top) == "module"
+                is_ours = self._kind(node.args[0], scope) == "module"
 
             else:
-                is_ours = is_top or node.func.id == "globals"
+                is_ours = scope.outer is None or node.func.id == "globals"
 
             return "names" if is_ours else None
 
         return None
 
 
-def _with_level(
+def _named(
+    key: ast.expr | None,
+) -> MadeNames:
+    if isinstance(key, ast.Constant) and isinstance(key.value, str):
+        return MadeNames(frozenset({key.value}))
+
+    return _ANY
+
+
+def _updated(
+    call: ast.Call,
+) -> MadeNames:
+    """``names.update({"a": 1}, b=2)``"""
+
+    parts = [_keys_of(argument) for argument in call.args]
+    keywords = [keyword.arg for keyword in call.keywords]
+
+    return MadeNames(
+        frozenset(filter(None, keywords)).union(
+            *(part.names for part in parts),
+        ),
+        # ``**more`` has no name.
+        None in keywords or any(part.is_open for part in parts),
+    )
+
+
+def _keys_of(
+    value: ast.expr,
+) -> MadeNames:
+    if not isinstance(value, ast.Dict):
+        return _ANY
+
+    parts = [_named(key) for key in value.keys]
+
+    return MadeNames(
+        frozenset().union(*(part.names for part in parts)),
+        any(part.is_open for part in parts),
+    )
+
+
+def _with_scopes(
     tree: ast.Module,
-) -> Iterator[tuple[ast.AST, bool]]:
-    stack: list[tuple[ast.AST, bool]] = [(tree, True)]
+) -> Iterator[tuple[ast.AST, _Scope]]:
+    stack: list[tuple[ast.AST, _Scope]] = [(tree, _Scope())]
 
     while stack:
-        node, is_top = stack.pop()
+        node, scope = stack.pop()
 
-        yield node, is_top
+        yield node, scope
 
-        is_inside_top = is_top and not isinstance(node, _SCOPES)
+        if isinstance(node, (*_FUNCTIONS, ast.ClassDef)):
+            scope = _Scope(scope, isinstance(node, ast.ClassDef))
+
         # In the order of the text, for the variables.
         stack.extend(
-            (child, is_inside_top)
+            (child, scope)
             for child in reversed(list(ast.iter_child_nodes(node)))
         )

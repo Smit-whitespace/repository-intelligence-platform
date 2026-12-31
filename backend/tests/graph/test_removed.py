@@ -259,6 +259,13 @@ def test_names_passed_on_by_a_file_that_is_gone_or_partly_read() -> None:
         "import sys\nthis = sys.modules[__name__]\nthis.run = 1\n",
         "import sys\nsys.modules[__name__].__dict__.update(run=1)\n",
         "import sys\nsys.modules[__name__] = object()\n",
+        "def fill(key):\n    globals()[key] = 1\n",
+        "def fill(more):\n    globals().update(more)\n",
+        "def fill(more):\n    globals().update({'a': 1, **more})\n",
+        "def fill(more):\n    globals().update(a=1, **more)\n",
+        "import sys\nthis = sys.modules[__name__]\ndef fill(key):\n    setattr(this, key, 1)\n",
+        "def fill(key):\n    d = globals()\n    def inner():\n        d[key] = 1\n",
+        "def fill(key):\n    global d\n    d = globals()\ndef other(key):\n    d[key] = 1\n",
         "from sys import modules\nmodules[__name__] = object()\n",
         "exec('run = 1')\n",
         "def fill():\n    exec('run = 1', globals())\nfill()\n",
@@ -279,6 +286,16 @@ def test_names_that_a_file_makes_when_it_runs(text: str) -> None:
         "def load():\n    vars()['run'] = 1\n    exec('run = 1')\n",
         "names = {}\nnames['run'] = 1\nnames.update(run=1)\n",
         "import re\nx = re.exec('run = 1')\n",
+        # Fixed names, and none of them is the one that went.
+        "def load():\n    globals()['_cache'] = 1\n",
+        "globals().setdefault('_cache', 1)\nglobals().update(a=1)\n",
+        "globals().update({'a': 1})\nnames = globals()\nnames |= {'b': 1}\n",
+        "import sys\nthis = sys.modules[__name__]\nthis.a = 1\nsetattr(this, 'b', 1)\n",
+        # Another variable of the same name.
+        "def f():\n    d = globals()\n    return d\ndef g(k):\n    d = {}\n    d[k] = 1\n",
+        "d = globals()\ndef g(k, d):\n    d[k] = 1\n",
+        "d = globals()\ndef g(k):\n    d = {}\n    d[k] = 1\n",
+        "class A:\n    d = globals()\n    def f(self, d, k):\n        d[k] = 1\n",
     ],
 )
 def test_code_that_looks_like_it_and_makes_no_name(text: str) -> None:
@@ -298,6 +315,10 @@ def test_code_that_looks_like_it_and_makes_no_name(text: str) -> None:
         "const a = 1;\nexport = a;\n",
         "namespace N { export const run = 1 }\nexport = N;\n",
         "if (process.env.X) {\n  exports.run = 1;\n}\n",
+        "Object.defineProperties(exports, { run: { value: 1 } });\n",
+        "declare const module: any;\nmodule.exports = { run: 1 };\n",
+        "const exports = module.exports;\nexports.run = 1;\n",
+        "function f(exports: any) {}\nexports.run = 1;\n",
     ],
 )
 def test_exports_that_are_not_written_as_exports(text: str) -> None:
@@ -316,6 +337,18 @@ def test_exports_that_are_not_written_as_exports(text: str) -> None:
         'export const other = "exports.run = 1";\n',
         "const a = module.exports;\nconsole.log(exports.run);\n",
         "const page = { exports: 1 };\npage.exports = 2;\n",
+        "function f() {\n  const exports: any = {};\n  exports.a = 1;\n}\n",
+        "function f() {\n  const exports = {};\n  return () => { exports.a = 1; };\n}\n",
+        "function f(exports: any) {\n  exports.a = 1;\n}\n",
+        "const f = exports => { exports.a = 1; };\n",
+        "const f = ({ a: exports = {} }) => { exports.a = 1; };\n",
+        "class A {\n  f(module: any) { module.exports = 1; }\n}\n",
+        "const { exports } = pkg;\nexports.a = 1;\n",
+        'import { exports } from "pkg";\nexports.a = 1;\n',
+        'import * as exports from "pkg";\nObject.assign(exports, {});\n',
+        "for (const exports of all) {\n  exports.a = 1;\n}\n",
+        "try {\n} catch (exports) {\n  exports.a = 1;\n}\n",
+        "show(exports);\nObject.keys(exports);\nObject.assign({}, exports);\n",
     ],
 )
 def test_text_that_only_says_exports(text: str) -> None:

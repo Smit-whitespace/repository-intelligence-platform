@@ -407,6 +407,7 @@ class _Check:
                 syntax, item, before.get(path, {}), now.get(path, {}), self._index
             ).broken()
         ]
+        broken = _without_other_ways(self._index, broken, before, now, old)
         broken += self._used_without_a_name(lost, importers, head, before)
         by_place: dict[tuple[str, str], list[_Broken]] = {}
 
@@ -449,26 +450,24 @@ class _Check:
         if not users:
             return []
 
-        from app.graph.python_lost_uses import LostNames, Version, lost_uses
+        from app.graph.python_lost_uses import LostNames, LostUses, Version
 
         texts = _PythonFiles(self._index, {at: head.text(item.path) for at, item in files.items()})
         first = {*users, *files}
         paths = self._index.paths
+        old_paths = paths | {item.at for item in lost}
 
         def look(read: "Callable[[str], FileSyntax | None]") -> list[_Broken]:
-            was = Version(paths | files.keys(), partial(texts.before, read), first)
+            was = Version(old_paths, partial(texts.before, read), first)
             now = Version(paths, partial(texts.now, read), first)
+            uses = LostUses(was, now)
             return [
                 _Broken(path, item, line, name)
                 for path in users
                 if (file := texts.now(read, path))
                 for at, item in files.items()
-                for line, name in lost_uses(
-                    file,
-                    LostNames(at, names[at], item.passed_on),
-                    was,
-                    now,
-                    taken.get(path, ()),
+                for line, name in uses.of(
+                    file, LostNames(at, names[at], item.passed_on), taken.get(path, ())
                 )
             ]
 
@@ -596,6 +595,55 @@ class _Broken:
 
 def _place(one: _Broken) -> tuple[str, int, str]:
     return one.path, one.line, one.name or ""
+
+
+def _without_other_ways(
+    index: SourceFiles,
+    broken: list[_Broken],
+    before: "Mapping[str, Mapping[Place, set[str]]]",
+    now: "Mapping[str, Mapping[Place, set[str]]]",
+    old: "Mapping[str, FileSyntax]",
+) -> list[_Broken]:
+    """Leave out imports from a package that may have the name in another way."""
+
+    from app.graph.python_star_names import StarNames, following
+
+    def between(one: _Broken) -> set[str]:
+        """The files that the import goes through to the one that lost the name."""
+
+        if one.lost.old.language != "python" or not one.name:
+            return set()
+
+        found: set[str] = set()
+
+        for place, targets in before.get(one.path, {}).items():
+            if (place[0], place[2]) == (one.line, one.name):
+                still = now.get(one.path, {}).get(place, set())
+
+                # It still gets that far, but not to what is behind the lost name.
+                # It leads to no file at all if there is a folder of that name.
+                if still or not one.lost.is_gone:
+                    found |= (targets & still if still else targets) - {one.lost.at}
+
+        return found
+
+    asked = [(one, between(one)) for one in broken]
+    paths = index.paths
+
+    def judge(read: "Callable[[str], FileSyntax | None]") -> list[_Broken]:
+        star_names = StarNames(
+            paths,
+            read,
+            following(paths, read),
+            following(paths | old.keys(), lambda path: old.get(path) or read(path)),
+        )
+        return [
+            one
+            for one, files in asked
+            if not any(star_names.may_have(path, one.name or "") for path in files)
+        ]
+
+    return index.settled(judge) if any(files for _, files in asked) else broken
 
 
 class _PythonFiles:

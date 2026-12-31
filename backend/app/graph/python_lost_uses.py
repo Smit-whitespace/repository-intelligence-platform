@@ -13,7 +13,9 @@ from dataclasses import dataclass
 from app.graph.python_names import Names
 from app.graph.python_terms import Member, PythonFile, Term, Unbound
 from app.graph.python_values import UNKNOWN, UNSURE, Module
+from app.graph.python_star_names import StarNames, following
 from app.graph.resolver import Resolver
+from app.graph.syntax import FileSyntax
 
 
 @dataclass(frozen=True)
@@ -78,71 +80,116 @@ class Version:
         read: Callable[[str], PythonFile | None],
         first: Collection[str],
     ) -> None:
-        files = _Files(read, first)
+        self._files = _Files(read, first)
+        self.paths = paths
+        self.names = Names(self._files, Resolver(paths, self.syntax))
 
-        self.files = files
-        self.names = Names(
-            files,
-            Resolver(
-                paths,
-                lambda path: found.syntax if (found := files.get(path)) else None,
-            ),
+    def syntax(
+        self,
+        path: str,
+    ) -> FileSyntax | None:
+        found = self._files.get(path)
+
+        return None if found is None else found.syntax
+
+
+class LostUses:
+    """Compares what names mean before and after a change."""
+
+    def __init__(
+        self,
+        before: Version,
+        now: Version,
+    ) -> None:
+        self._before = before.names
+        self._now = now.names
+        self._star_names = StarNames(
+            now.paths,
+            now.syntax,
+            following(now.paths, now.syntax),
+            following(before.paths, before.syntax),
         )
 
+    def of(
+        self,
+        file: PythonFile,
+        lost: LostNames,
+        taken: Collection[Taken] = (),
+    ) -> set[tuple[int, str]]:
+        """The line and the name of each place in ``file`` that fails now.
 
-def lost_uses(
-    file: PythonFile,
-    lost: LostNames,
-    before: Version,
-    now: Version,
-    taken: Collection[Taken] = (),
-) -> set[tuple[int, str]]:
-    """The line and the name of each place in ``file`` that fails now.
+        ``taken`` are its imports from files that may only pass the name on.
+        """
 
-    ``taken`` are its imports from files that may only pass the name on.
-    """
+        found = {
+            (item.line, item.name)
+            for item in taken
+            if item.name in lost.names
+            and self._was_starred(Unbound(item.target, item.name), lost)
+        }
 
-    found = {
-        (item.line, item.name)
-        for item in taken
-        if item.name in lost.names
-        and _is_only_passed_on(item, now)
-        and _was_starred(
-            Unbound(item.target, item.name),
+        for site in file.sites:
+            for term in _with_owners(site.term):
+                if (
+                    not isinstance(term, (Member, Unbound))
+                    or term.name not in lost.names
+                ):
+                    continue
+
+                try:
+                    if self._is_lost(term, lost):
+                        found.add((site.line, term.name))
+
+                except RecursionError:
+                    # Too long a chain to follow: nothing is said of it.
+                    continue
+
+        return found
+
+    def _is_lost(
+        self,
+        term: Member | Unbound,
+        lost: LostNames,
+    ) -> bool:
+        if isinstance(term, Member):
+            owner = self._before.meaning(term.owner).value
+
+            return (
+                isinstance(owner, Module)
+                and lost.at
+                in {f"{owner.location}.py", f"{owner.location}/__init__.py"}
+                and self._now.meaning(term) == UNKNOWN
+            )
+
+        # Without the ``import *``, Python takes its own ``max`` again.
+        return not hasattr(builtins, term.name) and self._was_starred(
+            term,
             lost,
-            before.names,
-            now.names,
         )
-    }
 
-    for site in file.sites:
-        for term in _with_owners(site.term):
-            if (
-                not isinstance(term, (Member, Unbound))
-                or term.name not in lost.names
-            ):
-                continue
+    def _was_starred(
+        self,
+        term: Unbound,
+        lost: LostNames,
+    ) -> bool:
+        """Whether an ``import *`` brought it from there, and nothing does now."""
 
-            try:
-                if _is_lost(term, lost, before.names, now.names):
-                    found.add((site.line, term.name))
+        if not self._before.is_starred(term) or self._now.is_starred(term):
+            return False
 
-            except RecursionError:
-                # Too long a chain to follow: nothing is said of it.
-                continue
+        meaning = self._before.meaning(term)
 
-    return found
-
-
-def _is_only_passed_on(
-    item: Taken,
-    now: Version,
-) -> bool:
-    """Whether the file has no such name of its own."""
-
-    file = now.files.get(item.target)
-
-    return file is not None and item.name not in file.names
+        return (
+            meaning is not UNSURE
+            and (
+                term.name in lost.passed_on
+                or (
+                    meaning.target is not None
+                    and meaning.target[0] == lost.at
+                )
+            )
+            and not self._star_names.may_have(term.path, term.name)
+        )
 
 
 def _with_owners(
@@ -156,46 +203,3 @@ def _with_owners(
         term = term.owner
 
         yield term
-
-
-def _is_lost(
-    term: Member | Unbound,
-    lost: LostNames,
-    before: Names,
-    now: Names,
-) -> bool:
-    if isinstance(term, Member):
-        owner = before.meaning(term.owner).value
-
-        return (
-            isinstance(owner, Module)
-            and lost.at in {f"{owner.location}.py", f"{owner.location}/__init__.py"}
-            and now.meaning(term) == UNKNOWN
-        )
-
-    # Without the ``import *``, Python takes its own ``max`` again.
-    return not hasattr(builtins, term.name) and _was_starred(
-        term,
-        lost,
-        before,
-        now,
-    )
-
-
-def _was_starred(
-    term: Unbound,
-    lost: LostNames,
-    before: Names,
-    now: Names,
-) -> bool:
-    """Whether an ``import *`` brought it from there, and none does now."""
-
-    if not before.is_starred(term) or now.is_starred(term):
-        return False
-
-    meaning = before.meaning(term)
-
-    return meaning is not UNSURE and (
-        term.name in lost.passed_on
-        or (meaning.target is not None and meaning.target[0] == lost.at)
-    )

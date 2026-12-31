@@ -30,6 +30,7 @@ from app.graph.impact_project import (
     Project,
 )
 from app.graph.module_names import is_module_gone, same_module
+from app.graph.python_star_names import StarNames
 from app.graph.removed import (
     bound_name,
     dropped_names,
@@ -74,11 +75,28 @@ def removed_and_used(
 ) -> list[Affected]:
     edges = Edges(project)
     changes = _changes(project)
+    # Without its old text, no import leads to a file that is gone.
+    edges_before = Edges(
+        project,
+        {
+            item.at: replace(item.old, path=item.at)
+            for item in changes
+            if item.new is None
+        },
+    )
     guards = _guards(project, changes)
+    star_names = StarNames(
+        project.now.paths,
+        project.syntax,
+        edges.follow,
+        edges_before.follow,
+    )
     found: list[Affected] = []
 
-    for group in _groups(_lost_files(project, changes, edges, guards)):
-        search = _Search(project, group, edges, guards)
+    for group in _groups(
+        _lost_files(project, changes, edges, edges_before, guards),
+    ):
+        search = _Search(project, group, edges, guards, star_names)
 
         for file in group:
             found.extend(search.affected(file))
@@ -189,17 +207,9 @@ def _lost_files(
     project: Project,
     changes: list[_Change],
     edges: Edges,
+    edges_before: Edges,
     guards: Guards,
 ) -> list[_Lost]:
-    # Without its old text, no import leads to a file that is gone.
-    edges_before = Edges(
-        project,
-        {
-            item.at: replace(item.old, path=item.at)
-            for item in changes
-            if item.new is None
-        },
-    )
     found: list[_Lost] = []
 
     for change in changes:
@@ -350,6 +360,7 @@ class _Search:
         files: list[_Lost],
         edges_now: Edges,
         guards: Guards,
+        star_names: StarNames,
     ) -> None:
         self._project = project
         self._guards = guards
@@ -365,6 +376,7 @@ class _Search:
         )
         self._edges_before = Edges(project, self._old)
         self._edges_now = edges_now
+        self._star_names = star_names
         # Path -> what its places name in the staged version.
         self._named_now: dict[str, set[tuple[int, int, str, str]]] = {}
 
@@ -436,13 +448,52 @@ class _Search:
                 dict.fromkeys(self._typescript_imports(file, definition)),
             )
 
-        guarded = {
+        fine = {
             path
             for path in {use.path for use in found}
             if self._guards.goes_on_without(path, file.at, name)
+            or self._may_still_have(path, file, name)
         }
 
-        return [use for use in found if use.path not in guarded]
+        return [use for use in found if use.path not in fine]
+
+    def _may_still_have(
+        self,
+        path: str,
+        file: _Lost,
+        name: str,
+    ) -> bool:
+        """Whether a Python file may get a name in another way now.
+
+        That is so only if it had the name through an ``import *``, its
+        own or one of the file that it imports the name from.
+        """
+
+        syntax = self._project.syntax(path)
+
+        if syntax is None or syntax.language != "python":
+            return False
+
+        if any(
+            name in use.split(".")[1:] for use, _ in syntax.module_uses
+        ):
+            # ``tokens.count`` is lost, whatever else there is.
+            return False
+
+        # The files between, for each import that says the name.
+        origins = [
+            self._edges_before.follow(path, ref) - {file.at}
+            for ref in syntax.imports
+            if ref.name == name
+        ]
+
+        if not origins and any(ref.name == "*" for ref in syntax.imports):
+            origins = [{path}]
+
+        return bool(origins) and all(
+            any(self._star_names.may_have(item, name) for item in between)
+            for between in origins
+        )
 
     def _passed_on(
         self,

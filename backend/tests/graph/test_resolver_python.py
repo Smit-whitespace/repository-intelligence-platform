@@ -1,6 +1,7 @@
 """Tests for following Python imports to files of the project."""
 
 import textwrap
+import time
 from collections.abc import Iterable, Mapping
 
 import pytest
@@ -963,3 +964,54 @@ def test_a_file_that_imports_itself_gives_nothing() -> None:
     project = Project(["app/x.py"])
 
     assert project.resolve("app/x.py", "import app.x\napp.x.y") == NOTHING
+
+
+@pytest.mark.parametrize("count", [7, 9, 12])
+def test_star_imports_too_long_to_follow_give_no_other_file(
+    count: int,
+) -> None:
+    files = {
+        f"p{number}/__init__.py": f"from p{number + 1} import *"
+        for number in range(count)
+    }
+    files[f"p{count}/__init__.py"] = "def f(): ..."
+
+    # The package that is named, and the end if it is reached.
+    reached = [0, count] if count < 8 else [0]
+
+    assert Project(files).targets("main.py", "from p0 import f") == [
+        f"p{number}/__init__.py" for number in reached
+    ]
+
+
+def test_the_last_star_import_may_lead_to_an_ordinary_file() -> None:
+    files = {
+        f"p{number}/__init__.py": f"from p{number + 1} import *"
+        for number in range(8)
+    }
+
+    assert Project({**files, "p8.py": "def f(): ..."}).targets(
+        "main.py",
+        "from p0 import f",
+    ) == ["p0/__init__.py", "p8.py"]
+
+
+def test_a_name_bound_twice_does_not_double_the_work() -> None:
+    depth = 18
+    files = {
+        "/".join(["a"] * count + ["__init__.py"]): (
+            "from . import a\nfrom . import a\n"
+        )
+        for count in range(1, depth)
+    }
+    last = "/".join(["a"] * depth + ["__init__.py"])
+    files[last] = "x = 1"
+    project = Project(files)
+    start = time.monotonic()
+    resolved = project.resolve(
+        "main.py",
+        "import a\n" + ".".join(["a"] * depth) + ".x\n",
+    )
+
+    assert time.monotonic() - start < 0.5
+    assert [edge.target for edge in resolved.edges] == ["a/__init__.py", last]

@@ -600,7 +600,7 @@ class SourceFiles:
 
         if any(map(_is_typescript, paths)):
             # Judging them takes the aliases too: one git round for both.
-            wanted.update(filter(_is_configuration, self._blobs))
+            wanted.update(filter(is_configuration, self._blobs))
 
         found = read_blobs(
             self._repo,
@@ -788,7 +788,7 @@ def _is_typescript(path: str) -> bool:
     return path.lower().endswith(_TYPESCRIPT)
 
 
-def _is_configuration(path: str) -> bool:
+def is_configuration(path: str) -> bool:
     """Whether the TypeScript aliases may come from this file.
 
     One that a configuration extends can have any other name.

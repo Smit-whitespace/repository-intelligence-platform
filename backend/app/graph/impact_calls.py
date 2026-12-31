@@ -10,19 +10,42 @@ Known limits:
 - ``def`` that became ``async def`` is a change inside.
 - A method that became a property, or the other way round, is not looked
   for in the classes above and below.
+
+And in TypeScript, where these don't count as a change of the signature,
+though a call may break:
+
+- another type for a parameter that keeps its name, a change of only the
+  type parameters or of the type of ``this``, a type that changed
+  where it is declared, also as a type parameter of the class, and
+  another type for what is returned;
+- another default, or none, for a parameter whose type is stated;
+- two parameters of the same type that changed places and have new names,
+  and a new name when one of the two types isn't stated;
+- a class without a constructor of its own that extends another class
+  now;
+- the methods of interfaces and object types, which are no definitions;
+- the props that a React component takes: ``<Component />`` always gives
+  one object, so a new required prop is not told. The compiler reports it.
 """
 
 from collections.abc import Iterator
 from dataclasses import dataclass, field
 
 from app.graph.call_change import (
-    Parameters,
+    call_change,
     call_fits,
     call_fits_by_place,
     change_for_callers,
-    taken_by_rest,
 )
 from app.graph.impact_project import Affected, Project
+from app.graph.impact_typescript import (
+    CONSTRUCTOR,
+    Signature,
+    constructor_change,
+    is_class,
+    signature_change,
+    signatures_of,
+)
 from app.graph.syntax import Definition, FileSyntax
 from app.graph.uses import DefinitionKey, Use, is_test_path
 
@@ -43,28 +66,60 @@ class _Changed:
     # The kinds of use that have to change.
     kinds: frozenset[str] = _CALLS
     # Before, and each definition now; empty if they don't matter.
-    old: Parameters = ()
-    new: tuple[Parameters, ...] = ()
+    old: Signature = Signature(())
+    new: tuple[Signature, ...] = ()
     # As in TypeScript, where callers write no names.
     is_by_place: bool = False
-    # There, nothing says which of its signatures a call means.
-    is_overloaded: bool = False
+    # There, when nothing says which signature a call means.
+    is_unsure: bool = False
+    # Of a constructor: places from where it can't be used now, and
+    # whether that is all that changed.
+    closed: tuple[Use, ...] = ()
+    is_only_closed: bool = False
 
     def suits(
         self,
         use: Use,
-        written_for: Parameters,
+        written_for: Signature,
+        *,
+        is_override: bool = False,
     ) -> bool:
-        """Whether a call can stay as it is."""
+        """Whether a call can stay as it is.
+
+        ``is_override`` if ``written_for`` is a related method's.
+        """
+
+        if use in self.closed or self.is_only_closed:
+            return use not in self.closed
 
         if self.is_by_place:
-            return not self.is_overloaded and call_fits_by_place(
-                use.call,
-                written_for,
-                self.new[-1],
+            if self.is_unsure:
+                return False
+
+            if use.call is not None and use.call.is_element:
+                # Its props are there with and without a parameter.
+                return not any(
+                    item.required for item in self.new[-1].parameters[1:]
+                )
+
+            return (
+                written_for.other_types == self.new[-1].other_types
+                and call_fits_by_place(
+                    use.call,
+                    written_for.parameters,
+                    self.new[-1].parameters,
+                )
             )
 
-        return any(call_fits(use.call, written_for, item) for item in self.new)
+        return any(
+            call_fits(
+                use.call,
+                written_for.parameters,
+                item.parameters,
+                is_override=is_override,
+            )
+            for item in self.new
+        )
 
 
 @dataclass
@@ -118,7 +173,14 @@ def changed_calls(
     calls = []
 
     for (path, name), changed in found.calls.items():
-        uses = tuple(_calls_of(project, path, name, changed.kinds))
+        uses = tuple(
+            dict.fromkeys(
+                [
+                    *_calls_of(project, path, name, changed.kinds),
+                    *changed.closed,
+                ],
+            ),
+        )
         calls.append(
             Affected(
                 path=path,
@@ -169,13 +231,15 @@ def _compare(
     old_lines = _lines(project.old_text(pair.old.path))
     new_lines = _lines(project.index[path])
 
+    suffix = _constructor_in(pair.new)
     # A constructor can appear or go while its class stays.
     constructors = {
         name
         for name in {*pair.before, *pair.after}
-        if name.endswith(_INIT)
-        and name.removesuffix(_INIT) in pair.before
-        and name.removesuffix(_INIT) in pair.after
+        if name.endswith(suffix)
+        and (owner := name.removesuffix(suffix)) in pair.before
+        and owner in pair.after
+        and (suffix == _INIT or is_class(owner, pair.before, pair.after))
     }
 
     for name in dict.fromkeys([*pair.after, *sorted(constructors)]):
@@ -211,7 +275,7 @@ def _changed(
     path = pair.new.path
     old = _signatures(project, pair, name, is_old=True)
     new = _signatures(project, pair, name, is_old=False)
-    owner = name.removesuffix(_INIT)
+    owner = name.removesuffix(_constructor_in(pair.new))
     called_by = pair.after[owner if owner in pair.after else name][-1].called_by
     was_property = project.python.is_property(pair.old.path, name, old=True)
     is_property = project.python.is_property(path, name)
@@ -229,19 +293,36 @@ def _changed(
             frozenset({"call" if is_property else "name"}),
         )
 
-    what = _call_change(old, new, pair.new)
+    what = (
+        constructor_change(old, new)
+        if (name in pair.before) != (name in pair.after)
+        and pair.new.language == "typescript"
+        else _call_change(old, new, pair.new)
+    )
+    access = project.typescript.new_access(
+        name,
+        (pair.old.path, pair.before),
+        (path, pair.after),
+    )
 
-    if what is None or project.python.is_fixture(path, name):
+    closed: tuple[Use, ...] = ()
+
+    if access is not None:
+        closed = project.typescript.closed_calls((path, owner))
+
+    if (what or access) is None or project.python.is_fixture(path, name):
         return None
 
     return _Changed(
-        what,
+        access or what or "",
         called_by,
         _CALLS,
-        old[-1],
+        old[-1] if old else Signature(()),
         tuple(new),
         is_by_place=pair.new.language == "typescript",
-        is_overloaded=len(old) > 1 or len(new) > 1,
+        is_unsure=len(old) != 1 or len(new) != 1,
+        closed=closed,
+        is_only_closed=what is None,
     )
 
 
@@ -251,8 +332,8 @@ def _signatures(
     name: str,
     *,
     is_old: bool,
-) -> list[Parameters]:
-    """The parameters of each definition; empty if they aren't known."""
+) -> list[Signature]:
+    """What each definition takes; empty if that isn't known."""
 
     items, others = (
         (pair.before, pair.after) if is_old else (pair.after, pair.before)
@@ -260,46 +341,53 @@ def _signatures(
     path = pair.old.path if is_old else pair.new.path
 
     if name not in items:
-        return project.python.constructor(
-            path,
-            name.removesuffix(_INIT),
-            old=is_old,
-        )
+        owner = name.removesuffix(_constructor_in(pair.new))
+
+        if pair.new.language == "typescript":
+            return project.typescript.constructor((path, owner), old=is_old)
+
+        return [
+            Signature(item)
+            for item in project.python.constructor(path, owner, old=is_old)
+        ]
 
     if items[name][-1].kind == "class":
         # Of a class that stays one, ``__init__`` is looked at.
         return (
-            project.python.constructor(path, name, old=is_old)
+            [
+                Signature(item)
+                for item in project.python.constructor(path, name, old=is_old)
+            ]
             if name in others and others[name][-1].kind == "function"
             else []
         )
 
-    return [
-        item.parameters for item in items[name] if item.parameters is not None
-    ]
+    return signatures_of(items[name])
+
+
+def _constructor_in(
+    syntax: FileSyntax,
+) -> str:
+    """How the name of a constructor ends in this language."""
+
+    return CONSTRUCTOR if syntax.language == "typescript" else _INIT
 
 
 def _call_change(
-    old: list[Parameters],
-    new: list[Parameters],
+    old: list[Signature],
+    new: list[Signature],
     syntax: FileSyntax,
 ) -> str | None:
-    """Of an overloaded function, the last definition is the real one."""
-
     if not old or not new:
         return None
 
-    changes = [
-        change_for_callers(old[-1], item, syntax.language) for item in new
-    ]
+    if syntax.language == "typescript":
+        return signature_change(old, new)
 
-    if None not in changes:
-        return changes[-1]
+    # Of an overloaded function, the last definition is the real one.
+    changes = [call_change(old[-1].parameters, item.parameters) for item in new]
 
-    if syntax.language == "typescript" and len(old) == len(new) == 1:
-        return taken_by_rest(old[0], new[0])
-
-    return None
+    return None if None in changes else changes[-1]
 
 
 def _lines(
@@ -345,7 +433,14 @@ def _calls_of(
     syntax = project.syntax(path)
 
     if syntax is None or name not in _by_name(syntax):
-        # A class that has no ``__init__`` of its own now.
+        # A class that has no constructor of its own now.
+        if syntax is not None and syntax.language == "typescript":
+            yield from project.typescript.calls_without_one(
+                (path, name.removesuffix(CONSTRUCTOR)),
+            )
+
+            return
+
         name = name.removesuffix(_INIT)
 
     yield from (
@@ -378,6 +473,7 @@ def _related(
         }
 
         for key, other in _left_behind(project, found, (path, name)):
+            written_for = _seen(project, key)
             uses = [
                 Use(key, key[0], other.line, other.line, key[1], "name"),
                 *(
@@ -385,8 +481,12 @@ def _related(
                     for use in _calls_of(project, *key, changed.kinds)
                     if _place(use) in reaching
                     and (
-                        _is_overloaded(project, key)
-                        or not changed.suits(use, other.parameters or ())
+                        len(written_for) != 1
+                        or not changed.suits(
+                            use,
+                            written_for[0],
+                            is_override=True,
+                        )
                     )
                 ),
             ]
@@ -412,10 +512,10 @@ def _left_behind(
 ) -> Iterator[tuple[DefinitionKey, Definition]]:
     """Methods related to a changed one that don't suit it any more."""
 
-    method = _definition(project, changed)
+    method = _seen(project, changed)
     syntax = project.syntax(changed[0])
 
-    if method is None or syntax is None:
+    if not method or syntax is None:
         return
 
     above = _classes_above(project, _owner(changed))
@@ -429,17 +529,22 @@ def _left_behind(
 
         # Calls written for the upper method have to suit the lower one.
         upper, lower = (
-            (other, method) if _owner(key) in above else (method, other)
+            (_seen(project, key), method)
+            if _owner(key) in above
+            else (method, _seen(project, key))
         )
 
-        if (
-            upper.parameters is not None
-            and lower.parameters is not None
-            and change_for_callers(
-                upper.parameters,
-                lower.parameters,
-                syntax.language,
+        if lower and any(
+            all(
+                change_for_callers(
+                    before.parameters,
+                    after.parameters,
+                    syntax.language,
+                    is_override=True,
+                )
+                for after in lower
             )
+            for before in upper
         ):
             yield key, other
 
@@ -466,18 +571,20 @@ def _definition(
     return items[key[1]][-1] if key[1] in items else None
 
 
-def _is_overloaded(
+def _seen(
     project: Project,
     key: DefinitionKey,
-) -> bool:
-    """Whether a TypeScript method has several signatures."""
+) -> list[Signature]:
+    """How callers may call a method now."""
 
     syntax = project.syntax(key[0])
+    items = [] if syntax is None else _by_name(syntax).get(key[1], [])
 
-    return (
-        syntax is not None
-        and syntax.language == "typescript"
-        and len(_by_name(syntax).get(key[1], ())) > 1
+    # In Python, the last definition is the real one.
+    return signatures_of(
+        items
+        if syntax is not None and syntax.language == "typescript"
+        else items[-1:],
     )
 
 

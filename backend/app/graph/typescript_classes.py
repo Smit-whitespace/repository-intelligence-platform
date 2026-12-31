@@ -51,7 +51,14 @@ def class_declared(
         inside=listed or place.inside,
         is_top=False,
     )
-    noted = NotedClass(_base(node), inner, {})
+    base = _base(node)
+    noted = NotedClass(
+        base,
+        # With an error in the class, there may be one.
+        base is not None or node.has_error,
+        inner,
+        {},
+    )
 
     if listed is not None:
         walk.classes.setdefault(listed, []).append(noted)

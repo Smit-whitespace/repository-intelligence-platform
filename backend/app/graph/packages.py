@@ -7,6 +7,7 @@ in the package an import leads (``exports``, ``main``, the values of
 
 from collections.abc import Collection, Mapping
 from dataclasses import dataclass, field
+from functools import cached_property
 
 from app.graph.tsconfig import ConfigFiles
 
@@ -31,12 +32,19 @@ class Packages:
                 _fits(pattern, module) for pattern in self._imports_for(importing)
             )
 
-        parts = module.split("/")
-
         return any(
-            "/".join(parts[:count]) in self.names
-            for count in range(1, len(parts) + 1)
+            module[:length] in self.names
+            and module[length : length + 1] in ("", "/")
+            for length in self._lengths
         )
+
+    @cached_property
+    def _lengths(
+        self,
+    ) -> frozenset[int]:
+        """How long the names are: no other start of a module is looked up."""
+
+        return frozenset(map(len, self.names))
 
     def _imports_for(
         self,

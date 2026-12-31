@@ -42,6 +42,7 @@ from app.graph.python_values import (
     Value,
     all_merged,
     container_method,
+    loosened,
     merged,
 )
 from app.graph.resolver import Resolver
@@ -106,7 +107,13 @@ class Variables(Members):
         if is_replaced(term):
             return UNKNOWN
 
-        return Meaning(self._agreed(term, values), term.key)
+        value = self._agreed(term, values)
+
+        # Only a local variable is given nothing from another place.
+        return Meaning(
+            value if term.key is None else loosened(value),
+            term.key,
+        )
 
     def _agreed(
         self,
@@ -313,7 +320,9 @@ class Names(Variables):
                 ),
             )
 
-        if isinstance(term.function, Unbound) and function == UNKNOWN:
+        if isinstance(term.function, Unbound) and not self.is_starred(
+            term.function,
+        ):
             return Meaning(self._builtin(term.function.name, term.arguments))
 
         return UNKNOWN
@@ -341,7 +350,8 @@ class Names(Variables):
             )
 
         if name in _SAME_ITEMS:
-            return Several(self._element(arguments[0]))
+            # More may be put in it later.
+            return Several(loosened(self._element(arguments[0])))
 
         if name == "enumerate":
             return Several(Fixed((None, self._element(arguments[0]))))
@@ -444,7 +454,10 @@ class Names(Variables):
         if term.kind == "tuple":
             return Meaning(Fixed(values))
 
-        if term.kind == "dict":
-            return Meaning(Keyed(None, all_merged(values)))
+        # More may be put in a dict or list later.
+        item = loosened(all_merged(values))
 
-        return Meaning(Several(all_merged(values)))
+        if term.kind == "dict":
+            return Meaning(Keyed(None, item))
+
+        return Meaning(Several(item))

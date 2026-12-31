@@ -20,6 +20,7 @@ from app.graph.python_values import (
     CIRCULAR,
     NONE,
     UNKNOWN,
+    UNSURE,
     ClassObject,
     Function,
     Meaning,
@@ -102,6 +103,14 @@ class Imports:
         term: Unbound,
     ) -> Meaning:
         return self._from_star(term.path, term.name) or UNKNOWN
+
+    def is_starred(
+        self,
+        term: Unbound,
+    ) -> bool:
+        """Whether an ``import *`` brings this name, or may bring it."""
+
+        return self._from_star(term.path, term.name) is not None
 
     def _imported(
         self,
@@ -199,7 +208,7 @@ class Imports:
         path: str,
         name: str,
     ) -> Meaning | None:
-        """A name that ``from x import *`` may have brought."""
+        """A name that ``from x import *`` brought; UNSURE if it may have."""
 
         file = self._files.get(path)
 
@@ -216,31 +225,46 @@ class Imports:
         path: str,
         name: str,
     ) -> Meaning | None:
-        """The last ``import *`` that brings a name wins."""
+        """The last ``import *`` that brings a name wins.
+
+        One that only may bring it hides what the earlier ones bring.
+        """
 
         for ref in reversed(self._files[path].star_imports):
             # Each file once: they may import each other.
             seen = {path}
-            waiting = list(self._targets(path, ref))
+            waiting = [(item, True) for item in self._targets(path, ref)]
             found: set[Meaning] = set()
 
             while waiting:
-                target = waiting.pop()
+                target, is_sure = waiting.pop()
                 file = self._files.get(target)
 
-                if target in seen or file is None or not _gives(file, name):
+                if target in seen or file is None:
                     continue
 
                 seen.add(target)
+                gives = _gives(file, name)
+
+                if gives is False:
+                    continue
+
+                is_sure = is_sure and gives is True
                 variable = file.names.get(name)
 
                 if variable is not None:
+                    if not is_sure:
+                        return UNSURE
+
                     found.add(self._own(self.meaning(variable)))
 
                     continue
 
                 for inner in file.star_imports:
-                    waiting.extend(self._targets(target, inner))
+                    waiting.extend(
+                        (item, is_sure)
+                        for item in self._targets(target, inner)
+                    )
 
             if found:
                 return found.pop() if len(found) == 1 else UNKNOWN
@@ -263,7 +287,8 @@ class Imports:
 
         starred = self._from_star(path, name)
 
-        if starred is None:
+        # The definition in the file itself is the better guess.
+        if starred is None or starred is UNSURE:
             return False
 
         last = file.star_imports[-1].line
@@ -305,13 +330,19 @@ class Imports:
 def _gives(
     file: PythonFile,
     name: str,
-) -> bool:
-    """Whether ``from file import *`` brings this name, if it is there."""
+) -> bool | None:
+    """Whether ``from file import *`` brings this name, if it is there.
+
+    None if the text does not show it.
+    """
 
     if file.exported is None:
         return not name.startswith("_")
 
-    return name in file.exported
+    if name in file.exported.names:
+        return True
+
+    return False if file.exported.is_complete else None
 
 
 def _location(

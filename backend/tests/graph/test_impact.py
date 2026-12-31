@@ -102,6 +102,90 @@ CALLERS = {
 NEW_SERVICE = SERVICE.replace("store", "store, checker")
 
 
+@pytest.mark.parametrize(
+    ("old", "new", "items"),
+    [
+        (
+            "id: str",
+            "options: Options",
+            [
+                (
+                    "run",
+                    'now requires "options"',
+                    ["app/b.py:2", "app/b.py:3"],
+                ),
+            ],
+        ),
+        (
+            "id: str",
+            "key: str",
+            [("run", '"id" is now called "key"', ["app/b.py:3"])],
+        ),
+        (
+            "id",
+            "options: Options",
+            [("run", '"id" is now called "options"', ["app/b.py:3"])],
+        ),
+        ("id: str", "id: Options", []),
+        (
+            "id: str = '', *args, **kw",
+            "o: Options = None, *args, **kw",
+            [
+                (
+                    "run",
+                    'no longer takes "id"',
+                    ["app/b.py:2", "app/b.py:3"],
+                ),
+            ],
+        ),
+        (
+            "x='', **id: str",
+            "x='', **o: Options",
+            [("run", 'no longer takes "**id"', ["app/b.py:3"])],
+        ),
+    ],
+)
+def test_a_new_name_with_another_type(
+    old: str,
+    new: str,
+    items: list[tuple[str, str, list[str]]],
+) -> None:
+    text = "from x import Options\ndef run({}): ...\n"
+    impact = impact_of(
+        {
+            "app/a.py": text.format(old),
+            "app/b.py": 'from app.a import run\nrun("s")\nrun(id="s")\n',
+        },
+        {"app/a.py": text.format(new)},
+    )
+
+    assert shown(impact.items) == items
+
+
+def test_an_override_states_types_in_its_own_words() -> None:
+    top = "class {}:\n    def run(self, {}): ...\n"
+    impact = impact_of(
+        {
+            "app/a.py": top.format("Base", "id: str, /, a=0, b=0"),
+            "app/b.py": "from app.a import Base\n\n"
+            + top.format("Sub(Base)", "options: Options, /, a=0, b=0"),
+            "app/c.py": "from app.a import Base\nfrom app.b import Sub\n\n"
+            "def go(sub: Sub):\n"
+            "    sub.run('s')\n    sub.run('s', 1)\n",
+        },
+        {"app/a.py": top.format("Base", "id: str, /, b=0, a=0")},
+    )
+
+    # The first call suits both, whatever the first parameter is called.
+    assert shown(impact.items) == [
+        (
+            "Sub.run",
+            "takes its arguments in a different order",
+            ["app/b.py:4", "app/c.py:6"],
+        ),
+    ]
+
+
 def test_a_constructor_that_requires_more() -> None:
     impact = impact_of(
         CALLERS,
@@ -166,7 +250,7 @@ def test_a_caller_fixed_but_not_staged_has_a_note() -> None:
     assert [
         (place.path, place.note) for place in impact.items[0].places
     ] == [
-        ("app/a.py", "fixed in your working copy, not staged"),
+        ("app/a.py", "changed in your working copy, not staged"),
         ("app/b.py", None),
         ("tests/test_c.py", None),
     ]

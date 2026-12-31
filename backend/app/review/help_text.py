@@ -42,6 +42,17 @@ See `rip boundaries --help`.
 These checks catch common forms only. A staged secret file (.env, keys) is
 never read, and always blocks the commit.
 
+What a change may have broken (never in the hook):
+  rip review --staged --impact also lists the places that use something you
+  removed, or that call something that now has to be called differently, and
+  that this change did not update. It looks at the staged version of every
+  tracked Python, TypeScript and JavaScript file, for up to 30 seconds. It shows
+  names, paths and lines, at most 20 lines; --impact=all shows everything, with
+  the uses of what changed inside only. With --json, "impact" always holds
+  everything.
+  The list can miss a place, and it never blocks or changes the exit code. If it
+  fails, a line on standard error, or "impact_error", says so.
+
 Asking a model (never in the hook):
   rip review --staged --ask-model also asks the configured review model to
   describe the staged changes and to name possible problems. It sees only the

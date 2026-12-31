@@ -142,6 +142,7 @@ class NotedMember:
 @dataclass(frozen=True, slots=True)
 class NotedClass:
     base: "Node | None"
+    has_base: bool
     # Where the base and the types of the members are looked up.
     place: Place
     members: dict[tuple[str, bool], NotedMember]

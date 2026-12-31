@@ -746,3 +746,130 @@ def test_only_the_body_of_a_try_is_guarded() -> None:
     )
 
     assert [ref.may_fail for ref in syntax.imports] == [NOTHING] * 4
+
+
+def stated(annotation: str) -> str:
+    [item] = read_python("a.py", f"def f(a: {annotation}): ...").definitions
+    [parameter] = item.parameters or ()
+
+    return parameter.stated_type
+
+
+@pytest.mark.parametrize(
+    ("one", "other"),
+    [
+        ("dict[str,int]", "dict[ str,\n    int ]"),
+        ("'Foo'", "Foo"),
+        ("'list[Foo]'", "list['Foo']"),
+        ("'a.Foo'", "a.Foo"),
+        ("""' Foo |\\n None '""", "Foo | None"),
+        ("Optional[Foo]", "Foo | None"),
+        ("typing.Optional['Foo']", "'Foo | None'"),
+        ("list[Optional[Foo]]", "list[Foo | None]"),
+        ("Callable[['Foo'], Optional[int]]", "Callable[[Foo], int | None]"),
+        ("Union[Foo, Bar, None]", "Optional[Foo | Bar]"),
+        ("None | Foo", "Foo | None"),
+        ("Annotated['Foo', 'x']", 'Annotated[Foo, "x"]'),
+        ("Literal['a']", 'Literal["a"]'),
+        ("tuple[*Foo['Bar']]", "tuple[*Foo[Bar]]"),
+    ],
+)
+def test_one_type_written_in_two_ways(one: str, other: str) -> None:
+    assert stated(one) == stated(other)
+    assert stated(one).startswith(": ")
+
+
+@pytest.mark.parametrize(
+    ("one", "other"),
+    [
+        ("Foo", "Bar"),
+        ("a.Foo", "b.Foo"),
+        ("Foo", "Foo | None"),
+        ("dict[Foo, Bar]", "dict[Bar, Foo]"),
+        # Text, not the name of a type.
+        ("Literal['a']", "Literal[a]"),
+        ("Literal['a b']", "Literal['a  b']"),
+        ("Annotated[Foo, 'x']", "Annotated[Foo, x]"),
+        # Not a type at all: kept as it is.
+        ("'not a type'", "'not  a type'"),
+    ],
+)
+def test_two_types_that_are_not_the_same(one: str, other: str) -> None:
+    assert stated(one) != stated(other)
+
+
+def test_what_star_takes_is_written_in_one_form() -> None:
+    types = []
+
+    for annotation in ("*tuple['Foo']", "*tuple[Foo]"):
+        [item] = read_python("a.py", f"def f(*a: {annotation}): ...").definitions
+        types += [each.stated_type for each in item.parameters or ()]
+
+    assert types == [": *tuple[Foo]"] * 2
+
+
+@pytest.mark.parametrize(
+    "annotation",
+    [
+        # Python refuses to write such a number.
+        f"Literal[0x{'f' * 4000}]",
+        f"'Literal[0x{'f' * 4000}]'",
+        f"Foo | Literal[0x{'f' * 4000}]",
+        f"list['Literal[0x{'f' * 4000}]']",
+        f"Annotated[Foo, 0x{'f' * 4000}]",
+    ],
+)
+def test_a_type_that_cannot_be_written_is_not_stated(annotation: str) -> None:
+    assert stated(annotation) == ""
+
+
+@pytest.mark.parametrize(
+    "error",
+    [MemoryError, RecursionError, SyntaxError, ValueError],
+)
+def test_no_error_about_a_type_stops_the_reader(
+    error: type[Exception],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def fail(node: object) -> str:
+        raise error
+
+    monkeypatch.setattr("ast.unparse", fail)
+
+    assert stated("a.Foo") == ""
+
+
+def test_every_kind_of_parameter_states_its_type() -> None:
+    [item] = read(
+        "def f(a: A, /, b: B, *c: C, d: D, e=1, **g: G): ...",
+    ).definitions
+
+    assert [each.stated_type for each in item.parameters or ()] == [
+        ": A",
+        ": B",
+        ": C",
+        ": D",
+        "",
+        ": G",
+    ]
+
+
+@pytest.mark.parametrize(
+    "annotation",
+    [
+        "a" + ".b" * 1500,
+        "'" + "a" + ".b" * 1500 + "'",
+        "a" + " | b" * 1500,
+        "'\\0'",
+        "''",
+    ],
+)
+def test_a_strange_type_never_stops_the_reader(annotation: str) -> None:
+    try:
+        read_python("a.py", f"x: {annotation}")
+    except Unreadable:
+        pytest.skip("this Python can't parse it")
+
+    [item] = read_python("a.py", f"def f(a: {annotation}): ...").definitions
+
+    assert item.name == "f"

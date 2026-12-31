@@ -189,12 +189,17 @@ def test_a_name_is_used_where_it_is_written() -> None:
         Use(("service.py", "Service"), "main.py", 6, 6, "Runner", "base"),
         Use(("service.py", "Service"), "main.py", 7, 7, "Runner.run", "type"),
     ]
-    assert snapshot.uses_in("main.py") == tuple(
-        sorted(
-            (use for use in snapshot.uses_in("main.py")),
-            key=lambda use: use.line,
-        ),
-    )
+    assert [
+        (use.line, use.target[1], use.kind)
+        for use in snapshot.uses_in("main.py")
+    ] == [
+        (2, "Service", "import"),
+        (3, "build", "import"),
+        (6, "Service", "base"),
+        (7, "Service", "type"),
+        (8, "build", "call"),
+        (11, "build", "name"),
+    ]
 
 
 def test_the_line_of_a_method_is_where_its_name_is() -> None:

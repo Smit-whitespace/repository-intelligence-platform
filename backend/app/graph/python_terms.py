@@ -8,6 +8,7 @@ means that nothing useful is known. Standard library only.
 from dataclasses import dataclass, field
 from typing import Literal
 
+from app.graph.python_exports import Exported
 from app.graph.syntax import FileSyntax, ImportRef
 from app.graph.uses import CallShape, DefinitionKey, UseKind
 
@@ -143,6 +144,8 @@ class FunctionFacts:
     # ``T`` of ``def f(x: T) -> T``, which gives back what it is given.
     passes_on: "Term | None" = None
     is_property: bool = False
+    # A cached_property: an attribute of the object can take its place.
+    is_cached: bool = False
     is_context_manager: bool = False
     is_overload: bool = False
     # The name tests ask for, if this is a fixture.
@@ -161,6 +164,8 @@ class ClassFacts:
     has_made_init: bool = False
     # A decorator or metaclass may have added to it or changed it.
     is_remade: bool = False
+    # What is given as its ``metaclass``: at most one.
+    metaclasses: tuple["Term | None", ...] = ()
 
 
 Term = (
@@ -203,8 +208,8 @@ class PythonFile:
     syntax: FileSyntax
     names: dict[str, Variable]  # of the module
     star_imports: tuple[ImportRef, ...]
-    # The names in ``__all__``, if it is written out.
-    exported: frozenset[str] | None
+    # None if there is no ``__all__``.
+    exported: Exported | None
     classes: tuple[ClassFacts, ...]
     sites: tuple[Site, ...]
 

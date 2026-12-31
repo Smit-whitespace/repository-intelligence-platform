@@ -661,6 +661,16 @@ def test_a_package_of_the_repository_is_no_installed_one() -> None:
         assert not aliases.is_alias("a.ts", module)
 
 
+@pytest.mark.parametrize("name", ["@org/ui", "@org/ui" + "/x" * 50_000], ids=["short", "long"])
+def test_a_module_with_very_many_slashes_is_looked_up_at_once(name: str) -> None:
+    aliases = load({"packages/ui/package.json": {"name": name}})
+    start = time.monotonic()
+
+    assert not aliases.is_alias("a.ts", "a/" * 100_000)
+    assert aliases.is_alias("a.ts", name + "/b" * 100_000)
+    assert time.monotonic() - start < 0.5
+
+
 def test_paths_and_base_url_are_tried_for_a_package_of_the_repository() -> None:
     aliases = load(
         {

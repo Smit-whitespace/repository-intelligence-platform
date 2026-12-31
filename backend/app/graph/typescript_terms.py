@@ -66,7 +66,7 @@ class Site:
     builds: bool = False
     # It only uses a definition that is one of these.
     spaces: Collection[Space] = EVERY
-    # What a call gives; None for a JSX element or a tagged template.
+    # What a call gives; None for a tagged template.
     call: CallShape | None = None
 
 
@@ -84,6 +84,8 @@ class ClassFacts:
     """A class at the top level of a file."""
 
     base: Term | None
+    # Also when it is not known which one.
+    has_base: bool
     # By name, and whether the member is static.
     members: Mapping[tuple[str, bool], Member]
 

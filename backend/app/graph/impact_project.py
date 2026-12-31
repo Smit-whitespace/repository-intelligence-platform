@@ -10,6 +10,7 @@ from dataclasses import dataclass, field, replace
 
 from app.graph.aliases import load_aliases
 from app.graph.impact_python import PythonFacts
+from app.graph.impact_typescript import TypeScriptFacts
 from app.graph.module_names import module_name as module_name
 from app.graph.module_names import same_module as same_module
 from app.graph.python_terms import PythonFile
@@ -94,6 +95,20 @@ class Project:
         )
         self.missing = self.now.missing
         self.python = PythonFacts(head, index, readings, self.now)
+        staged = {file.path for file in self.changed}
+        self.typescript = TypeScriptFacts(
+            {
+                **{
+                    path: text
+                    for path, text in index.items()
+                    if path not in staged
+                },
+                **head,
+            },
+            index,
+            readings,
+            self.aliases,
+        )
 
     def uses_with_old(
         self,

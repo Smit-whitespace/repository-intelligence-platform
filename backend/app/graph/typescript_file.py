@@ -270,6 +270,7 @@ def _class_facts(
 
     return ClassFacts(
         base=None if noted.base is None else path_term(noted.base, scope),
+        has_base=noted.has_base,
         members={
             key: Member(member.is_method, _held_by_field(member, scope))
             for key, member in noted.members.items()

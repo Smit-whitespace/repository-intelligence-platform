@@ -585,7 +585,7 @@ def test_both_checks_together_start_git_a_few_times(
     assert names.count("ls-tree") == 1
     # The second one is for names that a file only passed on.
     assert names.count("grep") <= 2
-    assert len([args for args, _ in calls if "ls-files" in args and "-s" in args]) == 1
+    assert names.count("ls-files") == 1
     assert "cat-file" not in names
 
 
@@ -622,6 +622,8 @@ def test_a_commit_that_removes_nothing_starts_nothing(
     )
 
     assert not any("grep" in args or "cat-file" in args for args, _ in calls)
+    # The names of the tracked files are asked for once, for all checks.
+    assert len([args for args, _ in calls if "ls-files" in args]) == 1
     assert not any(name.startswith("app.graph") for name in _modules(repo))
 
 

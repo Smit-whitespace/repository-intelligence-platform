@@ -18,11 +18,11 @@ from app.review.git import (
     list_staged,
     read_staged_file,
     repo_root,
-    run_git,
     staged_diff,
 )
 from app.review.import_rules import CHECK_NAME as IMPORT_RULES
 from app.review.import_rules import RuleCheck, Sources, check_import_rules
+from app.review.index_files import indexed_paths
 from app.review.keys import check_ordinary_keys
 from app.review.models import Finding
 from app.review.paths import (
@@ -80,10 +80,10 @@ def review_staged(repo: Path, *, block: bool, accept_reviewed: bool) -> ReviewRe
     files = run_check(
         "reading the change", lambda: parse_diff(staged_diff(root, staged)), not_run, None
     )
-    example_values: dict[str, str] = run_check(
-        "secrets in tests", lambda: _example_values(root, staged), not_run, {}
-    )
     with Sources(root, staged) as sources:
+        example_values: dict[str, str] = run_check(
+            "secrets in tests", lambda: _example_values(root, staged, sources), not_run, {}
+        )
         rules = run_check(
             IMPORT_RULES,
             lambda: check_import_rules(root, staged, files or [], sources),
@@ -467,13 +467,15 @@ def _file_counts(
     )
 
 
-def _example_values(root: Path, staged: list[StagedPath]) -> dict[str, str]:
+def _example_values(
+    root: Path, staged: list[StagedPath], sources: Sources
+) -> dict[str, str]:
     """Values from every example file in the index, not only the changed ones,
     so an example committed earlier still catches a test added now."""
 
     values: dict[str, str] = {}
-    for path in run_git(root, ["ls-files", "-z"]).split("\0"):
-        if not path or not is_example_name(PurePosixPath(path).name):
+    for path in sorted(indexed_paths(sources.listing())):
+        if not is_example_name(PurePosixPath(path).name):
             continue
         try:
             text = read_staged_file(root, path, staged)

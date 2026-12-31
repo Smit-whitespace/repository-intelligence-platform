@@ -298,18 +298,34 @@ def _tracked(repo: Path, paths: Iterable[str], version: Version) -> dict[str, st
     return {path: blobs[path] for path in allowed if path in blobs}
 
 
+def list_index(repo: Path) -> str:
+    """What git says about every file in the index. ``indexed_paths`` reads it."""
+
+    return run_git(repo, ["ls-files", "-s", "-z"])
+
+
+def indexed_paths(listing: str) -> set[str]:
+    """Every path of an index listing, secret-like ones too: they are only named."""
+
+    return {entry.partition("\t")[2] for entry in listing.split("\0")} - {""}
+
+
 def list_tracked(
-    repo: Path, version: Version, staged: list[StagedPath] | None = None
+    repo: Path,
+    version: Version,
+    staged: list[StagedPath] | None = None,
+    listing: str | None = None,
 ) -> Tracked:
     """Every path of one version. Only names are listed: no content is read.
 
-    ``staged`` is what ``list_staged`` returned, if that was asked already.
+    ``staged`` is what ``list_staged`` returned, and ``listing`` what
+    ``list_index`` returned, if that was asked already.
     """
 
     from_secret: set[str] = set()
 
     if version == "index":
-        listing = run_git(repo, ["ls-files", "-s", "-z"])
+        listing = list_index(repo) if listing is None else listing
         # Staged content can come from a secret file under another name.
         from_secret = paths_of_secret_changes(list_staged(repo) if staged is None else staged)
     else:

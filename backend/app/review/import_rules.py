@@ -13,7 +13,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from app.review.diff import FileDiff
-from app.review.git import StagedPath, repo_root, run_git
+from app.review.git import StagedPath, repo_root
 from app.review.index_files import (
     A_LINK,
     MAX_SOURCE_BYTES,
@@ -22,11 +22,12 @@ from app.review.index_files import (
     BlobReader,
     Version,
     is_text,
+    indexed_paths,
+    list_index,
     list_tracked,
     read_blobs,
 )
 from app.review.models import Finding
-from app.review.old_imports import is_configuration_broken, named_before
 from app.review.report import (
     SKIPPED_FOR_SECRET,
     NotRun,
@@ -115,7 +116,9 @@ def check_import_rules(
 
     rules_changed = any(_touches_rules_file(item) for item in staged)
 
-    if not rules_changed and not _is_in_index(repo, RULES_FILE):
+    sources = sources or Sources(repo, staged)
+
+    if not rules_changed and RULES_FILE not in indexed_paths(sources.listing()):
         return RuleCheck()
 
     # A deleted secret file blocks nothing, so it must not hide anything either.
@@ -125,7 +128,7 @@ def check_import_rules(
     from app.graph.rules import Rules, loosened
 
     change = _changed(staged)
-    index, head = _versions(sources or Sources(repo, staged), change, rules_changed)
+    index, head = _versions(sources, change, rules_changed)
     findings: list[Finding] = []
     new = Rules((), ())
 
@@ -192,6 +195,9 @@ def _new_violations(
 
     from app.graph.edges import NotFollowed
     from app.graph.rules import new_violations
+
+    # Not needed without a rules file, and loading it takes time too.
+    from app.review.old_imports import is_configuration_broken, named_before
 
     if head is None:
         return new_violations((), after.edges, old, new, change.renames), []
@@ -301,13 +307,6 @@ def _touches_rules_file(item: StagedPath) -> bool:
     return item.path == RULES_FILE or (
         item.old_path == RULES_FILE and item.status.startswith("R")
     )
-
-
-def _is_in_index(repo: Path, path: str) -> bool:
-    listing = run_git(repo, ["ls-files", "-z", "--", f":(literal){path}"])
-
-    # A folder of that name would list the files below it.
-    return path in listing.split("\0")
 
 
 def _added_lines(files: Iterable[FileDiff]) -> set[tuple[str, int]]:
@@ -556,10 +555,11 @@ class SourceFiles:
         wanted: Collection[str],
         staged: list[StagedPath] | None = None,
         reader: BlobReader | None = None,
+        listing: str | None = None,
     ) -> None:
         self._repo = repo
         self._reader = reader
-        tracked = list_tracked(repo, version, staged)
+        tracked = list_tracked(repo, version, staged, listing)
         self._blobs = tracked.blobs
         self.paths = tracked.blobs.keys() | tracked.refused.keys()
         self._texts: dict[str, str] = {}
@@ -744,6 +744,7 @@ class Sources:
         self._staged = staged
         self._reader: BlobReader | None = None
         self._versions: dict[Version, SourceFiles] = {}
+        self._listing: str | None = None
 
     def __enter__(self) -> "Sources":
         self._reader = BlobReader(self._repo)
@@ -753,6 +754,14 @@ class Sources:
         if self._reader is not None:
             self._reader.close()
 
+    def listing(self) -> str:
+        """What ``list_index`` returns, asked for once."""
+
+        if self._listing is None:
+            self._listing = list_index(self._repo)
+
+        return self._listing
+
     def version(self, version: Version, wanted: Collection[str]) -> SourceFiles:
         """One version, with the files in ``wanted`` read."""
 
@@ -760,7 +769,12 @@ class Sources:
             self._versions[version].load(wanted)
         else:
             self._versions[version] = SourceFiles(
-                self._repo, version, wanted, self._staged, self._reader
+                self._repo,
+                version,
+                wanted,
+                self._staged,
+                self._reader,
+                self.listing() if version == "index" else None,
             )
 
         return self._versions[version]

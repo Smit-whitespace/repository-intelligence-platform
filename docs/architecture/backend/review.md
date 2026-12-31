@@ -553,6 +553,7 @@ Code measured: the instructions "wording 0", the ones on the branch before tunin
 | `app/review/secrets.py` | RIP-S1, RIP-S2, RIP-S3 |
 | `app/review/keys.py` | RIP-S4 |
 | `app/review/import_rules.py`, `index_files.py`, `old_imports.py` | RIP-B1 to RIP-B3 and `rip boundaries`; reading many files from git; imports whose old version could not be read |
+| `app/review/source_files.py` | The source files of one version, read and parsed once for all checks |
 | `app/review/removed_names.py` | RIP-G1 |
 | `app/review/impact.py` | `--impact`: reads both versions for `app/graph/impact.py`, and puts its answer into text and JSON |
 | `app/review/weakening.py` | RIP-T1 to RIP-T4, RIP-E1, RIP-E2 |

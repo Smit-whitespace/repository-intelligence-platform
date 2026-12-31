@@ -21,7 +21,7 @@ from app.review.git import (
     staged_diff,
 )
 from app.review.import_rules import CHECK_NAME as IMPORT_RULES
-from app.review.import_rules import RuleCheck, Sources, check_import_rules
+from app.review.import_rules import RuleCheck, check_import_rules
 from app.review.index_files import indexed_paths
 from app.review.keys import check_ordinary_keys
 from app.review.models import Finding
@@ -39,6 +39,7 @@ from app.review.secrets import (
     check_secret_files,
     check_test_secrets,
 )
+from app.review.source_files import Sources
 from app.review.values import secret_values
 from app.review.weakening import check_weakening
 

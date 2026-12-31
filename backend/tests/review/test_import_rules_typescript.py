@@ -11,7 +11,7 @@ from typing import Any
 import pytest
 
 from app.cli import main
-from app.review import import_rules
+from app.review import source_files
 from app.review.git import list_staged
 from app.review.import_rules import check_import_rules
 from app.review.report import NotRun, ReviewReport, render_json, render_text
@@ -428,13 +428,13 @@ def test_the_real_command_loads_the_parser_only_for_typescript(
 
 def _rounds(repo: Path, monkeypatch: pytest.MonkeyPatch) -> list[set[str]]:
     calls: list[set[str]] = []
-    real = import_rules.read_blobs
+    real = source_files.read_blobs
 
     def counted(repo: Path, wanted: dict[str, str], *more: Any) -> Any:
         calls.append(set(wanted))
         return real(repo, wanted, *more)
 
-    monkeypatch.setattr(import_rules, "read_blobs", counted)
+    monkeypatch.setattr(source_files, "read_blobs", counted)
     check_import_rules(repo, list_staged(repo), [])
     return calls
 

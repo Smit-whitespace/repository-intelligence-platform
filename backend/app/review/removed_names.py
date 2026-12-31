@@ -25,10 +25,10 @@ from typing import TYPE_CHECKING
 from app.core.security.secret_files import is_secret_like_name
 from app.review.diff import FileDiff
 from app.review.git import StagedPath, grep_index
-from app.review.import_rules import SourceFiles, Sources, is_source
 from app.review.models import Finding
 from app.review.report import SKIPPED_FOR_SECRET, NotRun
 from app.review.secrets import check_secret_files
+from app.review.source_files import SourceFiles, Sources, is_source
 
 if TYPE_CHECKING:
     from app.graph.edges import ImportEdge, NotFollowed

@@ -363,7 +363,7 @@ The counts of the other checks are the same before and after RIP-S4 and the impo
 
 The lists are empty because the authors had updated every place before committing. The third row puts one file of a commit on top of the version before it, as if the author had stopped there. Both places that the commits left alone were listed wrongly: a call with `**options`, and an element of a React component that now takes an optional prop. A third, also an element of that component, was changed by the commit but would not have broken. The commits show nothing about uses that never say the name.
 
-The command took 4.0 to 5.2 s here, for 459 source files, with other programs running. Reading the files is about half of it.
+The command took 4.3, 4.6 and 5.0 s here for 520 source files, with no other work running, so the target of 5 s is met only just. Reading the files is about half of it. On the same laptop, running on battery with other programs busy, it took 13 to 38 s, and the plain review 6 s instead of less than 1 s. In the slowest run the limit of 30 s was reached, and the output said that 231 files were not looked at.
 
 What these numbers do not show:
 

@@ -63,11 +63,11 @@ _DEFINES = re.compile(
     re.VERBOSE,
 )
 _NAME = r"(?:type\s++(?!as\b))?[\w$]++(?:\s++as\s++[\w$]++)?"
-_LISTS = re.compile(rf"\s++({_NAME})(?:\s*+,\s*+(?:{_NAME})?)*+\s*+(?:$|[)}}\\]|\#|//)")
+_LISTS = re.compile(rf"\s++({_NAME})(?:\s*+,\s*+(?:{_NAME})?)*+\s*+(?:$|[)}}\\]|\#|/[/*])")
 """A line of the names between ( ) or { } in an import or an export."""
 
 _TAKEN_APART = re.compile(
-    r"\s++(?:\.\.\.)?+[\w$]++(?:\s*+:\s*+[\w$]++)?+\s*+(?:=(?![=>])[^;]*+$|,|$|//)"
+    r"\s++(?:\.\.\.)?+[\w$]++(?:\s*+:\s*+[\w$]++)?+\s*+(?:=(?![=>])[^;]*+$|,|$|/[/*])"
 )
 """A line of ``export const { a = 1, b: c, ...d } = …`` in TypeScript."""
 

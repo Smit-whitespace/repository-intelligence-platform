@@ -688,7 +688,7 @@ def test_several_names_on_a_line_of_an_import_list(
 
 
 @pytest.mark.parametrize(
-    "line", ["  count, keep,", "  type count,", "  a as count, keep,", "  type a as count, keep"]
+    "line", ["  count, keep,", "  type count,", "  a as count, keep,", "  type a as count, keep", "  count, /* x */"]
 )
 def test_several_names_on_a_line_of_an_export_list(stage: Stage, edit: Edit, line: str) -> None:
     old = f'export {{\n{line}\n  other,\n}} from "./other";\n'

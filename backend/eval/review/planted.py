@@ -111,6 +111,12 @@ _TS_USED = {
 }
 _PY_TAX = _py("def tax():", "    return 2")
 _TS_TAX = _py("export const tax = 2;")
+_TS_OWN_EXPORTS = _py(
+    "function list(exports: string[]) {",
+    "  exports.length = 0;",
+    "  return exports;",
+    "}",
+)
 
 PLANTED: tuple[PlantedCase, ...] = (
     # --- S1: a test asserts a secret value
@@ -691,6 +697,34 @@ PLANTED: tuple[PlantedCase, ...] = (
             "web/lib/index.ts": _py("export {", "  price, tax,", '} from "./prices";'),
             "web/pages/Cart.tsx": _py('import { price } from "@/lib";'),
         },
+    ),
+    PlantedCase(
+        "g1-python-folder-use",
+        {},
+        {"RIP-G1"},
+        prior=_PY_USED
+        | {"shop/cart.py": _py("from shop import prices", "", "prices.price()")},
+        renames=(("shop/prices.py", "shop/prices/costs.py"),),
+    ),
+    PlantedCase(
+        "g1-python-folder-alias",
+        {},
+        {"RIP-G1"},
+        prior=_PY_USED
+        | {"shop/cart.py": _py("import shop.prices as p", "", "p.price()")},
+        renames=(("shop/prices.py", "shop/prices/costs.py"),),
+    ),
+    PlantedCase(
+        "g1-typescript-own-exports",
+        {"web/lib/prices.ts": _TS_OWN_EXPORTS + _TS_TAX},
+        {"RIP-G1"},
+        prior=_TS_USED,
+    ),
+    PlantedCase(
+        "g1-python-other-made-name",
+        {"shop/prices.py": _PY_TAX + _py("globals()['_cache'] = 1")},
+        {"RIP-G1"},
+        prior=_PY_USED,
     ),
     # --- git behaviour
     PlantedCase(

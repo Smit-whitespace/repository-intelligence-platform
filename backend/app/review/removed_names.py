@@ -24,7 +24,7 @@ from typing import TYPE_CHECKING
 from app.core.security.secret_files import is_secret_like_name
 from app.review.diff import FileDiff
 from app.review.git import StagedPath, grep_index
-from app.review.import_rules import SourceFiles, is_source
+from app.review.import_rules import SourceFiles, Sources, is_source
 from app.review.models import Finding
 from app.review.report import SKIPPED_FOR_SECRET, NotRun
 from app.review.secrets import check_secret_files
@@ -68,9 +68,15 @@ class RemovedCheck:
 
 
 def check_removed_names(
-    repo: Path, staged: list[StagedPath], files: list[FileDiff]
+    repo: Path,
+    staged: list[StagedPath],
+    files: list[FileDiff],
+    sources: Sources | None = None,
 ) -> RemovedCheck:
-    """The files that import what the staged change removes."""
+    """The files that import what the staged change removes.
+
+    ``sources`` is given if another check reads the same files.
+    """
 
     paths = _may_lose_names(staged, files)
 
@@ -80,7 +86,7 @@ def check_removed_names(
     if check_secret_files(staged):
         return RemovedCheck(not_run=[NotRun(CHECK_NAME, SKIPPED_FOR_SECRET)])
 
-    return _Check(repo).run(paths)
+    return _Check(repo, sources or Sources(repo, staged)).run(paths)
 
 
 def _may_lose_names(staged: list[StagedPath], files: list[FileDiff]) -> list[str]:
@@ -136,13 +142,15 @@ Place = tuple[int, int, str | None]
 
 
 class _Check:
-    def __init__(self, repo: Path) -> None:
+    def __init__(self, repo: Path, sources: Sources) -> None:
         self._repo = repo
-        self._index = SourceFiles(repo, "index", ())
+        self._sources = sources
+        self._index = sources.version("index", ())
         self._not_read: list[NotFollowed] = []
+        self._lacks_parser = False
 
     def run(self, paths: list[str]) -> RemovedCheck:
-        head = SourceFiles(self._repo, "HEAD", paths)
+        head = self._sources.version("HEAD", paths)
         lost = self._lost(head, paths)
         findings: list[Finding] = []
         not_run: list[NotRun] = []
@@ -155,7 +163,7 @@ class _Check:
             else:
                 findings = self._findings(lost, importers)
 
-        if head.lacks_parser or self._index.lacks_parser:
+        if self._lacks_parser:
             not_run.append(_NO_PARSER)
 
         return RemovedCheck(
@@ -203,6 +211,8 @@ class _Check:
 
         if reason := files.why_unread(path):
             self._not_read.append(NotFollowed(path, 0, how.format(reason)))
+        elif path in files.paths and files.syntax(path) is None:
+            self._lacks_parser = True
 
     # --- who may import it ----------------------------------------------------------
 

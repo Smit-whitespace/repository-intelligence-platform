@@ -339,14 +339,16 @@ def test_without_the_parser_python_is_still_judged(repo: Path, stage: Stage) -> 
     report = review(repo)
 
     assert places(report) == [("RIP-B1", "chat/service.py", 1, "added")]
-    assert report.not_run == (NO_PARSER,)
+    # Button.tsx lost its old content, so RIP-G1 had to read it too.
+    names = NotRun("removed names in TypeScript", NO_PARSER.reason)
+    assert report.not_run == (NO_PARSER, names)
     assert report.exit_code == 2
     assert (
         "Did not run: import rules for TypeScript (the parser could not load)"
         in render_text(report)
     )
     assert json.loads(render_json(report))["not_run"] == [
-        {"check": NO_PARSER.check, "reason": NO_PARSER.reason}
+        {"check": item.check, "reason": item.reason} for item in (NO_PARSER, names)
     ]
     assert review(repo, block=True).exit_code == 1
 
@@ -428,9 +430,9 @@ def _rounds(repo: Path, monkeypatch: pytest.MonkeyPatch) -> list[set[str]]:
     calls: list[set[str]] = []
     real = import_rules.read_blobs
 
-    def counted(repo: Path, wanted: dict[str, str]) -> Any:
+    def counted(repo: Path, wanted: dict[str, str], *more: Any) -> Any:
         calls.append(set(wanted))
-        return real(repo, wanted)
+        return real(repo, wanted, *more)
 
     monkeypatch.setattr(import_rules, "read_blobs", counted)
     check_import_rules(repo, list_staged(repo), [])

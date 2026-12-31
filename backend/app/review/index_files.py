@@ -6,7 +6,9 @@ submodules are dropped from that list, and content is then requested by blob id.
 reaches git, and no path is ever parsed as git revision syntax.
 """
 
+import contextlib
 import os
+import subprocess
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
@@ -17,6 +19,7 @@ from app.review.diff import parse_diff
 from app.review.git import (
     DIFF_OPTIONS,
     GitError,
+    StagedPath,
     has_head,
     list_staged,
     literal_pathspecs,
@@ -24,6 +27,7 @@ from app.review.git import (
     refusal,
     run_git,
     run_git_bytes,
+    start_git,
 )
 
 Version = Literal["index", "HEAD"]
@@ -85,15 +89,24 @@ def read_many(repo: Path, paths: Iterable[str], version: Version) -> dict[str, s
     return read_blobs(repo, _tracked(repo, paths, version)).texts
 
 
-def read_blobs(repo: Path, wanted: Mapping[str, str]) -> Contents:
+def read_blobs(
+    repo: Path, wanted: Mapping[str, str], reader: "BlobReader | None" = None
+) -> Contents:
     """As ``read_many``, for paths and blob ids taken from ``Tracked.blobs``.
 
     To read several times from one version, list it once and use this: listing
-    takes as many git calls as reading.
+    takes as many git calls as reading. With a ``reader`` it starts no git process
+    of its own.
     """
 
-    sizes = _sizes(repo, set(wanted.values()))
-    contents = _contents(repo, [blob for blob, size in sizes.items() if size <= MAX_SOURCE_BYTES])
+    if reader is None:
+        sizes = _sizes(repo, set(wanted.values()))
+        contents = _contents(
+            repo, [blob for blob, size in sizes.items() if size <= MAX_SOURCE_BYTES]
+        )
+    else:
+        sizes, contents = reader.read(set(wanted.values()))
+
     found = Contents({}, {})
 
     for path, blob in wanted.items():
@@ -105,6 +118,95 @@ def read_blobs(repo: Path, wanted: Mapping[str, str]) -> Contents:
             found.left_out[path] = NOT_TEXT
 
     return found
+
+
+class BlobReader:
+    """One git process that is asked for blobs until ``close``.
+
+    Starting git takes longer than all it does here, and the hook reads files in
+    several rounds. Blobs are asked for one by one, so that neither side can block
+    the other. Git says the size first: of a blob that is too large, nothing is
+    read, and the process is ended.
+    """
+
+    def __init__(self, repo: Path) -> None:
+        self._repo = repo
+        self._process: subprocess.Popen[bytes] | None = None
+
+    def __enter__(self) -> "BlobReader":
+        return self
+
+    def __exit__(self, *_: object) -> None:
+        self.close()
+
+    def read(self, blobs: Iterable[str]) -> tuple[dict[str, int], dict[str, bytes]]:
+        """The size of each blob that git has, and the content of those not too large."""
+
+        sizes: dict[str, int] = {}
+        contents: dict[str, bytes] = {}
+
+        try:
+            for blob in blobs:
+                size, content = self._ask(blob)
+
+                if size is not None:
+                    sizes[blob] = size
+
+                if content is not None:
+                    contents[blob] = content
+        except (OSError, ValueError):
+            self.close()
+            raise GitError("git stopped while it was read from") from None
+        except GitError:
+            self.close()
+            raise
+
+        return sizes, contents
+
+    def _ask(self, blob: str) -> tuple[int | None, bytes | None]:
+        if self._process is None:
+            self._process = start_git(self._repo, ["cat-file", "--batch"])
+
+        requests, answers = self._process.stdin, self._process.stdout
+        assert requests is not None and answers is not None
+
+        requests.write(_request([blob]))
+        requests.flush()
+        header = answers.readline().removesuffix(b"\n")
+
+        if not header.startswith(blob.encode("ascii") + b" "):
+            raise _unexpected_answer()
+
+        size = _blob_size(header)
+
+        if size is None:
+            return None, None
+
+        if size > MAX_SOURCE_BYTES:
+            self.close()
+            return size, None
+
+        content = answers.read(size)
+
+        if len(content) != size or answers.read(1) != b"\n":
+            raise _unexpected_answer()
+
+        return size, content
+
+    def close(self) -> None:
+        process, self._process = self._process, None
+
+        if process is None:
+            return
+
+        process.kill()
+
+        for stream in (process.stdin, process.stdout):
+            if stream is not None:
+                with contextlib.suppress(OSError):
+                    stream.close()
+
+        process.wait()
 
 
 def is_text(content: bytes) -> bool:
@@ -196,18 +298,28 @@ def _tracked(repo: Path, paths: Iterable[str], version: Version) -> dict[str, st
     return {path: blobs[path] for path in allowed if path in blobs}
 
 
-def list_tracked(repo: Path, version: Version) -> Tracked:
-    """Every path of one version. Only names are listed: no content is read."""
+def list_tracked(
+    repo: Path, version: Version, staged: list[StagedPath] | None = None
+) -> Tracked:
+    """Every path of one version. Only names are listed: no content is read.
+
+    ``staged`` is what ``list_staged`` returned, if that was asked already.
+    """
+
+    from_secret: set[str] = set()
 
     if version == "index":
         listing = run_git(repo, ["ls-files", "-s", "-z"])
-    elif has_head(repo):
-        listing = run_git(repo, ["ls-tree", "-r", "-z", "HEAD"])
+        # Staged content can come from a secret file under another name.
+        from_secret = paths_of_secret_changes(list_staged(repo) if staged is None else staged)
     else:
-        return Tracked({}, {})
+        try:
+            listing = run_git(repo, ["ls-tree", "-r", "-z", "HEAD"])
+        except GitError:
+            if has_head(repo):
+                raise
+            return Tracked({}, {})
 
-    # Staged content can come from a secret file under another name.
-    from_secret = paths_of_secret_changes(list_staged(repo)) if version == "index" else set()
     tracked = Tracked({}, {})
 
     for entry in filter(None, listing.split("\0")):

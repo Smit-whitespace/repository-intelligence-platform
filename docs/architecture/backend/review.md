@@ -196,7 +196,7 @@ RIP-G1 is a warning: it never blocks and can't be accepted by a note. It is judg
 - a name that the file only passed on, such as an import in an `__init__.py` or an `export … from`, if another file still imports it from there;
 - everything in a file that was deleted or moved. If `a.py` became `a/__init__.py`, or `a.ts` became `a.tsx`, imports lead to the new file and that one is looked at.
 
-A name that the file still offers by an import, after its definition moved elsewhere, was not removed. An import under `except ImportError` that the code goes on without is not reported.
+A name that the file still offers by an import, after its definition moved elsewhere, was not removed. A file that guards its imports is not reported if it goes on without what is gone: every import in it that leads there, directly or through other files, has to be guarded, and the guard has to fit. `except ImportError` fits a name and a file that is gone; `except ModuleNotFoundError` alone fits only a file. When RIP can't tell, it reports the file.
 
 **Limits:**
 
@@ -278,7 +278,7 @@ The lines above are an illustration of the layout; the exact message wording is 
 
 ## Reading git safely
 
-- **Subprocess only.** Git runs with an argument list, no shell, and `GIT_OPTIONAL_LOCKS=0`. The inherited environment is kept, including `GIT_INDEX_FILE`, which `git commit <path>` uses for its temporary index. Nothing in the repository or the index is modified.
+- **Subprocess only.** The checks of one review share what they read, and one `git cat-file --batch` process reads the files for the import rules and RIP-G1; it is ended with the review. Git runs with an argument list, no shell, and `GIT_OPTIONAL_LOCKS=0`. The inherited environment is kept, including `GIT_INDEX_FILE`, which `git commit <path>` uses for its temporary index. Nothing in the repository or the index is modified.
 - **Repository settings cannot run commands or change the output format.** Every call passes `-c core.fsmonitor=false` and `-c core.quotepath=off`, and the diff calls pass `--no-ext-diff`, `--no-textconv`, `--no-color`, `--src-prefix=a/` and `--dst-prefix=b/`.
 - **Output is read as bytes** and decoded as UTF-8, replacing invalid bytes.
 - **Two steps.** First `git diff --cached --name-status -z -M -C` lists staged paths without any content. Then `git diff --cached -M -C` requests content, with a `:(exclude,literal)` pathspec for every secret-like path (and the old path of a rename or copy from one). If those take more than 20,000 characters, too many for one Windows command line, RIP asks for the other paths by name (`:(literal)`) in several commands instead, keeping both paths of a rename or copy in the same one. A staged `.env` is reported by name, and its content never enters RIP; a test proves it.

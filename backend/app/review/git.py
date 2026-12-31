@@ -140,33 +140,17 @@ def run_git_bytes(
     code with which ``git grep``, for one, says that it found nothing.
     """
 
-    command = ["git", *_SAFE_OPTIONS, *args]
-    environment = {**os.environ, "GIT_OPTIONAL_LOCKS": "0"}
-
     try:
         completed = subprocess.run(
-            command,
+            ["git", *_SAFE_OPTIONS, *args],
             cwd=repo,
-            env=environment,
+            env=_environment(),
             input=stdin,
             capture_output=True,
             check=False,
         )
-    except FileNotFoundError as error:
-        # Windows reports a command line that is too long as a missing file.
-        if getattr(error, "winerror", None) == _WINDOWS_COMMAND_TOO_LONG:
-            raise GitError("the git command was too long") from None
-
-        if not repo.is_dir():
-            raise GitError(f"{repo} is not a directory") from None
-
-        raise GitError("git was not found on PATH") from None
     except OSError as error:
-        # PermissionError, a too-long command line outside Windows, ...: name it,
-        # never crash.
-        raise GitError(
-            f"git could not be started ({type(error).__name__}: {error.strerror or 'unknown'})"
-        ) from None
+        raise _not_started(repo, error) from None
 
     is_answer = completed.returncode == 0 or (
         completed.returncode == no_answer and not completed.stderr
@@ -179,6 +163,53 @@ def run_git_bytes(
         raise GitError(detail or f"git {args[0]} failed")
 
     return completed.stdout
+
+
+def start_git(
+    repo: Path,
+    args: list[str],
+) -> "subprocess.Popen[bytes]":
+    """Start a git command that answers while it is being asked.
+
+    Its messages are dropped. The caller ends it.
+    """
+
+    try:
+        return subprocess.Popen(
+            ["git", *_SAFE_OPTIONS, *args],
+            cwd=repo,
+            env=_environment(),
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+        )
+    except OSError as error:
+        raise _not_started(repo, error) from None
+
+
+def _environment() -> dict[str, str]:
+    return {**os.environ, "GIT_OPTIONAL_LOCKS": "0"}
+
+
+def _not_started(
+    repo: Path,
+    error: OSError,
+) -> GitError:
+    if isinstance(error, FileNotFoundError):
+        # Windows reports a command line that is too long as a missing file.
+        if getattr(error, "winerror", None) == _WINDOWS_COMMAND_TOO_LONG:
+            return GitError("the git command was too long")
+
+        if not repo.is_dir():
+            return GitError(f"{repo} is not a directory")
+
+        return GitError("git was not found on PATH")
+
+    # PermissionError, a too-long command line outside Windows, ...: name it,
+    # never crash.
+    return GitError(
+        f"git could not be started ({type(error).__name__}: {error.strerror or 'unknown'})"
+    )
 
 
 def has_head(

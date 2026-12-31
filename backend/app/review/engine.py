@@ -22,7 +22,7 @@ from app.review.git import (
     staged_diff,
 )
 from app.review.import_rules import CHECK_NAME as IMPORT_RULES
-from app.review.import_rules import RuleCheck, check_import_rules
+from app.review.import_rules import RuleCheck, Sources, check_import_rules
 from app.review.keys import check_ordinary_keys
 from app.review.models import Finding
 from app.review.paths import (
@@ -83,20 +83,21 @@ def review_staged(repo: Path, *, block: bool, accept_reviewed: bool) -> ReviewRe
     example_values: dict[str, str] = run_check(
         "secrets in tests", lambda: _example_values(root, staged), not_run, {}
     )
-    rules = run_check(
-        IMPORT_RULES,
-        lambda: check_import_rules(root, staged, files or []),
-        not_run,
-        RuleCheck(),
-    )
-    not_run += rules.not_run
-    removed = run_check(
-        REMOVED_NAMES,
-        lambda: check_removed_names(root, staged, files or []),
-        not_run,
-        RemovedCheck(),
-    )
-    not_run += removed.not_run
+    with Sources(root, staged) as sources:
+        rules = run_check(
+            IMPORT_RULES,
+            lambda: check_import_rules(root, staged, files or [], sources),
+            not_run,
+            RuleCheck(),
+        )
+        not_run += rules.not_run
+        removed = run_check(
+            REMOVED_NAMES,
+            lambda: check_removed_names(root, staged, files or [], sources),
+            not_run,
+            RemovedCheck(),
+        )
+        not_run += removed.not_run
     return _review(
         secret_files,
         files or [],

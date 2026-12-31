@@ -614,8 +614,9 @@ def test_a_staged_secret_file_skips_the_check(project: Path, stage: Stage) -> No
     report = review(project)
 
     assert places(report) == []
-    assert report.not_run == (
-        NotRun("import rules", "a staged secret file already blocks this commit"),
+    assert report.not_run == tuple(
+        NotRun(check, "a staged secret file already blocks this commit")
+        for check in ("import rules", "removed names")
     )
     assert report.exit_code == 1
 
@@ -633,7 +634,10 @@ def test_a_crash_inside_leaves_the_other_findings(
     report = review(project)
 
     assert [f.finding.check_id for f in report.findings] == ["RIP-E1"]
-    assert report.not_run == (NotRun("import rules", "RuntimeError"),)
+    assert report.not_run == (
+        NotRun("import rules", "RuntimeError"),
+        NotRun("removed names", "RuntimeError"),
+    )
     assert report.exit_code == 2
 
 
@@ -649,9 +653,9 @@ def test_init_files_are_read_together(
     calls: list[list[str]] = []
     real = import_rules.read_blobs
 
-    def counted(repo: Path, wanted: dict[str, str]) -> Any:
+    def counted(repo: Path, wanted: dict[str, str], *more: Any) -> Any:
         calls.append(list(wanted))
-        return real(repo, wanted)
+        return real(repo, wanted, *more)
 
     monkeypatch.setattr(import_rules, "read_blobs", counted)
 

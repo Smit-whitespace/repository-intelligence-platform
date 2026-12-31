@@ -570,6 +570,25 @@ def _git_calls(monkeypatch: pytest.MonkeyPatch) -> list[tuple[list[str], bytes]]
     return calls
 
 
+def test_both_checks_together_start_git_a_few_times(
+    repo: Path, stage: Stage, edit: Edit, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Starting git is most of the time that the checks take."""
+
+    rules = rule(files=("app/service.py",), cannot_import=("app/tokens.py",))
+    stage(PYTHON | TYPESCRIPT | {RULES: rules})
+    calls = _git_calls(monkeypatch)
+
+    edit({TOKENS: KEPT, LIB: TS_KEPT})
+
+    names = [next(arg for arg in args[1:] if arg[0] not in "-c") for args, _ in calls]
+    assert names.count("ls-tree") == 1
+    # The second one is for names that a file only passed on.
+    assert names.count("grep") <= 2
+    assert len([args for args, _ in calls if "ls-files" in args and "-s" in args]) == 1
+    assert "cat-file" not in names
+
+
 def _modules(repo: Path, *, returncode: int = 0) -> set[str]:
     """What a fresh process loads for the real command."""
 

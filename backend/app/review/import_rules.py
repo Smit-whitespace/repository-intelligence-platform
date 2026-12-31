@@ -19,6 +19,7 @@ from app.review.index_files import (
     MAX_SOURCE_BYTES,
     NOT_TEXT,
     TOO_LARGE,
+    BlobReader,
     Version,
     is_text,
     list_tracked,
@@ -101,11 +102,15 @@ class BoundariesReport:
 
 
 def check_import_rules(
-    repo: Path, staged: list[StagedPath], files: list[FileDiff]
+    repo: Path,
+    staged: list[StagedPath],
+    files: list[FileDiff],
+    sources: "Sources | None" = None,
 ) -> RuleCheck:
     """What the staged change does to the rules, and which imports now break one.
 
     An import is reported only if it did not break a rule before this change.
+    ``sources`` is given if another check reads the same files.
     """
 
     rules_changed = any(_touches_rules_file(item) for item in staged)
@@ -120,13 +125,7 @@ def check_import_rules(
     from app.graph.rules import Rules, loosened
 
     change = _changed(staged)
-    index = SourceFiles(repo, "index", [RULES_FILE, *change.sources])
-    head = (
-        SourceFiles(repo, "HEAD", [RULES_FILE, *change.old_sources.values()])
-        if change.old_sources or rules_changed
-        else None
-    )
-
+    index, head = _versions(sources or Sources(repo, staged), change, rules_changed)
     findings: list[Finding] = []
     new = Rules((), ())
 
@@ -160,6 +159,19 @@ def check_import_rules(
             path for path in change.sources if index.syntax(path) and _is_ruled(path, old, new)
         ),
     )
+
+
+def _versions(
+    sources: "Sources", change: "_Change", rules_changed: bool
+) -> "tuple[SourceFiles, SourceFiles | None]":
+    """The staged version, and the one before if there is something to compare."""
+
+    index = sources.version("index", [RULES_FILE, *change.sources])
+
+    if not change.old_sources and not rules_changed:
+        return index, None
+
+    return index, sources.version("HEAD", [RULES_FILE, *change.old_sources.values()])
 
 
 def _is_ruled(path: str, old: "Rules", new: "Rules") -> bool:
@@ -537,9 +549,17 @@ class SourceFiles:
     can be about them, and an import can reach them.
     """
 
-    def __init__(self, repo: Path, version: Version, wanted: Collection[str]) -> None:
+    def __init__(
+        self,
+        repo: Path,
+        version: Version,
+        wanted: Collection[str],
+        staged: list[StagedPath] | None = None,
+        reader: BlobReader | None = None,
+    ) -> None:
         self._repo = repo
-        tracked = list_tracked(repo, version)
+        self._reader = reader
+        tracked = list_tracked(repo, version, staged)
         self._blobs = tracked.blobs
         self.paths = tracked.blobs.keys() | tracked.refused.keys()
         self._texts: dict[str, str] = {}
@@ -589,10 +609,11 @@ class SourceFiles:
                 for path in wanted
                 if path in self._blobs and not self._is_loaded(path)
             },
+            self._reader,
         )
         self._texts |= found.texts
         self._reasons |= found.left_out
-        self._parse(path for path in paths if is_source(path))
+        self._parse(path for path in paths if is_source(path) and path not in self._syntax)
 
     def follow(
         self, paths: Iterable[str], instead: "Mapping[str, FileSyntax] | None" = None
@@ -708,6 +729,41 @@ class SourceFiles:
                 self.lacks_parser = True
             elif syntax.partly_read:
                 self.partly_read.append(path)
+
+
+class Sources:
+    """Both versions of the repository, for the checks of one review.
+
+    Each is listed when it is first asked for, and what one check has read or
+    parsed, the next one need not. Use it in a ``with`` statement to end the git
+    process that reads the files.
+    """
+
+    def __init__(self, repo: Path, staged: list[StagedPath]) -> None:
+        self._repo = repo
+        self._staged = staged
+        self._reader: BlobReader | None = None
+        self._versions: dict[Version, SourceFiles] = {}
+
+    def __enter__(self) -> "Sources":
+        self._reader = BlobReader(self._repo)
+        return self
+
+    def __exit__(self, *_: object) -> None:
+        if self._reader is not None:
+            self._reader.close()
+
+    def version(self, version: Version, wanted: Collection[str]) -> SourceFiles:
+        """One version, with the files in ``wanted`` read."""
+
+        if version in self._versions:
+            self._versions[version].load(wanted)
+        else:
+            self._versions[version] = SourceFiles(
+                self._repo, version, wanted, self._staged, self._reader
+            )
+
+        return self._versions[version]
 
 
 def is_source(path: str) -> bool:

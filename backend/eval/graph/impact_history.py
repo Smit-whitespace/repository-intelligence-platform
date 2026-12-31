@@ -36,10 +36,11 @@ from app.graph.impact import ChangedFile, Impact, find_impact
 from app.graph.removed import dropped_names, removed_definitions
 from app.graph.snapshot import LANGUAGES, Readings, build_snapshot
 from app.graph.syntax import Definition, FileSyntax, Unreadable
-from app.review.git import run_git
+from app.review.git import list_staged, run_git
 from app.review.impact import (
     MAX_LINES,
     StagedChange,
+    StagedImpact,
     is_source,
     read_change,
     render_impact,
@@ -315,7 +316,7 @@ def measure(repo: Path, limit: int, show: int = 0, show_alone: bool = False) -> 
             impact = staged_impact(clone, readings, NO_LIMIT)
             seconds = time.monotonic() - started
             text = render_impact(impact, show_all=False)
-            change = read_change(clone)
+            change = read_change(clone, list_staged(clone))
             places = sum(len(item.places) for item in impact.items)
             result.seen.append(
                 Seen(
@@ -340,7 +341,7 @@ def measure(repo: Path, limit: int, show: int = 0, show_alone: bool = False) -> 
             }
             for alone in _alone(commit[:7], change, readings):
                 if alone.impact.items:
-                    text = render_impact(alone.impact, show_all=False)
+                    text = render_impact(StagedImpact(**vars(alone.impact)), show_all=False)
                     result.longest_alone = max(result.longest_alone, len(text.splitlines()))
                     if show_alone:
                         print(f"--- {commit[:7]}, {alone.file.path} alone\n{text}", flush=True)

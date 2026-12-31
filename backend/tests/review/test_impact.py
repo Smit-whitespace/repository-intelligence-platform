@@ -11,10 +11,11 @@ from pathlib import Path
 import pytest
 
 from app.cli import main
-from app.graph.impact import Impact, ImpactItem, ImpactPlace
+from app.graph.impact import ImpactItem, ImpactPlace
 from app.graph.resolver import NotFollowed
 from app.graph.wording import MAY_BE_INCOMPLETE
 from app.review.git import GitError, untracked_files
+from app.review.impact import StagedImpact as Impact
 from app.review.impact import impact_data, render_impact, staged_impact
 from tests.review.conftest import commit_and_conflict, git, stage_entry
 
@@ -34,6 +35,13 @@ PROJECT = {
 FIXED = CALLER.replace("Service(store)", "Service(store, 1)")
 
 NOTHING = Impact((), (), 0, (), (), (), 0)
+NOT_COMPARED = (
+    "Uses of the changed code: not looked for, because RIP could not compare any changed file.\n"
+)
+NO_SOURCE = (
+    "Uses of the changed code: not looked for, because no Python, TypeScript or JavaScript "
+    "file is staged.\n"
+)
 CLEAN = "Uses of the changed code: nothing removed is still used, and no call needs to change."
 
 
@@ -80,12 +88,12 @@ def test_a_caller_fixed_but_not_staged_has_its_note(project: Path, stage: Stage)
     [item] = staged_impact(project).items
 
     assert [place.note for place in item.places] == [
-        "fixed in your working copy, not staged",
+        "changed in your working copy, not staged",
         None,
         None,
     ]
     assert "app/a.py:5" in text_of(project)
-    assert "  fixed in your working copy, not staged\n" in text_of(project)
+    assert "  changed in your working copy, not staged\n" in text_of(project)
 
 
 def test_a_file_staged_in_part_is_judged_as_staged(project: Path, stage: Stage) -> None:
@@ -156,7 +164,7 @@ def test_nothing_is_read_when_no_source_file_is_staged(
     monkeypatch.setattr("app.review.impact.read_blobs", refuse)
     stage({"notes.md": "x\n"})
 
-    assert staged_impact(project) == NOTHING
+    assert staged_impact(project).items == ()
 
 
 def test_typescript_with_an_alias_from_a_file_of_another_name(repo: Path, stage: Stage) -> None:
@@ -201,10 +209,10 @@ def test_what_could_not_be_read_is_never_a_removal(repo: Path, stage: Stage) -> 
     impact = staged_impact(repo)
 
     assert impact.items == ()
-    assert impact.not_read == ("app/b.py", "app/large.py")
+    assert impact.not_read == ("app/b.py", "app/large.py", "app/service.py")
     assert impact.not_compared == ("app/b.py", "app/large.py", "app/service.py")
     text = render_impact(impact, show_all=False)
-    assert "in the files RIP looked at, nothing removed is still used" in text
+    assert text.startswith(NOT_COMPARED)
     assert (
         "Changed files RIP could not compare: app/b.py, app/large.py, app/service.py\n" in text
     )
@@ -253,7 +261,7 @@ def test_the_time_limit_says_what_was_not_looked_at(project: Path, stage: Stage)
 
     assert impact.missing == 4
     text = render_impact(impact, show_all=False)
-    assert "in the files RIP looked at, nothing" in text
+    assert text.startswith(NOT_COMPARED)
     assert "Not looked at: 4 files for lack of time.\n" in text
 
 
@@ -326,7 +334,7 @@ def test_the_output_is_that_of_the_design() -> None:
         '  ChatService(...) now requires "citation_checker"     backend/app/chat/service.py\n'
         "      backend/tests/api/test_workflows.py:191\n"
         "      backend/tests/chat/test_service.py:277\n"
-        "      Already updated in this commit: 1 place\n"
+        "      Also changed in this commit: 1 place\n"
         "\n"
         "  count_tokens was removed                             backend/app/core/tokens.py\n"
         "      backend/app/context_assembly/service.py:19       imports it; 1 more use in this file\n"
@@ -444,8 +452,9 @@ def test_a_long_list_stays_within_20_lines_and_counts_the_rest(count: int, each:
         partly_read=(),
         missing=2,
         untracked=1,
-        not_read=("app/r.py",),
+        not_read=("app/q.py", "app/r.py"),
         not_compared=("app/r.py",),
+        changed_aliases=("tsconfig.json",),
     )
 
     lines = render_impact(impact, show_all=False).splitlines()
@@ -477,7 +486,8 @@ def test_paths_and_names_are_escaped() -> None:
         partly_read=(bad,),
         missing=0,
         not_read=(bad,),
-        not_compared=(bad,),
+        not_compared=("a.py",),
+        changed_aliases=(bad,),
     )
 
     for text in (
@@ -665,3 +675,121 @@ def test_ctrl_c_stops_the_search(
 
     assert main(["review", "--staged", "--impact", *extra]) == 130
     assert capfd.readouterr().err == "Stopped.\n"
+
+
+# --- never an all-clear for what was not looked at ------------------------------
+
+
+def shown(capfd: pytest.CaptureFixture[str], *args: str) -> str:
+    """What the command prints below the report."""
+
+    assert main(["review", "--staged", args[0] if args else "--impact"]) == 0
+    return capfd.readouterr().out.partition("`rip review --help`.\n\n")[2]
+
+
+def test_an_importer_that_does_not_parse_is_not_read(
+    project: Path, stage: Stage, capfd: pytest.CaptureFixture[str]
+) -> None:
+    stage({"app/b.py": CALLER + "def (:\n", "app/a.py": "", "tests/test_c.py": ""})
+    git(project, "commit", "-qm", "second")
+    stage({"app/service.py": "x = 1\n"})
+
+    out = shown(capfd)
+    assert out.startswith("Uses of the changed code: in the files RIP looked at, nothing")
+    assert "Not looked at: 1 file RIP could not read (app/b.py).\n" in out
+    assert "could not follow" not in out
+    assert "Files RIP could not read:\n  app/b.py\n" in shown(capfd, "--impact=all")
+
+    assert main(["review", "--staged", "--impact", "--json"]) == 0
+    data = json.loads(capfd.readouterr().out)["impact"]
+    assert (data["not_read"], data["not_followed"]) == (["app/b.py"], [])
+
+
+def test_an_old_version_that_does_not_parse_is_no_import(
+    repo: Path, stage: Stage, monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
+) -> None:
+    stage({"a.py": "def (:\n", "b.py": "x = 1\n"})
+    git(repo, "commit", "-qm", "first")
+    monkeypatch.chdir(repo)
+    stage({"a.py": "x = 1\n", "b.py": "x = 2\n"})
+
+    out = shown(capfd)
+    assert "Changed files RIP could not compare: a.py\n" in out
+    assert "could not follow" not in out
+    assert out.startswith("Uses of the changed code: in the files RIP looked at")
+
+
+def test_an_untracked_file_qualifies_the_all_clear(
+    project: Path, stage: Stage, capfd: pytest.CaptureFixture[str]
+) -> None:
+    stage({"app/service.py": SERVICE + "\nX = 1\n"})
+    assert shown(capfd).startswith(CLEAN)
+
+    write(project, "new.py", "x\n")
+    assert shown(capfd).startswith("Uses of the changed code: in the files RIP looked at")
+
+
+def test_files_that_could_not_be_read_are_named(
+    project: Path, stage: Stage, capfd: pytest.CaptureFixture[str]
+) -> None:
+    stage({f"bad{n}.py": "def (:\n" for n in range(5)})
+    git(project, "commit", "-qm", "second")
+    stage({"app/service.py": NEW_SERVICE})
+
+    out = shown(capfd)
+    assert (
+        "Not looked at: 5 files RIP could not read "
+        "(bad0.py, bad1.py, bad2.py and 2 more; --impact=all lists them).\n"
+    ) in out
+    assert len(out.splitlines()) <= 20
+
+
+@pytest.mark.parametrize("name", ["tsconfig.json", "web/tsconfig.app.json", "package.json"])
+def test_only_a_configuration_file_is_no_all_clear(
+    project: Path, stage: Stage, capfd: pytest.CaptureFixture[str], name: str
+) -> None:
+    stage({name: "{}"})
+
+    for flag in ("--impact", "--impact=all"):
+        assert shown(capfd, flag) == (
+            f"{NO_SOURCE}Not checked: whether a change to import aliases broke an import ({name})\n"
+        )
+
+    assert main(["review", "--staged", "--impact", "--json"]) == 0
+    data = json.loads(capfd.readouterr().out)["impact"]
+    assert (data["not_looked_for"], data["changed_aliases"]) == (
+        "no Python, TypeScript or JavaScript file is staged",
+        [name],
+    )
+
+
+def test_without_a_source_file_it_says_so(
+    project: Path, stage: Stage, capfd: pytest.CaptureFixture[str]
+) -> None:
+    stage({"notes.md": "x\n"})
+
+    assert shown(capfd) == NO_SOURCE
+
+
+def test_a_configuration_file_beside_source_files(
+    project: Path, stage: Stage, capfd: pytest.CaptureFixture[str]
+) -> None:
+    stage({"tsconfig.json": "{}"})
+    git(project, "commit", "-qm", "second")
+    git(project, "rm", "-q", "tsconfig.json")
+    stage({"app/service.py": NEW_SERVICE})
+
+    out = shown(capfd)
+    assert out.startswith("CHECK THESE")
+    assert "Not checked: whether a change to import aliases broke an import (tsconfig.json)\n" in out
+
+
+def test_a_caller_that_only_got_other_line_ends(
+    project: Path, stage: Stage, capfd: pytest.CaptureFixture[str]
+) -> None:
+    git(project, "config", "core.autocrlf", "false")
+    stage({"app/service.py": NEW_SERVICE})
+    (project / "app/a.py").write_bytes(CALLER.replace("\n", "\r\n").encode())
+    git(project, "add", "app/a.py")
+
+    assert "      Also changed in this commit: 1 place\n" in shown(capfd)

@@ -252,7 +252,7 @@ CHECK THESE: something changed and these places were not updated
   ChatService(...) now requires "citation_checker"     backend/app/chat/service.py
       backend/tests/api/test_workflows.py:191
       backend/tests/chat/test_service.py:277
-      Already updated in this commit: 1 place
+      Also changed in this commit: 1 place
 
   count_tokens was removed                             backend/app/core/tokens.py
       backend/app/context_assembly/service.py:19       imports it; 1 more use in this file
@@ -264,15 +264,18 @@ This list may be incomplete: RIP cannot follow every call.
 
 - **It is only shown on request.** It reads every Python, TypeScript and JavaScript file that git tracks, which takes seconds. The commit hook never does this and never loads the code for it, and `--install-hook` refuses the flag.
 - **It never blocks and never changes the exit code,** even if it fails. A failure is one line on standard error, `the impact list did not work (<type>)`, or `impact_error` in the JSON.
-- **It looks at what will be committed:** the index against `HEAD`. A caller that you fixed but did not stage is listed, with the note "fixed in your working copy, not staged".
+- **It looks at what will be committed:** the index against `HEAD`. A caller that you fixed but did not stage is listed, with the note "changed in your working copy, not staged". Any unstaged edit of the place gives that note, also one that fixes nothing.
+- **"Also changed in this commit" counts places, and is no promise.** A place that this commit changed is counted and not listed, because the author has seen it. RIP doesn't check that it is right now: a file that only got other line ends, or a new file with the old call, counts too. A removed name is listed all the same.
 - **What is listed.** For a removed name, one place in each file: its import if there is one. For a changed call, each call that does not fit any more. A call that still fits, such as one without a new optional parameter, is left out. A call with `*values` or `**values` is listed, because RIP can't see what it gives. A method that overrides a changed one, or that it overrides, is listed "(through ...)" if the two no longer agree.
 - **Length.** At most 20 lines, blank ones and notes included, and 8 places for a definition. Each definition that fits gets one place first. The rest is counted. `--impact=all` lifts both limits and also lists the uses of what changed inside only. The JSON (`impact`) always holds everything.
-- **What it did not look at is said:** untracked files, files it could not read (secret-like names, links, files over 1 MB, merge conflicts), changed files it could not compare, and, after 30 seconds, how many files were left. A file that can't be read never counts as removed.
+- **What it did not look at is said:** untracked files, files it could not read (secret-like names, links, files over 1 MB, merge conflicts, code that doesn't parse), changed files it could not compare, and, after 30 seconds, how many files were left. A file that can't be read never counts as removed. Up to three are named, and `--impact=all` names all. If any file was left out, an empty list says "in the files RIP looked at". If there was nothing to compare, it says that no use was looked for.
 - **With a secret file staged it does not run,** so nothing in it can keep that from blocking the commit.
 - **No code is shown,** only names, paths and lines.
 
 It does not see:
 
+- an import that a changed alias breaks. If a `tsconfig*.json`, `jsconfig*.json` or `package.json` is staged, the output names it as not checked
+- which lines changed in a file with `-diff` in `.gitattributes`: a place updated there is listed all the same
 - a change of a type only, or of what a function returns
 - a decorator that changes what a function takes
 - a name in a string, as in `getattr(x, "name")`; pytest's `monkeypatch` strings are followed
@@ -356,12 +359,14 @@ The counts of the other checks are the same before and after RIP-S4 and the impo
 
 | Question | Last 100 commits | All 300 |
 |---|---|---|
-| Empty lists | 99 | 298 |
+| Commits with a source file | 89 | 255 |
+| Empty lists, of all commits | 99 | 298 |
+| Empty lists, of those with a source file | 88 | 253 |
 | Longest output | 9 lines | 10 lines |
 | Each changed file alone: places listed, and of those changed by the real commit | Python 38, 37; TypeScript 0 | Python 76, 75; TypeScript 9, 8 |
-| Places changed that it did not find | none | 1, a name in a string |
+| Places found of places changed, as the script prints it | Python 37 of 40; TypeScript 0 of 0 | Python 75 of 78; TypeScript 8 of 8 |
 
-The lists are empty because the authors had updated every place before committing. The third row puts one file of a commit on top of the version before it, as if the author had stopped there. Both places that the commits left alone were listed wrongly: a call with `**options`, and an element of a React component that now takes an optional prop. A third, also an element of that component, was changed by the commit but would not have broken. The commits show nothing about uses that never say the name.
+The lists are empty because the authors had updated every place before committing. The third row puts one file of a commit on top of the version before it, as if the author had stopped there. Both places that the commits left alone were listed wrongly: a call with `**options`, and an element of a React component that now takes an optional prop. A third, also an element of that component, was changed by the commit but would not have broken. The three Python lines not found are the same in both columns. Read by hand, they are no misses: a field of its own with the name of a removed function. The script counts names in strings apart; one of those, over all 300 commits, was a real use that RIP doesn't follow. The commits show nothing about uses that never say the name.
 
 The command took 4.3, 4.6 and 5.0 s here for 520 source files, with no other work running, so the target of 5 s is met only just. Reading the files is about half of it. On the same laptop, running on battery with other programs busy, it took 13 to 38 s, and the plain review 6 s instead of less than 1 s. In the slowest run the limit of 30 s was reached, and the output said that 231 files were not looked at.
 

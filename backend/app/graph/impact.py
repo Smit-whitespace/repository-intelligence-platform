@@ -31,7 +31,7 @@ __all__ = [
 
 PLACES_PER_ITEM = 8
 
-_FIXED_LATER = "fixed in your working copy, not staged"
+_FIXED_LATER = "changed in your working copy, not staged"
 
 
 @dataclass(frozen=True)

@@ -10,10 +10,11 @@ file. The answer holds names, paths and lines, never code.
 import re
 import time
 from collections.abc import Collection, Iterable, Sequence
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from pathlib import Path
 
 from app.graph.aliases import load_aliases
+from app.graph.edges import NotFollowed
 from app.graph.impact import ChangedFile, Impact, ImpactItem, ImpactPlace, find_impact
 from app.graph.snapshot import Readings
 from app.graph.syntax import Unreadable
@@ -49,6 +50,8 @@ _NAMED = 3
 _COLUMN = 55
 _WIDEST = 90
 _ALL = "--impact=all"
+_NO_SOURCE = "no Python, TypeScript or JavaScript file is staged"
+_NOTHING_COMPARED = "RIP could not compare any changed file"
 _ORDINALS = (
     "first second third fourth fifth sixth seventh eighth ninth tenth".split()
 )
@@ -60,6 +63,16 @@ Row = tuple[str, str]
 
 
 # --- finding ------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class StagedImpact(Impact):
+    """The answer, and what it says nothing about."""
+
+    not_looked_for: str | None = None
+    """Why no use was looked for at all, if so."""
+    changed_aliases: tuple[str, ...] = ()
+    """Staged files that can change where an import of TypeScript leads."""
 
 
 @dataclass(frozen=True)
@@ -75,7 +88,7 @@ class StagedChange:
 
 def staged_impact(
     repo: Path, readings: Readings | None = None, seconds: float = TIME_LIMIT
-) -> Impact:
+) -> StagedImpact:
     """The places that the staged change may have broken, all of them.
 
     Do not call this with a secret file staged: that blocks the commit, and a
@@ -85,10 +98,16 @@ def staged_impact(
 
     deadline = time.monotonic() + seconds
     root = repo_root(repo)
-    change = read_change(root)
+    staged = list_staged(root)
+    aliases = tuple(
+        sorted({path for item in staged for path in item.paths if is_configuration(path)})
+    )
+    change = read_change(root, staged)
 
     if change is None:
-        return Impact((), (), 0, (), (), (), 0)
+        return StagedImpact(
+            (), (), 0, (), (), (), 0, not_looked_for=_NO_SOURCE, changed_aliases=aliases
+        )
 
     readings = Readings() if readings is None else readings
     texts = change.index.texts
@@ -103,17 +122,51 @@ def staged_impact(
         deadline=deadline,
     )
 
-    return replace(
-        impact,
-        untracked=sum(map(is_source, untracked_files(root))),
-        not_compared=_not_compared(change, readings),
+    not_compared = _not_compared(change, readings)
+    is_blind = not impact.items and len(not_compared) == len(change.files)
+
+    return StagedImpact(
+        **vars(impact)
+        | {
+            "untracked": sum(map(is_source, untracked_files(root))),
+            "not_compared": not_compared,
+            "not_read": tuple(sorted({*impact.not_read, *_unreadable(texts, readings)})),
+            "not_followed": _imports_not_followed(impact, change, readings),
+        },
+        not_looked_for=_NOTHING_COMPARED if is_blind else None,
+        changed_aliases=aliases,
     )
 
 
-def read_change(root: Path) -> StagedChange | None:
+def _unreadable(texts: dict[str, str], readings: Readings) -> set[str]:
+    """The files that are no valid code. ``find_impact`` has them among the imports."""
+
+    return {
+        path
+        for path, text in texts.items()
+        if is_source(path) and isinstance(readings.get(path, text), Unreadable)
+    }
+
+
+def _imports_not_followed(
+    impact: Impact, change: StagedChange, readings: Readings
+) -> tuple[NotFollowed, ...]:
+    """Without the files that could not be read, now or before the change."""
+
+    now = _unreadable(change.index.texts, readings)
+    before = _unreadable(change.head, readings)
+
+    return tuple(
+        item
+        for item in impact.not_followed
+        if item.path not in now
+        and not (item.path in before and item.what.startswith("the version before"))
+    )
+
+
+def read_change(root: Path, staged: list[StagedPath]) -> StagedChange | None:
     """The staged change and the project around it; None without a source file."""
 
-    staged = list_staged(root)
     sources = [item for item in staged if any(map(is_source, item.paths))]
 
     if not sources:
@@ -229,7 +282,7 @@ def _not_compared(change: StagedChange, readings: Readings) -> tuple[str, ...]:
 # --- text -----------------------------------------------------------------------
 
 
-def render_impact(impact: Impact, *, show_all: bool) -> str:
+def render_impact(impact: StagedImpact, *, show_all: bool) -> str:
     """The list for a terminal: at most ``MAX_LINES`` lines unless ``show_all``."""
 
     notes = _notes(impact, show_all)
@@ -244,21 +297,27 @@ def render_impact(impact: Impact, *, show_all: bool) -> str:
             else _fitted(impact.items, MAX_LINES - len(rows) - len(notes))
         )
     else:
-        is_whole = not (impact.missing or impact.not_read or impact.not_compared)
-        where = "" if is_whole else "in the files RIP looked at, "
-        rows = [
-            (
-                f"Uses of the changed code: {where}nothing removed is still used, "
-                "and no call needs to change.",
-                "",
-            )
-        ]
+        rows = [(f"Uses of the changed code: {_all_clear(impact)}.", "")]
 
     if show_all and impact.others:
         rows += [("Changed inside only:", ""), ("", "")]
         rows += [row for item in impact.others for row in _block(item, len(item.places))]
 
     return "\n".join([*_in_columns(rows), *notes]) + "\n"
+
+
+def _all_clear(impact: StagedImpact) -> str:
+    """What an empty list means, never more than what was looked at."""
+
+    if impact.not_looked_for:
+        return f"not looked for, because {impact.not_looked_for}"
+
+    is_whole = not (
+        impact.missing or impact.not_read or impact.not_compared or impact.untracked
+    )
+    where = "" if is_whole else "in the files RIP looked at, "
+
+    return f"{where}nothing removed is still used, and no call needs to change"
 
 
 def _fitted(items: Sequence[ImpactItem], room: int) -> list[Row]:
@@ -324,7 +383,7 @@ def _block(item: ImpactItem, count: int) -> list[Row]:
         rows.append((f"      and {_count(more, 'more place')}", ""))
     if item.already_updated:
         rows.append(
-            (f"      Already updated in this commit: {_count(item.already_updated, 'place')}", "")
+            (f"      Also changed in this commit: {_count(item.already_updated, 'place')}", "")
         )
 
     return [*rows, ("", "")]
@@ -358,7 +417,7 @@ def _said(what: str) -> str:
     return _WITHOUT_NAME.sub(by_place, what)
 
 
-def _notes(impact: Impact, show_all: bool) -> list[str]:
+def _notes(impact: StagedImpact, show_all: bool) -> list[str]:
     """The lines below the list, the closing sentence included."""
 
     notes: list[str] = []
@@ -379,12 +438,7 @@ def _notes(impact: Impact, show_all: bool) -> list[str]:
                 f"({_lists(len(impact.tests), end='')})"
             )
         if impact.not_compared:
-            names = ", ".join(map(terminal_text, impact.not_compared[:_NAMED]))
-            more = len(impact.not_compared) - _NAMED
-            notes.append(
-                f"Changed files RIP could not compare: {names}"
-                + (f" and {more} more" if more > 0 else "")
-            )
+            notes.append(f"Changed files RIP could not compare: {_some(impact.not_compared)}")
         if unsure:
             files = len({item.path for item in impact.not_followed} | {*impact.partly_read})
             notes.append(
@@ -394,8 +448,22 @@ def _notes(impact: Impact, show_all: bool) -> list[str]:
 
     if not_looked_at := _not_looked_at(impact, show_all):
         notes.append(f"Not looked at: {', '.join(not_looked_at)}.")
+    if impact.changed_aliases:
+        names = _some(impact.changed_aliases)
+        notes.append(
+            f"Not checked: whether a change to import aliases broke an import ({names})"
+        )
 
-    return [*notes, MAY_BE_INCOMPLETE]
+    # There is no list to be incomplete if there was nothing to look for.
+    return notes if impact.not_looked_for == _NO_SOURCE else [*notes, MAY_BE_INCOMPLETE]
+
+
+def _some(paths: Sequence[str]) -> str:
+    """The first few of these paths, and how many more there are."""
+
+    more = len(paths) - _NAMED
+
+    return ", ".join(map(terminal_text, paths[:_NAMED])) + (f" and {more} more" if more > 0 else "")
 
 
 def _changed_inside(impact: Impact) -> str:
@@ -419,7 +487,10 @@ def _not_looked_at(impact: Impact, show_all: bool) -> list[str]:
     if impact.untracked:
         parts.append(_count(impact.untracked, "untracked file"))
     if unread:
-        parts.append(f"{_count(len(unread), 'file')} RIP could not read")
+        # With ``show_all`` they are listed by name.
+        pointer = f"; {_ALL} lists them" if len(unread) > _NAMED else ""
+        names = "" if show_all else f" ({_some(sorted(unread))}{pointer})"
+        parts.append(f"{_count(len(unread), 'file')} RIP could not read{names}")
     if impact.missing:
         parts.append(f"{_count(impact.missing, 'file')} for lack of time")
 
@@ -451,7 +522,7 @@ def _in_columns(rows: Iterable[Row]) -> list[str]:
 # --- JSON -------------------------------------------------------------------------
 
 
-def impact_data(impact: Impact) -> dict[str, object]:
+def impact_data(impact: StagedImpact) -> dict[str, object]:
     """The whole list as data, with nothing left out for its length."""
 
     return {
@@ -468,6 +539,8 @@ def impact_data(impact: Impact) -> dict[str, object]:
         "untracked": impact.untracked,
         "not_read": _safe(impact.not_read),
         "not_compared": _safe(impact.not_compared),
+        "not_looked_for": impact.not_looked_for,
+        "changed_aliases": _safe(impact.changed_aliases),
         "may_be_incomplete": MAY_BE_INCOMPLETE,
     }
 

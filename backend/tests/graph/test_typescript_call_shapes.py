@@ -64,8 +64,11 @@ def shapes(name: str, code: str, path: str = "b.tsx") -> list[CallShape | None]:
         ("Store.open", "Store.open(3)", CallShape(1)),
         # Also through a method that overrides it.
         ("Below.go", "function f(s: Store) { s.go(3) }", CallShape(1)),
-        # An element gives an object, and a template its pieces.
-        ("run", "const x = <a.run a={1} />", None),
+        # An element gives one object, and a template its pieces.
+        ("run", "const x = <a.run a={1} />", CallShape(1, is_element=True)),
+        ("run", "<a.run>x</a.run>", CallShape(1, is_element=True)),
+        ("run", "<a.run {...x} />", CallShape(1, is_element=True)),
+        ("run", "[<a.run />, <a.run b />]", CallShape(1, is_element=True)),
         ("run", "run`a${1}`", None),
         # Two calls on one line.
         ("run", "run(1); run(2)", CallShape(1)),
@@ -73,6 +76,7 @@ def shapes(name: str, code: str, path: str = "b.tsx") -> list[CallShape | None]:
         ("run", "run(1); run(1, 2); run(1)", None),
         ("run", "run(run(1), 2)", None),
         ("run", "run(1); <a.run />", None),
+        ("run", "run({}); <a.run />", None),
         ("run", "run(1); run(...x)", None),
     ],
 )
@@ -289,18 +293,67 @@ def test_a_constructor() -> None:
     ]
 
 
-def test_an_element_is_always_listed() -> None:
+@pytest.mark.parametrize(
+    ("old", "new", "calls", "elements"),
+    [
+        # Props for the first time, or no more.
+        ("", "props: Props", [3], []),
+        ("", "props?: Props", [], []),
+        ("", "{ a, b }: Props", [3], []),
+        ("props: Props", "", [3], []),
+        # Another name, or taken apart.
+        ("props: Props", "{ a, b }: Props", [], []),
+        ("props: Props", "{ a, b }: Other", [3], []),
+        ("props: Props", "options: Other", [3], []),
+        ("props: Props, ref?: Ref", "props: Props", [], []),
+        # An element never gives more than the props.
+        ("props: Props", "props: Props, more: More", [3], [2]),
+    ],
+)
+def test_an_element_always_gives_one_object(
+    old: str,
+    new: str,
+    calls: list[int],
+    elements: list[int],
+) -> None:
     impact = impact_of(
         {
-            "src/a.tsx": FUNCTION.format("a: A, b?: B"),
-            "src/b.tsx": 'import * as a from "./a"\nconst x = <a.run />\n',
+            "src/a.tsx": FUNCTION.format(old),
+            "src/b.tsx": 'import * as a from "./a"\n'
+            "const x = <a.run />\n"
+            f"a.run({'x' if old else ''})\n",
         },
-        {"src/a.tsx": FUNCTION.format("a: A")},
+        {"src/a.tsx": FUNCTION.format(new)},
     )
 
-    assert shown(impact.items) == [
-        ("run", 'no longer takes "b"', ["src/b.tsx:2"]),
-    ]
+    assert [line for _, _, lines in listed(impact) for line in lines] == sorted(
+        [*calls, *elements],
+    )
+
+
+def test_a_component_that_is_removed() -> None:
+    before = {
+        "src/a.tsx": FUNCTION.format("") + "export const other = 1\n",
+        "src/b.tsx": 'import * as a from "./a"\nconst x = <a.run />\n',
+    }
+
+    impact = impact_of(before, {"src/a.tsx": "export const other = 1\n"})
+
+    assert shown(impact.items) == [("run", "was removed", ["src/b.tsx:2"])]
+
+
+def test_an_element_of_an_overloaded_component_can_not_be_told() -> None:
+    first = "export function run(a: A): void\n"
+    second = "export function run(a: A, b: B): void\n"
+    impact = impact_of(
+        {
+            "src/a.tsx": first + second + FUNCTION.format("a: any"),
+            "src/b.tsx": 'import * as a from "./a"\nconst x = <a.run />\n',
+        },
+        {"src/a.tsx": first + FUNCTION.format("a: any")},
+    )
+
+    assert [lines for _, _, lines in listed(impact)] == [[2]]
 
 
 def test_a_method_above_that_did_not_change() -> None:

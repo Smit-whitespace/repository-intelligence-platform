@@ -23,7 +23,9 @@ though a call may break:
   and a new name when one of the two types isn't stated;
 - a class without a constructor of its own that extends another class
   now;
-- the methods of interfaces and object types, which are no definitions.
+- the methods of interfaces and object types, which are no definitions;
+- the props that a React component takes: ``<Component />`` always gives
+  one object, so a new required prop is not told. The compiler reports it.
 """
 
 from collections.abc import Iterator
@@ -86,9 +88,17 @@ class _Changed:
             return use not in self.closed
 
         if self.is_by_place:
+            if self.is_unsure:
+                return False
+
+            if use.call is not None and use.call.is_element:
+                # Its props are there with and without a parameter.
+                return not any(
+                    item.required for item in self.new[-1].parameters[1:]
+                )
+
             return (
-                not self.is_unsure
-                and written_for.other_types == self.new[-1].other_types
+                written_for.other_types == self.new[-1].other_types
                 and call_fits_by_place(
                     use.call,
                     written_for.parameters,

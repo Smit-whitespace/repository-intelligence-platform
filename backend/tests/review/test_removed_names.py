@@ -940,6 +940,130 @@ def test_an_import_from_a_file_with_an_import_star(
     assert impact_files(repo) == expected
 
 
+@pytest.mark.parametrize(
+    "importer",
+    ["from app.front import count\n\ncount(1)\n", "from app.front import *\n\ncount(1)\n"],
+)
+@pytest.mark.parametrize(
+    ("more", "is_lost"),
+    [
+        ("def __getattr__(name): ...\n", False),
+        ("def _getattr(name): ...\n", True),
+        ("globals()['count'] = 1\n", False),
+        ("globals()['other'] = 1\n", True),
+        ("for name in NAMES:\n    globals()[name] = 1\n", False),
+        ("from numpy import *\n", False),
+        ("from numpy import array\n", True),
+        ("from app.words import *\n", True),
+        ("from app.inner import *\n", False),
+    ],
+)
+def test_a_file_between_that_may_still_have_the_name(
+    repo: Path, stage: Stage, edit: Edit, importer: str, more: str, is_lost: bool
+) -> None:
+    files = {
+        "app/front.py": f"from app.tokens import *\n{more}",
+        "app/words.py": "x = 1\n",
+        "app/inner.py": "from numpy import *\n",
+        SERVICE: importer,
+    }
+    stage(PYTHON | files)
+
+    report = edit({TOKENS: KEPT})
+
+    expected = {SERVICE} if is_lost else set()
+    assert {item[0] for item in found(report)} == expected
+    assert impact_files(repo) == expected
+
+
+@pytest.mark.parametrize(
+    ("child", "more", "is_lost"),
+    [
+        ("count.py", "", False),
+        ("count/__init__.py", "", False),
+        ("count/a.py", "", False),
+        ("counts.py", "", True),
+        ("a.py", "from numpy import *\n", False),
+        ("a.py", "from .a import *\n", True),
+        ("a.py", "def __getattr__(name): ...\n", False),
+    ],
+)
+def test_a_package_between_that_has_a_file_of_the_name(
+    repo: Path, stage: Stage, edit: Edit, child: str, more: str, is_lost: bool
+) -> None:
+    files = {
+        "app/front/__init__.py": f"from app.tokens import *\n{more}",
+        f"app/front/{child}": "x = 1\n",
+        SERVICE: "from app.front import count\n\ncount\n",
+    }
+    stage(PYTHON | files)
+
+    report = edit({TOKENS: KEPT})
+
+    expected = {SERVICE} if is_lost else set()
+    assert {item[0] for item in found(report)} == expected
+    assert impact_files(repo) == expected
+
+
+@pytest.mark.parametrize(
+    ("more", "is_lost"),
+    [
+        ("from numpy import *\n", False),
+        ("globals()['count'] = 1\n", False),
+        ("globals()['other'] = 1\n", True),
+        ("from app.gone import *\n", True),
+    ],
+)
+def test_an_importer_with_a_star_that_may_still_have_the_name(
+    repo: Path, stage: Stage, edit: Edit, more: str, is_lost: bool
+) -> None:
+    text = f"from app.tokens import *\n{more}\ncount(1)\n"
+    stage(PYTHON | {SERVICE: text, "app/gone.py": "x = 1\n"})
+
+    report = edit({TOKENS: KEPT, "app/gone.py": None})
+
+    assert any("count" in item[2] for item in found(report)) == is_lost
+    assert impact_files(repo) == ({SERVICE} if is_lost else set())
+
+
+@pytest.mark.parametrize("new", [None, ""])
+def test_a_package_that_no_longer_passes_a_name_on(
+    stage: Stage, edit: Edit, new: str | None
+) -> None:
+    """The file behind it still has the name, which helps nobody."""
+
+    init = "app/front/__init__.py"
+    files = {
+        init: "from app.tokens import count\n",
+        "app/front/a.py": "x = 1\n",
+        SERVICE: "from app.front import count\n",
+    }
+    stage(PYTHON | files)
+
+    assert found(edit({init: new})) == [(SERVICE, 1, uses("count", init))]
+
+
+def test_an_import_from_the_file_itself_beside_one_that_may_have_it(
+    repo: Path, stage: Stage, edit: Edit
+) -> None:
+    front = "from app.tokens import *\nfrom numpy import *\n"
+    text = "from app.front import count\nfrom app.tokens import count\n"
+    stage(PYTHON | {"app/front.py": front, SERVICE: text})
+
+    assert found(edit({TOKENS: KEPT})) == [(SERVICE, 2, uses("count", TOKENS))]
+    assert impact_files(repo) == {SERVICE}
+
+
+def test_a_use_through_the_module_beside_an_unknown_star(
+    repo: Path, stage: Stage, edit: Edit
+) -> None:
+    text = "from app import tokens\nfrom app.tokens import *\nfrom numpy import *\n\ntokens.count(1)\n"
+    stage(PYTHON | {SERVICE: text})
+
+    assert found(edit({TOKENS: KEPT})) == [(SERVICE, 5, uses("count", TOKENS))]
+    assert impact_files(repo) == {SERVICE}
+
+
 def test_a_star_import_brings_only_what_the_file_offers(stage: Stage, edit: Edit) -> None:
     old = "__all__ = ['keep']\n" + PYTHON[TOKENS] + "def _own(): ...\n"
     stage(PYTHON | {TOKENS: old, SERVICE: "from app.tokens import *\n\ncount\n_own\n"})

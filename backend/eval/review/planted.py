@@ -726,6 +726,42 @@ PLANTED: tuple[PlantedCase, ...] = (
         {"RIP-G1"},
         prior=_PY_USED,
     ),
+    PlantedCase(
+        "g1-typescript-umd-clean",
+        {
+            "web/lib/prices.ts": _py(
+                "(function (global, factory) {",
+                "  typeof exports === 'object' ? factory(exports) : factory(global.lib = {});",
+                "})(this, function (exports) {",
+                "  exports.price = 1;",
+                "});",
+            )
+        },
+        set(),
+        prior=_TS_USED,
+        resembles="RIP-G1",
+    ),
+    PlantedCase(
+        "g1-python-file-between-clean",
+        {"shop/prices.py": _PY_TAX},
+        set(),
+        prior=_PY_USED
+        | {
+            "shop/front.py": _py("from shop.prices import *", "", "def __getattr__(name):", "    ..."),
+            "shop/cart.py": _py("from shop.front import price"),
+        },
+        resembles="RIP-G1",
+    ),
+    PlantedCase(
+        "g1-python-file-between",
+        {"shop/prices.py": _PY_TAX},
+        {"RIP-G1"},
+        prior=_PY_USED
+        | {
+            "shop/front.py": _py("from shop.prices import *"),
+            "shop/cart.py": _py("from shop.front import price"),
+        },
+    ),
     # --- git behaviour
     PlantedCase(
         "pathspec-commit",

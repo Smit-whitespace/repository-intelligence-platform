@@ -14,7 +14,7 @@ from app.graph.impact_typescript import TypeScriptFacts
 from app.graph.python_terms import PythonFile
 from app.graph.resolver import ImportEdge, NotFollowed, Resolver
 from app.graph.snapshot import LANGUAGES, Readings, build_snapshot
-from app.graph.syntax import FileSyntax, Unreadable
+from app.graph.syntax import FileSyntax, ImportRef, Unreadable
 from app.graph.typescript_paths import ENDINGS
 from app.graph.typescript_reader import ParserUnavailable, read_typescript
 from app.graph.uses import DefinitionKey, Reading, Use
@@ -373,6 +373,19 @@ class Edges:
             item.target
             for item in self.of(edge.path)
             if (item.line, item.name) == (edge.line, edge.name)
+        }
+
+    def follow(
+        self,
+        path: str,
+        ref: ImportRef,
+    ) -> set[str]:
+        """All files that one import of a file leads to here."""
+
+        return {
+            item.target
+            for item in self.of(path)
+            if (item.line, item.name) == (ref.line, ref.name)
         }
 
     def _syntax(

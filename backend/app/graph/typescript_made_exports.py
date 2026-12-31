@@ -16,10 +16,13 @@ from typing import TYPE_CHECKING
 
 from app.graph.typescript_nodes import (
     FUNCTIONS,
+    WRAPPERS,
+    fixed_string,
     parts_of,
     reference_path,
     split_pattern,
     text_of,
+    unwrapped,
 )
 
 if TYPE_CHECKING:
@@ -31,11 +34,6 @@ _HINT = re.compile(rb"\bexports\b|\bexport\s*=")
 _MEMBERS = frozenset({"member_expression", "subscript_expression"})
 _NAMING_IMPORTS = frozenset(
     {"import_clause", "namespace_import", "import_specifier"},
-)
-# With the exports first, these give them more.
-_FILLING = frozenset(
-    ("Object", name)
-    for name in ("assign", "defineProperties", "defineProperty")
 )
 
 
@@ -169,7 +167,11 @@ def _declared(
 def _filled(
     node: "Node",
 ) -> str | None:
-    """``exports`` or ``module`` if the node puts something in the exports."""
+    """The first word of what can put something in the exports.
+
+    That is an assignment, any call that is handed them, or a ``define``
+    that asks for them by name.
+    """
 
     if node.type == "assignment_expression":
         target = node.child_by_field_name("left")
@@ -182,17 +184,25 @@ def _filled(
     function = node.child_by_field_name("function")
     arguments = node.child_by_field_name("arguments")
 
-    if (
-        function is None
-        or arguments is None
-        or function.type != "member_expression"
-        or reference_path(function) not in _FILLING
-    ):
+    if function is None or arguments is None:
         return None
 
-    parts = parts_of(arguments)
+    is_define = function.type == "identifier" and text_of(function) == "define"
 
-    return _exports_in(parts[0]) if parts else None
+    for part in parts_of(arguments):
+        name = _exports_in(part)
+
+        if name is not None:
+            return name
+
+        if (
+            is_define
+            and part.type == "array"
+            and any(fixed_string(item) == "exports" for item in parts_of(part))
+        ):
+            return "define"
+
+    return None
 
 
 def _exports_in(
@@ -200,7 +210,7 @@ def _exports_in(
 ) -> str | None:
     """The first name of ``exports`` or ``module.exports``, else None."""
 
-    if node.type not in {"identifier", "member_expression"}:
+    if node.type != "identifier" and node.type not in _MEMBERS | WRAPPERS:
         return None
 
     path = reference_path(node)
@@ -216,6 +226,8 @@ def _root_of(
     current: Node | None = node
 
     while current is not None:
+        # ``(exports as any).a``
+        current = unwrapped(current)
         name = _exports_in(current)
 
         if name is not None:

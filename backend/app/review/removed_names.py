@@ -344,7 +344,15 @@ class _Check:
 
         old = {item.at: replace(item.old, path=item.at) for item in lost}
         before = _by_file(self._index.follow(importers, old).edges)
+        problems = self._index.alias_problems
         now = _by_file(self._index.follow(importers).edges)
+        problems += self._index.alias_problems
+
+        if problems and any(
+            self._may_be_an_alias(path, lost, before.get(path, {})) for path in importers
+        ):
+            self._not_read.extend(problems)
+
         broken = [
             _Broken(path, item, line, name)
             for path in importers
@@ -362,6 +370,31 @@ class _Check:
         return sorted(
             map(_finding, by_place.values()),
             key=lambda item: (item.path, item.line or 0, item.message),
+        )
+
+    def _may_be_an_alias(
+        self, path: str, lost: list[_Lost], before: "Mapping[Place, set[str]]"
+    ) -> bool:
+        """Whether an import that led nowhere may mean what was removed.
+
+        Only the configuration of TypeScript can tell, and it has a problem.
+        """
+
+        from app.graph.module_names import module_name
+
+        syntax = self._index.syntax(path)
+
+        if syntax is None or syntax.language != "typescript":
+            return False
+
+        return any(
+            ref.name in item.shown
+            or (item.is_gone and ref.module.rpartition("/")[2] == module_name(item.path))
+            for ref in syntax.imports
+            if not ref.module.startswith(".")
+            and (ref.line, ref.end_line, ref.name) not in before
+            for item in lost
+            if item.old.language == "typescript"
         )
 
     def _without_guarded(

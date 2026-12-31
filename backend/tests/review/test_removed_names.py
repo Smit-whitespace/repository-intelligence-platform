@@ -724,6 +724,40 @@ def test_a_changed_file_with_a_nul_byte_is_named(stage: Stage, edit: Edit) -> No
     assert [i.path for i in edit({TOKENS: KEPT + "# \0\n"}).names_not_compared] == [TOKENS]
 
 
+CONFIG = "web/tsconfig.json"
+
+
+@pytest.mark.parametrize("change", [{LIB: TS_KEPT}, {LIB: None}])
+def test_an_unreadable_configuration_is_named(
+    stage: Stage, edit: Edit, change: dict[str, str | None]
+) -> None:
+    """Without it nobody can say where ``@/lib/tokens`` leads."""
+
+    stage(TYPESCRIPT | {CONFIG: "{ broken"})
+
+    report = edit(change)
+
+    assert found(report) == []
+    assert [item.path for item in report.names_not_compared] == [CONFIG]
+    assert CONFIG in render_text(report)
+
+
+@pytest.mark.parametrize(
+    "importer",
+    [
+        'import { count } from "../lib/tokens";\n',
+        'import { other } from "@/lib/tokens";\nconst count = 1;\n',
+        "const count = 1;\n",
+    ],
+)
+def test_an_unreadable_configuration_that_does_not_matter(
+    stage: Stage, edit: Edit, importer: str
+) -> None:
+    stage(TYPESCRIPT | {CONFIG: "{ broken", PANEL: importer})
+
+    assert edit({LIB: TS_KEPT}).names_not_compared == ()
+
+
 def _modules(repo: Path, *, returncode: int = 0) -> set[str]:
     """What a fresh process loads for the real command."""
 

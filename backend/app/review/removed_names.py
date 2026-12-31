@@ -32,6 +32,7 @@ from app.review.source_files import SourceFiles, Sources, is_source
 
 if TYPE_CHECKING:
     from app.graph.edges import ImportEdge, NotFollowed
+    from app.graph.python_lost_uses import Taken
     from app.graph.python_terms import PythonFile
     from app.graph.syntax import FileSyntax
 
@@ -65,19 +66,29 @@ _NAME = r"(?:type\s++(?!as\b))?[\w$]++(?:\s++as\s++[\w$]++)?"
 _LISTS = re.compile(rf"\s++({_NAME})(?:\s*+,\s*+(?:{_NAME})?)*+\s*+(?:$|[)}}\\]|\#|//)")
 """A line of the names between ( ) or { } in an import or an export."""
 
-_STATEMENTS = frozenset(
-    {"pass", "break", "continue", "return", "raise", "yield", "else", "try", "finally", "debugger"}
+_TAKEN_APART = re.compile(
+    r"\s++(?:\.\.\.)?+[\w$]++(?:\s*+:\s*+[\w$]++)?+\s*+(?:=(?![=>])[^;]*+$|,|$|//)"
+)
+"""A line of ``export const { a = 1, b: c, ...d } = …`` in TypeScript."""
+
+_PYTHON_WORDS = frozenset(
+    {"pass", "break", "continue", "return", "raise", "yield", "else", "try", "finally"}
+)
+_TYPESCRIPT_WORDS = frozenset(
+    {"break", "continue", "return", "yield", "else", "try", "finally", "debugger"}
 )
 
 
-def _may_remove(line: str) -> bool:
+def _may_remove(line: str, *, is_python: bool) -> bool:
     """Whether a removed line may have been a definition or an import."""
 
     if _DEFINES.match(line):
         return True
 
-    listed = _LISTS.match(line)
-    return listed is not None and listed[1] not in _STATEMENTS
+    if listed := _LISTS.match(line):
+        return listed[1] not in (_PYTHON_WORDS if is_python else _TYPESCRIPT_WORDS)
+
+    return not is_python and _TAKEN_APART.match(line) is not None
 
 
 @dataclass(frozen=True)
@@ -119,7 +130,8 @@ def _may_lose_names(staged: list[StagedPath], files: list[FileDiff]) -> list[str
         if file.is_binary
         or is_source(file.path)
         and any(
-            line.side == "removed" and _may_remove(line.text)
+            line.side == "removed"
+            and _may_remove(line.text, is_python=file.path.endswith(".py"))
             for hunk in file.hunks
             for line in hunk.lines
         )
@@ -415,16 +427,23 @@ class _Check:
     ) -> "list[_Broken]":
         """Uses such as ``tokens.count`` after ``from app import tokens``.
 
-        And what an ``import *`` brought. It takes a second reading of the files,
-        one that knows which variable a name means, so few are looked at.
+        And what an ``import *`` brought, here or in the file that an import names.
+        It takes a second reading of the files, one that knows which variable a
+        name means, so few are looked at.
         """
 
-        files = {item.at: item for item in lost if item.old.language == "python" and item.new}
+        names = {
+            item.at: found
+            for item in lost
+            if item.old.language == "python" and (found := self._lost_in_place(item))
+        }
+        files = {item.at: item for item in lost if item.at in names}
+        taken = self._taken(importers, before, names)
         users = [
             path
             for path in importers
             if (syntax := self._index.syntax(path))
-            and _may_use(syntax, files.values(), before.get(path, {}))
+            and (path in taken or _may_use(syntax, names, before.get(path, {})))
         ]
 
         if not users:
@@ -434,21 +453,80 @@ class _Check:
 
         texts = _PythonFiles(self._index, {at: head.text(item.path) for at, item in files.items()})
         first = {*users, *files}
+        paths = self._index.paths
 
         def look(read: "Callable[[str], FileSyntax | None]") -> list[_Broken]:
-            was = Version(self._index.paths, partial(texts.before, read), first)
-            now = Version(self._index.paths, partial(texts.now, read), first)
+            was = Version(paths | files.keys(), partial(texts.before, read), first)
+            now = Version(paths, partial(texts.now, read), first)
             return [
                 _Broken(path, item, line, name)
                 for path in users
                 if (file := texts.now(read, path))
                 for at, item in files.items()
                 for line, name in lost_uses(
-                    file, LostNames(at, item.shown.keys(), item.passed_on), was, now
+                    file,
+                    LostNames(at, names[at], item.passed_on),
+                    was,
+                    now,
+                    taken.get(path, ()),
                 )
             ]
 
         return self._index.settled(look)
+
+    def _lost_in_place(self, item: _Lost) -> set[str]:
+        """The lost names of a module that can still be imported.
+
+        A file that is gone can be a folder now. A name of a file in it is no loss.
+        """
+
+        from app.graph.module_names import is_folder_left
+
+        if not item.is_gone:
+            return set(item.shown)
+
+        if not is_folder_left(item.at, self._index.paths):
+            return set()
+
+        folder = item.at.removesuffix("__init__.py").removesuffix(".py").rstrip("/")
+        return {
+            name
+            for name in item.shown
+            if not any(
+                path == f"{folder}/{name}.py" or path.startswith(f"{folder}/{name}/")
+                for path in self._index.paths
+            )
+        }
+
+    def _taken(
+        self,
+        importers: list[str],
+        before: "Mapping[str, Mapping[Place, set[str]]]",
+        lost: Mapping[str, set[str]],
+    ) -> "dict[str, list[Taken]]":
+        """The imports of a lost name from a file that has an ``import *``."""
+
+        from app.graph.python_lost_uses import Taken
+
+        names = {name for found in lost.values() for name in found}
+        found = [
+            (path, Taken(line, name, target))
+            for path in importers
+            for (line, _, name), targets in before.get(path, {}).items()
+            if name in names
+            for target in sorted(targets)
+            if target.endswith(".py") and target not in lost
+        ]
+        self._index.load({item.target for _, item in found} & self._index.paths)
+        taken: dict[str, list[Taken]] = {}
+
+        for path, item in found:
+            syntax = self._index.syntax(item.target)
+
+            if syntax and any(ref.name == "*" for ref in syntax.imports):
+                taken.setdefault(path, []).append(item)
+
+        return taken
 
     def _may_be_an_alias(
         self, path: str, lost: list[_Lost], before: "Mapping[Place, set[str]]"
@@ -560,7 +638,7 @@ class _PythonFiles:
 
 
 def _may_use(
-    syntax: "FileSyntax", lost: "Collection[_Lost]", before: "Mapping[Place, set[str]]"
+    syntax: "FileSyntax", lost: Mapping[str, set[str]], before: "Mapping[Place, set[str]]"
 ) -> bool:
     """Whether a file may use a lost name that none of its imports says."""
 
@@ -571,7 +649,7 @@ def _may_use(
         return True
 
     reached = {target for targets in before.values() for target in targets}
-    names = {name for item in lost if item.at in reached for name in item.shown}
+    names = {name for at in reached & lost.keys() for name in lost[at]}
     return any(not names.isdisjoint(use.split(".")[1:]) for use, _ in syntax.module_uses)
 
 

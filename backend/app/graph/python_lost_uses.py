@@ -6,6 +6,7 @@ after ``from app.tokens import *``. It joins the same readings as
 hook has no time to read a whole project. Standard library only.
 """
 
+import builtins
 from collections.abc import Callable, Collection, Iterator, Mapping
 from dataclasses import dataclass
 
@@ -23,6 +24,15 @@ class LostNames:
     names: Collection[str]
     # Those of them that it had from another file.
     passed_on: Collection[str]
+
+
+@dataclass(frozen=True)
+class Taken:
+    """``from target import name``, with the file it leads to at first."""
+
+    line: int
+    name: str
+    target: str
 
 
 class _Files(Mapping[str, PythonFile]):
@@ -70,6 +80,7 @@ class Version:
     ) -> None:
         files = _Files(read, first)
 
+        self.files = files
         self.names = Names(
             files,
             Resolver(
@@ -84,10 +95,25 @@ def lost_uses(
     lost: LostNames,
     before: Version,
     now: Version,
+    taken: Collection[Taken] = (),
 ) -> set[tuple[int, str]]:
-    """The line and the name of each place in ``file`` that fails now."""
+    """The line and the name of each place in ``file`` that fails now.
 
-    found: set[tuple[int, str]] = set()
+    ``taken`` are its imports from files that may only pass the name on.
+    """
+
+    found = {
+        (item.line, item.name)
+        for item in taken
+        if item.name in lost.names
+        and _is_only_passed_on(item, now)
+        and _was_starred(
+            Unbound(item.target, item.name),
+            lost,
+            before.names,
+            now.names,
+        )
+    }
 
     for site in file.sites:
         for term in _with_owners(site.term):
@@ -106,6 +132,17 @@ def lost_uses(
                 continue
 
     return found
+
+
+def _is_only_passed_on(
+    item: Taken,
+    now: Version,
+) -> bool:
+    """Whether the file has no such name of its own."""
+
+    file = now.files.get(item.target)
+
+    return file is not None and item.name not in file.names
 
 
 def _with_owners(
@@ -136,7 +173,23 @@ def _is_lost(
             and now.meaning(term) == UNKNOWN
         )
 
-    # One that an ``import *`` brought, and no other brings now.
+    # Without the ``import *``, Python takes its own ``max`` again.
+    return not hasattr(builtins, term.name) and _was_starred(
+        term,
+        lost,
+        before,
+        now,
+    )
+
+
+def _was_starred(
+    term: Unbound,
+    lost: LostNames,
+    before: Names,
+    now: Names,
+) -> bool:
+    """Whether an ``import *`` brought it from there, and none does now."""
+
     if not before.is_starred(term) or now.is_starred(term):
         return False
 

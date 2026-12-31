@@ -388,6 +388,44 @@ def test_a_module_that_became_a_folder(repo: Path, stage: Stage, edit: Edit) -> 
     assert impact_files(repo) == {"app/lost.py", SERVICE}
 
 
+@pytest.mark.parametrize(
+    "importer",
+    [
+        "from app import tokens\n\ntokens.count(1)\n",
+        "import app.tokens\n\napp.tokens.count(1)\n",
+        "import app.tokens as t\n\nt.count(1)\n",
+        "try:\n    from app import tokens\nexcept ImportError:\n    pass\ntokens.count(1)\n",
+    ],
+)
+@pytest.mark.parametrize("left", ["app/tokens/words.py", "app/tokens/words.json"])
+def test_a_use_of_a_module_that_became_a_folder(
+    stage: Stage, edit: Edit, importer: str, left: str
+) -> None:
+    stage(PYTHON | {SERVICE: importer})
+
+    report = edit({TOKENS: None, left: "1\n"})
+
+    line = importer.count("\n")
+    assert found(report) == [(SERVICE, line, uses("count", TOKENS))]
+
+
+@pytest.mark.parametrize("left", ["app/tokens/count.py", "app/tokens/count/a.py"])
+def test_a_use_of_a_module_whose_name_is_a_file_now(
+    stage: Stage, edit: Edit, left: str
+) -> None:
+    stage(PYTHON | {SERVICE: "from app import tokens\n\ntokens.count(1)\n"})
+
+    assert found(edit({TOKENS: None, left: "x = 1\n"})) == []
+
+
+def test_a_use_of_a_package_without_its_init_file(stage: Stage, edit: Edit) -> None:
+    init = "app/__init__.py"
+    text = "import app\n\napp.count(1)\napp.tokens\n"
+    stage(PYTHON | {init: "def count(): ...\n", SERVICE: "", "use.py": text})
+
+    assert found(edit({init: None})) == [("use.py", 3, uses("count", init))]
+
+
 def test_guards_around_a_module_that_became_a_folder(stage: Stage, edit: Edit) -> None:
     text = "try:\n    from app.tokens import count\nexcept {}:\n    pass\n"
     files = {"app/a.py": text.format("ImportError"), "app/b.py": text.format("ModuleNotFoundError")}
@@ -666,17 +704,53 @@ def test_several_names_on_a_line_of_an_export_list(stage: Stage, edit: Edit, lin
     ["    return count", "    pass", "    count(x)", "        raise", "    count.x = 1", "", "    }"],
 )
 def test_ordinary_lines_do_not_start_the_check(line: str) -> None:
-    assert not removed_names._may_remove(line)
+    assert not removed_names._may_remove(line, is_python=True)
+
+
+@pytest.mark.parametrize(
+    "line", ["  return count;", "  break", "  count(x);", "  x = 1;", "  a.b = c,", "  }", "  a => b,"]
+)
+def test_ordinary_typescript_lines_do_not_start_the_check(line: str) -> None:
+    assert not removed_names._may_remove(line, is_python=False)
+
+
+@pytest.mark.parametrize("name", ["pass", "raise"])
+def test_a_typescript_name_that_is_a_word_of_python(stage: Stage, edit: Edit, name: str) -> None:
+    stage(
+        TYPESCRIPT
+        | {
+            "web/lib/other.ts": f"export const {name} = 1;\nexport const other = 1;\n",
+            LIB: f'export {{\n  {name},\n  other,\n}} from "./other";\n',
+            PANEL: f'import {{ {name} }} from "../lib/tokens";\n',
+        }
+    )
+
+    report = edit({LIB: 'export {\n  other,\n} from "./other";\n'})
+
+    assert found(report) == [(PANEL, 1, uses(name, LIB))]
+
+
+@pytest.mark.parametrize(
+    "line", ["  count = 1,", "  a: count,", "  a: count = 1,", "  count", "  ...count", "  a: count"]
+)
+def test_a_line_of_a_taken_apart_export(stage: Stage, edit: Edit, line: str) -> None:
+    stage(TYPESCRIPT | {LIB: f"export const {{\n  other,\n{line}\n}} = make();\n"})
+
+    report = edit({LIB: "export const {\n  other,\n} = make();\n"})
+
+    assert found(report) == [(PANEL, 1, uses("count", LIB))]
 
 
 @pytest.mark.parametrize("size", [100_000])
 def test_a_line_made_to_be_slow_is_looked_at_quickly(size: int) -> None:
-    units = (" ", "a", "a ", "a,", "a as ", ",", " ,", "(", "[*", "=", "==", ".", "a.", "#", "\t")
+    units = (" ", "a", "a ", "a,", "a as ", ",", " ,", "(", "[*", "...", "a:", ";", "=", "==", ".", "a.", "#", "\t")
     starts = ("", " x", "x", "    type ", "(", "} ", "[")
     started = time.perf_counter()
 
     for start, unit, end in itertools.product(starts, units, ("", "!", "as", ",")):
-        removed_names._may_remove(start + unit * (size // len(unit)) + end)
+        text = start + unit * (size // len(unit)) + end
+        removed_names._may_remove(text, is_python=True)
+        removed_names._may_remove(text, is_python=False)
 
     assert time.perf_counter() - started < 10
 
@@ -687,7 +761,9 @@ def test_only_source_files_start_the_check(
     stage(PYTHON | {"notes.md": "count = 1\n"})
     looked_at: list[str] = []
     monkeypatch.setattr(
-        removed_names, "_may_remove", lambda line: bool(looked_at.append(line))
+        removed_names,
+        "_may_remove",
+        lambda line, **_: bool(looked_at.append(line)),
     )
 
     edit({"notes.md": ""})
@@ -816,6 +892,52 @@ def test_a_star_import_that_still_works(
 
     assert found(edit({TOKENS: KEPT})) == []
     assert impact_files(repo) == set()
+
+
+def test_a_star_import_of_a_name_that_python_has_too(stage: Stage, edit: Edit) -> None:
+    """Without it, ``max`` is Python's own again."""
+
+    old = "def max(): ...\ndef keep(): ...\n"
+    stage(
+        PYTHON
+        | {
+            TOKENS: old,
+            SERVICE: "from app.tokens import *\n\nmax()\n",
+            "app/a.py": "from app import tokens\n\ntokens.max()\n",
+            "app/b.py": "from app.tokens import max\n",
+        }
+    )
+
+    assert [item[0] for item in found(edit({TOKENS: "def keep(): ...\n"}))] == [
+        "app/a.py",
+        "app/b.py",
+    ]
+
+
+@pytest.mark.parametrize(
+    ("front", "expected"),
+    [
+        ("from app.tokens import *\n", {SERVICE}),
+        ("from app.tokens import *\nfrom app.other import *\n", set()),
+        ("from app.tokens import *\ncount = 1\n", set()),
+        ("count = 1\nfrom app.tokens import *\n", set()),
+        ("from app.other import *\n", set()),
+    ],
+)
+def test_an_import_from_a_file_with_an_import_star(
+    repo: Path, stage: Stage, edit: Edit, front: str, expected: set[str]
+) -> None:
+    files = {
+        "app/front.py": front,
+        "app/other.py": PYTHON[TOKENS],
+        SERVICE: "from app.front import count\n\ncount(1)\n",
+    }
+    stage(PYTHON | files)
+
+    report = edit({TOKENS: KEPT})
+
+    assert {item[0] for item in found(report)} == expected
+    assert impact_files(repo) == expected
 
 
 def test_a_star_import_brings_only_what_the_file_offers(stage: Stage, edit: Edit) -> None:

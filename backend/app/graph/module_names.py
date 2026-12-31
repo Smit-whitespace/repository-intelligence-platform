@@ -45,11 +45,11 @@ def is_module_gone(
     ``before`` and ``now`` are the files it leads to, ``paths`` all files.
     """
 
+    if name in {None, module_name(path)} and is_folder_left(path, paths):
+        return False
+
     if not now:
-        return name not in {None, module_name(path)} or not is_folder_left(
-            path,
-            paths,
-        )
+        return True
 
     # Reached through another file, or the module is elsewhere now.
     return not set(now) <= set(before) and not any(

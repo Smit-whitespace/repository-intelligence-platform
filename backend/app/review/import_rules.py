@@ -683,6 +683,11 @@ class SourceFiles:
 
         return self._known_aliases[key]
 
+    def alias_names(self, path: str) -> set[str]:
+        """The names that the TypeScript configuration gives to this very file."""
+
+        return self._aliases(self.paths | {path}).whole_names(path)
+
     def _load_asked(self) -> None:
         asked, self._asked = self._asked, set()
         self.load(asked)

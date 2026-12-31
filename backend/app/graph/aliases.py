@@ -82,6 +82,9 @@ class _PathMap:
 
         return self._known[module]
 
+    def whole_names(self) -> list[str]:
+        return [name for name in self._places if "*" not in name]
+
     def _look_up(
         self,
         module: str,
@@ -251,6 +254,25 @@ class Aliases:
         """
 
         return self._find(importing, module)[1]
+
+    def whole_names(
+        self,
+        target: str,
+    ) -> set[str]:
+        """The aliases without a star that lead to a file, in any project."""
+
+        stem = target.rpartition(".")[0]
+        meant = {target, stem, stem.removesuffix("/index")}
+
+        return {
+            name
+            for path_map in {item.paths for item in self._projects.values()}
+            if path_map is not None
+            for name in path_map.whole_names()
+            if any(
+                path.rstrip("/") in meant for path in path_map.alias(name) or ()
+            )
+        }
 
     def _find(
         self,

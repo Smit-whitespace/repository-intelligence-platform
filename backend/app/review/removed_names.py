@@ -44,7 +44,7 @@ FEW_FILES = 50
 """With more, a name that was only passed on is looked for beside its module."""
 
 _NAMES_SHOWN = 3
-_TOO_MANY = NotRun(CHECK_NAME, "too many files mention them")
+_TOO_MANY = NotRun(CHECK_NAME, f"more than {MAX_FILES} files mention a removed name")
 _NO_PARSER = NotRun(f"{CHECK_NAME} in TypeScript", "the parser could not load")
 _PARTLY_READ = "read only in part"
 _BEFORE = "the version before this change: {}"
@@ -164,13 +164,131 @@ Place = tuple[int, int, str | None]
 """The lines and the name of an import."""
 
 
+class _Mentions:
+    """Finds the files that may import what was removed, without parsing any."""
+
+    def __init__(self, repo: Path, index: SourceFiles) -> None:
+        self._repo = repo
+        self._index = index
+        self.secret = sorted(
+            path
+            for path in self._index.paths
+            if is_source(path) and is_secret_like_name(path.rpartition("/")[2].rstrip(" ."))
+        )
+
+    def files(self, lost: list[_Lost]) -> list[str]:
+        """The staged files that say a removed name, found without parsing any."""
+
+        defined: set[str] = set()
+        passed_on: set[str] = set()
+        modules: set[str] = set()
+
+        for item in lost:
+            defined |= item.defined
+            passed_on |= item.passed_on - {"*"}
+
+            # Such an import may name the file and nothing in it.
+            if item.is_gone or "default" in item.shown or "*" in item.passed_on:
+                defined |= self._module_words(item)
+
+            if item.passed_on:
+                modules |= self._module_words(item)
+
+        # A Python file imports nothing from TypeScript, nor the other way round.
+        languages = {item.old.language == "python" for item in lost}
+        found = self._grep(defined - {"default"}, languages)
+        others = self._grep(passed_on - defined - {"default"}, languages) - found
+
+        if len(others) > FEW_FILES:
+            # In the folder of an __init__.py or index file, "." means that file.
+            folders = tuple(
+                f"{folder}/"
+                for item in lost
+                if item.passed_on
+                for folder, _, name in [item.at.rpartition("/")]
+                if folder and name.startswith(("__init__.", "index."))
+            )
+            beside = self._grep(modules, languages)
+            others = {
+                path for path in others if path in beside or path.startswith(folders)
+            }
+
+        return sorted(found | others)
+
+    def _grep(self, words: Collection[str], in_python: Collection[bool]) -> set[str]:
+        return {
+            path
+            for path in grep_index(self._repo, sorted(words), leave_out=self.secret)
+            if path.endswith(".py") in in_python
+        }
+
+    def _module_words(self, item: _Lost) -> set[str]:
+        """What an import of a file may call it."""
+
+        from app.graph.module_names import module_name
+
+        folder = item.path.removesuffix("__init__.py")
+
+        # The folder is still a package, so only what was in the file matters.
+        if item.is_gone and folder != item.path and self._has_files(folder):
+            return set()
+
+        words = {module_name(item.path), module_name(item.at)}
+
+        if item.old.language == "typescript":
+            texts: set[str] = set()
+
+            if item.at.rpartition("/")[2].startswith("index."):
+                # From the folder itself, and from as deep below it as files are.
+                ups = ["../" * (n + 1) for n in range(self._depth_below(item.at))]
+                texts = {".", "./", *ups, *(up.removesuffix("/") for up in ups)}
+                words.add("./index")
+            words |= self._package_name(item.at)
+            texts |= {name for name in self._index.alias_names(item.at) if "\n" not in name}
+            words |= {f"{quote}{text}{quote}" for quote in "\"'" for text in texts}
+
+        return words - {""}
+
+    def _depth_below(self, path: str) -> int:
+        """How many folders deep the source files below a file's folder are."""
+
+        folder = path[: path.rfind("/") + 1]
+        return max(
+            other.count("/", len(folder))
+            for other in {path, *self._index.paths}
+            if other.startswith(folder) and is_source(other)
+        )
+
+    def _has_files(self, folder: str) -> bool:
+        return any(path.startswith(folder) for path in self._index.paths)
+
+    def _package_name(self, path: str) -> set[str]:
+        """The name of the workspace package that a file is in."""
+
+        while path:
+            path = path.rpartition("/")[0]
+            package = f"{path}/package.json" if path else "package.json"
+
+            if package in self._index.paths:
+                self._index.load([package])
+
+                try:
+                    name = json.loads(self._index.text(package) or "{}").get("name")
+                except (ValueError, AttributeError, RecursionError):
+                    return set()
+
+                return {name} if isinstance(name, str) and "\n" not in name else set()
+
+        return set()
+
+
 class _Check:
     def __init__(self, repo: Path, sources: Sources) -> None:
-        self._repo = repo
         self._sources = sources
         self._index = sources.version("index", ())
         self._not_read: list[NotFollowed] = []
         self._lacks_parser = False
+        self._mentions = _Mentions(repo, self._index)
 
     def run(self, paths: list[str]) -> RemovedCheck:
         head = self._sources.version("HEAD", paths)
@@ -179,7 +297,8 @@ class _Check:
         not_run: list[NotRun] = []
 
         if lost:
-            importers = self._mentioning(lost)
+            importers = self._mentions.files(lost)
+            self._note_secret({item.old.language == "python" for item in lost})
 
             if len(importers) > MAX_FILES:
                 not_run.append(_TOO_MANY)
@@ -229,6 +348,15 @@ class _Check:
 
         return found
 
+    def _note_secret(self, in_python: Collection[bool]) -> None:
+        """Files that may import what is gone, and that nobody may open."""
+
+        paths = [path for path in self._mentions.secret if path.endswith(".py") in in_python]
+        self._index.load(paths)
+
+        for path in paths:
+            self._note_unread(self._index, path, "{}")
+
     def _note_unread(self, files: SourceFiles, path: str, how: str) -> None:
         from app.graph.edges import NotFollowed
 
@@ -236,105 +364,6 @@ class _Check:
             self._not_read.append(NotFollowed(path, 0, how.format(reason)))
         elif path in files.paths and files.syntax(path) is None:
             self._lacks_parser = True
-
-    # --- who may import it ----------------------------------------------------------
-
-    def _mentioning(self, lost: list[_Lost]) -> list[str]:
-        """The staged files that say a removed name, found without parsing any."""
-
-        defined: set[str] = set()
-        passed_on: set[str] = set()
-        modules: set[str] = set()
-
-        for item in lost:
-            defined |= item.defined
-            passed_on |= item.passed_on - {"*"}
-
-            # Such an import may name the file and nothing in it.
-            if item.is_gone or "default" in item.shown or "*" in item.passed_on:
-                defined |= self._module_words(item)
-
-            if item.passed_on:
-                modules |= self._module_words(item)
-
-        # A Python file imports nothing from TypeScript, nor the other way round.
-        languages = {item.old.language == "python" for item in lost}
-        found = self._grep(defined - {"default"}, languages)
-        others = self._grep(passed_on - defined - {"default"}, languages) - found
-
-        if len(others) > FEW_FILES:
-            # In the folder of an __init__.py or index file, "." means that file.
-            folders = tuple(
-                f"{folder}/"
-                for item in lost
-                if item.passed_on
-                for folder, _, name in [item.at.rpartition("/")]
-                if folder and name.startswith(("__init__.", "index."))
-            )
-            beside = self._grep(modules, languages)
-            others = {
-                path for path in others if path in beside or path.startswith(folders)
-            }
-
-        return sorted(found | others)
-
-    def _grep(self, words: Collection[str], in_python: Collection[bool]) -> set[str]:
-        secret = [
-            path
-            for path in self._index.paths
-            if is_source(path) and is_secret_like_name(path.rpartition("/")[2].rstrip(" ."))
-        ]
-
-        return {
-            path
-            for path in grep_index(self._repo, sorted(words), leave_out=sorted(secret))
-            if path.endswith(".py") in in_python
-        }
-
-    def _module_words(self, item: _Lost) -> set[str]:
-        """What an import of a file may call it."""
-
-        from app.graph.module_names import module_name
-
-        folder = item.path.removesuffix("__init__.py")
-
-        # The folder is still a package, so only what was in the file matters.
-        if item.is_gone and folder != item.path and self._has_files(folder):
-            return set()
-
-        words = {module_name(item.path), module_name(item.at)}
-
-        if item.old.language == "typescript":
-            if item.at.rpartition("/")[2].startswith("index."):
-                words |= {
-                    f"{quote}{text}{quote}" for quote in "\"'" for text in (".", "./", "..", "../")
-                }
-                words.add("./index")
-            words |= self._package_name(item.at)
-
-        return words - {""}
-
-    def _has_files(self, folder: str) -> bool:
-        return any(path.startswith(folder) for path in self._index.paths)
-
-    def _package_name(self, path: str) -> set[str]:
-        """The name of the workspace package that a file is in."""
-
-        while path:
-            path = path.rpartition("/")[0]
-            package = f"{path}/package.json" if path else "package.json"
-
-            if package in self._index.paths:
-                self._index.load([package])
-
-                try:
-                    name = json.loads(self._index.text(package) or "{}").get("name")
-                except (ValueError, AttributeError, RecursionError):
-                    return set()
-
-                return {name} if isinstance(name, str) and "\n" not in name else set()
-
-        return set()
 
     # --- who does import it ----------------------------------------------------------
 

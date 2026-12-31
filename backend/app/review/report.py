@@ -213,18 +213,7 @@ def render_text(report: ReviewReport) -> str:
         )
         out.append("")
 
-    total = len(report.findings)
-    informational = sum(1 for i in report.findings if i.finding.informational)
-    noun = "finding" if total == 1 else "findings"
-    summary = f"{total} {noun}"
-    if informational:
-        summary += f" ({informational} informational)"
-    if accepted_items:
-        summary += f", {len(accepted_items)} self-accepted"
-    out.append(
-        f"{summary}. Checked {report.checked_files} files, "
-        f"{report.changed_lines} changed lines in {report.seconds:.2f} s."
-    )
+    out.append(_summary(report, len(accepted_items)))
 
     keys_only = {
         kind: count - report.not_read.get(kind, 0)
@@ -260,6 +249,20 @@ def render_text(report: ReviewReport) -> str:
             )
     out.append("These checks catch common forms only; see `rip review --help`.")
     return "\n".join(out) + "\n"
+
+
+def _summary(report: ReviewReport, accepted: int) -> str:
+    total = len(report.findings)
+    informational = sum(1 for i in report.findings if i.finding.informational)
+    summary = f"{total} {'finding' if total == 1 else 'findings'}"
+    if informational:
+        summary += f" ({informational} informational)"
+    if accepted:
+        summary += f", {accepted} self-accepted"
+    return (
+        f"{summary}. Checked {report.checked_files} files, "
+        f"{report.changed_lines} changed lines in {report.seconds:.2f} s."
+    )
 
 
 def _unread_json(item: "NotFollowed") -> dict[str, str]:

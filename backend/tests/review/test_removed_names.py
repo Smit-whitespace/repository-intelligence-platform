@@ -724,6 +724,7 @@ def test_a_changed_file_with_a_nul_byte_is_named(stage: Stage, edit: Edit) -> No
     assert [i.path for i in edit({TOKENS: KEPT + "# \0\n"}).names_not_compared] == [TOKENS]
 
 
+SECRET_TEXT = "RIP_CANARY_" + "77c1"
 CONFIG = "web/tsconfig.json"
 
 
@@ -842,6 +843,38 @@ def test_a_name_passed_on_and_used_through_the_module(stage: Stage, edit: Edit) 
     ]
 
 
+@pytest.mark.parametrize(
+    "name",
+    ["GIT_LITERAL_PATHSPECS", "GIT_GLOB_PATHSPECS", "GIT_NOGLOB_PATHSPECS", "GIT_ICASE_PATHSPECS"],
+)
+def test_the_users_way_of_naming_files_changes_nothing(
+    stage: Stage, edit: Edit, monkeypatch: pytest.MonkeyPatch, name: str
+) -> None:
+    stage(PYTHON | TYPESCRIPT)
+    monkeypatch.setenv(name, "1")
+
+    assert len(found(edit({TOKENS: KEPT, LIB: TS_KEPT}))) == 2
+
+
+@pytest.mark.parametrize(
+    ("importer", "text"),
+    [("web/a/b/use.ts", '"../.."'), ("web/a/b/use.ts", '"../../"'), ("other/use.ts", '"#start"')],
+)
+def test_other_ways_to_name_an_index_file(
+    stage: Stage, edit: Edit, importer: str, text: str
+) -> None:
+    config = '{"compilerOptions": {"paths": {"#start": ["./web/index.ts"]}}}'
+    stage(
+        {
+            "tsconfig.json": config,
+            "web/index.ts": "export default 1;\n",
+            importer: f"import go from {text};\n",
+        }
+    )
+
+    assert [item[0] for item in found(edit({"web/index.ts": "export const a = 1;\n"}))] == [importer]
+
+
 def _modules(repo: Path, *, returncode: int = 0) -> set[str]:
     """What a fresh process loads for the real command."""
 
@@ -910,6 +943,20 @@ def test_secret_files_are_never_read(
     assert not any(b"HIDDEN_TEXT" in output for _, output in calls)
 
 
+def test_a_secret_like_importer_is_named(
+    stage: Stage, edit: Edit, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    stage(PYTHON | {"app/.env.py": f"from app.tokens import count  # {SECRET_TEXT}\n"})
+    calls = _git_calls(monkeypatch)
+
+    report = edit({TOKENS: KEPT})
+
+    assert [item.path for item in report.names_not_compared] == ["app/.env.py"]
+    assert SECRET_TEXT not in render_text(report) + render_json(report)
+    assert not any(SECRET_TEXT.encode() in output for _, output in calls)
+    assert edit({TOKENS: KEPT + "x = 1\n"}).names_not_compared == ()
+
+
 def test_a_staged_secret_file_skips_the_check(repo: Path, stage: Stage, edit: Edit) -> None:
     stage(PYTHON)
     report = edit({TOKENS: KEPT, ".env": "A=1\n"})
@@ -941,7 +988,7 @@ def test_too_many_files(stage: Stage, edit: Edit, monkeypatch: pytest.MonkeyPatc
 
     report = edit({TOKENS: KEPT})
 
-    assert report.not_run == (NotRun("removed names", "too many files mention them"),)
+    assert report.not_run == (NotRun("removed names", "more than 200 files mention a removed name"),)
     assert report.exit_code == 2
 
 

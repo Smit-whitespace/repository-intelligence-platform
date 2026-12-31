@@ -187,8 +187,21 @@ def start_git(
         raise _not_started(repo, error) from None
 
 
+_PATH_SETTINGS = {
+    "GIT_LITERAL_PATHSPECS",
+    "GIT_GLOB_PATHSPECS",
+    "GIT_NOGLOB_PATHSPECS",
+    "GIT_ICASE_PATHSPECS",
+}
+
+
 def _environment() -> dict[str, str]:
-    return {**os.environ, "GIT_OPTIONAL_LOCKS": "0"}
+    """The user's own, without what changes the meaning of the paths RIP names."""
+
+    kept = {
+        name: value for name, value in os.environ.items() if name.upper() not in _PATH_SETTINGS
+    }
+    return {**kept, "GIT_OPTIONAL_LOCKS": "0"}
 
 
 def _not_started(

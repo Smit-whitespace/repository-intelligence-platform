@@ -638,3 +638,111 @@ def test_top_level_type_alias_is_a_value() -> None:
 
     assert (alias.kind, alias.line, alias.parameters) == ("value", 3, None)
     assert syntax.module_uses == (("m.X", 3),)
+
+
+ANY = {"file", "name"}
+NOTHING: set[str] = set()
+
+
+@pytest.mark.parametrize(
+    ("handlers", "may_fail"),
+    [
+        ("except ImportError: x = None", ANY),
+        ("except (KeyError, ImportError): x = None", ANY),
+        ("except (Exception, ImportError): x = None", ANY),
+        ("except builtins.ImportError: x = None", ANY),
+        ("except* ImportError: x = None", ANY),
+        ("except ImportError:\n    def x(): raise KeyError", ANY),
+        ("except KeyError: raise\nexcept ImportError: x = None", ANY),
+        ("except ImportError: x = None\nexcept Exception: raise", ANY),
+        # Python raises an ImportError for a name that a file lacks.
+        ("except ModuleNotFoundError: x = None", {"file"}),
+        ("except (ModuleNotFoundError, KeyError): x = None", {"file"}),
+        ("except ModuleNotFoundError: raise\nexcept ImportError: ...", {"name"}),
+        ("except ModuleNotFoundError: ...\nexcept ImportError: raise", {"file"}),
+        ("except ModuleNotFoundError: ...\nexcept ImportError: ...", ANY),
+        # It is told that the import is missing, not left to go on.
+        ("except ImportError: raise", NOTHING),
+        ("except ImportError as e: raise RuntimeError('no') from e", NOTHING),
+        ("except ImportError:\n    if y: raise\n    x = None", NOTHING),
+        # An earlier one takes the error.
+        ("except Exception: raise\nexcept ImportError: x = None", NOTHING),
+        ("except Exception: ...\nexcept ImportError: x = None", NOTHING),
+        ("except (KeyError, OSError, Exception): raise\nexcept ImportError: ...", NOTHING),
+        # Those are there for other errors.
+        ("except Exception: x = None", NOTHING),
+        ("except BaseException: x = None", NOTHING),
+        ("except: x = None", NOTHING),
+        ("except KeyError: x = None", NOTHING),
+        ("finally: x = None", NOTHING),
+    ],
+)
+def test_an_import_that_the_code_goes_on_without(
+    handlers: str,
+    may_fail: set[str],
+) -> None:
+    syntax = read_python("a.py", f"try:\n    from b import x\n{handlers}\n")
+
+    assert [ref.may_fail for ref in syntax.imports] == [may_fail]
+
+
+@pytest.mark.parametrize(
+    ("errors", "may_fail"),
+    [
+        ("ImportError", ANY),
+        ("KeyError, ModuleNotFoundError", {"file"}),
+        ("Exception", NOTHING),
+        ("KeyError", NOTHING),
+    ],
+)
+def test_an_import_whose_error_is_suppressed(
+    errors: str,
+    may_fail: set[str],
+) -> None:
+    syntax = read_python(
+        "a.py",
+        f"with contextlib.suppress({errors}):\n    from b import x\n",
+    )
+
+    assert [ref.may_fail for ref in syntax.imports] == [may_fail]
+
+
+@pytest.mark.parametrize(
+    ("inner", "may_fail"),
+    [
+        ("except KeyError: ...", ANY),
+        ("except ModuleNotFoundError: raise", {"name"}),
+        ("except ImportError: raise", NOTHING),
+        ("except Exception: raise", NOTHING),
+        ("finally: ...", ANY),
+    ],
+)
+def test_the_inner_try_takes_an_error_first(
+    inner: str,
+    may_fail: set[str],
+) -> None:
+    syntax = read_python(
+        "a.py",
+        "try:\n    try:\n        from b import x\n"
+        f"    {inner}\nexcept ImportError: ...\n",
+    )
+
+    assert [ref.may_fail for ref in syntax.imports] == [may_fail]
+
+
+def test_only_the_body_of_a_try_is_guarded() -> None:
+    syntax = read(
+        """
+        try:
+            def f():
+                import a
+        except ImportError:
+            import b
+        else:
+            import c
+        finally:
+            import d
+        """,
+    )
+
+    assert [ref.may_fail for ref in syntax.imports] == [NOTHING] * 4

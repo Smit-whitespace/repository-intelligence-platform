@@ -227,19 +227,6 @@ class Project:
 
         return found
 
-    def is_allowed_to_fail(
-        self,
-        path: str,
-        line: int,
-    ) -> bool:
-        """Whether the code goes on without the import on this line."""
-
-        syntax = self.syntax(path)
-
-        return syntax is not None and any(
-            ref.may_fail for ref in syntax.imports if ref.line == line
-        )
-
     def old_text(
         self,
         path: str,
@@ -415,14 +402,6 @@ def module_name(
     """The last part of what an import of this file says."""
 
     return _module(path).rpartition("/")[2]
-
-
-def module_word(
-    path: str,
-) -> str:
-    """The longest word of ``module_name``, for a search by words."""
-
-    return max(_WORD.findall(module_name(path)), key=len, default="")
 
 
 def same_module(

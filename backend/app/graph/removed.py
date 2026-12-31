@@ -81,7 +81,8 @@ def dropped_names(
     Whether that matters depends on the other files: it does only if one
     of them imports the name from here. ``*`` stands for all that an
     ``import *`` or ``export *`` brought, whose names this file does not
-    show; ``offers`` says which of them it still has.
+    show; ``offers`` says which of them it still has. A name that is also
+    defined here, as under ``except ImportError``, is in both lists.
     """
 
     if new is not None and new.partly_read:
@@ -94,7 +95,7 @@ def dropped_names(
         if old.language == "typescript" and not ref.is_reexport:
             continue
 
-        if _is_inside_a_definition(old, ref):
+        if is_inside_a_definition(old, ref):
             continue
 
         if ref.name == "*" and ref.alias is None:
@@ -106,7 +107,7 @@ def dropped_names(
                 names.add("*")
 
         else:
-            names.add(_bound_name(ref))
+            names.add(bound_name(ref))
 
     names.update(
         exported for exported, local in old.exports if local not in kinds
@@ -115,7 +116,7 @@ def dropped_names(
     return frozenset(
         name
         for name in names
-        if name not in kinds and (new is None or not offers(new, name))
+        if new is None or not offers(new, name)
     )
 
 
@@ -141,7 +142,7 @@ def offers(
         or any(item.qualified_name in names for item in syntax.definitions)
         or any(
             any(_binds(ref, item) for item in names)
-            and not _is_inside_a_definition(syntax, ref)
+            and not is_inside_a_definition(syntax, ref)
             for ref in syntax.imports
         )
     )
@@ -189,16 +190,16 @@ def _binds(
     if ref.name == "*":
         return not name.startswith("_")
 
-    return _bound_name(ref) == name
+    return bound_name(ref) == name
 
 
-def _bound_name(
+def bound_name(
     ref: ImportRef,
 ) -> str:
     return ref.alias or ref.name or ref.module.partition(".")[0]
 
 
-def _is_inside_a_definition(
+def is_inside_a_definition(
     syntax: FileSyntax,
     ref: ImportRef,
 ) -> bool:

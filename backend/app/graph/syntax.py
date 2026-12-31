@@ -16,8 +16,9 @@ class Parameter:
     required: bool
     # Before ``/``: a Python caller can't use its name.
     is_positional_only: bool = False
-    # TypeScript: ``: string``, as it is written, or the default that gives
-    # the type, ``= 1``. It is only good for telling whether it changed.
+    # ``: string``, as it is written; in Python in one form for each type.
+    # In TypeScript also the default that gives the type, ``= 1``. It is
+    # only good for telling whether it changed.
     stated_type: str = field(default="", compare=False)
 
 

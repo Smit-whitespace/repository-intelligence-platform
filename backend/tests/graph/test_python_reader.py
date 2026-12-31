@@ -746,3 +746,88 @@ def test_only_the_body_of_a_try_is_guarded() -> None:
     )
 
     assert [ref.may_fail for ref in syntax.imports] == [NOTHING] * 4
+
+
+def stated(annotation: str) -> str:
+    [item] = read_python("a.py", f"def f(a: {annotation}): ...").definitions
+    [parameter] = item.parameters or ()
+
+    return parameter.stated_type
+
+
+@pytest.mark.parametrize(
+    ("one", "other"),
+    [
+        ("dict[str,int]", "dict[ str,\n    int ]"),
+        ("'Foo'", "Foo"),
+        ("'list[Foo]'", "list['Foo']"),
+        ("'a.Foo'", "a.Foo"),
+        ("""' Foo |\\n None '""", "Foo | None"),
+        ("Optional[Foo]", "Foo | None"),
+        ("typing.Optional['Foo']", "'Foo | None'"),
+        ("list[Optional[Foo]]", "list[Foo | None]"),
+        ("Callable[['Foo'], Optional[int]]", "Callable[[Foo], int | None]"),
+        ("Union[Foo, Bar, None]", "Optional[Foo | Bar]"),
+        ("None | Foo", "Foo | None"),
+        ("Annotated['Foo', 'x']", 'Annotated[Foo, "x"]'),
+        ("Literal['a']", 'Literal["a"]'),
+    ],
+)
+def test_one_type_written_in_two_ways(one: str, other: str) -> None:
+    assert stated(one) == stated(other)
+    assert stated(one).startswith(": ")
+
+
+@pytest.mark.parametrize(
+    ("one", "other"),
+    [
+        ("Foo", "Bar"),
+        ("a.Foo", "b.Foo"),
+        ("Foo", "Foo | None"),
+        ("dict[Foo, Bar]", "dict[Bar, Foo]"),
+        # Text, not the name of a type.
+        ("Literal['a']", "Literal[a]"),
+        ("Literal['a b']", "Literal['a  b']"),
+        ("Annotated[Foo, 'x']", "Annotated[Foo, x]"),
+        # Not a type at all: kept as it is.
+        ("'not a type'", "'not  a type'"),
+    ],
+)
+def test_two_types_that_are_not_the_same(one: str, other: str) -> None:
+    assert stated(one) != stated(other)
+
+
+def test_every_kind_of_parameter_states_its_type() -> None:
+    [item] = read(
+        "def f(a: A, /, b: B, *c: C, d: D, e=1, **g: G): ...",
+    ).definitions
+
+    assert [each.stated_type for each in item.parameters or ()] == [
+        ": A",
+        ": B",
+        ": C",
+        ": D",
+        "",
+        ": G",
+    ]
+
+
+@pytest.mark.parametrize(
+    "annotation",
+    [
+        "a" + ".b" * 1500,
+        "'" + "a" + ".b" * 1500 + "'",
+        "a" + " | b" * 1500,
+        "'\\0'",
+        "''",
+    ],
+)
+def test_a_strange_type_never_stops_the_reader(annotation: str) -> None:
+    try:
+        read_python("a.py", f"x: {annotation}")
+    except Unreadable:
+        pytest.skip("this Python can't parse it")
+
+    [item] = read_python("a.py", f"def f(a: {annotation}): ...").definitions
+
+    assert item.name == "f"

@@ -12,6 +12,7 @@ import warnings
 from collections.abc import Iterator, Sequence
 
 from app.graph.python_nodes import bound_names, last_name
+from app.graph.python_type_text import type_text
 from app.graph.syntax import (
     Definition,
     FileSyntax,
@@ -425,18 +426,27 @@ def _parameters(
             kind="positional",
             required=index < defaults_start,
             is_positional_only=index < len(arguments.posonlyargs),
+            stated_type=_stated_type(argument),
         )
         for index, argument in enumerate(positional)
     ]
 
     if arguments.vararg is not None:
-        result.append(Parameter(arguments.vararg.arg, "args", False))
+        result.append(
+            Parameter(
+                name=arguments.vararg.arg,
+                kind="args",
+                required=False,
+                stated_type=_stated_type(arguments.vararg),
+            ),
+        )
 
     result.extend(
         Parameter(
             name=argument.arg,
             kind="keyword",
             required=default is None,
+            stated_type=_stated_type(argument),
         )
         for argument, default in zip(
             arguments.kwonlyargs,
@@ -446,7 +456,14 @@ def _parameters(
     )
 
     if arguments.kwarg is not None:
-        result.append(Parameter(arguments.kwarg.arg, "kwargs", False))
+        result.append(
+            Parameter(
+                name=arguments.kwarg.arg,
+                kind="kwargs",
+                required=False,
+                stated_type=_stated_type(arguments.kwarg),
+            ),
+        )
 
     is_static = any(
         _decorator_name(decorator) == "staticmethod"
@@ -457,6 +474,15 @@ def _parameters(
         del result[0]
 
     return tuple(result)
+
+
+def _stated_type(
+    argument: ast.arg,
+) -> str:
+    return type_text(
+        argument.annotation,
+        lambda text: parse_python("", text),
+    )
 
 
 def _collect_imports(

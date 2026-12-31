@@ -102,6 +102,50 @@ CALLERS = {
 NEW_SERVICE = SERVICE.replace("store", "store, checker")
 
 
+@pytest.mark.parametrize(
+    ("old", "new", "items"),
+    [
+        (
+            "id: str",
+            "options: Options",
+            [
+                (
+                    "run",
+                    'now requires "options"',
+                    ["app/b.py:2", "app/b.py:3"],
+                ),
+            ],
+        ),
+        (
+            "id: str",
+            "key: str",
+            [("run", '"id" is now called "key"', ["app/b.py:3"])],
+        ),
+        (
+            "id",
+            "options: Options",
+            [("run", '"id" is now called "options"', ["app/b.py:3"])],
+        ),
+        ("id: str", "id: Options", []),
+    ],
+)
+def test_a_new_name_with_another_type(
+    old: str,
+    new: str,
+    items: list[tuple[str, str, list[str]]],
+) -> None:
+    text = "from x import Options\ndef run({}): ...\n"
+    impact = impact_of(
+        {
+            "app/a.py": text.format(old),
+            "app/b.py": 'from app.a import run\nrun("s")\nrun(id="s")\n',
+        },
+        {"app/a.py": text.format(new)},
+    )
+
+    assert shown(impact.items) == items
+
+
 def test_a_constructor_that_requires_more() -> None:
     impact = impact_of(
         CALLERS,

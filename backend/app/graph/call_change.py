@@ -19,19 +19,25 @@ _REST = "*"
 def call_change(
     old: Parameters,
     new: Parameters,
+    *,
+    is_override: bool = False,
 ) -> str | None:
     """What a caller has to know, or None if every old call still fits.
 
     Only the first thing that applies is told. ``call_fits`` says whether
-    one call is all right as it is.
+    one call is all right as it is. A new name with another type as well
+    is another parameter, but not in an override, which may state its
+    types in its own words.
     """
 
-    old = _with_new_names(old, new, every=False)
+    by_type = not is_override
+    old = _with_new_names(old, new, every=False, by_type=by_type)
 
     return (
-        _renamed(old, new)
+        _renamed(old, new, by_type=by_type)
         or _required(old, new)
         or _missing(old, new)
+        or (_replaced_rest(old, new) if by_type else None)
         or _moved(old, new)
     )
 
@@ -47,12 +53,11 @@ def change_for_callers(
 
     A TypeScript caller never writes a parameter's name, so a new name in
     the same place is no change, and ``...rest`` takes all that follows.
-    With another type as well it is another parameter, but not in an
-    override, which may state its types in its own words.
+    With another type as well it is another parameter, as in Python.
     """
 
     if language == "python":
-        return call_change(old, new)
+        return call_change(old, new, is_override=is_override)
 
     rest = next(
         (index for index, item in enumerate(new) if item.kind == "args"),
@@ -96,12 +101,16 @@ def call_fits(
     if after is None:
         return False
 
-    old = _with_new_names(old, new, every=False)
+    old = _with_new_names(old, new, every=False, by_type=True)
     before = _bound(shape, old) or {}
-    is_new_name_only = _renamed(old, new) is not None
+    is_new_name_only = _renamed(old, new, by_type=True) is not None
+    is_rest_replaced = _replaced_rest(old, new) is not None
 
     for argument, name in after.items():
         known = before.get(argument, name)
+
+        if is_rest_replaced and name == _REST and isinstance(argument, int):
+            return False
 
         if known == name:
             continue
@@ -211,7 +220,7 @@ def _replaced_rest(
     old: Parameters,
     new: Parameters,
 ) -> str | None:
-    """Another ``...rest`` in the place of the old one."""
+    """Another ``*rest`` in the place of the old one."""
 
     for before, after in zip(old, new, strict=False):
         if (
@@ -299,7 +308,7 @@ def _with_new_names(
     new: Parameters,
     *,
     every: bool,
-    by_type: bool = False,
+    by_type: bool,
 ) -> Parameters:
     """The old parameters, by the name that is now in the same place.
 
@@ -354,8 +363,13 @@ def _is_still_taken(
 def _renamed(
     old: Parameters,
     new: Parameters,
+    *,
+    by_type: bool,
 ) -> str | None:
-    """One name that changed while everything else stayed."""
+    """One name that changed while everything else stayed.
+
+    With ``by_type`` not if another type is stated as well.
+    """
 
     if len(old) != len(new):
         return None
@@ -377,6 +391,7 @@ def _renamed(
         or after.name in _named(old)
         or (after.required and not before.required)
         or _is_still_taken(before, new)
+        or (by_type and _states_another_type(before, after))
     ):
         return None
 

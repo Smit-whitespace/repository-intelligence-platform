@@ -18,6 +18,10 @@ Known limits:
   ``except ModuleNotFoundError``.
 - ``import app`` leads to a module that ``app/__init__.py`` does not
   import only if the file writes it out: ``app.t``.
+- After a guarded import that now fails, a name that nothing else gives
+  is missing: using it later raises NameError. That is not listed.
+- Nor is a name given in a string beside a guarded import, as in
+  ``@patch("app.t.count")``.
 """
 
 from collections.abc import Callable, Collection, Generator, Iterator
@@ -277,11 +281,22 @@ class Guards:
                 elif (yield source, name) is None:
                     return None
 
+        return self._child_failure(module, name, is_there=file is not None)
+
+    def _child_failure(
+        self,
+        module: _Module,
+        name: str,
+        *,
+        is_there: bool,
+    ) -> ImportFailure | None:
+        """How importing ``name`` fails if only a file can give it."""
+
         child = module.child(name)
         before = self._before.file(child)
 
         if self._now.file(child) is not None or (
-            self._is_folder(before) if before is not None else file is None
+            self._is_folder(before) if before is not None else not is_there
         ):
             return None
 

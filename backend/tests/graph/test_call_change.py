@@ -52,6 +52,7 @@ def typescript(parameters: str) -> tuple[Parameter, ...]:
         ("a, *rest", "a", 'no longer takes "*rest"'),
         ("a, **rest", "a", 'no longer takes "**rest"'),
         ("*a, **b", "*c, **d", None),
+        ("**a: str", "**b: Options", None),
         # All that was given before is still taken.
         ("a, b=1", "*args, **kwargs", None),
         ("a, *, b=1", "a, **rest", None),
@@ -71,6 +72,73 @@ def typescript(parameters: str) -> tuple[Parameter, ...]:
 )
 def test_call_change(old: str, new: str, change: str | None) -> None:
     assert call_change(python(old), python(new)) == change
+
+
+REPLACED = 'now requires "b"'
+RENAMED = '"a" is now called "b"'
+
+
+@pytest.mark.parametrize(
+    ("old", "new", "change", "fits"),
+    [
+        ("a: str", "b: Options", REPLACED, False),
+        ("a: str", "b: str", RENAMED, True),
+        ('a: "Options"', "b: Options", RENAMED, True),
+        ("a: Optional[str]", "b: str | None", RENAMED, True),
+        ("a: str", "b: str | None", REPLACED, False),
+        # Nobody says that the type is another one.
+        ("a", "b: Options", RENAMED, True),
+        ("a: str", "b", RENAMED, True),
+        ("a='x'", "b=1", RENAMED, True),
+        # Neither has to be given.
+        ("a: str = ''", "b: int = 1", 'no longer takes "a"', False),
+        ("a: str, /", "b: Options, /", REPLACED, False),
+        ("a: str, /", "b: str, /", None, True),
+        ("*a: str", "*b: Options", 'no longer takes "*a"', False),
+        ("*a: str", "*b: str", None, True),
+        # The type alone is not looked at.
+        ("a: str", "a: Options", None, True),
+        ("a: str, /", "a: Options, /", None, True),
+        ("*a: str", "*a: Options", None, True),
+    ],
+)
+def test_a_new_name_with_another_type_is_another_parameter(
+    old: str,
+    new: str,
+    change: str | None,
+    fits: bool,
+) -> None:
+    before, after = python(old), python(new)
+
+    assert call_change(before, after) == change
+    assert call_fits(CallShape(1), before, after) is fits
+
+
+def test_a_rest_with_another_type_leaves_other_calls_alone() -> None:
+    before, after = python("x, *a: str"), python("x, *b: Options")
+
+    assert call_fits(CallShape(1), before, after)
+    assert not call_fits(CallShape(2), before, after)
+
+
+@pytest.mark.parametrize(
+    ("old", "new", "change"),
+    [
+        ("a: str", "b: Options", RENAMED),
+        ("a: str, /", "b: Options, /", None),
+        ("*a: str", "*b: Options", None),
+    ],
+)
+def test_a_python_override_may_state_types_in_its_own_words(
+    old: str,
+    new: str,
+    change: str | None,
+) -> None:
+    before, after = python(old), python(new)
+
+    assert (
+        change_for_callers(before, after, "python", is_override=True) == change
+    )
 
 
 def test_impact_offers_it_too() -> None:

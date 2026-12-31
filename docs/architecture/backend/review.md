@@ -214,7 +214,8 @@ Some files make names that their text does not show. In Python they write to `gl
 - A definition that stands indented, under an `if` for example, is looked at only if another removed line, or the file being gone, starts the check.
 - Names that a `for` or `with` at the top level of a file gives, and the keys of a `module.exports = { … }` over several lines, do not start the check either.
 - `import("./x").y` as a type, and `importlib.import_module("app.tokens")`, are not seen.
-- Only the guards above count. A use is reported also if `hasattr`, `except AttributeError`, `except Exception` or `pytest.raises` stands around it, or if the import is in the `except` branch of another one that works now.
+- Only the guards above count. A use is reported also if `hasattr`, `except AttributeError`, `except Exception` or `pytest.raises` stands around it, or if the import is in the `except` branch of another one that works now, or in an `if` on the version. So is `tokens.count` in a file that sets `tokens.count = …` itself.
+- A definition that was put inside a string by adding lines only is not noticed: no line was removed.
 - A file that hands its `globals()` to a function is not known to make names.
 - If the commit changes or deletes the `tsconfig.json` that gives an alias, the imports that this breaks are not reported here.
 

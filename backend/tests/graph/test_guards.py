@@ -39,6 +39,8 @@ def goes_on(
         "app/__init__.py": "",
         "app/t.py": T,
         "app/front.py": FRONT,
+        "app/top.py": "from app import front\n",
+        "app/far.py": "from unknown import count\n",
         **{f"app/{path}.py": text for path, text in files.items()},
         "app/user.py": user,
     }
@@ -70,8 +72,8 @@ GONE = {"app/t.py": None}
         COUNT + guarded("from app.front import count as c"),
         # These lead to something else.
         COUNT + "from app.t import other\nother(1)\n",
-        COUNT + "from app.front import other\nimport app.front\nimport app\n",
-        COUNT + "import app.front\napp.front.other(1)\n",
+        COUNT + "from app.front import other\nimport app\n",
+        COUNT + "import app.far\nfrom app import far as f\nf.count(1)\n",
         COUNT + "from unknown import count\n",
     ],
 )
@@ -100,6 +102,16 @@ def test_every_import_of_the_name_is_guarded_and_fails(user: str) -> None:
         COUNT + "from app.front import *\n",
         COUNT + "import app.front\napp.front.count(1)\n",
         COUNT + "from app import front as f\nf.count(1)\n",
+        # What a file does with a module can't be seen in full.
+        COUNT + "import app.front\n",
+        COUNT + "import app.front\nf = app.front\nf.count(1)\n",
+        COUNT + "import app.front\n(m := app.front).count(1)\n",
+        COUNT + "import app.front\nsetattr(app.front, 'count', 1)\n",
+        COUNT + "from app import front\ng = front\ng.count(1)\n",
+        COUNT + "import app.front as f\ng = f\n",
+        COUNT + "import app.top\ng = app.top\n",
+        COUNT + "from app import top\ng = top\n",
+        COUNT + "from app.top import *\nfront.count(1)\n",
         # The guarded import itself still works.
         guarded("import app.t") + "app.t.count(1)\n",
         guarded("import app.t as z") + "z.count(1)\n",
@@ -265,3 +277,79 @@ def test_the_commit_hook_can_load_it() -> None:
     )
 
     assert result.stdout.strip() == "[]"
+
+
+@pytest.mark.parametrize("line", ["from app.m{} import *", "from app.m{} import count"])
+@pytest.mark.parametrize("change", [None, GONE])
+def test_a_very_long_chain_of_files(
+    line: str,
+    change: Mapping[str, str | None] | None,
+) -> None:
+    chain = {f"m{n}": line.format(n + 1) + "\n" for n in range(3000)}
+    chain["m3000"] = "from app.t import count\n"
+
+    assert goes_on(guarded("from app.m0 import count"), change, **chain)
+    assert not goes_on(COUNT + "from app.m0 import count as c\n", change, **chain)
+    assert not goes_on(COUNT + "import app.m0\n", change, **chain)
+
+
+@pytest.mark.parametrize(
+    "top",
+    [
+        "from app.a import *\nfrom app.b import *\n",
+        "from app.a import count\nfrom app.b import count\n",
+        "from app.a import *\nfrom app.t import *\n",
+    ],
+)
+@pytest.mark.parametrize("change", [None, GONE])
+def test_two_ways_to_one_file(
+    top: str,
+    change: Mapping[str, str | None] | None,
+) -> None:
+    files = {
+        "top": top,
+        "a": "from app.t import *\n",
+        "b": "from app.t import *\n",
+    }
+
+    assert goes_on(guarded("from app.top import count"), change, **files)
+
+
+def test_many_ways_and_circles_take_no_time() -> None:
+    """Each file has all from every other one."""
+
+    names = [f"m{n}" for n in range(40)]
+    files = {
+        name: "".join(f"from app.{other} import *\n" for other in names)
+        for name in names
+    }
+    files["m0"] += "from app.t import *\n"
+
+    assert not goes_on(guarded("from app.m39 import count"), **files)
+
+
+def test_a_circle_does_not_change_what_is_asked_later() -> None:
+    files = {
+        "a": "from app.b import count\nfrom app.gone import *\n",
+        "b": "from app.a import *\nfrom app.t import *\n",
+        "gone": "x = 1\n",
+    }
+    before = {
+        "app/t.py": T,
+        **{f"app/{path}.py": text for path, text in files.items()},
+        "app/u.py": guarded("from app.a import count"),
+        "app/v.py": guarded("from app.b import count"),
+    }
+    now = {**before, "app/t.py": NO_COUNT, "app/gone.py": None}
+    answers = []
+
+    for order in (["app/u.py", "app/v.py"], ["app/v.py", "app/u.py"]):
+        guards = Guards(version(before), version(now))
+        answers.append(
+            {
+                path: guards.goes_on_without(path, "app/t.py", "count")
+                for path in order
+            },
+        )
+
+    assert answers[0] == answers[1] == {"app/u.py": True, "app/v.py": True}

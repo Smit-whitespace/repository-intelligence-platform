@@ -319,6 +319,19 @@ def test_code_that_looks_like_it_and_makes_no_name(text: str) -> None:
         "declare const module: any;\nmodule.exports = { run: 1 };\n",
         "const exports = module.exports;\nexports.run = 1;\n",
         "function f(exports: any) {}\nexports.run = 1;\n",
+        "(function (exports) { exports.run = 1; })(exports);\n",
+        "(function (root) { root.run = 1; })(module.exports);\n",
+        "(function (global, factory) {\n"
+        "  typeof exports === 'object' ? factory(exports) : factory(global.lib = {});\n"
+        "}(this, function (exports) { exports.run = 1; }));\n",
+        "define(['require', 'exports'], function (require, exports) { exports.run = 1; });\n",
+        "define('name', ['exports'], function (e) { e.run = 1; });\n",
+        '__exportStar(require("./a"), exports);\n',
+        "_.extend(exports, { run: 1 });\n",
+        "Reflect.defineProperty(exports, 'run', {});\n",
+        "fill(exports as any);\n",
+        "module['exports'] = { run: 1 };\n",
+        "(exports as any).run = 1;\n",
     ],
 )
 def test_exports_that_are_not_written_as_exports(text: str) -> None:
@@ -348,7 +361,11 @@ def test_exports_that_are_not_written_as_exports(text: str) -> None:
         'import * as exports from "pkg";\nObject.assign(exports, {});\n',
         "for (const exports of all) {\n  exports.a = 1;\n}\n",
         "try {\n} catch (exports) {\n  exports.a = 1;\n}\n",
-        "show(exports);\nObject.keys(exports);\nObject.assign({}, exports);\n",
+        "function f(exports: any) {\n  show(exports);\n  _.extend(exports, {});\n}\n",
+        "function f(module: any) {\n  module['exports'] = 1;\n  show(module.exports);\n}\n",
+        "function f(exports: any) {\n  (exports as any).a = 1;\n}\n",
+        "show(page.exports);\nshow('exports');\ndefine(['require'], f);\nshow(['exports']);\n",
+        "function define(names: string[]) {}\ndefine(['exports']);\n",
     ],
 )
 def test_text_that_only_says_exports(text: str) -> None:

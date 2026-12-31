@@ -126,83 +126,159 @@ def _without_an_edge(old: "FileSyntax", edges: "Collection[ImportEdge]") -> set[
 
 
 # --- the imports in a text that could not be parsed -------------------------------
+#
+# The text is cut into words, strings and single characters, and the statements
+# are read from those. So a string is one piece, and nothing in it can be taken
+# for code. Each pattern below starts with a character of its own and takes
+# every character once, and no statement is read past the start of the next one:
+# the time grows with the length of the text only.
 
-# One that is not closed ends with its line, so no text is looked at twice.
-_SHORT = r""""(?:[^"\\\n]|\\.)*"?|'(?:[^'\\\n]|\\.)*'?"""
+# A string that is not closed ends with its line.
+_STRING = r"""(?:"(?:[^"\\\n]|\\.)*+"?|'(?:[^'\\\n]|\\.)*+'?)"""
 
-_TYPESCRIPT_NOISE = re.compile(
-    rf"{_SHORT}|`(?:[^`\\]|\\.)*`?|//[^\n]*|/\*.*?(?:\*/|\Z)", re.DOTALL
-)
-_PYTHON_NOISE = re.compile(
-    rf'"""(?:[^\\]|\\.)*?(?:"""|\Z)|\'\'\'(?:[^\\]|\\.)*?(?:\'\'\'|\Z)|{_SHORT}|#[^\n]*',
+_TYPESCRIPT_TOKEN = re.compile(
+    rf"[\w$]++|{_STRING}|`(?:[^`\\]|\\.)*+`?|//[^\n]*+|/\*(?:[^*]|\*(?!/))*+(?:\*/)?|\S",
     re.DOTALL,
 )
-
-_FROM_MODULE = re.compile(
-    r"(?<![\w$.])(?:import|export)\b((?:(?!\b(?:import|export)\b)[\w$\s{},*])*?)"
-    r"\bfrom\s*(['\"])([^'\"\s]+)\2"
+_PYTHON_TOKEN = re.compile(
+    r"\w++"
+    r'|"""(?:[^"\\]|\\.|"(?!""))*+(?:""")?'
+    r"|'''(?:[^'\\]|\\.|'(?!''))*+(?:''')?"
+    rf"|{_STRING}|\#[^\n]*+|\\\r?\n|\n|\S",
+    re.DOTALL,
 )
-_WHOLE_MODULE = re.compile(
-    r"(?<![\w$.])(?:import\s*(['\"])([^'\"\s]+)\1"
-    r"|(?:import|require)\s*\(\s*(['\"`])([^'\"`\s]+)\3)"
-)
-_TYPE_ONLY = re.compile(r"\s*type\s+(?=[\w$*{])")
-
-_PYTHON_FROM = re.compile(
-    r"(?:^|[:;])[ \t]*from\b[ \t]*(\.*)[ \t]*([\w.]*)[ \t]*\bimport\b[ \t]*"
-    r"(?:\(([^()]*)|([^;\n(]*))",
-    re.MULTILINE,
-)
-_PYTHON_IMPORT = re.compile(r"(?:^|[:;])[ \t]*import[ \t]+([^;\n]+)", re.MULTILINE)
-_PYTHON_CALL = re.compile(r"\b(?:import_module|__import__)\s*\(\s*(['\"])([^'\"\s]+)\1")
-
-
-def _without_noise(noise: re.Pattern[str], text: str) -> str:
-    """The text without comments, and without strings that can't name a module."""
-
-    def kept(match: re.Match[str]) -> str:
-        found = match[0]
-        is_module = found[0] in "\"'`" and not re.search(r"\s", found)
-        return found if is_module else " "
-
-    return noise.sub(kept, text)
+_CLAUSE = frozenset("{},*")
 
 
 def _in_typescript(text: str) -> Iterator[Written]:
-    code = _without_noise(_TYPESCRIPT_NOISE, text)
+    tokens = [
+        token
+        for token in _TYPESCRIPT_TOKEN.findall(text)
+        if not token.startswith(("//", "/*"))
+    ]
+    # So that looking ahead needs no check for the end.
+    tokens += ["", ""]
 
-    for clause, _, module in _FROM_MODULE.findall(code):
-        clause = _TYPE_ONLY.sub("", clause, count=1)
-        outside, _, inside = clause.partition("{")
-        inside, _, rest = inside.partition("}")
-        names: list[str | None] = [
-            *("*" if name[0] == "*" else "default" for name in _first_words(outside + rest)),
-            *_first_words(re.sub(r"\btype\s+(?=[\w$])(?!as\b)", "", inside)),
-        ]
+    for at, token in enumerate(tokens):
+        if token not in ("import", "export", "require") or (at and tokens[at - 1] == "."):
+            continue
 
-        for name in names or [None]:
-            yield module, name
+        if token != "export" and tokens[at + 1] == "(":
+            if module := _quoted(tokens[at + 2]):
+                yield module, None
 
-    for _, module, _, called in _WHOLE_MODULE.findall(code):
-        yield module or called, None
+        elif token == "import" and (module := _quoted(tokens[at + 1])):
+            yield module, None
+
+        elif token != "require":
+            yield from _from_module(tokens, at + 1)
+
+
+def _from_module(tokens: list[str], start: int) -> Iterator[Written]:
+    """The names in ``{ a, b } from "m"``, the words before it left out."""
+
+    for at in range(start, len(tokens)):
+        token = tokens[at]
+
+        if token == "from" and (module := _quoted(tokens[at + 1])):
+            for name in _names_in_clause(tokens[start:at]) or [None]:
+                yield module, name
+            return
+
+        if token in ("import", "export") or not (token in _CLAUSE or _is_word(token)):
+            return
+
+
+def _names_in_clause(clause: list[str]) -> list[str | None]:
+    if clause[0:1] == ["type"] and clause[1:2] not in ([], [","]):
+        clause = clause[1:]
+
+    names: list[str | None] = []
+    in_braces = False
+    is_first = True
+
+    for at, token in enumerate(clause):
+        if token in "{},":
+            in_braces = token == "{" or (in_braces and token == ",")
+            is_first = True
+        elif is_first and not (in_braces and token == "type" and _names_a_type(clause, at)):
+            names.append(token if in_braces or token == "*" else "default")
+            is_first = False
+
+    return names
+
+
+def _names_a_type(clause: list[str], at: int) -> bool:
+    """Whether ``type`` stands before a name, and is not one itself."""
+
+    return clause[at + 1 : at + 2] not in ([], [","], ["}"], ["as"])
 
 
 def _in_python(text: str) -> Iterator[Written]:
-    code = _without_noise(_PYTHON_NOISE, text).replace("\\\n", " ")
+    tokens = [
+        token
+        for token in _PYTHON_TOKEN.findall(text.removeprefix("\ufeff"))
+        if not token.startswith("#") and token not in ("\\\n", "\\\r\n")
+    ]
+    tokens += ["\n", "\n"]
 
-    for dots, module, in_brackets, names in _PYTHON_FROM.findall(code):
-        for name in _first_words(in_brackets or names):
-            yield dots + module, name
+    for at, token in enumerate(tokens):
+        if token in ("import_module", "__import__") and tokens[at + 1] == "(":
+            argument = at + 2
+            while tokens[argument] == "\n" and argument < len(tokens) - 1:
+                argument += 1
 
-    for modules in _PYTHON_IMPORT.findall(code):
-        for module in _first_words(modules):
-            yield module, None
+            if module := _quoted(tokens[argument]):
+                yield module, None
 
-    for _, module in _PYTHON_CALL.findall(code):
-        yield module, None
+        elif at and tokens[at - 1] not in ("\n", ":", ";"):
+            continue
+
+        elif token == "import":
+            for module in _first_names(tokens, at + 1, "\n:;"):
+                yield module, None
+
+        elif token == "from":
+            end = at + 1
+            while tokens[end] == "." or (_is_word(tokens[end]) and tokens[end] != "import"):
+                end += 1
+
+            if tokens[end] == "import":
+                module = "".join(tokens[at + 1 : end])
+                is_open = tokens[end + 1] == "("
+                stop = "()" if is_open else "\n:;("
+                for name in _first_names(tokens, end + 1 + is_open, stop):
+                    yield module, name
 
 
-def _first_words(listed: str) -> list[str]:
-    """``a`` and ``b`` of ``a as x, b``."""
+def _first_names(tokens: list[str], start: int, stop: str) -> Iterator[str]:
+    """``a.b`` and ``c`` of ``a.b as x, c``, up to one of the characters in ``stop``."""
 
-    return [part.split()[0] for part in listed.split(",") if part.strip()]
+    name: list[str] = []
+    is_named = False
+
+    for at in range(start, len(tokens)):
+        token = tokens[at]
+
+        if token in stop or token == ",":
+            if name:
+                yield "".join(name)
+            if token != ",":
+                return
+            name, is_named = [], False
+        elif token == "as":
+            is_named = True
+        elif token != "\n" and not is_named:
+            name.append(token)
+
+
+def _is_word(token: str) -> bool:
+    return token[:1].isalnum() or token[:1] in ("_", "$")
+
+
+def _quoted(token: str) -> str | None:
+    """The text of a whole string, or None if the token is something else."""
+
+    is_string = len(token) > 2 and token[0] in "\"'`" and token[-1] == token[0]
+
+    return token[1:-1] if is_string else None

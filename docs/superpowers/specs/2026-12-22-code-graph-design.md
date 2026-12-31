@@ -114,7 +114,7 @@ CHECK THESE: something changed and these places were not updated
   ChatService(...) now requires "citation_checker"     backend/app/chat/service.py
       backend/tests/api/test_workflows.py:191
       backend/tests/chat/test_service.py:277
-      Already updated in this commit: 1 place
+      Also changed in this commit: 1 place
 
   count_tokens was removed                             backend/app/core/tokens.py
       backend/app/context_assembly/service.py:19       imports it; 1 more use in this file
@@ -144,7 +144,7 @@ What goes where:
 - A change to `__init__` counts as a change to calling the class.
 - If the old file still offers a removed name through an import, it was not removed.
 - **The list is at most 20 lines,** headings included, with at most 8 places per definition. The rest is counted, and `--impact=all` lifts both limits. For a removed name, the import line is the place shown. For changed parameters, calls are shown and imports are not.
-- A place that is already fixed in the working copy says "fixed in your working copy, not staged".
+- A place that is already fixed in the working copy says "changed in your working copy, not staged".
 - A function called by a framework (`@router.post`, a tool, a fixture) says so.
 - **It never blocks and never changes the exit code,** even if it fails.
 - `--impact --json` adds `impact` and `impact_error` beside the report. The page has a "Show all" button in place of the `--impact=all` text.

@@ -250,7 +250,7 @@ def test_a_caller_fixed_but_not_staged_has_a_note() -> None:
     assert [
         (place.path, place.note) for place in impact.items[0].places
     ] == [
-        ("app/a.py", "fixed in your working copy, not staged"),
+        ("app/a.py", "changed in your working copy, not staged"),
         ("app/b.py", None),
         ("tests/test_c.py", None),
     ]

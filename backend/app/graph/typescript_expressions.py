@@ -479,7 +479,12 @@ def _element(
         name.type == "member_expression"
         or (name.type == "identifier" and not _is_html(text_of(name)))
     ):
-        walk.give_role(name, "call", node)
+        walk.give_role(
+            name,
+            "call",
+            node,
+            call=CallShape(1, is_element=True),
+        )
         walk.visit([name], place)
 
     _all_but_name(walk, node, place)

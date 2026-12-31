@@ -26,6 +26,8 @@ class CallShape:
     # ``*values`` or ``**values``, which hide how many or which there are.
     has_star: bool = False
     has_double_star: bool = False
+    # ``<Component a={1} />``, which always gives one object.
+    is_element: bool = False
 
 
 @dataclass(frozen=True, slots=True)

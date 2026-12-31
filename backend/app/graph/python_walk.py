@@ -15,10 +15,10 @@ import ast
 from collections.abc import Sequence
 from dataclasses import replace
 
+from app.graph.python_exports import exported_names
 from app.graph.python_expressions import ExpressionReader
 from app.graph.python_nodes import (
     FunctionNode,
-    exported_names,
     first_argument,
     import_name,
     is_remade,
@@ -92,7 +92,7 @@ def read_python_file(
         syntax=syntax,
         names=walk.module.names,
         star_imports=tuple(walk.star_imports),
-        exported=exported_names(tree),
+        exported=exported_names(tree) if "__all__" in text else None,
         classes=tuple(walk.classes),
         sites=tuple(
             site
@@ -359,6 +359,7 @@ class Walk(StatementReader):
             f"{self._place.prefix}{node.name}",
             node.lineno,
             is_property=not _PROPERTIES.isdisjoint(decorators),
+            is_cached="cached_property" in decorators,
             is_context_manager=not {
                 "contextmanager",
                 "asynccontextmanager",
@@ -498,7 +499,12 @@ class Walk(StatementReader):
         depth = len(self._scopes)
         self._add_type_parameters(node.type_params)
         facts.bases = tuple(self._base(base) for base in node.bases)
-        self._visit_all(keyword.value for keyword in node.keywords)
+
+        for keyword in node.keywords:
+            value = self._visit(keyword.value)
+
+            if keyword.arg == "metaclass":
+                facts.metaclasses = (value,)
 
         scope = Scope(is_class=True, methods=only_functions(node.body))
         self._open(scope, node.body)

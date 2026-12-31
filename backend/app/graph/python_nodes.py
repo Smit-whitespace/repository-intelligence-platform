@@ -1,7 +1,7 @@
 """Small questions about the tree of one Python file.
 
-What a statement binds, how a function is written, which names a file
-exports. Standard library only.
+What a statement binds, how a function is written, what may change a
+class. Standard library only.
 """
 
 import ast
@@ -20,7 +20,8 @@ _PLAIN_CLASS_DECORATORS = frozenset(
     {"dataclass_transform", "final", "runtime_checkable", "total_ordering"},
 )
 
-_PLAIN_METACLASSES = frozenset({"ABCMeta", "type"})
+# Metaclasses that leave it to the class what calling it gives.
+PLAIN_METACLASSES = frozenset({"ABCMeta", "type"})
 
 
 def bound_names(
@@ -181,47 +182,9 @@ def is_remade(
         for item in node.decorator_list
     ) or any(
         item.arg == "metaclass"
-        and last_name(item.value) not in _PLAIN_METACLASSES
+        and last_name(item.value) not in PLAIN_METACLASSES
         for item in node.keywords
     )
-
-
-def exported_names(
-    tree: ast.Module,
-) -> frozenset[str] | None:
-    """The names in ``__all__``; None if there is none or it is built."""
-
-    names: set[str] | None = None
-
-    for node in tree.body:
-        targets = (
-            node.targets
-            if isinstance(node, ast.Assign)
-            else [node.target]
-            if isinstance(node, (ast.AnnAssign, ast.AugAssign))
-            else []
-        )
-
-        if not any(
-            isinstance(item, ast.Name) and item.id == "__all__"
-            for item in targets
-        ):
-            continue
-
-        value = getattr(node, "value", None)
-
-        if not isinstance(value, (ast.List, ast.Tuple)):
-            return None
-
-        texts = [string_in(item) for item in value.elts]
-
-        if None in texts:
-            return None
-
-        kept = names if isinstance(node, ast.AugAssign) and names else set()
-        names = kept | {text for text in texts if text is not None}
-
-    return None if names is None else frozenset(names)
 
 
 def operands_of(

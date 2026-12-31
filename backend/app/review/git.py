@@ -465,7 +465,8 @@ def grep_index(
 ) -> list[str]:
     """The staged source files that hold one of ``words``, by path only.
 
-    The words are looked for as they are, and as whole words. ``leave_out`` names
+    The words are looked for as they are, and as whole words, also in files that
+    count as binary: an attribute can say that of any file. ``leave_out`` names
     the files that git must not open, which is where the secret ones go.
     """
 
@@ -473,7 +474,7 @@ def grep_index(
         return []
 
     options = (
-        "grep", "--cached", "-l", "-w", "-F", "-z", "-I",
+        "grep", "--cached", "-l", "-w", "-F", "-z",
         "--no-color", "--no-textconv", "--no-recurse-submodules",
     )  # fmt: skip
     paths = ["--", *_SOURCE_PATHS, *(_exclude(path) for path in leave_out)]

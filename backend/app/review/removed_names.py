@@ -47,17 +47,35 @@ _NO_PARSER = NotRun(f"{CHECK_NAME} in TypeScript", "the parser could not load")
 _PARTLY_READ = "read only in part"
 _BEFORE = "the version before this change: {}"
 
-_MAY_REMOVE = re.compile(
+# These patterns are run on any line that anyone commits, so none of them may
+# try the same characters again and again.
+_DEFINES = re.compile(
     r"""
     (?:async|def|class|type|import|from|export|const|let|var|function|abstract
       |interface|enum|declare|namespace|module)\b
-    | [\w$][\w$.]*\s*(?::(?!$)|,|=(?!=))   # an assignment
-    | [(\[*][^=]*=(?!=)                    # one to several names
-    | \}\s*from\b
-    | \s+[\w$]+(?:\s+as\s+[\w$]+)?\s*,?\s*(?:\#.*|//.*)?$   # one of the names in ( ) or { }
+    | [\w$][\w$.]*+\s*+(?::(?!$)|,|=(?!=))   # an assignment
+    | [(\[*][^=]*+=(?!=)                      # one to several names
+    | \}\s*+from\b
     """,
     re.VERBOSE,
 )
+_NAME = r"(?:type\s++(?!as\b))?[\w$]++(?:\s++as\s++[\w$]++)?"
+_LISTS = re.compile(rf"\s++({_NAME})(?:\s*+,\s*+(?:{_NAME})?)*+\s*+(?:$|[)}}\\]|\#|//)")
+"""A line of the names between ( ) or { } in an import or an export."""
+
+_STATEMENTS = frozenset(
+    {"pass", "break", "continue", "return", "raise", "yield", "else", "try", "finally", "debugger"}
+)
+
+
+def _may_remove(line: str) -> bool:
+    """Whether a removed line may have been a definition or an import."""
+
+    if _DEFINES.match(line):
+        return True
+
+    listed = _LISTS.match(line)
+    return listed is not None and listed[1] not in _STATEMENTS
 
 
 @dataclass(frozen=True)
@@ -95,8 +113,11 @@ def _may_lose_names(staged: list[StagedPath], files: list[FileDiff]) -> list[str
     lines_lost = {
         file.path
         for file in files
-        if any(
-            line.side == "removed" and _MAY_REMOVE.match(line.text)
+        # Of a "binary" file, git shows no lines. An attribute can say so of any.
+        if file.is_binary
+        or is_source(file.path)
+        and any(
+            line.side == "removed" and _may_remove(line.text)
             for hunk in file.hunks
             for line in hunk.lines
         )

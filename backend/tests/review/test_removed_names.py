@@ -1,5 +1,6 @@
 """RIP-G1 in ``rip review --staged``: a commit removes what another file imports."""
 
+import itertools
 import json
 import os
 import subprocess
@@ -628,6 +629,99 @@ def test_names_made_at_run_time_are_unknown(repo: Path, stage: Stage, edit: Edit
 
     assert found(report) == []
     assert impact_files(repo) == set()
+
+
+@pytest.mark.parametrize(
+    ("old", "new"),
+    [
+        ("from app.other import (\n    count, keep,\n)\n", "from app.other import (\n    keep,\n)\n"),
+        ("from app.other import (\n    keep,\n    count)\n", "from app.other import (\n    keep)\n"),
+        ("from app.other import (\n    x as count, keep,\n)\n", "from app.other import (\n    keep,\n)\n"),
+        ("from app.other import (\n    count, keep,  # both\n)\n", "from app.other import (\n    keep,\n)\n"),
+        ("from app.other import keep, \\\n    count\n", "from app.other import keep\n"),
+    ],
+)
+def test_several_names_on_a_line_of_an_import_list(
+    stage: Stage, edit: Edit, old: str, new: str
+) -> None:
+    stage(PYTHON | {"app/other.py": PYTHON[TOKENS] + "x = 1\n", TOKENS: old})
+
+    assert found(edit({TOKENS: new})) == [(SERVICE, 3, uses("count", TOKENS))]
+
+
+@pytest.mark.parametrize(
+    "line", ["  count, keep,", "  type count,", "  a as count, keep,", "  type a as count, keep"]
+)
+def test_several_names_on_a_line_of_an_export_list(stage: Stage, edit: Edit, line: str) -> None:
+    old = f'export {{\n{line}\n  other,\n}} from "./other";\n'
+    stage(TYPESCRIPT | {"web/lib/other.ts": TYPESCRIPT[LIB], LIB: old})
+
+    report = edit({LIB: 'export {\n  other,\n} from "./other";\n'})
+
+    assert found(report) == [(PANEL, 1, uses("count", LIB))]
+
+
+@pytest.mark.parametrize(
+    "line",
+    ["    return count", "    pass", "    count(x)", "        raise", "    count.x = 1", "", "    }"],
+)
+def test_ordinary_lines_do_not_start_the_check(line: str) -> None:
+    assert not removed_names._may_remove(line)
+
+
+@pytest.mark.parametrize("size", [100_000])
+def test_a_line_made_to_be_slow_is_looked_at_quickly(size: int) -> None:
+    units = (" ", "a", "a ", "a,", "a as ", ",", " ,", "(", "[*", "=", "==", ".", "a.", "#", "\t")
+    starts = ("", " x", "x", "    type ", "(", "} ", "[")
+    started = time.perf_counter()
+
+    for start, unit, end in itertools.product(starts, units, ("", "!", "as", ",")):
+        removed_names._may_remove(start + unit * (size // len(unit)) + end)
+
+    assert time.perf_counter() - started < 10
+
+
+def test_only_source_files_start_the_check(
+    repo: Path, stage: Stage, edit: Edit, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    stage(PYTHON | {"notes.md": "count = 1\n"})
+    looked_at: list[str] = []
+    monkeypatch.setattr(
+        removed_names, "_may_remove", lambda line: bool(looked_at.append(line))
+    )
+
+    edit({"notes.md": ""})
+
+    assert looked_at == []
+
+
+@pytest.mark.parametrize("attribute", ["-diff", "binary"])
+def test_files_that_git_shows_no_difference_of(
+    stage: Stage, edit: Edit, attribute: str
+) -> None:
+    stage(PYTHON | TYPESCRIPT | {".gitattributes": f"*.py {attribute}\n*.ts* {attribute}\n"})
+
+    report = edit({TOKENS: KEPT, LIB: TS_KEPT})
+
+    assert found(report) == [
+        (SERVICE, 3, uses("count", TOKENS)),
+        (PANEL, 1, uses("count", LIB)),
+    ]
+
+
+def test_files_with_a_nul_byte_are_named(stage: Stage, edit: Edit) -> None:
+    stage(PYTHON | {"app/odd.py": "from app.tokens import count\n# \0\n"})
+
+    report = edit({TOKENS: KEPT})
+
+    assert [item[0] for item in found(report)] == [SERVICE]
+    assert [item.path for item in report.names_not_compared] == ["app/odd.py"]
+
+
+def test_a_changed_file_with_a_nul_byte_is_named(stage: Stage, edit: Edit) -> None:
+    stage(PYTHON)
+
+    assert [i.path for i in edit({TOKENS: KEPT + "# \0\n"}).names_not_compared] == [TOKENS]
 
 
 def _modules(repo: Path, *, returncode: int = 0) -> set[str]:

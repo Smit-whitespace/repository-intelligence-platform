@@ -357,20 +357,20 @@ The counts of the other checks are the same before and after RIP-S4 and the impo
 
 **Time of the hook** (2026-12-23), the whole command on 20 staged Python files, in a clone of this repository on Windows, median of 20 runs each: 323 ms before RIP-S4 and the import rules, 335 ms now without a rules file, 616 ms with this repository's six rules. Most of the last step is starting git several times. With 10 Python and 10 TypeScript files and seven rules: 319 ms before, 335 ms now without a rules file, 748 ms with the rules. More runs are in the [Sprint 20 report](../../sprints/sprint-20.md). To repeat it: `python -m eval.review.timing --baseline PATH`, where `PATH` holds an older version.
 
-**What a change may have broken** (`--impact`, 2026-12-30), by `python -m eval.graph.impact_history --repo ..`:
+**What a change may have broken** (`--impact`, 2026-12-31), by `python -m eval.graph.impact_history --repo ..`:
 
 | Question | Last 100 commits | All 300 |
 |---|---|---|
-| Commits with a source file | 89 | 255 |
-| Empty lists, of all commits | 99 | 298 |
-| Empty lists, of those with a source file | 88 | 253 |
-| Longest output | 9 lines | 10 lines |
-| Each changed file alone: places listed, and of those changed by the real commit | Python 38, 37; TypeScript 0 | Python 76, 75; TypeScript 9, 8 |
-| Places found of places changed, as the script prints it | Python 37 of 40; TypeScript 0 of 0 | Python 75 of 78; TypeScript 8 of 8 |
+| Commits with a source file | 89 | 256 |
+| Empty lists, of all commits | 99 | 299 |
+| Empty lists, of those with a source file | 88 | 255 |
+| Longest output | 9 lines | 9 lines |
+| Each changed file alone: places listed, and of those changed by the real commit | Python 40, 39; TypeScript 0 | Python 56, 55; TypeScript 7, 7 |
+| Places found of places changed, as the script prints it | Python 39 of 42; TypeScript 0 of 0 | Python 55 of 58; TypeScript 7 of 8 |
 
-The lists are empty because the authors had updated every place before committing. The third row puts one file of a commit on top of the version before it, as if the author had stopped there. Both places that the commits left alone were listed wrongly: a call with `**options`, and an element of a React component that now takes an optional prop. A third, also an element of that component, was changed by the commit but would not have broken. The three Python lines not found are the same in both columns. Read by hand, they are no misses: a field of its own with the name of a removed function. The script counts names in strings apart; one of those, over all 300 commits, was a real use that RIP doesn't follow. The commits show nothing about uses that never say the name.
+The lists are empty because the authors had updated every place before committing. The third row puts one file of a commit on top of the version before it, as if the author had stopped there. The one place that a commit left alone was listed wrongly: a call with `**options`. The TypeScript place not found is an element of a React component that got an optional prop: the commit changed it, but the old line still works. The three Python lines not found are the same in both columns. Read by hand, they are no misses: a field of its own with the name of a removed function. The script counts names in strings apart; one of those, over all 300 commits, was a real use that RIP doesn't follow. The commits show nothing about uses that never say the name.
 
-The command took 4.3, 4.6 and 5.0 s here for 520 source files, with no other work running, so the target of 5 s is met only just. Reading the files is about half of it. On the same laptop, running on battery with other programs busy, it took 13 to 38 s, and the plain review 6 s instead of less than 1 s. In the slowest run the limit of 30 s was reached, and the output said that 231 files were not looked at.
+The command took 4.5 to 5.1 s here in four runs, and 5.9 s in the first one, for about 530 source files, with no other work running. So the target of 5 s is **not met reliably**, and the time grows with the repository. Reading the files is about half of it. On the same laptop, running on battery with other programs busy, it took 13 to 38 s, and the plain review 6 s instead of less than 1 s. In the slowest run the limit of 30 s was reached, and the output said that 231 files were not looked at.
 
 What these numbers do not show:
 

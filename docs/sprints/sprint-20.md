@@ -1,6 +1,6 @@
 # Sprint 20 — Code Graph, Import Rules and Keys
 
-> **In progress.** This report grows with each task and holds only what is true so far (2026-12-23: tasks 1 to 10).
+> **In progress.** This report grows with each task and holds only what is true so far (2026-12-31: tasks 1 to 13).
 
 ## Sprint Objective
 
@@ -19,8 +19,10 @@ So far:
 - **The dependency map matches the code.** It said that Context Assembly and Repository depend on nothing, and left out Workspace, Citations, Review and LLM. It now names the files chat may not import, `indexer.py` and `service.py`, and the three pairs of folders that import each other.
 - **Import rules are enforced for Python, TypeScript and JavaScript (RIP-B1 to B3).** `rip-rules.toml` says which files may not import which. The review reports an import that breaks a rule only if it is new, a rule that was loosened, and a rule that does not work. `rip boundaries` checks every tracked file and runs in CI. This repository has seven rules, and today's code keeps all of them. TypeScript is read with `tree-sitter`, which the hook loads only when a changed file is TypeScript or JavaScript. If it can't load, Python files are still judged and the check is reported as "Did not run".
 
-## Files Changed
+- **RIP knows what uses what, in Python and TypeScript.** The graph joins the readers of tasks 5 to 10: definitions, imports, and the uses of a function, class, method or top-level name, also through classes that extend each other. It is built from the index or `HEAD`, never from a secret file, and only when something asks for it.
+- **`rip review --staged --impact` lists the places a change may have broken:** what still uses something that was removed, and calls that no longer fit the new parameters. It names a caller that is changed in the working copy but not staged, and every file it could not read. It never blocks and never changes the exit code, and the hook does not load it.
 
+## Files Changed
 | File | Action | Description |
 |------|--------|-------------|
 | `backend/app/review/engine.py`, `report.py`, `git.py`, `secrets.py`, `hook.py`, `help_text.py`, `opinion/change.py`, `backend/app/cli.py` | Modified | Secret files first; checks that did not run; exit codes; secret paths left out of every diff |
@@ -38,6 +40,9 @@ So far:
 | `backend/app/review/import_rules.py`, `backend/app/cli.py`, `rip-rules.toml`, `.github/workflows/ci.yml` | Created / Modified | Task 8: RIP-B1 to B3 in the review, `rip boundaries`, this repository's rules, the CI step |
 | `backend/app/graph/typescript_reader.py`, `pyproject.toml` | Created / Modified | Task 9: a reader that turns TypeScript and JavaScript text into definitions and imports, with `tree-sitter` |
 | `backend/app/graph/aliases.py`, `tsconfig.py`, `packages.py`, `typescript_paths.py`, `backend/app/review/import_rules.py`, `rip-rules.toml`, `backend/eval/review/planted.py` | Created / Modified | Task 10: follows TypeScript imports, aliases and `index` files included, and applies the import rules to them; 14 planted cases for RIP-B1 to B3 |
+| `backend/app/graph/uses.py`, `python_*.py`, `typescript_*.py`, `resolver.py`, `snapshot.py`, `service.py`, `edges.py`, `docs/architecture/backend/graph.md` | Created / Modified | Task 11: the uses in both languages, and the graph that joins them |
+| `backend/eval/graph/`, `docs/development/validation.md` | Created / Modified | Task 12: compares the graph with mypy and the TypeScript compiler |
+| `backend/app/graph/impact*.py`, `call_change.py`, `removed.py`, `guards.py`, `backend/app/review/impact.py`, `cli.py`, `help_text.py`, `backend/eval/graph/impact_history.py` | Created / Modified | Task 13: `--impact`, and its measurement over the history |
 | `backend/eval/review/timing.py` | Created | Times the whole command against an older version, on Python and TypeScript files |
 | `docs/architecture/backend/review.md`, `retrieval.md`, `chat.md`, this report | Modified / Created | Documentation |
 
@@ -49,6 +54,8 @@ So far:
 | 2 — Questions, dependency map, early test for answers | Map corrected; 22 questions added; the test run and decided | ✅ (the answers part stops) |
 | 3 — Key check | A key of a known shape in an ordinary file is flagged | ✅ |
 | 4 — Import rules | A forbidden import in Python, TypeScript or JavaScript is reported before the commit, and `rip boundaries` checks all files | ✅ |
+| 5 — What uses what | The graph lists the uses of a definition in both languages, measured against mypy and TypeScript | ✅ |
+| 6 — Impact | `rip review --staged --impact` lists the places a staged change may have broken | ✅ (time limit not met reliably) |
 
 ## Results
 
@@ -91,6 +98,36 @@ A second run, after the corrections to task 10, gave +27 ms and +457 ms.
 One very large file costs more: 1 MB of minified JavaScript takes about 1 second to read, and the version before the change is read too.
 
 **Planted cases.** 14 for RIP-B1 to B3, in both languages: all 8 problems found, no false alarm on the 6 clean ones. The 66 older cases, the last 200 commits and the external diffs give the same results as before.
+
+### The graph against mypy and TypeScript
+
+The limits, set before the measurement: 95% of the listed uses are real in each language; 95% of real uses are found for functions, classes and TypeScript top-level names, and 90% for Python methods used outside tests. **All are met.** `python -m eval.graph --root ..` compares every use by file, line and definition.
+
+| Python (402 files) | Graph | mypy | Precision | Recall |
+|---|---|---|---|---|
+| All uses compared | 16,901 | 16,917 | 99.99% | 99.90% |
+| Functions | 6,699 | 6,698 | 99.99% | 100% |
+| Classes | 3,926 | 3,926 | 100% | 100% |
+| Constructors | 833 | 833 | 100% | 100% |
+| Public methods outside tests | 644 | 659 | 100% | 97.72% |
+| All methods outside tests | 1,294 | 1,311 | 100% | 98.70% |
+
+| TypeScript (125 files) | Graph | TypeScript | Precision | Recall |
+|---|---|---|---|---|
+| All uses compared | 3,177 | 3,176 | 99.94% | 99.97% |
+| Top-level names | 3,081 | 3,080 | 99.97% | 100% |
+| Constructors | 14 | 15 | 100% | 93.33% |
+| Calls of interface members | 0 | 151 | – | 0% |
+
+**What this does not say.** The recall leaves out members of objects whose type, or a base of it, mypy or TypeScript does not know: 888 in Python, of which 277 have the name of a method here, and 237 in TypeScript, of which none. mypy cannot confirm imports, types and some uses in tests, so those are counted apart. The graph lists no uses of an interface's members in TypeScript, and this frontend has almost no classes, so its numbers say nothing about methods. This repository also states nearly all its types. In two other projects, measured with an earlier version (2026-12-23), the graph found fewer methods: 86% of the uses of public methods in httpx, which is **under the 90% asked for here**, and 78% of those of all methods in @tanstack/query-core.
+
+### What a change may have broken
+
+The limits, set before the measurement: the list is empty for at least 70 of the last 100 commits, and never longer than 20 lines. **Both are met:** 99 empty lists, and 9 lines at most.
+
+As if the author had stopped after one file, each changed file was put alone on the version before it, over all 300 commits. In Python 56 places were listed, and the real commit changed 55 of them; the wrong one is a call with `**options`. In TypeScript 7 were listed, all changed by the commit. Of the places the commits changed, one real use was missed: a name in a string. The table is in [review.md](../architecture/backend/review.md).
+
+**Time: not met reliably.** The limit is 5 s with files in the disk cache. Four runs on a quiet computer took 4.5, 4.7, 5.0 and 5.1 s, after a first one of 5.9 s. The command only runs when asked for, never in the hook. After 30 s it stops and names what it did not look at.
 
 ### Early test for answers
 
@@ -145,6 +182,9 @@ Measured on the 44 tuning questions (34 backend, 10 frontend), which expect 87 f
 - A new folder in `backend/app/` is not covered by the rules for Repository and Graph until it is added to their lists in `rip-rules.toml`.
 - A rule about files RIP can't read, such as Go, holds without checking anything. `rip boundaries` says "checked no Python, TypeScript or JavaScript file" but exits with 0.
 - If the TypeScript parser crashes the whole process, the findings of that commit are lost, except that a staged secret file still blocks.
+
+- `--impact` reads every source file on each run, so its time grows with the repository. Keeping what was read between runs would help most; that is a design decision.
+- The graph misses more methods in code with few types (see [Results](#the-graph-against-mypy-and-typescript)).
 
 ## Deferred Work
 

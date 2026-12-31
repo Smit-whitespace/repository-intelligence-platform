@@ -18,11 +18,11 @@ from app.review.git import (
     list_staged,
     read_staged_file,
     repo_root,
-    run_git,
     staged_diff,
 )
 from app.review.import_rules import CHECK_NAME as IMPORT_RULES
 from app.review.import_rules import RuleCheck, check_import_rules
+from app.review.index_files import indexed_paths
 from app.review.keys import check_ordinary_keys
 from app.review.models import Finding
 from app.review.paths import (
@@ -31,12 +31,15 @@ from app.review.paths import (
     is_long_line,
     long_added_lines,
 )
+from app.review.removed_names import CHECK_NAME as REMOVED_NAMES
+from app.review.removed_names import RemovedCheck, check_removed_names
 from app.review.report import NotRun, ReviewedFinding, ReviewReport
 from app.review.secrets import (
     check_example_values,
     check_secret_files,
     check_test_secrets,
 )
+from app.review.source_files import Sources
 from app.review.values import secret_values
 from app.review.weakening import check_weakening
 
@@ -78,16 +81,24 @@ def review_staged(repo: Path, *, block: bool, accept_reviewed: bool) -> ReviewRe
     files = run_check(
         "reading the change", lambda: parse_diff(staged_diff(root, staged)), not_run, None
     )
-    example_values: dict[str, str] = run_check(
-        "secrets in tests", lambda: _example_values(root, staged), not_run, {}
-    )
-    rules = run_check(
-        IMPORT_RULES,
-        lambda: check_import_rules(root, staged, files or []),
-        not_run,
-        RuleCheck(),
-    )
-    not_run += rules.not_run
+    with Sources(root, staged) as sources:
+        example_values: dict[str, str] = run_check(
+            "secrets in tests", lambda: _example_values(root, staged, sources), not_run, {}
+        )
+        rules = run_check(
+            IMPORT_RULES,
+            lambda: check_import_rules(root, staged, files or [], sources),
+            not_run,
+            RuleCheck(),
+        )
+        not_run += rules.not_run
+        removed = run_check(
+            REMOVED_NAMES,
+            lambda: check_removed_names(root, staged, files or [], sources),
+            not_run,
+            RemovedCheck(),
+        )
+        not_run += removed.not_run
     return _review(
         secret_files,
         files or [],
@@ -96,6 +107,7 @@ def review_staged(repo: Path, *, block: bool, accept_reviewed: bool) -> ReviewRe
         example_values,
         not_run,
         rules,
+        removed,
         block=block,
         accept_reviewed=accept_reviewed,
         seconds=time.perf_counter() - started,
@@ -118,6 +130,7 @@ def review_parsed(
         example_values,
         [],
         RuleCheck(),
+        RemovedCheck(),
         block=block,
         accept_reviewed=accept_reviewed,
         seconds=seconds,
@@ -131,38 +144,17 @@ def _review(
     example_values: dict[str, str],
     not_run: list[NotRun],
     rules: RuleCheck,
+    removed: RemovedCheck,
     *,
     block: bool,
     accept_reviewed: bool,
     seconds: float,
 ) -> ReviewReport:
-    nothing: list[Finding] = []
     findings = [
         *secret_files,
-        *run_check(
-            "example files", lambda: check_example_values(files), not_run, nothing
-        ),
-        *run_check(
-            "secrets in tests",
-            lambda: check_test_secrets(files, example_values),
-            not_run,
-            nothing,
-        ),
-        *run_check(
-            "keys in ordinary files",
-            lambda: check_ordinary_keys(files),
-            not_run,
-            nothing,
-        ),
-        *run_check(
-            "weakened tests and errors",
-            lambda: check_weakening(
-                files, commit_changes_non_test_code=_changes_non_test_code(files)
-            ),
-            not_run,
-            nothing,
-        ),
+        *_line_findings(files, example_values, not_run),
         *rules.findings,
+        *removed.findings,
     ]
     # If the notes cannot be read, nothing counts as accepted.
     reviewed, valid_notes = run_check(
@@ -189,10 +181,44 @@ def _review(
         import_rules_only=counts.import_rules_only,
         not_run=tuple(not_run),
         not_followed=tuple(rules.not_followed),
+        names_not_compared=tuple(removed.not_read),
         notes=valid_notes,
         seconds=seconds,
         blocking_requested=block,
     )
+
+
+def _line_findings(
+    files: list[FileDiff], example_values: dict[str, str], not_run: list[NotRun]
+) -> list[Finding]:
+    """What the checks find that look at the changed lines alone."""
+
+    nothing: list[Finding] = []
+    return [
+        *run_check(
+            "example files", lambda: check_example_values(files), not_run, nothing
+        ),
+        *run_check(
+            "secrets in tests",
+            lambda: check_test_secrets(files, example_values),
+            not_run,
+            nothing,
+        ),
+        *run_check(
+            "keys in ordinary files",
+            lambda: check_ordinary_keys(files),
+            not_run,
+            nothing,
+        ),
+        *run_check(
+            "weakened tests and errors",
+            lambda: check_weakening(
+                files, commit_changes_non_test_code=_changes_non_test_code(files)
+            ),
+            not_run,
+            nothing,
+        ),
+    ]
 
 
 def _apply_notes(
@@ -442,13 +468,15 @@ def _file_counts(
     )
 
 
-def _example_values(root: Path, staged: list[StagedPath]) -> dict[str, str]:
+def _example_values(
+    root: Path, staged: list[StagedPath], sources: Sources
+) -> dict[str, str]:
     """Values from every example file in the index, not only the changed ones,
     so an example committed earlier still catches a test added now."""
 
     values: dict[str, str] = {}
-    for path in run_git(root, ["ls-files", "-z"]).split("\0"):
-        if not path or not is_example_name(PurePosixPath(path).name):
+    for path in sorted(indexed_paths(sources.listing())):
+        if not is_example_name(PurePosixPath(path).name):
             continue
         try:
             text = read_staged_file(root, path, staged)

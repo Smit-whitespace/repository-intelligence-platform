@@ -2,6 +2,7 @@
 
 import subprocess
 import sys
+import time
 from collections.abc import Mapping
 from pathlib import Path
 
@@ -353,3 +354,17 @@ def test_a_circle_does_not_change_what_is_asked_later() -> None:
         )
 
     assert answers[0] == answers[1] == {"app/u.py": True, "app/v.py": True}
+
+
+def test_thousands_of_guarded_imports_take_no_time() -> None:
+    names = [f"n{number}" for number in range(2_000)]
+    before = {
+        "app/__init__.py": "",
+        "app/t.py": "".join(f"{name} = 1\n" for name in names),
+        "app/user.py": "".join(guarded(f"from app.t import {name}") for name in names),
+    }
+    guards = Guards(version(before), version({**before, "app/t.py": ""}))
+    started = time.perf_counter()
+
+    assert all(guards.goes_on_without("app/user.py", "app/t.py", name) for name in names)
+    assert time.perf_counter() - started < 5

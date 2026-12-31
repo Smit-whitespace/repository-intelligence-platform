@@ -241,6 +241,87 @@ def test_names_passed_on_by_a_file_that_is_gone_or_partly_read() -> None:
     assert dropped_names(old, replace(python(""), partly_read=True)) == set()
 
 
+@pytest.mark.parametrize(
+    "text",
+    [
+        "globals()['run'] = 1\n",
+        "for name in ('run', 'b'):\n    globals()[name] = 1\n",
+        "globals().update({'run': 1})\n",
+        "globals().setdefault('run', 1)\n",
+        "names = globals()\nnames['run'] = 1\n",
+        "names = globals()\nnames |= {'run': 1}\n",
+        "def fill():\n    globals()['run'] = 1\nfill()\n",
+        "vars()['run'] = 1\n",
+        "locals()['run'] = 1\n",
+        "import sys\nvars(sys.modules[__name__])['run'] = 1\n",
+        "import sys\nsetattr(sys.modules[__name__], 'run', 1)\n",
+        "import sys\nthis = sys.modules[__name__]\nsetattr(this, 'run', 1)\n",
+        "import sys\nthis = sys.modules[__name__]\nthis.run = 1\n",
+        "import sys\nsys.modules[__name__].__dict__.update(run=1)\n",
+        "import sys\nsys.modules[__name__] = object()\n",
+        "from sys import modules\nmodules[__name__] = object()\n",
+        "exec('run = 1')\n",
+        "def fill():\n    exec('run = 1', globals())\nfill()\n",
+    ],
+)
+def test_names_that_a_file_makes_when_it_runs(text: str) -> None:
+    assert names(python("def run(): ...\n"), python(text)) == []
+    assert dropped_names(python("from app.b import run\n"), python(text)) == frozenset()
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "x = globals()['other']\nprint(globals().get('other'))\n",
+        "import sys\nx = getattr(sys.modules[__name__], 'other')\n",
+        "import sys\nsys.modules['other'] = object()\n",
+        "def load(thing):\n    vars(thing)['run'] = 1\n    setattr(thing, 'run', 1)\n",
+        "def load():\n    vars()['run'] = 1\n    exec('run = 1')\n",
+        "names = {}\nnames['run'] = 1\nnames.update(run=1)\n",
+        "import re\nx = re.exec('run = 1')\n",
+    ],
+)
+def test_code_that_looks_like_it_and_makes_no_name(text: str) -> None:
+    assert names(python("def run(): ...\n"), python(text)) == ["run"]
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "module.exports = { run };\n",
+        "module.exports.run = 1;\n",
+        "exports.run = () => 1;\n",
+        'exports["run"] = 1;\n',
+        "const a = (module.exports = {});\n",
+        "Object.defineProperty(exports, 'run', { value: 1 });\n",
+        "Object.assign(module.exports, { run: 1 });\n",
+        "const a = 1;\nexport = a;\n",
+        "namespace N { export const run = 1 }\nexport = N;\n",
+        "if (process.env.X) {\n  exports.run = 1;\n}\n",
+    ],
+)
+def test_exports_that_are_not_written_as_exports(text: str) -> None:
+    old = typescript("export function run() {}\nexport default 1;\n")
+
+    assert names(old, typescript(text)) == []
+    assert dropped_names(typescript('export { run } from "./b";\n'), typescript(text)) == (
+        frozenset()
+    )
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "// module.exports = { run };\nexport const other = 1;\n",
+        'export const other = "exports.run = 1";\n',
+        "const a = module.exports;\nconsole.log(exports.run);\n",
+        "const page = { exports: 1 };\npage.exports = 2;\n",
+    ],
+)
+def test_text_that_only_says_exports(text: str) -> None:
+    assert names(typescript("export function run() {}\n"), typescript(text)) == ["run"]
+
+
 def test_the_commit_hook_can_load_it() -> None:
     code = (
         "import sys, app.graph.removed\n"

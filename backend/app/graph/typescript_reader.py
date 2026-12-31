@@ -19,6 +19,7 @@ from app.graph.syntax import (
     ImportRef,
     Parameter,
 )
+from app.graph.typescript_made_exports import makes_exports
 from app.graph.typescript_nodes import (
     CLASSES,
     FUNCTIONS,
@@ -105,6 +106,7 @@ def read_typescript_tree(
         module_uses=(),
         exports=tuple(dict.fromkeys(declarations.exports)),
         partly_read=root.has_error,
+        has_unknown_names=makes_exports(root),
     )
 
 

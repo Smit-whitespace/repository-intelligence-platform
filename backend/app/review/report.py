@@ -75,6 +75,8 @@ class ReviewReport:
     """The checks that could not finish, so "0 findings" is never a pass."""
     not_followed: "tuple[NotFollowed, ...]" = ()
     """Imports the import rules could not follow, and files they could not read."""
+    names_not_compared: "tuple[NotFollowed, ...]" = ()
+    """Files that could not be read when looking for uses of removed names."""
 
     @property
     def long_lines_skipped(self) -> int:
@@ -174,6 +176,22 @@ def _places(report: ReviewReport) -> list[str]:
     ]
 
 
+def _gaps(report: ReviewReport) -> list[str]:
+    """What the import rules and RIP-G1 could not read or follow."""
+
+    out: list[str] = []
+    for what, items in (
+        ("by the import rules, because RIP could not follow or read it", report.not_followed),
+        ("for removed names, because RIP could not read it", report.names_not_compared),
+    ):
+        if items:
+            out.append(f"Not checked {what}:")
+            out.extend(map(not_followed_row, items[:_NOT_FOLLOWED_SHOWN]))
+        if len(items) > _NOT_FOLLOWED_SHOWN:
+            out.append(f"  and {len(items) - _NOT_FOLLOWED_SHOWN} more")
+    return out
+
+
 def render_text(report: ReviewReport) -> str:
     out = ["rip review --staged", ""]
     open_items = [i for i in report.findings if not i.self_accepted]
@@ -195,18 +213,7 @@ def render_text(report: ReviewReport) -> str:
         )
         out.append("")
 
-    total = len(report.findings)
-    informational = sum(1 for i in report.findings if i.finding.informational)
-    noun = "finding" if total == 1 else "findings"
-    summary = f"{total} {noun}"
-    if informational:
-        summary += f" ({informational} informational)"
-    if accepted_items:
-        summary += f", {len(accepted_items)} self-accepted"
-    out.append(
-        f"{summary}. Checked {report.checked_files} files, "
-        f"{report.changed_lines} changed lines in {report.seconds:.2f} s."
-    )
+    out.append(_summary(report, len(accepted_items)))
 
     keys_only = {
         kind: count - report.not_read.get(kind, 0)
@@ -226,12 +233,7 @@ def render_text(report: ReviewReport) -> str:
     if report.keys_only_tests:
         out.append("In test files, only quoted or assigned values are checked for keys.")
 
-    if report.not_followed:
-        out.append("Not checked by the import rules, because RIP could not follow or read it:")
-        out.extend(map(not_followed_row, report.not_followed[:_NOT_FOLLOWED_SHOWN]))
-        more = len(report.not_followed) - _NOT_FOLLOWED_SHOWN
-        if more > 0:
-            out.append(f"  and {more} more")
+    out += _gaps(report)
 
     if any(i.finding.always_blocks for i in report.findings):
         out.append("A staged secret file blocks the commit in every mode.")
@@ -247,6 +249,24 @@ def render_text(report: ReviewReport) -> str:
             )
     out.append("These checks catch common forms only; see `rip review --help`.")
     return "\n".join(out) + "\n"
+
+
+def _summary(report: ReviewReport, accepted: int) -> str:
+    total = len(report.findings)
+    informational = sum(1 for i in report.findings if i.finding.informational)
+    summary = f"{total} {'finding' if total == 1 else 'findings'}"
+    if informational:
+        summary += f" ({informational} informational)"
+    if accepted:
+        summary += f", {accepted} self-accepted"
+    return (
+        f"{summary}. Checked {report.checked_files} files, "
+        f"{report.changed_lines} changed lines in {report.seconds:.2f} s."
+    )
+
+
+def _unread_json(item: "NotFollowed") -> dict[str, str]:
+    return {"path": safe_text(item.path), "what": safe_text(item.what)}
 
 
 def render_json(report: ReviewReport, extra: dict[str, object] | None = None) -> str:
@@ -292,6 +312,7 @@ def render_json(report: ReviewReport, extra: dict[str, object] | None = None) ->
             }
             for item in report.not_followed
         ],
+        "names_not_compared": [_unread_json(item) for item in report.names_not_compared],
         "notes": report.notes,
         "seconds": round(report.seconds, 3),
         "blocking_requested": report.blocking_requested,

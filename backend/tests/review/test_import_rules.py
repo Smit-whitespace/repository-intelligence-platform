@@ -10,7 +10,7 @@ from typing import Any
 
 import pytest
 
-from app.review import import_rules
+from app.review import source_files
 from app.review.engine import review_staged
 from app.review.git import list_staged
 from app.review.import_rules import check_import_rules
@@ -614,8 +614,9 @@ def test_a_staged_secret_file_skips_the_check(project: Path, stage: Stage) -> No
     report = review(project)
 
     assert places(report) == []
-    assert report.not_run == (
-        NotRun("import rules", "a staged secret file already blocks this commit"),
+    assert report.not_run == tuple(
+        NotRun(check, "a staged secret file already blocks this commit")
+        for check in ("import rules", "removed names")
     )
     assert report.exit_code == 1
 
@@ -628,12 +629,15 @@ def test_a_crash_inside_leaves_the_other_findings(
     def explode(*args: Any, **kwargs: Any) -> Any:
         raise RuntimeError("boom")
 
-    monkeypatch.setattr(import_rules, "_syntax", explode)
+    monkeypatch.setattr(source_files, "_syntax", explode)
 
     report = review(project)
 
     assert [f.finding.check_id for f in report.findings] == ["RIP-E1"]
-    assert report.not_run == (NotRun("import rules", "RuntimeError"),)
+    assert report.not_run == (
+        NotRun("import rules", "RuntimeError"),
+        NotRun("removed names", "RuntimeError"),
+    )
     assert report.exit_code == 2
 
 
@@ -647,13 +651,13 @@ def test_init_files_are_read_together(
     commit(project)
     stage({"chat/service.py": "".join(f"from index.{name} import X\n" for name in names)})
     calls: list[list[str]] = []
-    real = import_rules.read_blobs
+    real = source_files.read_blobs
 
-    def counted(repo: Path, wanted: dict[str, str]) -> Any:
+    def counted(repo: Path, wanted: dict[str, str], *more: Any) -> Any:
         calls.append(list(wanted))
-        return real(repo, wanted)
+        return real(repo, wanted, *more)
 
-    monkeypatch.setattr(import_rules, "read_blobs", counted)
+    monkeypatch.setattr(source_files, "read_blobs", counted)
 
     result = check_import_rules(project, list_staged(project), [])
 

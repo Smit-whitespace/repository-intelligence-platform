@@ -130,6 +130,13 @@ def test_a_file_renamed_from_a_secret_one_still_skips_the_rules(both: Path, stag
             "import_module('index.writer')\nprint 'old'\n",
             "from importlib import import_module\nimport_module('index.writer')\n",
         ),
+        (
+            SERVICE,
+            "importlib.import_module(\n    'index.writer',\n    None)\nprint 'old'\n",
+            "import index.writer\n",
+        ),
+        (SERVICE, "__import__('index.writer')\nprint 'old'\n", "import index.writer\n"),
+        (BUTTON, PARTLY_READ + 'require("@/features/chat", 1);\n', 'import "@/features/chat";\n'),
     ],
 )
 def test_an_import_named_in_an_unreadable_old_version_is_not_new(
@@ -172,6 +179,12 @@ def test_an_import_named_in_an_unreadable_old_version_is_not_new(
         (BUTTON, PARTLY_READ + "const s = \"require('@/features/chat')\";\n", 'import "@/features/chat";\n'),
         (BUTTON, PARTLY_READ + "const s = \"import{send}from'@/features/chat'\";\n", BAD),
         (BUTTON, PARTLY_READ + "const s = `import{send}from'@/features/chat'`;\n", BAD),
+        # Not the whole module, or another function: the Python reader does not count these.
+        (SERVICE, "import_module('index.writer' + x)\nprint 'old'\n", "import index.writer\n"),
+        (SERVICE, "import_module('index.writer' '2')\nprint 'old'\n", "import index.writer\n"),
+        (SERVICE, "other.import_module('index.writer')\nprint 'old'\n", "import index.writer\n"),
+        (SERVICE, "a.importlib.import_module('index.writer')\nprint 'old'\n", "import index.writer\n"),
+        (SERVICE, "importlib.__import__('index.writer')\nprint 'old'\n", "import index.writer\n"),
         (SERVICE, "s = \"import_module('index.writer')\"\nprint 'old'\n", "import index.writer\n"),
         (SERVICE, "s = \"\"\"\\\nimport index.writer\n\"\"\"\nprint 'old'\n", "import index.writer\n"),
         (
@@ -202,6 +215,40 @@ def test_an_import_the_unreadable_old_version_did_not_name_is_new(
     assert {item[:3] for item in places(report)} == {("RIP-B1", path, 1)}
     reason = "read only in part" if path == BUTTON else "syntax this Python cannot read"
     assert (path, 0, UNREAD.format(reason)) in not_followed(report)
+
+
+def test_a_typescript_module_put_together_from_parts_is_no_import() -> None:
+    """Asked directly: in a damaged file, the TypeScript reader still counts these."""
+
+    text = 'require("./a" + x); import("./b" + x); require("./c"); import("./d", y);'
+
+    assert list(old_imports._in_typescript(text)) == [("./c", None), ("./d", None)]
+
+
+@pytest.mark.parametrize("end", ["\n", "\r\n"])
+@pytest.mark.parametrize(
+    ("path", "old", "new"),
+    [
+        (
+            BUTTON,
+            PARTLY_READ + 'const s = "\\\nimport \'@/features/chat\'";\n',
+            'import "@/features/chat";\n',
+        ),
+        (SERVICE, "s = '\\\nimport index.writer, x'\nprint 'old'\n", "import index.writer\n"),
+    ],
+)
+def test_a_string_continued_on_the_next_line_is_no_import(
+    both: Path, path: str, old: str, new: str, end: str
+) -> None:
+    git(both, "config", "core.autocrlf", "false")
+    (both / path).write_bytes(old.replace("\n", end).encode())
+    git(both, "add", path)
+    commit(both)
+
+    (both / path).write_bytes(new.encode())
+    git(both, "add", path)
+
+    assert [item[:3] for item in places(review(both))] == [("RIP-B1", path, 1)]
 
 
 @pytest.mark.parametrize("path", [BUTTON, SERVICE])
@@ -257,7 +304,7 @@ def test_an_alias_whose_extended_or_referenced_configuration_was_repaired_is_not
 
 _UNITS = (
     " ", "\t", "\n", "\r\n", ".", ",", "a", "a ", "a,", "a.", "{", "}", "(", ")", "*", "$", ";", ":", "=",
-    '"', "'", "`", "\\", '"\\', "'\\", "`\\", "\\\n", '"""', "'''", "#", "//", "/", "/*", "/* */",
+    '"', "'", "`", "\\", '"\\', "'\\", "`\\", "\\\n", '"""', "'''", "#", "//", "/", "/*", "/* ", "/* */",
     "import ", "export ", "from ", "type ", "as ", "require(", "import(", "import_module(",
     "import {", "import a,", "import type ", "export * ", "import\n", ": import a,", "import a from ",
     "from x import (", "from x import (\n", "from . ", "from a.", "\nfrom ", ":from a import b,",
@@ -266,9 +313,13 @@ _UNITS = (
 
 @pytest.mark.parametrize("unit", _UNITS)
 def test_a_text_made_to_be_slow_is_read_quickly(unit: str) -> None:
-    """The commit hook waits for this, so the time must grow with the length only."""
+    """The commit hook waits for this, so the time must grow with the length only.
 
-    body = unit * (1_000_000 // len(unit))
+    Read once, 50,000 characters take a few hundredths of a second. Read again from
+    every place in them, they take several seconds.
+    """
+
+    body = unit * (50_000 // len(unit))
 
     for read, starts, end in (
         (old_imports._in_typescript, ("import type ", "import {"), ' } from "x"'),
@@ -278,7 +329,7 @@ def test_a_text_made_to_be_slow_is_read_quickly(unit: str) -> None:
         for text in (start + body + close for start in starts for close in ("", end)):
             started = time.perf_counter()
             list(read(text))
-            assert time.perf_counter() - started < 2
+            assert time.perf_counter() - started < 0.5
 
 
 def test_a_broken_configuration_of_another_folder_explains_nothing(

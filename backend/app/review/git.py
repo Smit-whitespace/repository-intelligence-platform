@@ -129,49 +129,100 @@ def run_git_bytes(
     repo: Path,
     args: list[str],
     stdin: bytes | None = None,
+    *,
+    no_answer: int | None = None,
 ) -> bytes:
     """Run one git command in ``repo`` and return its standard output unchanged.
 
     ``stdin`` is sent while the output is read, so neither side can block the
     other however long both are. Raises ``GitError`` when git is not installed
-    or exits non-zero.
+    or exits non-zero, unless with ``no_answer`` and without a message: the
+    code with which ``git grep``, for one, says that it found nothing.
     """
-
-    command = ["git", *_SAFE_OPTIONS, *args]
-    environment = {**os.environ, "GIT_OPTIONAL_LOCKS": "0"}
 
     try:
         completed = subprocess.run(
-            command,
+            ["git", *_SAFE_OPTIONS, *args],
             cwd=repo,
-            env=environment,
+            env=_environment(),
             input=stdin,
             capture_output=True,
             check=False,
         )
-    except FileNotFoundError as error:
-        # Windows reports a command line that is too long as a missing file.
-        if getattr(error, "winerror", None) == _WINDOWS_COMMAND_TOO_LONG:
-            raise GitError("the git command was too long") from None
-
-        if not repo.is_dir():
-            raise GitError(f"{repo} is not a directory") from None
-
-        raise GitError("git was not found on PATH") from None
     except OSError as error:
-        # PermissionError, a too-long command line outside Windows, ...: name it,
-        # never crash.
-        raise GitError(
-            f"git could not be started ({type(error).__name__}: {error.strerror or 'unknown'})"
-        ) from None
+        raise _not_started(repo, error) from None
 
-    if completed.returncode != 0:
+    is_answer = completed.returncode == 0 or (
+        completed.returncode == no_answer and not completed.stderr
+    )
+
+    if not is_answer:
         detail = _decode(completed.stderr).strip()
         logger.debug("git %s failed: %s", args, detail)
 
         raise GitError(detail or f"git {args[0]} failed")
 
     return completed.stdout
+
+
+def start_git(
+    repo: Path,
+    args: list[str],
+) -> "subprocess.Popen[bytes]":
+    """Start a git command that answers while it is being asked.
+
+    Its messages are dropped. The caller ends it.
+    """
+
+    try:
+        return subprocess.Popen(
+            ["git", *_SAFE_OPTIONS, *args],
+            cwd=repo,
+            env=_environment(),
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+        )
+    except OSError as error:
+        raise _not_started(repo, error) from None
+
+
+_PATH_SETTINGS = {
+    "GIT_LITERAL_PATHSPECS",
+    "GIT_GLOB_PATHSPECS",
+    "GIT_NOGLOB_PATHSPECS",
+    "GIT_ICASE_PATHSPECS",
+}
+
+
+def _environment() -> dict[str, str]:
+    """The user's own, without what changes the meaning of the paths RIP names."""
+
+    kept = {
+        name: value for name, value in os.environ.items() if name.upper() not in _PATH_SETTINGS
+    }
+    return {**kept, "GIT_OPTIONAL_LOCKS": "0"}
+
+
+def _not_started(
+    repo: Path,
+    error: OSError,
+) -> GitError:
+    if isinstance(error, FileNotFoundError):
+        # Windows reports a command line that is too long as a missing file.
+        if getattr(error, "winerror", None) == _WINDOWS_COMMAND_TOO_LONG:
+            return GitError("the git command was too long")
+
+        if not repo.is_dir():
+            return GitError(f"{repo} is not a directory")
+
+        return GitError("git was not found on PATH")
+
+    # PermissionError, a too-long command line outside Windows, ...: name it,
+    # never crash.
+    return GitError(
+        f"git could not be started ({type(error).__name__}: {error.strerror or 'unknown'})"
+    )
 
 
 def has_head(
@@ -408,6 +459,45 @@ def _decode(
     data: bytes,
 ) -> str:
     return data.decode("utf-8", errors="replace")
+
+
+_SOURCE_PATHS = (
+    "*.py",
+    *(
+        f":(icase)*.{ending}"
+        for ending in ("ts", "tsx", "js", "jsx", "mts", "cts", "mjs", "cjs")
+    ),
+)
+
+
+def grep_index(
+    repo: Path,
+    words: list[str],
+    *,
+    leave_out: Iterable[str] = (),
+) -> list[str]:
+    """The staged source files that hold one of ``words``, by path only.
+
+    The words are looked for as they are, and as whole words, also in files that
+    count as binary: an attribute can say that of any file. ``leave_out`` names
+    the files that git must not open, which is where the secret ones go.
+    """
+
+    if not words:
+        return []
+
+    options = (
+        "grep", "--cached", "-l", "-w", "-F", "-z",
+        "--no-color", "--no-textconv", "--no-recurse-submodules",
+    )  # fmt: skip
+    paths = ["--", *_SOURCE_PATHS, *(_exclude(path) for path in leave_out)]
+    found: set[str] = set()
+
+    for batch in _batches([["-e", word] for word in dict.fromkeys(words)]):
+        output = _decode(run_git_bytes(repo, [*options, *batch, *paths], no_answer=1))
+        found.update(filter(None, output.split("\0")))
+
+    return sorted(found)
 
 
 def untracked_files(

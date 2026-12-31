@@ -7,9 +7,11 @@
 from ``git archive <commit> | tar -x -C PATH``. The whole command is timed, from
 starting Python to its exit, on the same staged change of Python and TypeScript
 files, half of each, in temporary clones of this repository. This code is compared
-with the older version twice, without a rules file and with this repository's own.
-The change holds one import in each language that those rules forbid, which proves
-that they were applied. The versions take turns and swap places each round, so that
+with the older version four times: without a rules file and with this repository's
+own, each with nothing removed and with one definition removed in each language that
+about 15 to 20 other files name. The change holds one import in each language that
+the rules forbid, and the removed names are still imported, which proves that the
+checks ran. The versions take turns and swap places each round, so that
 other work on the computer slows them all alike. Offline.
 """
 
@@ -36,6 +38,10 @@ class Language:
     forbidden_in: str
     forbidden: str
     """An import that this repository's rules forbid in ``forbidden_in``."""
+    removed_from: str
+    definition: str
+    """The start of a definition that many files import, renamed to remove it."""
+    replacement: str
 
 
 LANGUAGES = (
@@ -45,6 +51,9 @@ LANGUAGES = (
         "from app.core.version import *  # timing",
         "backend/app/chat/models.py",
         "from app.indexing.indexer import *",
+        "backend/app/core/security/secret_files.py",
+        "def is_secret_like_name(",
+        "def looks_secret(",
     ),
     Language(
         "frontend/src",
@@ -52,11 +61,15 @@ LANGUAGES = (
         'import { cn as timing } from "@/lib/utils/cn";',
         "frontend/src/components/ui/Badge.tsx",
         'import { ChatPage } from "@/features/chat/ChatPage";',
+        "frontend/src/lib/utils/cn.ts",
+        "export function cn(",
+        "export function classes(",
     ),
 )
 
 NO_RULES_LIMIT = 0.030
 RULES_LIMIT = 0.5
+"""With a rules file, something removed, or both."""
 
 
 @dataclass(frozen=True)
@@ -66,6 +79,7 @@ class Version:
     """The folder that holds the ``app`` package to run."""
     repo: Path
     has_rules: bool = False
+    has_removed: bool = False
 
 
 def _git(repo: Path, *args: str) -> None:
@@ -78,7 +92,7 @@ def _git(repo: Path, *args: str) -> None:
     subprocess.run(["git", *settings, *args], cwd=repo, check=True, capture_output=True)
 
 
-def staged_clone(folder: Path, *, rules: bool, files: int) -> Path:
+def staged_clone(folder: Path, *, rules: bool, files: int, removed: bool = False) -> Path:
     """A clone of this repository with ``files`` changed files staged."""
 
     source = BACKEND.parent
@@ -93,7 +107,10 @@ def staged_clone(folder: Path, *, rules: bool, files: int) -> Path:
     _git(folder, "commit", "-q", "--allow-empty", "-m", "start")
 
     for language in LANGUAGES:
-        _change(folder, language, files // len(LANGUAGES))
+        # Of the files, one is the one that loses a definition.
+        _change(folder, language, files // len(LANGUAGES) - removed)
+        if removed:
+            _remove(folder, language)
 
     _git(folder, "add", "-A")
     return folder
@@ -113,6 +130,17 @@ def _change(folder: Path, language: Language, files: int) -> None:
             file.write(f"\n{language.added}\n")
             if path == forbidden:
                 file.write(f"{language.forbidden}\n")
+
+
+def _remove(folder: Path, language: Language) -> None:
+    path = folder / language.removed_from
+    text = path.read_text(encoding="utf-8")
+
+    if text.count(language.definition) != 1:
+        raise SystemExit(f"{language.removed_from} no longer has {language.definition}")
+    path.write_text(
+        text.replace(language.definition, language.replacement), encoding="utf-8", newline="\n"
+    )
 
 
 def _command(version: Version, *args: str) -> subprocess.CompletedProcess[str]:
@@ -148,6 +176,9 @@ def _run(version: Version) -> float:
             raise SystemExit(
                 f"{version.name}: the rules were not applied as expected\n{result.stdout}"
             )
+        found = f"which this commit removes from {language.removed_from}" in result.stdout
+        if found != version.has_removed:
+            raise SystemExit(f"{version.name}: RIP-G1 did not run as expected\n{result.stdout}")
     return seconds
 
 
@@ -173,12 +204,28 @@ def main(argv: list[str] | None = None) -> int:
 
     with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as name:
         folder = Path(name)
-        plain = staged_clone(folder / "plain", rules=False, files=args.files)
-        ruled = staged_clone(folder / "ruled", rules=True, files=args.files)
-        before = Version("older code, no rules file", args.baseline.resolve() / "backend", plain)
-        now = Version("this code, no rules file", BACKEND, plain)
-        with_rules = Version("this code, with rules", BACKEND, ruled, has_rules=True)
-        times = measure([before, now, with_rules], args.runs)
+        clones = {
+            (rules, removed): staged_clone(
+                folder / f"{rules}-{removed}", rules=rules, files=args.files, removed=removed
+            )
+            for rules in (False, True)
+            for removed in (False, True)
+        }
+        before = Version(
+            "older code, no rules file", args.baseline.resolve() / "backend", clones[False, False]
+        )
+        now = [
+            Version(
+                f"{'with rules' if rules else 'no rules'}, "
+                f"{'names' if removed else 'nothing'} removed",
+                BACKEND,
+                clone,
+                rules,
+                removed,
+            )
+            for (rules, removed), clone in clones.items()
+        ]
+        times = measure([before, *now], args.runs)
 
     print(f"{args.files} staged files, half Python and half TypeScript, {args.runs} runs each, in ms")
     print(f"  {'':<28}{'median':>8}{'middle half':>14}{'range':>14}")
@@ -189,7 +236,8 @@ def main(argv: list[str] | None = None) -> int:
         print(f"  {name:<28}{statistics.median(seconds) * 1000:>8.0f}{half:>14}{spread:>14}")
 
     missed = False
-    for later, limit in ((now, NO_RULES_LIMIT), (with_rules, RULES_LIMIT)):
+    for later in now:
+        limit = RULES_LIMIT if later.has_rules or later.has_removed else NO_RULES_LIMIT
         more = statistics.median(times[later.name]) - statistics.median(times[before.name])
         missed = missed or more > limit
         print(

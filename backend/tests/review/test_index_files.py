@@ -12,6 +12,9 @@ from app.review import index_files
 from app.review.git import GitError, has_head, run_git_bytes
 from app.review.index_files import (
     MAX_SOURCE_BYTES,
+    BlobReader,
+    list_tracked,
+    read_blobs,
     read_many,
     tracked_paths,
     unstaged_removed_lines,
@@ -265,6 +268,60 @@ def test_an_unexpected_answer_is_a_git_error(
 
     with pytest.raises(GitError, match="unexpected format"):
         read_many(repo, ["a.py"], "index")
+
+
+def test_one_reader_answers_like_separate_commands(
+    repo: Path, stage: Stage, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    stage({"a.py": "x = 1\n", "empty.py": "", "last.py": "no end", "same.py": "x = 1\n"})
+    _stage_bytes(repo, "header.py", b"0" * 40 + b" blob 5\n\nabc\n")
+    _stage_bytes(repo, "binary.py", b"a\0b")
+    _stage_bytes(repo, "large.py", b"x" * (MAX_SOURCE_BYTES + 1))
+    _stage_bytes(repo, "limit.py", b"x" * MAX_SOURCE_BYTES)
+    wanted = list_tracked(repo, "index").blobs | {"gone.py": "1" * 40}
+    started: list[Any] = []
+    real_start = index_files.start_git
+
+    def counted(*args: Any) -> Any:
+        started.append(real_start(*args))
+        return started[-1]
+
+    monkeypatch.setattr(index_files, "start_git", counted)
+
+    with BlobReader(repo) as reader:
+        assert read_blobs(repo, wanted, reader) == read_blobs(repo, wanted)
+        assert read_blobs(repo, {}, reader).texts == {}
+        assert read_blobs(repo, {"b.py": wanted["a.py"]}, reader).texts == {"b.py": "x = 1\n"}
+
+    # Only the file that is too large ends a process.
+    assert len(started) <= 2
+    assert all(process.poll() is not None for process in started)
+
+
+def test_a_reader_whose_git_stops_is_a_git_error(repo: Path, stage: Stage) -> None:
+    stage({"a.py": "x = 1\n"})
+    wanted = list_tracked(repo, "index").blobs
+
+    with BlobReader(repo) as reader:
+        read_blobs(repo, wanted, reader)
+        assert reader._process is not None
+        reader._process.kill()
+        reader._process.wait()
+
+        with pytest.raises(GitError):
+            read_blobs(repo, wanted, reader)
+
+        # The next one starts git again.
+        assert read_blobs(repo, wanted, reader).texts == {"a.py": "x = 1\n"}
+
+
+def test_a_reader_without_git_is_a_git_error(
+    repo: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("PATH", "")
+
+    with BlobReader(repo) as reader, pytest.raises(GitError, match="git"):
+        reader.read(["1" * 40])
 
 
 def test_the_index_named_in_the_environment_is_used(

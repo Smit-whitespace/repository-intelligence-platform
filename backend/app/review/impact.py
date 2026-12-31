@@ -29,7 +29,6 @@ from app.review.git import (
     staged_diff,
     untracked_files,
 )
-from app.review.import_rules import is_configuration
 from app.review.index_files import (
     Contents,
     Tracked,
@@ -40,6 +39,7 @@ from app.review.index_files import (
 )
 from app.review.report import safe_text, terminal_text
 from app.review.secrets import added_lines
+from app.review.source_files import is_configuration
 
 TIME_LIMIT = 30.0
 """Seconds until the search stops and says what it did not look at."""

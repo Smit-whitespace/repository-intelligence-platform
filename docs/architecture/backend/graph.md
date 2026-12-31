@@ -143,6 +143,8 @@ The uses the graph lists are compared with what **mypy** and the **TypeScript co
 | `app/graph/resolver.py`, `typescript_paths.py`, `aliases.py`, `tsconfig.py` | Imports to files |
 | `app/graph/python_uses.py`, `typescript_uses.py` | Uses across files |
 | `app/graph/snapshot.py`, `overrides.py`, `service.py` | The joined graph, and one per open project |
+| `app/graph/removed.py`, `guards.py`, `python_lost_uses.py` | What a file no longer offers, who goes on without it, and uses of it that no import names, see [Review](review.md#removed-but-still-imported) |
+| `app/graph/python_made_names.py`, `typescript_made_exports.py` | Files with names that their text does not show |
 | `app/graph/rules.py` | Import rules, see [Review](review.md#import-rules) |
 | `eval/graph/` | The comparison with mypy and TypeScript |
 

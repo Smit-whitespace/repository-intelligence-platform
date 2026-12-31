@@ -12,6 +12,7 @@ import warnings
 from collections.abc import Iterator, Sequence
 from typing import Literal
 
+from app.graph.python_made_names import makes_names
 from app.graph.python_nodes import bound_names, last_name
 from app.graph.python_type_text import type_text
 from app.graph.syntax import (
@@ -41,6 +42,7 @@ _LOOKED_AT = (
     ast.Global,
     ast.Import,
     ast.ImportFrom,
+    ast.Subscript,
     ast.Try,
     ast.TryStar,
     ast.With,
@@ -147,6 +149,10 @@ def read_python_tree(
             nodes,
             definitions,
             imports,
+        ),
+        has_unknown_names=makes_names(
+            tree,
+            nodes,
         ),
     )
 

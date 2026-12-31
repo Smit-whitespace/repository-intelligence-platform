@@ -28,9 +28,8 @@ from app.graph.impact_project import (
     Affected,
     Edges,
     Project,
-    module_name,
-    same_module,
 )
+from app.graph.module_names import is_module_gone, same_module
 from app.graph.removed import (
     bound_name,
     dropped_names,
@@ -561,36 +560,18 @@ class _Search:
         for edge in self._edges_to(file, self._project.index):
             if (
                 edge.path not in found
-                and self._is_broken(file, edge)
+                and is_module_gone(
+                    file.path,
+                    edge.name,
+                    self._edges_before.targets(edge),
+                    self._edges_now.targets(edge),
+                    self._project.now.paths,
+                )
                 and not self._guards.goes_on_without(edge.path, file.at, None)
             ):
                 found[edge.path] = _import(edge, "")
 
         return found
-
-    def _is_broken(
-        self,
-        file: _Lost,
-        edge: ImportEdge,
-    ) -> bool:
-        """Whether the import itself reaches the file that is gone."""
-
-        now = self._edges_now.targets(edge)
-
-        if not now:
-            # A folder can be imported without its __init__.py.
-            return edge.name is not None or not (
-                file.path.endswith("/__init__.py")
-                and any(
-                    other.startswith(file.path.removesuffix("__init__.py"))
-                    for other in self._project.now.paths
-                )
-            )
-
-        # Reached through another file, or the module is elsewhere now.
-        return not now <= self._edges_before.targets(edge) and not any(
-            module_name(target) == module_name(file.path) for target in now
-        )
 
     def _edges_to(
         self,

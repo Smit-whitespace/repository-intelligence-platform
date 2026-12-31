@@ -793,3 +793,68 @@ def test_a_caller_that_only_got_other_line_ends(
     git(project, "add", "app/a.py")
 
     assert "      Also changed in this commit: 1 place\n" in shown(capfd)
+
+
+ALIASES = "Not checked: whether a change to import aliases broke an import"
+
+
+def test_all_names_every_file_of_the_notes(
+    project: Path, stage: Stage, capfd: pytest.CaptureFixture[str]
+) -> None:
+    folders = [f"p{n}" for n in range(5)]
+    stage({f"{folder}/a.py": "x = 1\n" for folder in folders})
+    git(project, "commit", "-qm", "second")
+    stage({f"{folder}/a.py": "def (:\n" for folder in folders})
+    stage({f"{folder}/tsconfig.json": "{}" for folder in folders})
+
+    out = shown(capfd)
+    names = "p0/{0}, p1/{0}, p2/{0} and 2 more"
+    pointer = "--impact=all lists them)\n"
+    assert f"could not compare: {names.format('a.py')} ({pointer}" in out
+    assert f"{ALIASES} ({names.format('tsconfig.json')}; {pointer}" in out
+
+    out = shown(capfd, "--impact=all")
+    everything = ", ".join(f"{folder}/tsconfig.json" for folder in folders)
+    assert f"{ALIASES} ({everything})\n" in out
+    assert "more" not in out
+
+
+PACKAGE = '{"name": "a", "version": "1", "imports": {"#x": "./x.js"}, "dependencies": {}}'
+TSCONFIG = '{"compilerOptions": {"strict": true, "paths": {"@/*": ["./*"]}}, "include": ["src"]}'
+
+
+@pytest.mark.parametrize(
+    ("name", "old", "new", "is_named"),
+    [
+        ("package.json", PACKAGE, PACKAGE.replace('"1"', '"2"'), False),
+        ("package.json", PACKAGE, PACKAGE.replace("{}", '{"b": "1"}'), False),
+        ("package.json", PACKAGE, PACKAGE.replace('"a"', '"b"'), True),
+        ("package.json", PACKAGE, PACKAGE.replace("./x.js", "./y.js"), True),
+        ("package.json", PACKAGE, "{", True),
+        ("package.json", "{", PACKAGE, True),
+        ("package.json", PACKAGE, "[]", True),
+        ("tsconfig.json", TSCONFIG, "// why\n" + TSCONFIG.replace("true", "false"), False),
+        ("tsconfig.json", TSCONFIG, TSCONFIG.replace("./*", "./lib/*"), True),
+        ("tsconfig.json", TSCONFIG, TSCONFIG.replace('["src"]', '["lib"]'), True),
+        ("tsconfig.json", TSCONFIG, '{"extends": "./b.json"}', True),
+        pytest.param("tsconfig.json", TSCONFIG, "#" * 1_000_001, True, id="too large"),
+        ("package.json", PACKAGE, None, True),
+    ],
+)
+def test_only_a_change_that_can_move_an_import_gives_the_note(
+    project: Path,
+    stage: Stage,
+    capfd: pytest.CaptureFixture[str],
+    name: str,
+    old: str,
+    new: str | None,
+    is_named: bool,
+) -> None:
+    stage({name: old})
+    git(project, "commit", "-qm", "second")
+    if new is None:
+        git(project, "rm", "-q", name)
+    else:
+        stage({name: new})
+
+    assert (ALIASES in shown(capfd)) is is_named

@@ -18,6 +18,7 @@ from app.graph.edges import NotFollowed
 from app.graph.impact import ChangedFile, Impact, ImpactItem, ImpactPlace, find_impact
 from app.graph.snapshot import Readings
 from app.graph.syntax import Unreadable
+from app.graph.tsconfig import ConfigFiles
 from app.graph.typescript_paths import ENDINGS
 from app.graph.wording import MAY_BE_INCOMPLETE
 from app.review.diff import parse_diff
@@ -32,6 +33,7 @@ from app.review.import_rules import is_configuration
 from app.review.index_files import (
     Contents,
     Tracked,
+    Version,
     list_tracked,
     read_blobs,
     unstaged_removed_lines,
@@ -51,6 +53,10 @@ _COLUMN = 55
 _WIDEST = 90
 _ALL = "--impact=all"
 _NO_SOURCE = "no Python, TypeScript or JavaScript file is staged"
+_VERSIONS: tuple[Version, Version] = ("HEAD", "index")
+_PACKAGE_KEYS = ("name", "imports")
+_CONFIG_KEYS = ("extends", "references", "files", "include", "exclude")
+_OPTION_KEYS = ("baseUrl", "paths", "outDir", "declarationDir")
 _NOTHING_COMPARED = "RIP could not compare any changed file"
 _ORDINALS = (
     "first second third fourth fifth sixth seventh eighth ninth tenth".split()
@@ -99,9 +105,7 @@ def staged_impact(
     deadline = time.monotonic() + seconds
     root = repo_root(repo)
     staged = list_staged(root)
-    aliases = tuple(
-        sorted({path for item in staged for path in item.paths if is_configuration(path)})
-    )
+    aliases = _changed_aliases(root, staged)
     change = read_change(root, staged)
 
     if change is None:
@@ -136,6 +140,51 @@ def staged_impact(
         not_looked_for=_NOTHING_COMPARED if is_blind else None,
         changed_aliases=aliases,
     )
+
+
+def _changed_aliases(root: Path, staged: list[StagedPath]) -> tuple[str, ...]:
+    """The staged configuration files that can change where an import leads.
+
+    Of a file that stays in its place, only the settings that ``app.graph``
+    reads count. One that is new, gone, moved or not readable always does.
+    """
+
+    changed = {path for item in staged for path in item.paths if is_configuration(path)}
+    edited = {item.path for item in staged if item.status[0] == "M"} & changed
+
+    if edited:
+        old, new = (
+            _read(root, list_tracked(root, version), edited).texts
+            for version in _VERSIONS
+        )
+        changed -= {
+            path
+            for path in edited
+            if (before := _import_settings(path, old.get(path))) is not None
+            and before == _import_settings(path, new.get(path))
+        }
+
+    return tuple(sorted(changed))
+
+
+def _import_settings(path: str, text: str | None) -> dict[str, object] | None:
+    """What ``ConfigFiles`` and ``load_packages`` read; None if it can't be read."""
+
+    files = ConfigFiles({path}, lambda _: text)
+    content = files.document(path).content
+
+    if files.problems:
+        return None
+    if path.rpartition("/")[2] == "package.json":
+        return {key: content[key] for key in _PACKAGE_KEYS if key in content}
+
+    options = content.get("compilerOptions")
+    found = {key: content[key] for key in _CONFIG_KEYS if key in content}
+
+    if isinstance(options, dict):
+        found |= {f"options.{key}": options[key] for key in _OPTION_KEYS if key in options}
+
+    return found
 
 
 def _unreadable(texts: dict[str, str], readings: Readings) -> set[str]:
@@ -438,7 +487,11 @@ def _notes(impact: StagedImpact, show_all: bool) -> list[str]:
                 f"({_lists(len(impact.tests), end='')})"
             )
         if impact.not_compared:
-            notes.append(f"Changed files RIP could not compare: {_some(impact.not_compared)}")
+            pointer = _pointer(impact.not_compared)
+            notes.append(
+                f"Changed files RIP could not compare: {_some(impact.not_compared)}"
+                + (f" ({pointer})" if pointer else "")
+            )
         if unsure:
             files = len({item.path for item in impact.not_followed} | {*impact.partly_read})
             notes.append(
@@ -449,7 +502,13 @@ def _notes(impact: StagedImpact, show_all: bool) -> list[str]:
     if not_looked_at := _not_looked_at(impact, show_all):
         notes.append(f"Not looked at: {', '.join(not_looked_at)}.")
     if impact.changed_aliases:
-        names = _some(impact.changed_aliases)
+        paths = impact.changed_aliases
+        pointer = _pointer(paths)
+        names = (
+            ", ".join(map(terminal_text, paths))
+            if show_all
+            else _some(paths) + (f"; {pointer}" if pointer else "")
+        )
         notes.append(
             f"Not checked: whether a change to import aliases broke an import ({names})"
         )
@@ -464,6 +523,12 @@ def _some(paths: Sequence[str]) -> str:
     more = len(paths) - _NAMED
 
     return ", ".join(map(terminal_text, paths[:_NAMED])) + (f" and {more} more" if more > 0 else "")
+
+
+def _pointer(paths: Collection[str]) -> str:
+    """Where to see the paths that ``_some`` leaves out, if it does."""
+
+    return _lists(len(paths), end="") if len(paths) > _NAMED else ""
 
 
 def _changed_inside(impact: Impact) -> str:
@@ -488,8 +553,9 @@ def _not_looked_at(impact: Impact, show_all: bool) -> list[str]:
         parts.append(_count(impact.untracked, "untracked file"))
     if unread:
         # With ``show_all`` they are listed by name.
-        pointer = f"; {_ALL} lists them" if len(unread) > _NAMED else ""
-        names = "" if show_all else f" ({_some(sorted(unread))}{pointer})"
+        pointer = _pointer(unread)
+        more = f"; {pointer}" if pointer else ""
+        names = "" if show_all else f" ({_some(sorted(unread))}{more})"
         parts.append(f"{_count(len(unread), 'file')} RIP could not read{names}")
     if impact.missing:
         parts.append(f"{_count(impact.missing, 'file')} for lack of time")

@@ -274,8 +274,10 @@ This list may be incomplete: RIP cannot follow every call.
 
 It does not see:
 
-- an import that a changed alias breaks. If a `tsconfig*.json`, `jsconfig*.json` or `package.json` is staged, the output names it as not checked
-- which lines changed in a file with `-diff` in `.gitattributes`: a place updated there is listed all the same
+- an import that a changed alias breaks. If the change touches what RIP follows imports by, in a `tsconfig*.json`, `jsconfig*.json` or `package.json`, the output names the file as not checked. A version bump gives no note
+- a changed configuration file of another name that a tsconfig extends: it gives no note either
+- what is in a file added with `git add -N`: git's index holds it as empty
+- which lines changed in a file with `-diff` in `.gitattributes`: a place updated there may still be listed
 - a change of a type only, or of what a function returns
 - a decorator that changes what a function takes
 - a name in a string, as in `getattr(x, "name")`; pytest's `monkeypatch` strings are followed

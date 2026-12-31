@@ -11,6 +11,7 @@ the report cannot be shown.
 """
 
 import argparse
+import gc
 import io
 import os
 import sys
@@ -303,10 +304,15 @@ def _find_impact(
     try:
         from app.review.impact import impact_data, render_impact, staged_impact
 
+        # The files read stay in memory to the end, so looking for garbage among
+        # them is a tenth of the time for nothing.
+        gc.disable()
         impact = staged_impact(Path.cwd())
         return impact_data(impact), None, render_impact(impact, show_all=show_all)
     except Exception as error:  # its text could quote code, so only the type is shown
         return None, f"the impact list did not work ({type(error).__name__})", ""
+    finally:
+        gc.enable()
 
 
 def _show_impact(report: "ReviewReport", *, show_all: bool) -> None:

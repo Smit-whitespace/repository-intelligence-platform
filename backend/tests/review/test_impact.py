@@ -408,6 +408,21 @@ def test_a_method_that_did_not_follow_the_one_it_overrides() -> None:
     assert "app/u.py:4\n" in text
 
 
+@pytest.mark.parametrize(
+    ("what", "said"),
+    [
+        ('"a" is now called "b"', 'f: "a" is now called "b"'),
+        ('"{1}" is now called "b"', 'f: its first parameter is now called "b"'),
+        ('no longer takes "{11}"', "f no longer takes its parameter number 11"),
+        ("takes its arguments in a different order", "f takes its arguments in a different order"),
+    ],
+)
+def test_what_changed_reads_as_a_sentence(what: str, said: str) -> None:
+    impact = Impact((item("f", what, place("app/u.py", 1)),), (), 0, (), (), (), 0)
+
+    assert f"  {said}  " in render_impact(impact, show_all=False)
+
+
 @pytest.mark.parametrize("count", [1, 2, 3, 7, 40])
 @pytest.mark.parametrize("each", [1, 3, 9, 30])
 def test_a_long_list_stays_within_20_lines_and_counts_the_rest(count: int, each: int) -> None:

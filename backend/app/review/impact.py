@@ -307,7 +307,10 @@ def _block(item: ImpactItem, count: int) -> list[Row]:
     inside = item.what == "changed inside"
     through = f" (through {item.through})" if item.through else ""
     more = len(item.places) - count + item.more
-    rows = [(f"  {item.name}{'' if inside else f' {_said(item.what)}'}{through}", item.path)]
+    # ``Store(...): "path" is now called "folder"`` reads better than without.
+    joint = ":" if item.what.startswith('"') else ""
+    said = "" if inside else f"{joint} {_said(item.what)}"
+    rows = [(f"  {item.name}{said}{through}", item.path)]
 
     if item.called_by:
         rows.append((f"      also called by the framework ({item.called_by})", ""))

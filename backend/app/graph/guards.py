@@ -48,6 +48,41 @@ class _Module:
         return replace(self, name=f"{self.name}.{name}" if self.name else name)
 
 
+class _PassedOn:
+    """The imports that give a file its names, by the name they give."""
+
+    def __init__(
+        self,
+        syntax: FileSyntax,
+    ) -> None:
+        self.all = [
+            ref
+            for ref in syntax.imports
+            if not is_inside_a_definition(syntax, ref)
+        ]
+        # With its number, to keep the order of the file.
+        self._by_name: dict[str, list[tuple[int, ImportRef]]] = {}
+
+        for item in enumerate(self.all):
+            ref = item[1]
+            name = "*" if ref.name == "*" else bound_name(ref)
+            self._by_name.setdefault(name, []).append(item)
+
+    def giving(
+        self,
+        name: str,
+    ) -> list[ImportRef]:
+        """Those that give this name, or may do so as ``import *``."""
+
+        stars = self._by_name.get("*", [])
+        named = self._by_name.get(name, []) if name != "*" else []
+
+        return [
+            ref
+            for _, ref in sorted([*stars, *named], key=lambda item: item[0])
+        ]
+
+
 # A file, or a module without one, and what is asked of it.
 _Asked = tuple[str | _Module, str]
 _Value = tuple[str | _Module, tuple[str, ...]]
@@ -69,6 +104,16 @@ class Version:
         self.read = read
         self._resolver = Resolver(paths, read)
         self._files: dict[_Module, str | None] = {}
+        self._passed_on: dict[str, _PassedOn] = {}
+
+    def passed_on(
+        self,
+        syntax: FileSyntax,
+    ) -> "_PassedOn":
+        if syntax.path not in self._passed_on:
+            self._passed_on[syntax.path] = _PassedOn(syntax)
+
+        return self._passed_on[syntax.path]
 
     def file(
         self,
@@ -102,7 +147,15 @@ class Guards:
     ) -> None:
         self._before = before
         self._now = now
-        self._searches: dict[tuple[str, str | None], _Search] = {}
+        self._searches: dict[str, _Search] = {}
+        self._known_leading: dict[
+            tuple[str, str],
+            dict[str, list[ImportRef]],
+        ] = {}
+        self._import_failures: dict[
+            tuple[str, ImportRef],
+            ImportFailure | None,
+        ] = {}
         self._failures: dict[_Asked, ImportFailure | None] = {}
 
     def goes_on_without(
@@ -121,17 +174,53 @@ class Guards:
         if syntax is None or not any(ref.may_fail for ref in syntax.imports):
             return False
 
-        if (target, name) not in self._searches:
-            self._searches[target, name] = _Search(self._before, target, name)
-
-        search = self._searches[target, name]
-        leading = [
-            ref for ref in syntax.imports if search.is_led_to(syntax, ref)
-        ]
-
-        return bool(leading) and all(
-            self._failure(path, ref) in ref.may_fail for ref in leading
+        leading = self._leading(syntax, target)
+        refs = (
+            [ref for found in leading.values() for ref in found]
+            if name is None
+            else [*leading.get(name, ()), *leading.get(_ALL, ())]
         )
+
+        return bool(refs) and all(
+            self._import_failure(path, ref) in ref.may_fail for ref in refs
+        )
+
+    def _leading(
+        self,
+        syntax: FileSyntax,
+        target: str,
+    ) -> dict[str, list[ImportRef]]:
+        """The imports of a file that lead to each name of ``target``."""
+
+        asked = syntax.path, target
+
+        if asked not in self._known_leading:
+            if target not in self._searches:
+                self._searches[target] = _Search(self._before, target)
+
+            search = self._searches[target]
+            uses = _uses(syntax)
+            found: dict[str, list[ImportRef]] = {}
+
+            for ref in syntax.imports:
+                for name in search.reached(syntax.path, ref, uses):
+                    found.setdefault(name, []).append(ref)
+
+            self._known_leading[asked] = found
+
+        return self._known_leading[asked]
+
+    def _import_failure(
+        self,
+        path: str,
+        ref: ImportRef,
+    ) -> ImportFailure | None:
+        asked = path, ref
+
+        if asked not in self._import_failures:
+            self._import_failures[asked] = self._failure(path, ref)
+
+        return self._import_failures[asked]
 
     def _failure(
         self,
@@ -154,12 +243,10 @@ class Guards:
         self,
         module: _Module,
     ) -> bool:
-        before = self._before.file(module)
-
         return (
-            before is not None
+            self._before.file(module) is not None
             and self._now.file(module) is None
-            and not is_folder_left(before, self._now.paths)
+            and not self._is_folder_now(module)
         )
 
     def _name_failure(
@@ -251,8 +338,7 @@ class Guards:
 
             refs = [
                 (ref, _Module(file, ref.level, ref.module))
-                for ref in _passed_on(syntax)
-                if ref.name == "*" or bound_name(ref) == name
+                for ref in self._now.passed_on(syntax).giving(name)
             ]
 
             for ref, source in refs:
@@ -282,71 +368,69 @@ class Guards:
                 elif (yield source, name) is None:
                     return None
 
-        before = self._before.file(module)
-
-        return self._child_failure(
-            module,
-            name,
-            is_there=file is not None
-            or (
-                before is not None and is_folder_left(before, self._now.paths)
-            ),
-        )
+        return self._child_failure(module, name)
 
     def _child_failure(
         self,
         module: _Module,
         name: str,
-        *,
-        is_there: bool,
     ) -> ImportFailure | None:
         """How importing ``name`` fails if only a file can give it."""
 
         child = module.child(name)
-        before = self._before.file(child)
 
-        if self._now.file(child) is not None or (
-            is_folder_left(before, self._now.paths)
-            if before is not None
-            else not is_there
-        ):
+        if self._now.file(child) is not None or self._is_folder_now(child):
             return None
 
-        return "name"
+        if self._before.file(child) is not None:
+            return "name"
+
+        is_there = self._now.file(module) is not None
+
+        return "name" if is_there or self._is_folder_now(module) else None
+
+    def _is_folder_now(
+        self,
+        module: _Module,
+    ) -> bool:
+        """Whether a file that is gone can be imported as a folder."""
+
+        before = self._before.file(module)
+
+        return before is not None and is_folder_left(before, self._now.paths)
+
+
+# Stands for a file as a whole, among its names.
+_ALL = "*"
 
 
 class _Search:
-    """Whether imports lead to one name of a file, or to the file."""
+    """Which names of one file imports lead to."""
 
     def __init__(
         self,
         version: Version,
         target: str,
-        name: str | None,
     ) -> None:
         self._version = version
         self._target = target
-        self._name = name
         # What does not lead there, for all questions that follow.
         self._others: set[_Value] = set()
 
-    def is_led_to(
+    def reached(
         self,
-        syntax: FileSyntax,
+        path: str,
         ref: ImportRef,
-    ) -> bool:
-        # ``app.front.count``, without the first name.
-        uses = {
-            tuple(rest)
-            for use, _ in syntax.module_uses
-            for first, *rest in [use.split(".")]
-            if first == bound_name(ref)
-        }
+        uses: dict[str, set[tuple[str, ...]]],
+    ) -> set[str]:
+        """The names, or only ``_ALL`` if it leads to the whole file."""
+
         seen: set[_Value] = set()
+        names: set[str] = set()
         waiting = [
             value
-            for use in sorted({(), *uses})
-            for value in _values(syntax.path, ref, use)
+            for use in sorted({(), *uses.get(bound_name(ref), ())})
+            for value in _values(path, ref, use)
         ]
 
         while waiting:
@@ -359,16 +443,18 @@ class _Search:
 
             seen.add(value)
 
-            if file == self._target and (
-                not attributes or self._name in {None, attributes[0]}
-            ):
-                return True
+            if file == self._target:
+                if not attributes:
+                    return {_ALL}
+
+                names.add(attributes[0])
 
             waiting.extend(self._sources(module, file, attributes))
 
-        self._others |= seen
+        if not names:
+            self._others |= seen
 
-        return False
+        return names
 
     def _sources(
         self,
@@ -381,19 +467,37 @@ class _Search:
         syntax = None if file is None else self._version.read(file)
 
         if file is not None and syntax is not None:
-            for ref in _passed_on(syntax):
-                if not attributes:
-                    # Everything that the module has.
+            passed_on = self._version.passed_on(syntax)
+
+            if not attributes:
+                # Everything that the module has.
+                for ref in passed_on.all:
                     yield from _values(file, ref, ())
 
-                elif ref.name == "*":
-                    yield _Module(file, ref.level, ref.module), attributes
+            else:
+                for ref in passed_on.giving(attributes[0]):
+                    if ref.name == "*":
+                        yield _Module(file, ref.level, ref.module), attributes
 
-                elif bound_name(ref) == attributes[0]:
-                    yield from _values(file, ref, attributes[1:])
+                    else:
+                        yield from _values(file, ref, attributes[1:])
 
         if attributes:
             yield module.child(attributes[0]), attributes[1:]
+
+
+def _uses(
+    syntax: FileSyntax,
+) -> dict[str, set[tuple[str, ...]]]:
+    """``app.front.count``, by its first name and without it."""
+
+    found: dict[str, set[tuple[str, ...]]] = {}
+
+    for use, _ in syntax.module_uses:
+        first, *rest = use.split(".")
+        found.setdefault(first, set()).add(tuple(rest))
+
+    return found
 
 
 def _values(
@@ -419,12 +523,3 @@ def _values(
         yield module, ()
         yield _Module(path, ref.level, ref.module.partition(".")[0]), rest
 
-
-def _passed_on(
-    syntax: FileSyntax,
-) -> Iterator[ImportRef]:
-    """The imports that give a file its names."""
-
-    return (
-        ref for ref in syntax.imports if not is_inside_a_definition(syntax, ref)
-    )

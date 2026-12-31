@@ -771,6 +771,7 @@ def stated(annotation: str) -> str:
         ("None | Foo", "Foo | None"),
         ("Annotated['Foo', 'x']", 'Annotated[Foo, "x"]'),
         ("Literal['a']", 'Literal["a"]'),
+        ("tuple[*Foo['Bar']]", "tuple[*Foo[Bar]]"),
     ],
 )
 def test_one_type_written_in_two_ways(one: str, other: str) -> None:
@@ -795,6 +796,47 @@ def test_one_type_written_in_two_ways(one: str, other: str) -> None:
 )
 def test_two_types_that_are_not_the_same(one: str, other: str) -> None:
     assert stated(one) != stated(other)
+
+
+def test_what_star_takes_is_written_in_one_form() -> None:
+    types = []
+
+    for annotation in ("*tuple['Foo']", "*tuple[Foo]"):
+        [item] = read_python("a.py", f"def f(*a: {annotation}): ...").definitions
+        types += [each.stated_type for each in item.parameters or ()]
+
+    assert types == [": *tuple[Foo]"] * 2
+
+
+@pytest.mark.parametrize(
+    "annotation",
+    [
+        # Python refuses to write such a number.
+        f"Literal[0x{'f' * 4000}]",
+        f"'Literal[0x{'f' * 4000}]'",
+        f"Foo | Literal[0x{'f' * 4000}]",
+        f"list['Literal[0x{'f' * 4000}]']",
+        f"Annotated[Foo, 0x{'f' * 4000}]",
+    ],
+)
+def test_a_type_that_cannot_be_written_is_not_stated(annotation: str) -> None:
+    assert stated(annotation) == ""
+
+
+@pytest.mark.parametrize(
+    "error",
+    [MemoryError, RecursionError, SyntaxError, ValueError],
+)
+def test_no_error_about_a_type_stops_the_reader(
+    error: type[Exception],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def fail(node: object) -> str:
+        raise error
+
+    monkeypatch.setattr("ast.unparse", fail)
+
+    assert stated("a.Foo") == ""
 
 
 def test_every_kind_of_parameter_states_its_type() -> None:

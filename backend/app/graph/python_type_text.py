@@ -1,8 +1,12 @@
 """A type as it is written in Python, in one form for each type.
 
 It is only good for telling whether two signatures state the same type.
-Names are not followed: ``Foo`` and ``models.Foo`` count as two types.
 Standard library only.
+
+Known limit: names are not followed and nothing is worked out, so these
+count as two types: ``Foo`` and ``models.Foo``, ``Any`` and
+``typing.Any``, ``List[X]`` and ``list[X]``, ``Annotated[X, ...]`` and
+``X``, and a ``Literal`` with its values in another order.
 """
 
 import ast
@@ -18,7 +22,7 @@ def type_text(
     annotation: ast.expr | None,
     parse: _Parse,
 ) -> str:
-    """``: Foo``, or "" if no type is stated or it is nested too deeply.
+    """``: Foo``, or "" if no type is stated or it can't be written.
 
     ``"Foo"`` is ``Foo``, and ``Optional[Foo]`` is ``Foo | None``.
     ``parse`` reads what is in a string.
@@ -30,7 +34,9 @@ def type_text(
     try:
         return f": {_text(annotation, parse)}"
 
-    except RecursionError:
+    # Too deep, a number too long for Python to write, and so on. A file
+    # that can be read is never given up because of a type.
+    except Exception:
         return ""
 
 
@@ -52,6 +58,9 @@ def _text(
         items = _joined(node.elts, parse)
 
         return f"[{items}]" if isinstance(node, ast.List) else items
+
+    if isinstance(node, ast.Starred):
+        return f"*{_text(node.value, parse)}"
 
     if _members(node) is not None:
         return _either(node, parse)

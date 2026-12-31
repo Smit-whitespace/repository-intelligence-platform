@@ -81,8 +81,13 @@ class _Changed:
         self,
         use: Use,
         written_for: Signature,
+        *,
+        is_override: bool = False,
     ) -> bool:
-        """Whether a call can stay as it is."""
+        """Whether a call can stay as it is.
+
+        ``is_override`` if ``written_for`` is a related method's.
+        """
 
         if use in self.closed or self.is_only_closed:
             return use not in self.closed
@@ -107,7 +112,12 @@ class _Changed:
             )
 
         return any(
-            call_fits(use.call, written_for.parameters, item.parameters)
+            call_fits(
+                use.call,
+                written_for.parameters,
+                item.parameters,
+                is_override=is_override,
+            )
             for item in self.new
         )
 
@@ -472,7 +482,11 @@ def _related(
                     if _place(use) in reaching
                     and (
                         len(written_for) != 1
-                        or not changed.suits(use, written_for[0])
+                        or not changed.suits(
+                            use,
+                            written_for[0],
+                            is_override=True,
+                        )
                     )
                 ),
             ]

@@ -52,7 +52,10 @@ def typescript(parameters: str) -> tuple[Parameter, ...]:
         ("a, *rest", "a", 'no longer takes "*rest"'),
         ("a, **rest", "a", 'no longer takes "**rest"'),
         ("*a, **b", "*c, **d", None),
-        ("**a: str", "**b: Options", None),
+        ("**a: str", "**b: Options", 'no longer takes "**a"'),
+        ("**a: str", "**b: str", None),
+        ("**a: str", "**a: Options", None),
+        ("**a", "**b: Options", None),
         # All that was given before is still taken.
         ("a, b=1", "*args, **kwargs", None),
         ("a, *, b=1", "a, **rest", None),
@@ -121,12 +124,80 @@ def test_a_rest_with_another_type_leaves_other_calls_alone() -> None:
     assert not call_fits(CallShape(2), before, after)
 
 
+GONE = 'no longer takes "a"'
+
+
+@pytest.mark.parametrize(
+    ("old", "new", "change", "call", "fits"),
+    [
+        # ``*r`` and ``**k`` take the old name, not the value in its place.
+        ("a: str = '', *r, **k", "b: Options = 0, *r, **k", GONE, "1", False),
+        ("a: str = '', *r, **k", "b: Options = 0, *r, **k", GONE, "0", True),
+        ("a: str = '', *r, **k", "b: Options = 0, *r, **k", GONE, "a", False),
+        (
+            "a: str = '', /, *r, **k",
+            "b: Options = 0, /, *r, **k",
+            GONE,
+            "1",
+            False,
+        ),
+        ("a: str = '', *r, **k", "b: str = '', *r, **k", None, "1", False),
+        ("a='', *r, **k", "b: Options = 0, *r, **k", None, "1", False),
+        # Into another parameter than before, for which it was not meant.
+        ("a: str = ''", "*r: int, **k: int", GONE, "1", False),
+        ("*, a: str = ''", "**k: int", GONE, "a", False),
+        ("*, a: str = ''", "**k: int", GONE, "0", True),
+        ("**k: str", "*, a: int = 1, **k: str", 'now takes "a" itself', "a", False),
+        ("**k: str", "*, a: int = 1, **k: str", 'now takes "a" itself', "x", True),
+        # These say that they take anything.
+        ("a: str = ''", "*r: Any, **k: typing.Any", None, "1", False),
+        ("**k: Any", "*, a: int = 1, **k: Any", None, "a", False),
+        # All that ``**k`` takes.
+        ("**a: str", "**b: Options", 'no longer takes "**a"', "x", False),
+        ("**a: str", "**b: Options", 'no longer takes "**a"', "0", True),
+        ("x, **a: str", "x, **b: Options", 'no longer takes "**a"', "1", True),
+    ],
+)
+def test_a_value_that_goes_to_another_parameter(
+    old: str,
+    new: str,
+    change: str | None,
+    call: str,
+    fits: bool,
+) -> None:
+    """``call`` is the number of values, or the name of the only one."""
+
+    before, after = python(old), python(new)
+    shape = (
+        CallShape(int(call))
+        if call.isdigit()
+        else CallShape(0, frozenset({call}))
+    )
+
+    assert call_change(before, after) == change
+    assert call_fits(shape, before, after) is fits
+
+
+def test_a_call_of_an_override_with_types_in_its_own_words() -> None:
+    before, after = python("a: str, /"), python("b: Options, /")
+
+    assert call_fits(CallShape(1), before, after, is_override=True)
+    assert not call_fits(CallShape(1), before, after)
+
+    before, after = python("**a: str"), python("**b: Options")
+    shape = CallShape(0, frozenset({"x"}))
+
+    assert call_fits(shape, before, after, is_override=True)
+
+
 @pytest.mark.parametrize(
     ("old", "new", "change"),
     [
         ("a: str", "b: Options", RENAMED),
         ("a: str, /", "b: Options, /", None),
         ("*a: str", "*b: Options", None),
+        ("**a: str", "**b: Options", None),
+        ("a: str = '', *r, **k", "b: Options = 0, *r, **k", None),
     ],
 )
 def test_a_python_override_may_state_types_in_its_own_words(

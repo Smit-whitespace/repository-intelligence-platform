@@ -10,6 +10,7 @@ import itertools
 import threading
 import warnings
 from collections.abc import Iterator, Sequence
+from typing import Literal
 
 from app.graph.python_nodes import bound_names, last_name
 from app.graph.python_type_text import type_text
@@ -420,34 +421,21 @@ def _parameters(
 
     defaults_start = len(positional) - len(arguments.defaults)
 
-    result: list[Parameter] = [
-        Parameter(
-            name=argument.arg,
-            kind="positional",
+    result = [
+        _parameter(
+            argument,
+            "positional",
             required=index < defaults_start,
             is_positional_only=index < len(arguments.posonlyargs),
-            stated_type=_stated_type(argument),
         )
         for index, argument in enumerate(positional)
     ]
 
     if arguments.vararg is not None:
-        result.append(
-            Parameter(
-                name=arguments.vararg.arg,
-                kind="args",
-                required=False,
-                stated_type=_stated_type(arguments.vararg),
-            ),
-        )
+        result.append(_parameter(arguments.vararg, "args"))
 
     result.extend(
-        Parameter(
-            name=argument.arg,
-            kind="keyword",
-            required=default is None,
-            stated_type=_stated_type(argument),
-        )
+        _parameter(argument, "keyword", required=default is None)
         for argument, default in zip(
             arguments.kwonlyargs,
             arguments.kw_defaults,
@@ -456,14 +444,7 @@ def _parameters(
     )
 
     if arguments.kwarg is not None:
-        result.append(
-            Parameter(
-                name=arguments.kwarg.arg,
-                kind="kwargs",
-                required=False,
-                stated_type=_stated_type(arguments.kwarg),
-            ),
-        )
+        result.append(_parameter(arguments.kwarg, "kwargs"))
 
     is_static = any(
         _decorator_name(decorator) == "staticmethod"
@@ -476,12 +457,22 @@ def _parameters(
     return tuple(result)
 
 
-def _stated_type(
+def _parameter(
     argument: ast.arg,
-) -> str:
-    return type_text(
-        argument.annotation,
-        lambda text: parse_python("", text),
+    kind: Literal["positional", "keyword", "args", "kwargs"],
+    *,
+    required: bool = False,
+    is_positional_only: bool = False,
+) -> Parameter:
+    return Parameter(
+        name=argument.arg,
+        kind=kind,
+        required=required,
+        is_positional_only=is_positional_only,
+        stated_type=type_text(
+            argument.annotation,
+            lambda text: parse_python("", text),
+        ),
     )
 
 

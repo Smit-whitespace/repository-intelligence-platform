@@ -1,5 +1,9 @@
 """How a new signature breaks the calls written for the old one.
 
+Types are compared as they are written, and one that isn't stated is
+never another one. So a new name is taken for a new name only if the
+function that runs states no types, whatever its overloads state.
+
 Standard library only.
 """
 
@@ -26,8 +30,8 @@ def call_change(
 
     Only the first thing that applies is told. ``call_fits`` says whether
     one call is all right as it is. A new name with another type as well
-    is another parameter, but not in an override, which may state its
-    types in its own words.
+    is another parameter, also for ``*args`` and ``**kwargs``. But not in
+    an override, which may state its types in its own words.
     """
 
     by_type = not is_override
@@ -37,8 +41,8 @@ def call_change(
         _renamed(old, new, by_type=by_type)
         or _required(old, new)
         or _missing(old, new)
-        or (_replaced_rest(old, new) if by_type else None)
         or _moved(old, new)
+        or (_lands_elsewhere(old, new) if by_type else None)
     )
 
 
@@ -85,12 +89,15 @@ def call_fits(
     shape: CallShape | None,
     old: Parameters,
     new: Parameters,
+    *,
+    is_override: bool = False,
 ) -> bool:
     """Whether a call surely means the same under the new signature.
 
     Each value has to go where it went before, and nothing required may
     be left out. False if that can't be seen, as with ``*`` and ``**``,
-    or when another parameter is in the place of an old one.
+    or when another parameter is in the place of an old one. That is not
+    judged by types if one of the two is an override of the other.
     """
 
     if shape is None or shape.has_star or shape.has_double_star:
@@ -101,15 +108,18 @@ def call_fits(
     if after is None:
         return False
 
-    old = _with_new_names(old, new, every=False, by_type=True)
+    by_type = not is_override
+    old = _with_new_names(old, new, every=False, by_type=by_type)
     before = _bound(shape, old) or {}
-    is_new_name_only = _renamed(old, new, by_type=True) is not None
-    is_rest_replaced = _replaced_rest(old, new) is not None
+    is_new_name_only = _renamed(old, new, by_type=by_type) is not None
 
     for argument, name in after.items():
         known = before.get(argument, name)
 
-        if is_rest_replaced and name == _REST and isinstance(argument, int):
+        if by_type and _is_another(
+            _taker(old, argument),
+            _taker(new, argument),
+        ):
             return False
 
         if known == name:
@@ -216,11 +226,92 @@ def _states_another_type(
     )
 
 
+def _lands_elsewhere(
+    old: Parameters,
+    new: Parameters,
+) -> str | None:
+    """A value that another parameter takes now, one of another type.
+
+    In Python. ``*args`` and ``**kwargs`` hide that by taking whatever
+    the old parameter was given, or by being the ones that changed.
+    """
+
+    # A name that neither has stands for all that ``**kwargs`` takes.
+    arguments = [
+        *range(max(len(old), len(new))),
+        *dict.fromkeys(item.name for item in (*old, *new)),
+        "",
+    ]
+
+    for argument in arguments:
+        before, after = _taker(old, argument), _taker(new, argument)
+
+        if before is None or after is None or not _is_another(before, after):
+            continue
+
+        if any(
+            (item.name, item.kind) == (before.name, before.kind) for item in new
+        ):
+            return f'now takes "{after.name}" itself'
+
+        stars = {"args": "*", "kwargs": "**"}.get(before.kind, "")
+
+        return f'no longer takes "{stars}{before.name}"'
+
+    return None
+
+
+def _taker(
+    parameters: Parameters,
+    argument: int | str,
+) -> Parameter | None:
+    """The parameter a value goes to, given by its place or by a name."""
+
+    rest = "args" if isinstance(argument, int) else "kwargs"
+    places = [item for item in parameters if item.kind == "positional"]
+
+    if isinstance(argument, int):
+        if argument < len(places):
+            return places[argument]
+
+    elif (
+        item := _named(parameters).get(argument)
+    ) and not item.is_positional_only:
+        return item
+
+    return next((item for item in parameters if item.kind == rest), None)
+
+
+def _is_another(
+    before: Parameter | None,
+    after: Parameter | None,
+) -> bool:
+    """Whether a value goes to a parameter of another name and type.
+
+    ``*args: Any`` takes what any parameter was given, and the other way
+    round, just as if it stated no type.
+    """
+
+    if (
+        before is None
+        or after is None
+        or before.name == after.name
+        or not _states_another_type(before, after)
+    ):
+        return False
+
+    return before.kind == after.kind or not any(
+        item.kind in {"args", "kwargs"}
+        and item.stated_type.removeprefix(": ").rpartition(".")[2] == "Any"
+        for item in (before, after)
+    )
+
+
 def _replaced_rest(
     old: Parameters,
     new: Parameters,
 ) -> str | None:
-    """Another ``*rest`` in the place of the old one."""
+    """Another ``...rest`` in the place of the old one."""
 
     for before, after in zip(old, new, strict=False):
         if (

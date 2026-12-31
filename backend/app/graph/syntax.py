@@ -81,6 +81,9 @@ class FileSyntax:
     # Python: names of the file that neither a definition nor an import
     # gives it, such as the ``x`` of ``for x in y``.
     other_names: frozenset[str] = frozenset()
+    # The file can have names that its text does not show, as after
+    # ``globals()[name] = …`` or ``module.exports = …``.
+    has_unknown_names: bool = False
 
 
 class Unreadable(Exception):

@@ -589,6 +589,17 @@ def test_both_checks_together_start_git_a_few_times(
     assert "cat-file" not in names
 
 
+def test_names_made_at_run_time_are_unknown(repo: Path, stage: Stage, edit: Edit) -> None:
+    stage(PYTHON | TYPESCRIPT)
+
+    report = edit(
+        {TOKENS: "globals()['count'] = len\n", LIB: "exports.count = (t) => t.length;\n"}
+    )
+
+    assert found(report) == []
+    assert impact_files(repo) == set()
+
+
 def _modules(repo: Path, *, returncode: int = 0) -> set[str]:
     """What a fresh process loads for the real command."""
 

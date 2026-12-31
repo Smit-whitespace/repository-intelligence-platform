@@ -4,7 +4,9 @@ Standard library only: the commit hook loads this file.
 
 Known limits:
 
-- A name that ``from x import *`` may bring counts as still there.
+- A name that ``from x import *`` may bring counts as still there. So does
+  any name in a file that makes names when it runs, or that exports by
+  ``module.exports``.
 - A name that another file puts in (``module.x = 1``) is not seen.
 """
 
@@ -128,6 +130,9 @@ def offers(
 
     if name == "*":
         return False
+
+    if syntax.has_unknown_names:
+        return True
 
     if syntax.language == "typescript":
         return any(name == exported for exported, _ in syntax.exports) or any(

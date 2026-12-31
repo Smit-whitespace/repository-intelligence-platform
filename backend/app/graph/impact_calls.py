@@ -13,6 +13,9 @@ Known limits:
 - If a method and its override both have a new signature, each is judged
   by its own calls: one through the upper method that only the lower one
   can't take any more is not listed.
+- Another type for a parameter of an override is not told for a call
+  through the upper method if that states no type for it, nor if the
+  change has another reason that is told first.
 
 And in TypeScript, where these don't count as a change of the signature,
 though a call may break:

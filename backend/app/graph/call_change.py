@@ -19,6 +19,9 @@ Parameters = tuple[Parameter, ...]
 _REST = "*"
 """Where values go that no parameter is named for."""
 
+_STARS = {"args": "*", "kwargs": "**"}
+_TAKE_ANYTHING = frozenset({"Any", "object"})
+
 
 def call_change(
     old: Parameters,
@@ -103,22 +106,24 @@ def call_fits(
     if shape is None or shape.has_star or shape.has_double_star:
         return False
 
-    after = _bound(shape, new)
+    takers_now = _Takers(new)
+    after = _bound(shape, takers_now)
 
     if after is None:
         return False
 
     by_type = not is_override
     old = _with_new_names(old, new, every=False, by_type=by_type)
-    before = _bound(shape, old) or {}
+    takers = _Takers(old)
+    before = _bound(shape, takers) or {}
     is_new_name_only = _renamed(old, new, by_type=by_type) is not None
 
     for argument, name in after.items():
         known = before.get(argument, name)
 
         if by_type and _is_another(
-            _taker(old, argument),
-            _taker(new, argument),
+            takers.of(argument),
+            takers_now.of(argument),
         ):
             return False
 
@@ -133,8 +138,10 @@ def call_fits(
         ):
             return False
 
+    given = set(after.values())
+
     return all(
-        name in after.values()
+        name in given
         for name, item in _named(new).items()
         if item.required
     )
@@ -243,8 +250,10 @@ def _lands_elsewhere(
         "",
     ]
 
+    takers, takers_now = _Takers(old), _Takers(new)
+
     for argument in arguments:
-        before, after = _taker(old, argument), _taker(new, argument)
+        before, after = takers.of(argument), takers_now.of(argument)
 
         if before is None or after is None or not _is_another(before, after):
             continue
@@ -254,32 +263,43 @@ def _lands_elsewhere(
         ):
             return f'now takes "{after.name}" itself'
 
-        stars = {"args": "*", "kwargs": "**"}.get(before.kind, "")
-
-        return f'no longer takes "{stars}{before.name}"'
+        return f'no longer takes "{_STARS.get(before.kind, "")}{before.name}"'
 
     return None
 
 
-def _taker(
-    parameters: Parameters,
-    argument: int | str,
-) -> Parameter | None:
-    """The parameter a value goes to, given by its place or by a name."""
+class _Takers:
+    """Which parameter takes a value, worked out once per signature."""
 
-    rest = "args" if isinstance(argument, int) else "kwargs"
-    places = [item for item in parameters if item.kind == "positional"]
+    def __init__(
+        self,
+        parameters: Parameters,
+    ) -> None:
+        self._places = [
+            item for item in parameters if item.kind == "positional"
+        ]
+        self._named = {
+            name: item
+            for name, item in _named(parameters).items()
+            if not item.is_positional_only
+        }
+        self._stars = {
+            item.kind: item for item in parameters if item.kind in _STARS
+        }
 
-    if isinstance(argument, int):
-        if argument < len(places):
-            return places[argument]
+    def of(
+        self,
+        argument: int | str,
+    ) -> Parameter | None:
+        """Of a value that is given by its place or by a name."""
 
-    elif (
-        item := _named(parameters).get(argument)
-    ) and not item.is_positional_only:
-        return item
+        if isinstance(argument, str):
+            return self._named.get(argument) or self._stars.get("kwargs")
 
-    return next((item for item in parameters if item.kind == rest), None)
+        if argument < len(self._places):
+            return self._places[argument]
+
+        return self._stars.get("args")
 
 
 def _is_another(
@@ -289,20 +309,26 @@ def _is_another(
     """Whether a value goes to a parameter of another name and type.
 
     ``*args: Any`` takes what any parameter was given, and the other way
-    round, just as if it stated no type.
+    round, just as if it stated no type; so does ``*args: object``. And
+    ``k`` is not ``**k``.
     """
 
     if (
         before is None
         or after is None
-        or before.name == after.name
         or not _states_another_type(before, after)
     ):
         return False
 
-    return before.kind == after.kind or not any(
-        item.kind in {"args", "kwargs"}
-        and item.stated_type.removeprefix(": ").rpartition(".")[2] == "Any"
+    if before.kind == after.kind or _STARS.keys().isdisjoint(
+        (before.kind, after.kind),
+    ):
+        return before.name != after.name
+
+    return not any(
+        item.kind in _STARS
+        and item.stated_type.removeprefix(": ").rpartition(".")[2]
+        in _TAKE_ANYTHING
         for item in (before, after)
     )
 
@@ -360,36 +386,26 @@ def _at(
 
 def _bound(
     shape: CallShape,
-    parameters: Parameters,
+    takers: _Takers,
 ) -> dict[int | str, str] | None:
     """The parameter each value of a call goes to; None if one has none."""
 
-    places = [item for item in parameters if item.kind == "positional"]
-    named = _named(parameters)
     found: dict[int | str, str] = {}
+    given: set[str] = set()
 
-    for index in range(shape.positional):
-        if index < len(places):
-            found[index] = places[index].name
+    for argument in (*range(shape.positional), *shape.keywords):
+        item = takers.of(argument)
 
-        elif _has(parameters, "args"):
-            found[index] = _REST
-
-        else:
+        if item is None:
             return None
 
-    for name in shape.keywords:
-        if name in named and not named[name].is_positional_only:
-            if name in found.values():
-                return None
+        name = _REST if item.kind in _STARS else item.name
 
-            found[name] = name
-
-        elif _has(parameters, "kwargs"):
-            found[name] = _REST
-
-        else:
+        if name != _REST and name in given:
             return None
+
+        given.add(name)
+        found[argument] = name
 
     return found
 

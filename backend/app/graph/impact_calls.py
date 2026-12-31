@@ -10,6 +10,9 @@ Known limits:
 - ``def`` that became ``async def`` is a change inside.
 - A method that became a property, or the other way round, is not looked
   for in the classes above and below.
+- If a method and its override both have a new signature, each is judged
+  by its own calls: one through the upper method that only the lower one
+  can't take any more is not listed.
 
 And in TypeScript, where these don't count as a change of the signature,
 though a call may break:
@@ -117,6 +120,37 @@ class _Changed:
                 written_for.parameters,
                 item.parameters,
                 is_override=is_override,
+            )
+            for item in self.new
+        )
+
+    def suits_related(
+        self,
+        use: Use,
+        written_for: Signature,
+    ) -> bool:
+        """``suits`` for a call that is written for a related method.
+
+        That one may state its types in its own words. But if the types
+        of this method are other ones now, it was changed for the call.
+        """
+
+        if self.is_by_place:
+            return self.suits(use, written_for)
+
+        return self.suits(use, written_for, is_override=True) and (
+            self.suits(use, self.old) or self.suits(use, written_for)
+        )
+
+    def is_by_type(self) -> bool:
+        """Whether a new type makes one of its parameters another one."""
+
+        return not self.is_by_place and any(
+            call_change(self.old.parameters, item.parameters)
+            != call_change(
+                self.old.parameters,
+                item.parameters,
+                is_override=True,
             )
             for item in self.new
         )
@@ -472,7 +506,7 @@ def _related(
             if use.through is not None and use.kind in _CALLS
         }
 
-        for key, other in _left_behind(project, found, (path, name)):
+        for key, other in _left_behind(project, found, (path, name), changed):
             written_for = _seen(project, key)
             uses = [
                 Use(key, key[0], other.line, other.line, key[1], "name"),
@@ -482,11 +516,7 @@ def _related(
                     if _place(use) in reaching
                     and (
                         len(written_for) != 1
-                        or not changed.suits(
-                            use,
-                            written_for[0],
-                            is_override=True,
-                        )
+                        or not changed.suits_related(use, written_for[0])
                     )
                 ),
             ]
@@ -508,19 +538,21 @@ def _related(
 def _left_behind(
     project: Project,
     found: _Found,
-    changed: DefinitionKey,
+    key_changed: DefinitionKey,
+    changed: _Changed,
 ) -> Iterator[tuple[DefinitionKey, Definition]]:
     """Methods related to a changed one that don't suit it any more."""
 
-    method = _seen(project, changed)
-    syntax = project.syntax(changed[0])
+    method = _seen(project, key_changed)
+    syntax = project.syntax(key_changed[0])
 
     if not method or syntax is None:
         return
 
-    above = _classes_above(project, _owner(changed))
+    above = _classes_above(project, _owner(key_changed))
+    is_by_type = changed.is_by_type()
 
-    for key in project.now.related(changed):
+    for key in project.now.related(key_changed):
         other = _definition(project, key)
 
         # One with a new signature of its own is judged by that.
@@ -540,7 +572,7 @@ def _left_behind(
                     before.parameters,
                     after.parameters,
                     syntax.language,
-                    is_override=True,
+                    is_override=not is_by_type,
                 )
                 for after in lower
             )

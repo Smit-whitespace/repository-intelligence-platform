@@ -186,6 +186,78 @@ def test_an_override_states_types_in_its_own_words() -> None:
     ]
 
 
+@pytest.mark.parametrize(
+    ("base", "sub", "new_base", "new_sub", "lines"),
+    [
+        # Only the override states another type now.
+        ("id: str", "id: str", None, "o: Options", [5, 6]),
+        ("id: str, /", "id: str, /", None, "o: Options, /", [5, 6]),
+        (
+            "id: str = '', *r, **k",
+            "id: str = '', *r, **k",
+            None,
+            "o: Options = 0, *r, **k",
+            [5, 6],
+        ),
+        # Only the base does; the override has to follow.
+        ("id: str", "id: str", "o: Options", None, [5, 6]),
+        ("id: str, /", "id: str, /", "o: Options, /", None, [5, 6]),
+        # A new name only, while the override has a type of its own.
+        ("id: str", "id: Id", "key: str", None, []),
+        ("id: str", "id: Id", None, "key: Id", []),
+        ("id: str, /", "id: Id, /", "key: str, /", None, []),
+        # Both changed in the same way.
+        ("id: str", "id: str", "o: Options", "o: Options", [5, 6]),
+        # The override follows its base at last: only calls of its own.
+        (
+            "id: str, a=0, b=0",
+            "o: Options, b=0, a=0",
+            None,
+            "id: str, b=0, a=0",
+            [6],
+        ),
+    ],
+)
+def test_another_type_in_a_method_or_its_override(
+    base: str,
+    sub: str,
+    new_base: str | None,
+    new_sub: str | None,
+    lines: list[int],
+) -> None:
+    text = {
+        "app/a.py": "class Base:\n    def run(self, {}): ...\n",
+        "app/b.py": "from app.a import Base\n\n"
+        "class Sub(Base):\n    def run(self, {}): ...\n",
+    }
+    impact = impact_of(
+        {
+            "app/a.py": text["app/a.py"].format(base),
+            "app/b.py": text["app/b.py"].format(sub),
+            "app/c.py": "from app.a import Base\nfrom app.b import Sub\n\n"
+            "def go(base: Base, sub: Sub):\n"
+            "    base.run('s')\n    sub.run('s')\n",
+        },
+        {
+            path: text[path].format(new)
+            for path, new in (("app/a.py", new_base), ("app/b.py", new_sub))
+            if new is not None
+        },
+    )
+
+    assert (
+        sorted(
+            {
+                place.line
+                for item in impact.items
+                for place in item.places
+                if place.path == "app/c.py"
+            },
+        )
+        == lines
+    )
+
+
 def test_a_constructor_that_requires_more() -> None:
     impact = impact_of(
         CALLERS,

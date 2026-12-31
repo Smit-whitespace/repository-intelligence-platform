@@ -1,5 +1,7 @@
 """Tests for how a new signature breaks the calls of the old one."""
 
+import time
+
 import pytest
 
 from app.graph.call_change import call_change, call_fits, change_for_callers
@@ -152,6 +154,21 @@ GONE = 'no longer takes "a"'
         # These say that they take anything.
         ("a: str = ''", "*r: Any, **k: typing.Any", None, "1", False),
         ("**k: Any", "*, a: int = 1, **k: Any", None, "a", False),
+        ("a: str = ''", "*r: object, **k: object", None, "1", False),
+        ("*, a: str = ''", "**k: object", None, "a", False),
+        # In the same place it is a type like any other.
+        ("a: str = ''", "b: object = 0", GONE, "1", False),
+        ("**k: str", "**w: object", 'no longer takes "**k"', "x", False),
+        # The same name, but not the same parameter.
+        (
+            "**k: str",
+            "*, k: int = 1, **w: str",
+            'no longer takes "**k"',
+            "k",
+            False,
+        ),
+        ("*, k: int = 1", "**k: str", 'no longer takes "k"', "k", False),
+        ("k: int = 1", "*, k: str = ''", '"k" must now be named', "k", True),
         # All that ``**k`` takes.
         ("**a: str", "**b: Options", 'no longer takes "**a"', "x", False),
         ("**a: str", "**b: Options", 'no longer takes "**a"', "0", True),
@@ -176,6 +193,17 @@ def test_a_value_that_goes_to_another_parameter(
 
     assert call_change(before, after) == change
     assert call_fits(shape, before, after) is fits
+
+
+def test_many_parameters_take_no_time() -> None:
+    before = python(", ".join(f"a{n}: str = ''" for n in range(3000)))
+    after = (*before, *python("*r: str, **k: str"))
+    shape = CallShape(1000, frozenset({"a2000", "a2500"}))
+    start = time.perf_counter()
+
+    assert call_change(before, after) is None
+    assert call_fits(shape, before, after)
+    assert time.perf_counter() - start < 0.5
 
 
 def test_a_call_of_an_override_with_types_in_its_own_words() -> None:

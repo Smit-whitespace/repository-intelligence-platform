@@ -220,6 +220,10 @@ Some files make names that their text does not show. In Python they write to `gl
 - If an `import *` no longer brings a name that Python has itself, such as `max`, nothing is said: Python uses its own. `--impact` does name the place.
 - A name that was only taken out of `__all__`, and one that a file names only in its own `__all__`, are not looked for behind an `import *`.
 - If the commit changes or deletes the `tsconfig.json` that gives an alias, the imports that this breaks are not reported here.
+- A name that a file made only by `globals()["name"] = …`, and makes no more, is not noticed. The other way round, `(g := globals())[name] = …` is not seen to make names, so a name it still gives is reported.
+- `mid.count()` after `from app import mid`, where `mid.py` has `count` only from an `import *`, is not seen. `--impact` names it.
+- If the `__init__.py` of a package passes on a name that is gone from a file called the same, such as `count` from `count.py`, only the `__init__.py` is reported, not the files that import the name from the package. In a few such cases, with a file or a folder that has the removed name, `--impact` and RIP-G1 don't name the same files.
+- A TypeScript class called `exports` that is handed to a call makes the file look like a CommonJS module.
 
 Files that could not be read, before or after the change, or that say a removed name but can't be parsed, are listed under "Not checked for removed names". So is a `tsconfig.json` that can't be read, if an import could mean what was removed. Secret-like source files are left out of the search, so git does not open them either; if something was removed, they are listed there too. If a staged secret file blocks the commit, the check is skipped. If tree-sitter can't load, Python files are still checked and the report says `Did not run: removed names in TypeScript (the parser could not load)`.
 
@@ -400,9 +404,11 @@ RIP-S4 (2026-12-23, Sprint 20):
 
 RIP-B1 to B3 (2026-12-23, Sprint 20): 14 more planted cases, in Python and TypeScript, 6 of them clean. All 80 cases are as expected: recall 1.000, 0 false alarms on 19 clean cases. The history and the external diffs are measured without a rules file, so they say nothing about these checks.
 
+RIP-G1 (2026-12-31, Sprint 20): with its own planted cases there are now 114, and all are as expected: recall 1.000, 0 false alarms on 30 clean cases. It finds nothing in 342 commits of this repository. With each changed file of a commit staged alone, it gives 27 findings, all in files that the real commit had to change too.
+
 The counts of the other checks are the same before and after RIP-S4 and the import rules were added. It takes about 55 ms for a 5 MB change, and about 30 ms for one line of 5 MB. The time grows in step with the length, also on a line made to be slow; the slowest found, 5 MB of tiny JWTs or of private key headers and spaces, takes under 0.3 s.
 
-**Time of the hook** (2026-12-23), the whole command on 20 staged Python files, in a clone of this repository on Windows, median of 20 runs each: 323 ms before RIP-S4 and the import rules, 335 ms now without a rules file, 616 ms with this repository's six rules. Most of the last step is starting git several times. With 10 Python and 10 TypeScript files and seven rules: 319 ms before, 335 ms now without a rules file, 748 ms with the rules. More runs are in the [Sprint 20 report](../../sprints/sprint-20.md). To repeat it: `python -m eval.review.timing --baseline PATH`, where `PATH` holds an older version.
+**Time of the hook** (2026-12-23), the whole command on 20 staged Python files, in a clone of this repository on Windows, median of 20 runs each: 323 ms before RIP-S4 and the import rules, 335 ms now without a rules file, 616 ms with this repository's six rules. Most of the last step is starting git several times. With 10 Python and 10 TypeScript files and seven rules: 319 ms before, 335 ms now without a rules file, 748 ms with the rules. On the final code of tasks 1 to 14 (2026-12-31), with RIP-G1: at most 16 ms more than before the sprint if nothing is removed and there are no rules, and at most 396 ms more with rules and removed names. More runs are in the [Sprint 20 report](../../sprints/sprint-20.md). To repeat it: `python -m eval.review.timing --baseline PATH`, where `PATH` holds an older version.
 
 **What a change may have broken** (`--impact`, 2026-12-31), by `python -m eval.graph.impact_history --repo ..`:
 
@@ -417,7 +423,7 @@ The counts of the other checks are the same before and after RIP-S4 and the impo
 
 The lists are empty because the authors had updated every place before committing. The third row puts one file of a commit on top of the version before it, as if the author had stopped there. The one place that a commit left alone was listed wrongly: a call with `**options`. The TypeScript place not found is an element of a React component that got an optional prop: the commit changed it, but the old line still works. The three Python lines not found are the same in both columns. Read by hand, they are no misses: a field of its own with the name of a removed function. The script counts names in strings apart; one of those, over all 300 commits, was a real use that RIP doesn't follow. The commits show nothing about uses that never say the name.
 
-The command took 4.5 to 5.1 s here in four runs, and 5.9 s in the first one, for about 530 source files, with no other work running. So the target of 5 s is **not met reliably**, and the time grows with the repository. Reading the files is about half of it. On the same laptop, running on battery with other programs busy, it took 13 to 38 s, and the plain review 6 s instead of less than 1 s. In the slowest run the limit of 30 s was reached, and the output said that 231 files were not looked at.
+On the final code the command took 3.9 to 4.2 s here in six runs, for about 530 source files, with no other work running, so the target of 5 s is met. Two hours earlier, on nearly the same code, it took 4.5 to 5.1 s, and 5.9 s in the first run: there is little room, and the time grows with the repository. Reading the files is about half of it. On the same laptop, running on battery with other programs busy, it took 13 to 38 s, and the plain review 6 s instead of less than 1 s. In the slowest run the limit of 30 s was reached, and the output said that 231 files were not looked at.
 
 What these numbers do not show:
 

@@ -1,6 +1,6 @@
 # Sprint 20 — Code Graph, Import Rules and Keys
 
-> **In progress.** This report grows with each task and holds only what is true so far (2026-12-31: tasks 1 to 13).
+> **In progress.** This report grows with each task and holds only what is true so far (2026-12-31: tasks 1 to 14).
 
 ## Sprint Objective
 
@@ -21,6 +21,7 @@ So far:
 
 - **RIP knows what uses what, in Python and TypeScript.** The graph joins the readers of tasks 5 to 10: definitions, imports, and the uses of a function, class, method or top-level name, also through classes that extend each other. It is built from the index or `HEAD`, never from a secret file, and only when something asks for it.
 - **`rip review --staged --impact` lists the places a change may have broken:** what still uses something that was removed, and calls that no longer fit the new parameters. It names a caller that is changed in the working copy but not staged, and every file it could not read. It never blocks and never changes the exit code, and the hook does not load it.
+- **The review and the hook warn when something removed is still imported (RIP-G1).** It names each staged Python, TypeScript or JavaScript file that still imports a name or a file that the commit takes away. It is a warning and never blocks. When RIP can't tell whether a file still gives the name, it says nothing.
 
 ## Files Changed
 | File | Action | Description |
@@ -43,6 +44,7 @@ So far:
 | `backend/app/graph/uses.py`, `python_*.py`, `typescript_*.py`, `resolver.py`, `snapshot.py`, `service.py`, `edges.py`, `docs/architecture/backend/graph.md` | Created / Modified | Task 11: the uses in both languages, and the graph that joins them |
 | `backend/eval/graph/`, `docs/development/validation.md` | Created / Modified | Task 12: compares the graph with mypy and the TypeScript compiler |
 | `backend/app/graph/impact*.py`, `call_change.py`, `removed.py`, `guards.py`, `backend/app/review/impact.py`, `cli.py`, `help_text.py`, `backend/eval/graph/impact_history.py` | Created / Modified | Task 13: `--impact`, and its measurement over the history |
+| `backend/app/review/removed_names.py`, `source_files.py`, `engine.py`, `git.py`, `report.py`, `backend/app/graph/module_names.py`, `python_lost_uses.py`, `python_star_names.py`, `python_made_names.py`, `typescript_made_exports.py`, `backend/eval/review/planted.py` | Created / Modified | Task 14: RIP-G1, and its planted cases |
 | `backend/eval/review/timing.py` | Created | Times the whole command against an older version, on Python and TypeScript files |
 | `docs/architecture/backend/review.md`, `retrieval.md`, `chat.md`, this report | Modified / Created | Documentation |
 
@@ -55,7 +57,8 @@ So far:
 | 3 — Key check | A key of a known shape in an ordinary file is flagged | ✅ |
 | 4 — Import rules | A forbidden import in Python, TypeScript or JavaScript is reported before the commit, and `rip boundaries` checks all files | ✅ |
 | 5 — What uses what | The graph lists the uses of a definition in both languages, measured against mypy and TypeScript | ✅ |
-| 6 — Impact | `rip review --staged --impact` lists the places a staged change may have broken | ✅ (time limit not met reliably) |
+| 6 — Impact | `rip review --staged --impact` lists the places a staged change may have broken | ✅ |
+| 7 — Removed but still imported | The review and the hook warn about it before the commit | ✅ |
 
 ## Results
 
@@ -127,7 +130,24 @@ The limits, set before the measurement: the list is empty for at least 70 of the
 
 As if the author had stopped after one file, each changed file was put alone on the version before it, over all 300 commits. In Python 56 places were listed, and the real commit changed 55 of them; the wrong one is a call with `**options`. In TypeScript 7 were listed, all changed by the commit. Of the places the commits changed, one real use was missed: a name in a string. The table is in [review.md](../architecture/backend/review.md).
 
-**Time: not met reliably.** The limit is 5 s with files in the disk cache. Four runs on a quiet computer took 4.5, 4.7, 5.0 and 5.1 s, after a first one of 5.9 s. The command only runs when asked for, never in the hook. After 30 s it stops and names what it did not look at.
+**Time: met, with little room.** The limit is 5 s with files in the disk cache. On the final code, six runs on a quiet computer took 3.9 to 4.2 s. Two hours earlier, on nearly the same code, four runs took 4.5 to 5.1 s, after a first one of 5.9 s. The command only runs when asked for, never in the hook. After 30 s it stops and names what it did not look at.
+
+### Removed but still imported
+
+The limits, set before the measurement: every planted case found, and no false alarm in this history, or the check does not ship. **RIP-G1 meets them and ships.** All 114 planted cases are as expected, with no false alarm on 30 clean ones. There is no finding on 342 commits of this repository. With each changed file staged alone there are 27, all in files the real commit had to change too.
+
+The history alone would have passed the first version. The review, with about 170 small repositories made for it, found four shapes of false alarm, two kinds of file that were skipped in silence, one line that hung the hook for 40 s, and two missed forms. Two more rounds removed false alarms and gaps that the fixes had brought. The known limits are in [review.md](../architecture/backend/review.md#removed-but-still-imported).
+
+**Time of the hook, final code.** 10 Python and 10 TypeScript files, five runs of 20 rounds on a quiet computer, against the code before tasks 3 to 14 (302 to 317 ms). All 20 comparisons are within the limits:
+
+| Case | Added time | Limit |
+|---|---|---|
+| No rules file, nothing removed | -3 to +16 ms | 30 ms |
+| No rules file, names removed | +302 to +323 ms | 500 ms |
+| Seven rules, nothing removed | +208 to +236 ms | 500 ms |
+| Seven rules, names removed | +359 to +396 ms | 500 ms |
+
+On a busy computer the first case has gone over its limit (up to +48 ms).
 
 ### Early test for answers
 
@@ -166,10 +186,10 @@ Measured on the 44 tuning questions (34 backend, 10 frontend), which expect 87 f
 | Gate | Result | Notes |
 |------|--------|-------|
 | Ruff | ✅ All checks passed | `ruff check .` |
-| MyPy | ✅ No issues | `mypy app eval`, 195 files |
-| Pytest | ✅ 2,640 passed, 10 skipped | After task 10 |
+| MyPy | ✅ No issues | `mypy app eval`, 253 files |
+| Pytest | ✅ 4,492 passed, 10 skipped | After task 14; the skipped ones need links or file modes that Windows does not allow here |
 | Import rules | ✅ 7 rules, 0 broken | `rip boundaries` |
-| Frontend | ✅ 358 passed | After task 8 |
+| Frontend | ✅ 359 passed | After task 14; `tsc` and ESLint clean |
 | Rendered checks (Playwright) | ✅ 96 passed | After task 3 |
 
 ## Known Technical Debt

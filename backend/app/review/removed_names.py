@@ -16,8 +16,9 @@ Known limits, on purpose:
 
 import json
 import re
-from collections.abc import Callable, Collection, Iterable, Iterator, Mapping
+from collections.abc import Callable, Collection, Iterable, Mapping
 from dataclasses import dataclass, field, replace
+from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -31,6 +32,7 @@ from app.review.secrets import check_secret_files
 
 if TYPE_CHECKING:
     from app.graph.edges import ImportEdge, NotFollowed
+    from app.graph.python_terms import PythonFile
     from app.graph.syntax import FileSyntax
 
 CHECK_NAME = "removed names"
@@ -182,7 +184,7 @@ class _Check:
             if len(importers) > MAX_FILES:
                 not_run.append(_TOO_MANY)
             else:
-                findings = self._findings(lost, importers)
+                findings = self._findings(lost, importers, head)
 
         if self._lacks_parser:
             not_run.append(_NO_PARSER)
@@ -336,7 +338,9 @@ class _Check:
 
     # --- who does import it ----------------------------------------------------------
 
-    def _findings(self, lost: list[_Lost], importers: list[str]) -> list[Finding]:
+    def _findings(
+        self, lost: list[_Lost], importers: list[str], head: SourceFiles
+    ) -> list[Finding]:
         self._index.load(importers)
 
         for path in importers:
@@ -362,15 +366,60 @@ class _Check:
                 syntax, item, before.get(path, {}), now.get(path, {}), self._index
             ).broken()
         ]
+        broken += self._used_without_a_name(lost, importers, head, before)
         by_place: dict[tuple[str, str], list[_Broken]] = {}
 
-        for one in self._without_guarded(broken, old):
+        for one in self._without_guarded(sorted(broken, key=_place), old):
             by_place.setdefault((one.path, one.lost.path), []).append(one)
 
         return sorted(
             map(_finding, by_place.values()),
             key=lambda item: (item.path, item.line or 0, item.message),
         )
+
+    def _used_without_a_name(
+        self,
+        lost: list[_Lost],
+        importers: list[str],
+        head: SourceFiles,
+        before: "Mapping[str, Mapping[Place, set[str]]]",
+    ) -> "list[_Broken]":
+        """Uses such as ``tokens.count`` after ``from app import tokens``.
+
+        And what an ``import *`` brought. It takes a second reading of the files,
+        one that knows which variable a name means, so few are looked at.
+        """
+
+        files = {item.at: item for item in lost if item.old.language == "python" and item.new}
+        users = [
+            path
+            for path in importers
+            if (syntax := self._index.syntax(path))
+            and _may_use(syntax, files.values(), before.get(path, {}))
+        ]
+
+        if not users:
+            return []
+
+        from app.graph.python_lost_uses import LostNames, Version, lost_uses
+
+        texts = _PythonFiles(self._index, {at: head.text(item.path) for at, item in files.items()})
+        first = {*users, *files}
+
+        def look(read: "Callable[[str], FileSyntax | None]") -> list[_Broken]:
+            was = Version(self._index.paths, partial(texts.before, read), first)
+            now = Version(self._index.paths, partial(texts.now, read), first)
+            return [
+                _Broken(path, item, line, name)
+                for path in users
+                if (file := texts.now(read, path))
+                for at, item in files.items()
+                for line, name in lost_uses(
+                    file, LostNames(at, item.shown.keys(), item.passed_on), was, now
+                )
+            ]
+
+        return self._index.settled(look)
 
     def _may_be_an_alias(
         self, path: str, lost: list[_Lost], before: "Mapping[Place, set[str]]"
@@ -436,6 +485,65 @@ class _Broken:
     line: int
     name: str | None
     """None if the import is of the whole file."""
+
+
+def _place(one: _Broken) -> tuple[str, int, str]:
+    return one.path, one.line, one.name or ""
+
+
+class _PythonFiles:
+    """Files read by the reader that knows which variable a name means."""
+
+    def __init__(self, index: SourceFiles, old: Mapping[str, str | None]) -> None:
+        self._index = index
+        self._old = old
+        self._known: dict[tuple[str, str], PythonFile | None] = {}
+
+    def now(self, read: "Callable[[str], FileSyntax | None]", path: str) -> "PythonFile | None":
+        """The staged version. ``read`` loads the file, if it is not there yet."""
+
+        if path not in self._index.paths or read(path) is None:
+            return None
+
+        return self._read(path, self._index.text(path))
+
+    def before(
+        self, read: "Callable[[str], FileSyntax | None]", path: str
+    ) -> "PythonFile | None":
+        """The same, but the old version of a file that lost names."""
+
+        return self._read(path, self._old[path]) if path in self._old else self.now(read, path)
+
+    def _read(self, path: str, text: str | None) -> "PythonFile | None":
+        from app.graph.python_walk import read_python_file
+        from app.graph.syntax import Unreadable
+
+        if text is None:
+            return None
+
+        if (path, text) not in self._known:
+            try:
+                self._known[path, text] = read_python_file(path, text)
+            except Unreadable:
+                self._known[path, text] = None
+
+        return self._known[path, text]
+
+
+def _may_use(
+    syntax: "FileSyntax", lost: "Collection[_Lost]", before: "Mapping[Place, set[str]]"
+) -> bool:
+    """Whether a file may use a lost name that none of its imports says."""
+
+    if syntax.language != "python" or not lost:
+        return False
+
+    if any(ref.name == "*" for ref in syntax.imports):
+        return True
+
+    reached = {target for targets in before.values() for target in targets}
+    names = {name for item in lost if item.at in reached for name in item.shown}
+    return any(not names.isdisjoint(use.split(".")[1:]) for use, _ in syntax.module_uses)
 
 
 def _compared(path: str, at: str, old: "FileSyntax", new: "FileSyntax | None") -> _Lost:
@@ -504,9 +612,6 @@ class _Imports:
             ):
                 found.add((line, None))
 
-        if not self._lost.is_gone:
-            found.update(self._through_the_module())
-
         return sorted(found, key=lambda item: (item[0], item[1] or ""))
 
     def _is_lost(self, name: str | None, before: set[str], now: set[str]) -> bool:
@@ -549,28 +654,6 @@ class _Imports:
             return not was_there
 
         return offers(syntax if not was_there else replace(syntax, imports=()), name)
-
-    def _through_the_module(self) -> Iterator[tuple[int, str]]:
-        """Uses such as ``tokens.count`` after ``from app import tokens``."""
-
-        from app.graph.module_names import module_name
-
-        module = module_name(self._lost.at)
-        places = {(line, name) for line, _, name in self._leading}
-
-        for ref in self._syntax.imports:
-            said = ref.module.rpartition(".")[2] if ref.name is None else ref.name
-
-            if (ref.line, ref.name) not in places or said != module:
-                continue
-
-            start = ref.alias or ref.name or ref.module
-
-            for use, line in self._syntax.module_uses:
-                name = use.removeprefix(f"{start}.").partition(".")[0]
-
-                if use.startswith(f"{start}.") and name in self._lost.shown:
-                    yield line, name
 
 
 def _finding(broken: list[_Broken]) -> Finding:

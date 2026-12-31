@@ -758,6 +758,90 @@ def test_an_unreadable_configuration_that_does_not_matter(
     assert edit({LIB: TS_KEPT}).names_not_compared == ()
 
 
+@pytest.mark.parametrize(
+    "importer",
+    [
+        "from app import tokens\n\ntokens = tokens.keep()\ntokens.count\n",
+        "from app import tokens as t\n\n\ndef f():\n    t = make()\n    return t.count\n",
+        "from app import tokens\n\n\ndef f(tokens):\n    return tokens.count\n",
+        "from app import tokens\n\n[tokens.count for tokens in ()]\n",
+    ],
+)
+def test_a_module_name_that_means_something_else(
+    repo: Path, stage: Stage, edit: Edit, importer: str
+) -> None:
+    stage(PYTHON | {SERVICE: importer})
+
+    assert found(edit({TOKENS: KEPT})) == []
+    assert impact_files(repo) == set()
+
+
+@pytest.mark.parametrize(
+    ("importer", "line"),
+    [
+        ("from app import tokens\n\ntokens.count('x')\n", 3),
+        ("import app.tokens\n\napp.tokens.count('x')\n", 3),
+        ("import app.tokens as t\n\n\ndef f():\n    return t.count.x\n", 5),
+        ("def f():\n    from . import tokens\n    return tokens.count\n", 3),
+        ("try:\n    from app import tokens\nexcept OSError:\n    tokens = None\ntokens.count\n", 5),
+        ("from app.tokens import *\n\nprint(count('x'))\n", 3),
+        ("from app.front import *\n\nprint(count('x'))\n", 3),
+        ("from app.tokens import *\n\n\ndef f():\n    return [count for _ in ()]\n", 5),
+    ],
+)
+def test_a_use_that_no_import_names(
+    repo: Path, stage: Stage, edit: Edit, importer: str, line: int
+) -> None:
+    stage(PYTHON | {SERVICE: importer, "app/front.py": "from app.tokens import *\n"})
+
+    assert found(edit({TOKENS: KEPT})) == [(SERVICE, line, uses("count", TOKENS))]
+    assert impact_files(repo) == {SERVICE}
+
+
+@pytest.mark.parametrize(
+    "importer",
+    [
+        "from app.tokens import *\n\nprint(keep())\n",
+        "from app.tokens import *\n\ncount = 1\nprint(count)\n",
+        "from app.tokens import *\nfrom app.other import *\n\nprint(count('x'))\n",
+        "from app.tokens import *\nfrom app.other import count\n\nprint(count('x'))\n",
+        "from app.tokens import *\n\n\ndef f(count):\n    return count\n",
+    ],
+)
+def test_a_star_import_that_still_works(
+    repo: Path, stage: Stage, edit: Edit, importer: str
+) -> None:
+    stage(PYTHON | {SERVICE: importer, "app/other.py": PYTHON[TOKENS]})
+
+    assert found(edit({TOKENS: KEPT})) == []
+    assert impact_files(repo) == set()
+
+
+def test_a_star_import_brings_only_what_the_file_offers(stage: Stage, edit: Edit) -> None:
+    old = "__all__ = ['keep']\n" + PYTHON[TOKENS] + "def _own(): ...\n"
+    stage(PYTHON | {TOKENS: old, SERVICE: "from app.tokens import *\n\ncount\n_own\n"})
+
+    assert found(edit({TOKENS: "__all__ = ['keep']\n" + KEPT})) == []
+
+
+def test_a_chain_too_long_to_follow_stops_nothing(stage: Stage, edit: Edit) -> None:
+    chain = "a0 = tokens\n" + "".join(f"a{n + 1} = a{n}.x\n" for n in range(3000))
+    text = f"from app import tokens\n{chain}a3000.count\ntokens.count\n"
+    stage(PYTHON | {SERVICE: text})
+
+    assert found(edit({TOKENS: KEPT})) == [(SERVICE, 3004, uses("count", TOKENS))]
+
+
+def test_a_name_passed_on_and_used_through_the_module(stage: Stage, edit: Edit) -> None:
+    text = "from app import tokens\n\ntokens.json.dumps(1)\n"
+    stage(PYTHON | {SERVICE: text, "app/a.py": "from app.tokens import *\n\njson.dumps(1)\n"})
+
+    assert [item[:2] for item in found(edit({TOKENS: PYTHON[TOKENS][12:]}))] == [
+        ("app/a.py", 3),
+        (SERVICE, 3),
+    ]
+
+
 def _modules(repo: Path, *, returncode: int = 0) -> set[str]:
     """What a fresh process loads for the real command."""
 

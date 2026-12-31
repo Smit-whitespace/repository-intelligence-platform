@@ -368,8 +368,38 @@ def test_a_module_that_became_a_package(repo: Path, stage: Stage) -> None:
     assert [item[0] for item in found(review(repo))] == [SERVICE, PANEL]
 
 
+def test_a_module_that_became_a_folder(repo: Path, stage: Stage, edit: Edit) -> None:
+    """Without an ``__init__.py``: Python can still import the folder."""
+
+    files = {
+        "app/fine.py": "from app import tokens\nfrom app.tokens import words\n"
+        "import app.tokens.words\nfrom app.tokens.words import count\n",
+        "app/lost.py": "from app.tokens import other\n",
+    }
+    stage(PYTHON | files)
+
+    report = edit({TOKENS: None, "app/tokens/words.py": PYTHON[TOKENS]})
+
+    assert found(report) == [
+        ("app/lost.py", 1, f"imports {TOKENS}, which this commit removes"),
+        (SERVICE, 3, uses("count", TOKENS)),
+    ]
+    assert impact_files(repo) == {"app/lost.py", SERVICE}
+
+
+def test_guards_around_a_module_that_became_a_folder(stage: Stage, edit: Edit) -> None:
+    text = "try:\n    from app.tokens import count\nexcept {}:\n    pass\n"
+    files = {"app/a.py": text.format("ImportError"), "app/b.py": text.format("ModuleNotFoundError")}
+    stage(PYTHON | files | {SERVICE: ""})
+
+    # The folder is there, so what fails is the name.
+    report = edit({TOKENS: None, "app/tokens/words.py": "x = 1\n"})
+
+    assert found(report) == [("app/b.py", 2, uses("count", TOKENS))]
+
+
 def test_a_package_that_lost_only_its_init_file(stage: Stage, edit: Edit) -> None:
-    stage(PYTHON | {"app/all.py": "import app\nfrom app import tokens\n"})
+    stage(PYTHON | {"app/all.py": "import app\nfrom app import tokens\nfrom .. import app\n"})
 
     assert found(edit({"app/__init__.py": None})) == []
 

@@ -16,6 +16,49 @@ def module_name(
     return _module(path).rpartition("/")[2]
 
 
+def is_folder_left(
+    path: str,
+    paths: Collection[str],
+) -> bool:
+    """Whether Python can still import a file that is gone, as a folder.
+
+    It needs no ``__init__.py``: ``a/b.py`` is enough for ``import a``.
+    """
+
+    folder = f"{_module(path)}/"
+
+    return path.endswith(".py") and any(
+        other.startswith(folder) for other in paths
+    )
+
+
+def is_module_gone(
+    path: str,
+    name: str | None,
+    before: Collection[str],
+    now: Collection[str],
+    paths: Collection[str],
+) -> bool:
+    """Whether an import that led to a file that is gone fails.
+
+    ``name`` is what it takes from the module, None for the module itself.
+    ``before`` and ``now`` are the files it leads to, ``paths`` all files.
+    """
+
+    if not now:
+        return name not in {None, module_name(path)} or not is_folder_left(
+            path,
+            paths,
+        )
+
+    # Reached through another file, or the module is elsewhere now.
+    return not set(now) <= set(before) and not any(
+        module_name(target) == module_name(path)
+        or (path.endswith(".py") and target.startswith(f"{_module(path)}/"))
+        for target in now
+    )
+
+
 def same_module(
     path: str,
     paths: Collection[str],

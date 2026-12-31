@@ -27,6 +27,7 @@ Known limits:
 from collections.abc import Callable, Collection, Generator, Iterator
 from dataclasses import dataclass, replace
 
+from app.graph.module_names import is_folder_left
 from app.graph.removed import bound_name, is_inside_a_definition, offers
 from app.graph.resolver import Resolver
 from app.graph.syntax import FileSyntax, ImportFailure, ImportRef
@@ -158,7 +159,7 @@ class Guards:
         return (
             before is not None
             and self._now.file(module) is None
-            and not self._is_folder(before)
+            and not is_folder_left(before, self._now.paths)
         )
 
     def _name_failure(
@@ -281,7 +282,16 @@ class Guards:
                 elif (yield source, name) is None:
                     return None
 
-        return self._child_failure(module, name, is_there=file is not None)
+        before = self._before.file(module)
+
+        return self._child_failure(
+            module,
+            name,
+            is_there=file is not None
+            or (
+                before is not None and is_folder_left(before, self._now.paths)
+            ),
+        )
 
     def _child_failure(
         self,
@@ -296,24 +306,13 @@ class Guards:
         before = self._before.file(child)
 
         if self._now.file(child) is not None or (
-            self._is_folder(before) if before is not None else not is_there
+            is_folder_left(before, self._now.paths)
+            if before is not None
+            else not is_there
         ):
             return None
 
         return "name"
-
-    def _is_folder(
-        self,
-        file: str,
-    ) -> bool:
-        """Whether a package without its ``__init__.py`` is still there."""
-
-        folder, _, last = file.rpartition("/")
-
-        return last == "__init__.py" and any(
-            path.startswith(f"{folder}/") and path.endswith(".py")
-            for path in self._now.paths
-        )
 
 
 class _Search:

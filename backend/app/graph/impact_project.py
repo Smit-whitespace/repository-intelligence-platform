@@ -11,8 +11,6 @@ from dataclasses import dataclass, field, replace
 from app.graph.aliases import load_aliases
 from app.graph.impact_python import PythonFacts
 from app.graph.impact_typescript import TypeScriptFacts
-from app.graph.module_names import module_name as module_name
-from app.graph.module_names import same_module as same_module
 from app.graph.python_terms import PythonFile
 from app.graph.resolver import ImportEdge, NotFollowed, Resolver
 from app.graph.snapshot import LANGUAGES, Readings, build_snapshot

@@ -438,12 +438,16 @@ class _Imports:
         The name is None for one of the whole file.
         """
 
+        from app.graph.module_names import is_module_gone
+
         found: set[tuple[int, str | None]] = set()
 
         for (line, _, name), (before, now) in self._leading.items():
             if self._is_lost(name, before, now):
                 found.add((line, name))
-            elif self._lost.is_gone and self._is_module_gone(name, before, now):
+            elif self._lost.is_gone and is_module_gone(
+                self._lost.at, name, before, now, self._index.paths
+            ):
                 found.add((line, None))
 
         if not self._lost.is_gone:
@@ -491,24 +495,6 @@ class _Imports:
             return not was_there
 
         return offers(syntax if not was_there else replace(syntax, imports=()), name)
-
-    def _is_module_gone(self, name: str | None, before: set[str], now: set[str]) -> bool:
-        """Whether an import of the whole file, or of something in it, fails."""
-
-        from app.graph.module_names import module_name
-
-        path = self._lost.at
-
-        if not now:
-            # A folder can be imported without its __init__.py.
-            folder = path.removesuffix("__init__.py")
-            return not (
-                name is None
-                and folder != path
-                and any(other.startswith(folder) for other in self._index.paths)
-            )
-
-        return not now <= before and all(module_name(to) != module_name(path) for to in now)
 
     def _through_the_module(self) -> Iterator[tuple[int, str]]:
         """Uses such as ``tokens.count`` after ``from app import tokens``."""

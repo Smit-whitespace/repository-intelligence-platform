@@ -233,10 +233,7 @@ class _Search:
         node: ast.expr | None,
         scope: _Scope,
     ) -> _Kind | None:
-        if node is None:
-            return None
-
-        if _is_this_module(node):
+        if node is not None and self._is_module(node, scope):
             return "module"
 
         if isinstance(node, ast.Name):
@@ -246,7 +243,7 @@ class _Search:
             return (
                 "names"
                 if node.attr == "__dict__"
-                and self._kind(node.value, scope) == "module"
+                and self._is_module(node.value, scope)
                 else None
             )
 
@@ -256,7 +253,7 @@ class _Search:
             and node.func.id in _NAMESPACES
         ):
             if node.args:
-                is_ours = self._kind(node.args[0], scope) == "module"
+                is_ours = self._is_module(node.args[0], scope)
 
             else:
                 is_ours = scope.outer is None or node.func.id == "globals"
@@ -264,6 +261,17 @@ class _Search:
             return "names" if is_ours else None
 
         return None
+
+    @staticmethod
+    def _is_module(
+        node: ast.expr,
+        scope: _Scope,
+    ) -> bool:
+        """Nothing longer than a name can be the module."""
+
+        return _is_this_module(node) or (
+            isinstance(node, ast.Name) and scope.kind(node.id) == "module"
+        )
 
 
 def _named(

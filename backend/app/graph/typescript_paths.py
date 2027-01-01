@@ -22,7 +22,7 @@ from enum import Enum
 from app.core.security.secret_files import is_secret_like_name
 from app.graph.aliases import Aliases
 from app.graph.edges import ImportEdge, NotFollowed, Resolved, in_order
-from app.graph.syntax import FileSyntax, ImportRef
+from app.graph.syntax import FileSyntax, ImportRef, bound_name
 from app.graph.tsconfig import inside, is_relative
 
 _PYTHON = (".py", ".pyi")
@@ -264,11 +264,6 @@ class TypeScriptImports:
         imported: dict[str, tuple[str, str | None]] = {}
 
         for ref in syntax.imports:
-            name = ref.alias or ref.name
-
-            if name is None:
-                continue
-
             if ref.name == "*" and ref.alias is None:
                 file = self._file(syntax.path, ref.module)
 
@@ -280,10 +275,13 @@ class TypeScriptImports:
 
                 continue
 
-            (passed_on if ref.is_reexport else imported)[name] = (
-                ref.module,
-                None if ref.name == "*" else ref.name,
-            )
+            name = bound_name(ref)
+
+            if name is not None:
+                (passed_on if ref.is_reexport else imported)[name] = (
+                    ref.module,
+                    None if ref.name == "*" else ref.name,
+                )
 
         own = dict(syntax.exports)
 

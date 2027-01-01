@@ -20,7 +20,7 @@ from app.graph.python_expressions import ExpressionReader
 from app.graph.python_nodes import (
     FunctionNode,
     first_argument,
-    import_name,
+    import_refs,
     is_remade,
     last_name,
     makes_init,
@@ -49,7 +49,7 @@ from app.graph.python_terms import (
     Variable,
     part_of,
 )
-from app.graph.syntax import ImportRef
+from app.graph.syntax import ImportRef, bound_name
 
 _CLASS_METHODS = frozenset(
     {"__new__", "__init_subclass__", "__class_getitem__"},
@@ -154,33 +154,20 @@ class StatementReader(ExpressionReader):
         self,
         node: ast.Import | ast.ImportFrom,
     ) -> None:
-        is_from = isinstance(node, ast.ImportFrom)
+        for ref in import_refs(node):
+            name = bound_name(ref)
 
-        for alias in node.names:
-            ref = ImportRef(
-                module=(
-                    node.module or ""
-                    if isinstance(node, ast.ImportFrom)
-                    else alias.name
-                ),
-                level=node.level if isinstance(node, ast.ImportFrom) else 0,
-                name=alias.name if is_from else None,
-                alias=alias.asname,
-                line=alias.lineno,
-                end_line=node.end_lineno or alias.lineno,
-            )
-
-            if alias.name == "*":
+            if name is None:
                 # Allowed at module level only.
                 self.star_imports.append(ref)
 
                 continue
 
             term = Imported(self.path, ref)
-            self._put(import_name(node, alias), term)
+            self._put(name, term)
 
-            if is_from:
-                self._use(term, alias.lineno, "import")
+            if ref.name is not None:
+                self._use(term, ref.line, "import")
 
     def _assign(
         self,

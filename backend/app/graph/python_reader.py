@@ -13,7 +13,7 @@ from collections.abc import Iterator, Sequence
 from typing import Literal
 
 from app.graph.python_made_names import made_names
-from app.graph.python_nodes import bound_names, last_name
+from app.graph.python_nodes import bound_names, import_refs, last_name
 from app.graph.python_type_text import type_text
 from app.graph.syntax import (
     Definition,
@@ -22,6 +22,7 @@ from app.graph.syntax import (
     ImportRef,
     Parameter,
     Unreadable,
+    bound_name,
 )
 
 _UNREADABLE_SYNTAX = "syntax this Python cannot read"
@@ -111,7 +112,19 @@ def read_python_tree(
 ) -> FileSyntax:
     """What ``read_python`` gives, for a tree that is already there."""
 
-    # The walks below keep no depth: a parsed file is always read.
+    try:
+        return _syntax_of(path, tree)
+
+    except RecursionError:
+        # No walk is known to get that deep, but one file must not cost
+        # the commit hook its check.
+        raise Unreadable(_TOO_DEEP) from None
+
+
+def _syntax_of(
+    path: str,
+    tree: ast.Module,
+) -> FileSyntax:
     definitions = _collect_definitions(
         tree.body,
     )
@@ -170,10 +183,7 @@ def _other_names(
 
     known = {
         *(item.qualified_name for item in definitions),
-        *(
-            item.alias or item.name or item.module.partition(".")[0]
-            for item in imports
-        ),
+        *map(bound_name, imports),
     }
     bound = {name for name, _ in bound_names(tree.body)}
 
@@ -494,34 +504,9 @@ def _collect_imports(
     may_fail = _imports_that_may_fail(nodes)
 
     for node in nodes:
-        end_line = getattr(node, "end_lineno", None)
-
-        if isinstance(node, ast.Import):
+        if isinstance(node, (ast.Import, ast.ImportFrom)):
             found.extend(
-                ImportRef(
-                    module=alias.name,
-                    level=0,
-                    name=None,
-                    alias=alias.asname,
-                    line=alias.lineno,
-                    end_line=end_line or alias.lineno,
-                    may_fail=frozenset(may_fail.get(node, ())),
-                )
-                for alias in node.names
-            )
-
-        elif isinstance(node, ast.ImportFrom):
-            found.extend(
-                ImportRef(
-                    module=node.module or "",
-                    level=node.level,
-                    name=alias.name,
-                    alias=alias.asname,
-                    line=alias.lineno,
-                    end_line=end_line or alias.lineno,
-                    may_fail=frozenset(may_fail.get(node, ())),
-                )
-                for alias in node.names
+                import_refs(node, frozenset(may_fail.get(node, ()))),
             )
 
         elif isinstance(node, ast.Call):
@@ -535,8 +520,10 @@ def _collect_imports(
                         name=None,
                         alias=None,
                         line=node.lineno,
-                        end_line=end_line or node.lineno,
+                        end_line=node.end_lineno or node.lineno,
                         may_fail=frozenset(may_fail.get(node, ())),
+                        # What it gives is a value like any other.
+                        binds=False,
                     ),
                 )
 
@@ -729,17 +716,10 @@ def _own_bindings(
         if isinstance(node, _SCOPES):
             continue
 
-        if isinstance(node, ast.Import):
-            for alias in node.names:
-                bind(
-                    alias.asname or alias.name.split(".")[0],
-                    True,
-                )
-
-        elif isinstance(node, ast.ImportFrom):
-            for alias in node.names:
-                if alias.name != "*":
-                    bind(alias.asname or alias.name, True)
+        if isinstance(node, (ast.Import, ast.ImportFrom)):
+            for ref in import_refs(node):
+                if name := bound_name(ref):
+                    bind(name, True)
 
         elif isinstance(node, ast.Name) and isinstance(
             node.ctx,

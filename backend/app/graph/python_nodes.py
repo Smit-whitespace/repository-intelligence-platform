@@ -8,6 +8,8 @@ import ast
 from collections.abc import Iterator, Sequence
 from typing import Literal
 
+from app.graph.syntax import ImportFailure, ImportRef, bound_name
+
 FunctionNode = ast.FunctionDef | ast.AsyncFunctionDef
 
 _INIT_MAKERS = frozenset(
@@ -51,8 +53,11 @@ def bound_names(
                     yield inner.target.id, None
 
         elif isinstance(node, (ast.Import, ast.ImportFrom)):
-            for alias in node.names:
-                yield import_name(node, alias), None
+            for ref in import_refs(node):
+                name = bound_name(ref)
+
+                if name:
+                    yield name, None
 
         elif isinstance(node, ast.Global):
             declared.extend((name, "global") for name in node.names)
@@ -105,16 +110,24 @@ def _name_given_by(
     return node.rest if isinstance(node, ast.MatchMapping) else None
 
 
-def import_name(
+def import_refs(
     node: ast.Import | ast.ImportFrom,
-    alias: ast.alias,
-) -> str:
-    """``import a.b`` binds ``a``."""
+    may_fail: frozenset[ImportFailure] = frozenset(),
+) -> Iterator[ImportRef]:
+    """One for each name of an import statement."""
 
-    if alias.asname or isinstance(node, ast.ImportFrom):
-        return alias.asname or alias.name
+    source = node if isinstance(node, ast.ImportFrom) else None
 
-    return alias.name.partition(".")[0]
+    for alias in node.names:
+        yield ImportRef(
+            module=(source.module or "") if source else alias.name,
+            level=source.level if source else 0,
+            name=alias.name if source else None,
+            alias=alias.asname,
+            line=alias.lineno,
+            end_line=node.end_lineno or alias.lineno,
+            may_fail=may_fail,
+        )
 
 
 def returns_receiver(

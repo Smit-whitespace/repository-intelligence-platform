@@ -368,3 +368,11 @@ def test_thousands_of_guarded_imports_take_no_time() -> None:
 
     assert all(guards.goes_on_without("app/user.py", "app/t.py", name) for name in names)
     assert time.perf_counter() - started < 5
+
+
+def test_a_module_loaded_by_a_call_leads_to_itself_only() -> None:
+    files = {"__init__": "from app.t import count\n", "b": "x = 1\n"}
+    user = guarded("from app import count") + "import importlib\n"
+
+    assert goes_on(user + 'importlib.import_module("app.b")\n', **files)
+    assert not goes_on(user + 'importlib.import_module("app")\n', **files)

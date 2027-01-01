@@ -2,7 +2,7 @@
 
 from collections.abc import Collection
 
-from app.graph.syntax import FileSyntax
+from app.graph.syntax import FileSyntax, bound_name
 from app.graph.typescript_branches import BRANCHES
 from app.graph.typescript_declarations import DECLARATIONS
 from app.graph.typescript_expressions import EXPRESSIONS
@@ -93,7 +93,7 @@ def _import_scope(
     scope = Scope()
 
     for ref in syntax.imports:
-        name = ref.alias or ref.name
+        name = bound_name(ref)
 
         if name is not None and not ref.is_reexport:
             imported = None if ref.name == "*" else ref.name
@@ -254,9 +254,9 @@ def _exports(
             found[exported] = Term(Imported(binding.module, binding.imported))
 
     for ref in syntax.imports:
-        passed_on = ref.alias or ref.name
+        passed_on = bound_name(ref)
 
-        if ref.is_reexport and passed_on is not None and passed_on != "*":
+        if ref.is_reexport and passed_on is not None:
             imported = None if ref.name == "*" else ref.name
             found[passed_on] = Term(Imported(ref.module, imported))
 

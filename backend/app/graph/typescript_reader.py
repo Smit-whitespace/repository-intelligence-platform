@@ -8,6 +8,7 @@ nested file costs no recursion.
 """
 
 import re
+import time
 from bisect import bisect_right
 from collections import deque
 from collections.abc import Iterator
@@ -18,6 +19,7 @@ from app.graph.syntax import (
     FileSyntax,
     ImportRef,
     Parameter,
+    Unreadable,
 )
 from app.graph.typescript_made_exports import makes_exports
 from app.graph.typescript_nodes import (
@@ -36,7 +38,10 @@ from app.graph.typescript_nodes import (
 )
 
 if TYPE_CHECKING:
-    from tree_sitter import Node, Tree
+    from tree_sitter import Node, Parser, Tree
+
+_PARSE_SECONDS = 5.0
+_TOO_SLOW = "this file takes too long to read, as damaged code can"
 
 # In these, ``<T>value`` is a cast; in every other file it may be JSX.
 _TYPESCRIPT_ONLY = (".ts", ".mts", ".cts")
@@ -81,7 +86,11 @@ def read_typescript(
     path: str,
     text: str,
 ) -> FileSyntax:
-    """Read one file; raise ``ParserUnavailable`` without the parser."""
+    """Read one file.
+
+    Raise ``ParserUnavailable`` without the parser, and ``Unreadable`` if
+    it takes too long.
+    """
 
     return read_typescript_tree(path, syntax_tree(path, text))
 
@@ -114,7 +123,7 @@ def syntax_tree(
     path: str,
     text: str,
 ) -> "Tree":
-    """The parsed file; raise ``ParserUnavailable`` without the parser."""
+    """The parsed file; raises what ``read_typescript`` does."""
 
     try:
         import tree_sitter_typescript
@@ -137,12 +146,64 @@ def syntax_tree(
     # A lone carriage return ends a line in JavaScript, but not here.
     lines = re.sub(r"\r(?!\n)", "\n", text.removeprefix("\ufeff"))
 
-    return parser.parse(
-        lines.encode(
-            "utf-8",
-            errors="replace",
-        ),
-    )
+    return _parsed(parser, lines.encode("utf-8", errors="replace"))
+
+
+def _parsed(
+    parser: "Parser",
+    text: bytes,
+) -> "Tree":
+    """Parse, but give up on a file that takes too long.
+
+    Damaged code can take the parser a time that grows with the square of
+    its length. Counted is the work of this thread, not the clock: on a
+    busy computer a good file must not count as a bad one.
+    """
+
+    source = _Source(text)
+    end = time.thread_time() + _PARSE_SECONDS
+    is_late = False
+
+    def is_too_late(*_: object) -> bool:
+        nonlocal is_late
+        is_late = time.thread_time() > end
+
+        return is_late
+
+    try:
+        tree = parser.parse(source, progress_callback=is_too_late)
+
+    except ValueError:
+        if is_late:
+            raise Unreadable(_TOO_SLOW) from None
+
+        raise
+
+    source.is_parsed = True
+
+    return tree
+
+
+class _Source:
+    """Gives the parser its text: only so does it ask whether to go on.
+
+    Later each ``node.text`` asks for its part too, and would copy all
+    that it is given.
+    """
+
+    def __init__(
+        self,
+        text: bytes,
+    ) -> None:
+        self._text = text
+        self.is_parsed = False
+
+    def __call__(
+        self,
+        start: int,
+        _: object,
+    ) -> bytes:
+        return self._text[start : start + (256 if self.is_parsed else 65_536)]
 
 
 class _Declarations:
@@ -306,7 +367,12 @@ class _Declarations:
             self._class_members(name, value)
 
         else:
-            self._add(name, "value", place)
+            self._add(
+                name,
+                "value",
+                place,
+                shows_members=_shows_members(value),
+            )
 
             if value.type == "object":
                 self._object_members(name, value)
@@ -398,6 +464,7 @@ class _Declarations:
         owner: str | None = None,
         first: "Node | None" = None,
         generic: "Node | None" = None,
+        shows_members: bool = False,
     ) -> None:
         """``generic`` has the type parameters of a class."""
 
@@ -417,8 +484,32 @@ class _Declarations:
                 + ("" if function is None else _other_types(function)),
                 has_body=function is None or function.type not in _SIGNATURES,
                 access="public" if owner is None else _access(place),
+                shows_members=shows_members,
             ),
         )
+
+
+def _shows_members(
+    value: "Node",
+) -> bool:
+    """Whether this is an object that names all its members."""
+
+    if value.type != "object":
+        return False
+
+    for member in parts_of(value):
+        if member.type == "shorthand_property_identifier":
+            continue
+
+        name = member.child_by_field_name(
+            "key" if member.type == "pair" else "name",
+        )
+
+        # Also of a spread, which has neither.
+        if name is None or name.type == "computed_property_name":
+            return False
+
+    return True
 
 
 def _function_value(
@@ -710,6 +801,7 @@ def _references(
             line=line_of(place),
             end_line=end_line_of(statement),
             is_reexport=is_reexport,
+            binds=(name or alias) is not None,
         )
 
 
@@ -896,6 +988,7 @@ class _NearMistakes:
                     line=line_of(where),
                     end_line=line,
                     is_reexport=self._is_export and self._words[0] == "from",
+                    binds=(name or alias) is not None,
                 )
                 for name, alias, where in self._names
             )

@@ -336,5 +336,5 @@ def test_an_outdated_graph_does_not_say_that_something_is_gone() -> None:
     assert not new_file.partly_read
     assert new_file.not_read == []
 
-    with pytest.raises(DefinitionNotFoundError, match="still being read again"):
+    with pytest.raises(DefinitionNotFoundError, match="could not be read again in time"):
         file_graph(old, "a.py", "g")

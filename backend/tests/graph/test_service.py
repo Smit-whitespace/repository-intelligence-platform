@@ -9,7 +9,7 @@ from typing import Any
 import pytest
 
 from app.dependencies import providers
-from app.graph.service import CodeGraphService
+from app.graph.service import CodeGraphService, _Build
 from app.graph.snapshot import Readings, Snapshot
 
 
@@ -595,6 +595,35 @@ def test_a_reading_from_before_the_edit_is_not_enough() -> None:
     assert [item.qualified_name for item in syntax.definitions] == ["g"]
     assert not new.outdated
     assert files.walks == 3
+
+
+def test_a_graph_that_is_ready_while_a_part_is_made_is_checked_too(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    files = Files({"a.py": "def f(): ..."})
+    files.hang_from_walk = 1
+    service = CodeGraphService(seconds=0.1)
+    make_part = _Build.make_part
+
+    def slowly(build: _Build, readings: Readings, deadline: float) -> None:
+        make_part(build, readings, deadline)
+        files.go_on.set()
+        assert build.done.wait(5)
+
+    monkeypatch.setattr(_Build, "make_part", slowly)
+    # Started for another caller, this reading has a.py before the edit.
+    build = service._build(service._project(files.key), files)
+    assert build is not None
+
+    while not build.texts:
+        time.sleep(0.001)
+
+    files.files["a.py"] = "def g(): ..."
+    found = service.snapshot(files, since=time.perf_counter())
+
+    assert found.missing == 0
+    assert found.outdated
+    assert files.walks == 1
 
 
 def test_both_readings_have_one_time_limit_together() -> None:

@@ -23,7 +23,7 @@ MAX_NOT_READ = 20
 _Found = tuple[str, int, str]
 """A file, a line of it, and the definition used; "" for an import alone."""
 
-_MAY_BE_NEW = " The files are still being read again, so it may be new."
+_MAY_BE_NEW = " The files could not be read again in time, so it may be new."
 
 # In the order of LANGUAGES, as ``FileSyntax.language`` has them.
 _LANGUAGE_NAMES = ("python", "typescript")
@@ -97,9 +97,9 @@ class FileGraph(BaseModel):
     )
 
     outdated: bool = Field(
-        description="The project's files are being read again, and this answer "
-        "is from before, so the last edits may be missing. Asking again at "
-        "once does not help: that takes as long as reading the files does.",
+        description="The project's files could not be read again in time, and "
+        "this answer is from before, so the last edits may be missing. Asking "
+        "again at once does not help.",
     )
 
     complete: bool = Field(

@@ -242,15 +242,17 @@ The repository contains detailed architecture, development, reference, and proje
 
 ## 📸 Screenshots
 
-![RIP answering a repository question, then a proposed edit reviewed beside the file in the code panel and applied with tests passing](docs/images/demo.gif)
+![A cited answer opens its lines in the code panel, the Graph tab shows what uses the file, a proposed edit is applied with tests passing, and the Review page lists the places a staged change may have broken](docs/images/demo.gif)
 
-*Ask about the code, review a proposed change next to the file it changes, apply it with validation. The waits for the local model are sped up. ([MP4](docs/images/demo.mp4))*
+*Ask about the code and open the lines an answer cites, see what uses a file, apply a reviewed edit with its tests, then check a staged change for the places it breaks. Played a little faster than real time, with the waits for the local model cut short. ([MP4](docs/images/demo.mp4))*
 
-| Repository-aware chat | Reviewable editing |
+| Review before commit | What uses what |
 |---|---|
-| ![Chat answer naming the functions and files involved](docs/images/chat.png) | ![An applied edit with validation passed, its diff, and the changed file in the code panel](docs/images/editing.png) |
-| **Settings (Workbench light)** | **Dashboard** |
-| ![The effective model per operation and the theme choice, in the Workbench light theme](docs/images/settings.png) | ![Index state and repository statistics, with a file open in the code panel](docs/images/dashboard.png) |
+| ![The Review page listing three places that a staged change did not update, with one of them open in the code panel](docs/images/review.png) | ![The Graph tab of the code panel, listing the lines that use a file](docs/images/graph.png) |
+| **Cited answers** | **Reviewable editing** |
+| ![A chat answer whose sentences link to lines of code, one of them marked unverified, with the cited lines highlighted in the code panel](docs/images/chat.png) | ![An applied edit with validation passed, its diff, and the changed file in the code panel](docs/images/editing.png) |
+| **Dashboard** | **Settings (Workbench light)** |
+| ![Index state and repository statistics, with a file open in the code panel](docs/images/dashboard.png) | ![The effective model per operation and the theme choice, in the Workbench light theme](docs/images/settings.png) |
 
 ---
 

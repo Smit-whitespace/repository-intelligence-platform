@@ -22,6 +22,9 @@ So far:
 - **RIP knows what uses what, in Python and TypeScript.** The graph joins the readers of tasks 5 to 10: definitions, imports, and the uses of a function, class, method or top-level name, also through classes that extend each other. It is built from the index or `HEAD`, never from a secret file, and only when something asks for it.
 - **`rip review --staged --impact` lists the places a change may have broken:** what still uses something that was removed, and calls that no longer fit the new parameters. It names a caller that is changed in the working copy but not staged, and every file it could not read. It never blocks and never changes the exit code, and the hook does not load it.
 - **The review and the hook warn when something removed is still imported (RIP-G1).** It names each staged Python, TypeScript or JavaScript file that still imports a name or a file that the commit takes away. It is a warning and never blocks. When RIP can't tell whether a file still gives the name, it says nothing.
+- **The Review page and the MCP tool `review_staged_changes` show the impact list too,** with links to each place on the page, before the model gives its opinion. If the search fails or could not look at everything, RIP says so instead of calling the change safe. With a secret file staged it does not run.
+- **The code panel has a Graph tab, and agents have two read-only tools,** `file_graph` and `find_usages`. They show what uses a file or one definition and what it uses, from one graph per project that stays in memory. An answer says when files are still being read, when it is from before the last edit, and when a list was cut. Agents wait up to 15 s for a graph that includes their last edit, the page up to 5 s.
+- **RIP starts only the git that is installed.** On Windows, and since version 1.3.0, a `git.exe` at the top of a repository was run in its place, and a staged secret file was then not stopped. Found by the final review of this sprint; see [Final review](#final-review).
 
 ## Files Changed
 | File | Action | Description |
@@ -45,6 +48,9 @@ So far:
 | `backend/eval/graph/`, `docs/development/validation.md` | Created / Modified | Task 12: compares the graph with mypy and the TypeScript compiler |
 | `backend/app/graph/impact*.py`, `call_change.py`, `removed.py`, `guards.py`, `backend/app/review/impact.py`, `cli.py`, `help_text.py`, `backend/eval/graph/impact_history.py` | Created / Modified | Task 13: `--impact`, and its measurement over the history |
 | `backend/app/review/removed_names.py`, `source_files.py`, `engine.py`, `git.py`, `report.py`, `backend/app/graph/module_names.py`, `python_lost_uses.py`, `python_star_names.py`, `python_made_names.py`, `typescript_made_exports.py`, `backend/eval/review/planted.py` | Created / Modified | Task 14: RIP-G1, and its planted cases |
+| `backend/app/graph/views.py`, `service.py`, `snapshot.py`, `backend/app/api/routes/review.py`, `workspace.py`, `backend/app/mcp_server/server.py`, `impact.py`, `models.py`, `frontend/src/features/review/Impact.tsx`, `ReviewPage.tsx` | Created / Modified | Task 15: impact on the Review page and in MCP; the graph for the app and agents |
+| `frontend/src/features/code/GraphView.tsx`, `CodePanel.tsx`, `stores/uiStore.ts`, `lib/api/queries.ts`, `endpoints.ts`, `types/api.ts` | Created / Modified | Task 16: the Graph tab |
+| `backend/app/core/security/programs.py`, `backend/app/review/git.py`, `index_files.py`, `engine.py`, `acceptance.py`, `paths.py`, `backend/app/editing/validation.py`, `backend/app/graph/removed.py`, `versions.py`, `star_groups.py`, `resolver.py`, `typescript_reader.py` and others | Created / Modified | The final review's fixes |
 | `backend/eval/review/timing.py` | Created | Times the whole command against an older version, on Python and TypeScript files |
 | `docs/architecture/backend/review.md`, `retrieval.md`, `chat.md`, this report | Modified / Created | Documentation |
 | `docs/adr/adr-0026-code-graph.md`, `docs/development/while-paused.md`, `docs/adr/README.md`, `adr-0023-ai-code-checks.md`, `docs/roadmap/README.md`, `docs/architecture/system-overview.md`, `evolution.md`, `docs/development/README.md`, `README.md` | Created / Modified | The decision record, the page for the pause, roadmap and overview |
@@ -60,6 +66,9 @@ So far:
 | 5 — What uses what | The graph lists the uses of a definition in both languages, measured against mypy and TypeScript | ✅ |
 | 6 — Impact | `rip review --staged --impact` lists the places a staged change may have broken | ✅ |
 | 7 — Removed but still imported | The review and the hook warn about it before the commit | ✅ |
+| 8 — Impact in the app and for agents | The Review page and MCP show the list; two MCP tools answer what uses a file | ✅ |
+| 9 — Graph tab | The code panel shows what uses a file, and opens each place | ✅ |
+| 10 — Close | ADR-0026, the page for the pause, the final review and its fixes | ✅ |
 
 ## Results
 
@@ -182,9 +191,23 @@ Measured on the 44 tuning questions (34 backend, 10 frontend), which expect 87 f
 
 **Checks on the numbers.** No question got zero search results. The test's copy of the context code matches the real one on all 44 questions at both budgets. Today's files match those saved by an earlier trial on all 34 older questions. A second script counted the files again and got the same totals. The first run showed some lines twice in the graph version; correcting that left its result at 54.
 
+### The Graph tab on real code
+
+Tried in the app on `backend/app/chat/service.py` and `frontend/src/lib/api/errors.ts`, in light and dark: all 31 places outside tests under "Used by" are real. The first load took 4.2 s. In this repository each of 308 imported files names all its importers; 13 files have more than 200 places and say so. On a made-up project of 6,564 files the whole graph took about 4 minutes, on a busy computer; most of that is parsing. Until then the tab shows what is known.
+
+### Final review
+
+Two reviewers read the whole branch. Everything they called critical or important was fixed and checked again:
+
+- **Critical, and older than this sprint:** on Windows RIP started git by its bare name, and Windows looks in the current folder first. A hostile repository with a `git.exe` at its top could have it run, and a staged `.env` then went through. Versions 1.3.0 to 1.5.0 have this.
+- **Secret files:** a low `diff.renameLimit` hid that a file came from a secret one; a secret file under a path that is not UTF-8, or in a submodule with `diff.submodule=diff`, was read.
+- **The hook's time:** removing one line from an `__init__.py` with 1,500 re-exports took 11.5 s, a crafted line could stop it for minutes, and in a partial clone it downloaded files.
+- **Wrong answers:** `import_module("config.settings")` counted as a name and could break an import rule by mistake; `--impact` called a member of a TypeScript object removed when it was only written in another way, and failed for Python too without the TypeScript parser.
+- **The reviews of tasks 15 and 16** found that a file which is only imported looked unused, and that an agent could get an answer from before its last edit.
+
 ## Exit Criteria
 
-The ten criteria of the [design](../superpowers/specs/2026-12-22-code-graph-design.md#exit-criteria), with what was measured up to task 14. The last checks of the sprint are still to come.
+The ten criteria of the [design](../superpowers/specs/2026-12-22-code-graph-design.md#exit-criteria), as measured.
 
 | Criterion | Result |
 |-----------|--------|

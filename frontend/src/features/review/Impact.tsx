@@ -20,7 +20,7 @@ export function Impact({ impact, root }: { impact: ReviewImpact; root: string })
     return (
       <section aria-labelledby="review-impact" className="max-w-[72ch] space-y-2">
         <Heading>Uses of the changed code</Heading>
-        <p className="text-sm text-warning">{`No list: ${impact.error}.`}</p>
+        <p className="text-sm text-warning">{`${impact.error.charAt(0).toUpperCase()}${impact.error.slice(1)}.`}</p>
       </section>
     );
   }

@@ -204,10 +204,16 @@ describe("Impact without a place to check", () => {
   });
 });
 
+it("says once that it did not run", () => {
+  render(<Impact impact={{ error: "not run: a staged secret file already blocks this commit" }} root="A:/repo" />);
+
+  expect(screen.getByText("Not run: a staged secret file already blocks this commit.")).toBeInTheDocument();
+});
+
 it("shows why there is no impact list, and claims nothing", () => {
   render(<Impact impact={{ error: "the impact list did not work (ValueError)" }} root="A:/repo" />);
 
-  expect(screen.getByText("No list: the impact list did not work (ValueError).")).toBeInTheDocument();
+  expect(screen.getByText("The impact list did not work (ValueError).")).toBeInTheDocument();
   expect(screen.queryByText(/nothing removed/i)).toBeNull();
   expect(screen.queryByText(SENTENCE)).toBeNull();
 });

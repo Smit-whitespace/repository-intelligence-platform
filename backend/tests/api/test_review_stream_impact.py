@@ -9,6 +9,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app.api.routes import review as review_route
+from app.dependencies.providers import get_code_graph
 from app.review import impact as impact_module
 from tests.api.test_review_stream import (
     ONE_PROBLEM,
@@ -138,3 +139,21 @@ def test_a_place_says_when_masking_changed_its_path(
 
     assert impact["items"][0]["places"][0]["path_hidden"] is True
     assert token not in json.dumps(impact)
+
+
+def test_the_impact_shares_what_the_graph_service_has_read(
+    client: TestClient, staged: Path, monkeypatch: pytest.MonkeyPatch  # noqa: F811
+) -> None:
+    given: list[Any] = []
+
+    def spy(repo: Path, readings: Any = None) -> Any:
+        given.append(readings)
+        raise ValueError
+
+    monkeypatch.setattr(impact_module, "staged_impact", spy)
+    _use(lambda: _model([ONE_PROBLEM], ["VERDICT: CONFIRMED"]))
+
+    _stream(client, staged)
+
+    assert len(given) == 1
+    assert given[0] is get_code_graph().readings

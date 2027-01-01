@@ -48,7 +48,7 @@ Service           service                              one graph per open projec
 3. **Resolver.** It leads an import to a file by looking the name up in the list of paths, through `__init__.py` files, re-exports and the aliases of `tsconfig.json`. Import rules use the same resolver.
 4. **Uses.** The notes of all files are joined: imports to the defining file, methods through the types that the code states, members through base classes.
 5. **Snapshot.** `build_snapshot(files, readings)` gives an immutable object. Uses through overrides are worked out only when asked, since there can be very many.
-6. **Service.** `CodeGraphService` builds the graph of an open project in a background thread. A request waits up to 15 seconds and then gets a part, with `missing` saying that files are left out. `reading` says whether a later request will get more. It is false for a project over the file limit and after a reading that failed or hung, so nobody waits for ever.
+6. **Service.** `CodeGraphService` builds the graph of an open project in a background thread. A request waits up to 15 seconds and then gets a part, with `missing` saying that files are left out. While the rest is read, the part is made again from time to time, after at least five times as long as the last one took, so `missing` goes down and the lists grow. `reading` says whether a later request will get more. It is false for a project over the file limit and after a reading that failed or hung, so nobody waits for ever. A reading hangs when the project gives no new file for 120 seconds; one that is only slow is never given up. Once there is a whole graph, files are looked at again after 2 seconds, and a request waits up to 2 seconds for the newer graph before it gets the last one. Only a question about a file or name that the graph does not know waits up to 15 seconds.
 
 The readers, the resolver and the rules are **light**: the commit hook loads them, so they use the standard library only. `tree_sitter` is loaded when the first TypeScript file is read. Without it, those files are in `not_read` and Python works as usual.
 
@@ -59,6 +59,7 @@ The readers, the resolver and the rules are **light**: the commit hook loads the
 | `uses_of(key)` | Who uses a definition, ordinary code before tests |
 | `uses_in(path)` | What a file uses, from top to bottom |
 | `related(key)` | The methods this one overrides, and those that override it |
+| `importers_of(path)`, `imported_by(path)` | The files that import a file, and those it imports, also where no definition is used |
 | `tests_importing(paths)` | The test files that import these files themselves |
 | `not_read`, `partly_read`, `not_followed`, `missing` | What the answers above leave out |
 

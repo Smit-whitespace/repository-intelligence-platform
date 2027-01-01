@@ -256,6 +256,17 @@ describe("ReviewPage while it runs", () => {
     expect(useUiStore.getState().codePanel).toMatchObject({ path: "src/caller.py", line: 1 });
   });
 
+  it("keeps the impact after an error ends the stream", () => {
+    render(<ReviewPage />);
+    start();
+    send("checks", CHECKS);
+    send("impact", IMPACT);
+    send("error", { status: 500, detail: "Ollama is not running." });
+
+    expect(screen.getByRole("alert")).toHaveTextContent("Ollama is not running.");
+    expect(screen.getByRole("button", { name: "Open src/caller.py, line 1" })).toBeInTheDocument();
+  });
+
   it("goes on to the opinion when there is no impact list", () => {
     render(<ReviewPage />);
     start();
@@ -263,7 +274,7 @@ describe("ReviewPage while it runs", () => {
     send("impact", { error: "the impact list did not work (ValueError)" });
     send("opinion", OPINION);
 
-    expect(screen.getByText("No list: the impact list did not work (ValueError).")).toBeInTheDocument();
+    expect(screen.getByText("The impact list did not work (ValueError).")).toBeInTheDocument();
     expect(screen.getByText("debug-print")).toBeInTheDocument();
     expect(screen.getByText(/Opinion of qwen3:8b/)).toBeInTheDocument();
   });

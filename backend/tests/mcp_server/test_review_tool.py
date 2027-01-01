@@ -12,6 +12,7 @@ from app.chat.exceptions import ChatProviderError
 from app.chat.models import ChatPrompt, ChatResponse
 from app.chat.providers import ChatProvider
 from app.core.storage.locations import project_metadata_path
+from app.graph.service import CodeGraphService
 from app.indexing.service import IndexingService
 from app.llm.exceptions import ModelConfigurationError
 from app.mcp_server.server import build_server
@@ -73,7 +74,7 @@ def staged(repo: Path, stage: Any) -> Path:
     return repo
 
 
-def _client(root: Path, review_model: Any) -> Client:
+def _client(root: Path, review_model: Any, code_graph: Any = None) -> Client:
     metadata = project_metadata_path(root)
     metadata.parent.mkdir(parents=True, exist_ok=True)
     metadata.write_bytes(b"{}")
@@ -87,12 +88,13 @@ def _client(root: Path, review_model: Any) -> Client:
             workspace=workspace,
             indexing_service=MagicMock(spec=IndexingService),
             review_model=review_model,
+            code_graph=code_graph,
         ),
     )
 
 
-async def _review(root: Path, review_model: Any) -> Any:
-    async with _client(root, review_model) as client:
+async def _review(root: Path, review_model: Any, code_graph: Any = None) -> Any:
+    async with _client(root, review_model, code_graph) as client:
         return await client.call_tool("review_staged_changes", {})
 
 
@@ -378,3 +380,38 @@ async def test_the_tool_tells_about_impact_and_checks_that_did_not_run(staged: P
     description = tools["review_staged_changes"].description or ""
     for said in ("`impact`", "`impact_error`", "`not_run`"):
         assert said in description
+
+
+@pytest.mark.anyio
+async def test_the_impact_shares_what_the_graph_service_has_read(
+    staged: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    given: list[Any] = []
+
+    def spy(repo: Path, readings: Any = None) -> Any:
+        given.append(readings)
+        raise ValueError
+
+    monkeypatch.setattr("app.review.impact.staged_impact", spy)
+    graph = CodeGraphService()
+
+    await _review(staged, lambda: _model([ONE_PROBLEM], ["VERDICT: CONFIRMED"]), graph)
+
+    assert len(given) == 1
+    assert given[0] is graph.readings
+
+
+@pytest.mark.anyio
+async def test_a_long_impact_list_is_cut_and_counted(
+    repo: Path, stage: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("app.mcp_server.impact.MAX_ITEM_PLACES", 2)
+    callers = {f"m{n}.py": "from tools import count\n" for n in range(3)}
+    stage({"tools.py": TOOLS, **callers})
+    git(repo, "commit", "-q", "-m", "first")
+    stage({"tools.py": "def other():\n    return 1\n"})
+
+    data = (await _review(repo, lambda: _model(["BEHAVIOUR\nNone\n\nPROBLEMS\nNO PROBLEMS"]))).structured_content
+
+    item = data["impact"]["items"][0]
+    assert (len(item["places"]), item["more"]) == (2, 1)

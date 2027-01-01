@@ -167,46 +167,9 @@ def review_events(
     """
 
     try:
-        pattern_report = review_staged(
-            top,
-            block=False,
-            accept_reviewed=False,
-        )
-        report = json.loads(
-            render_json(
-                pattern_report,
-            ),
-        )
-
-        # The page opens the file a finding names, so it must know when
-        # masking changed that name: a wrong path would open the wrong file.
-        for row, reviewed in zip(
-            report.get("findings", []),
-            pattern_report.findings,
-            strict=False,
-        ):
-            row["path_hidden"] = row["path"] != reviewed.finding.path
-
-        yield named_event(
-            "checks",
-            json.dumps(
-                report,
-            ),
-        )
-
-        # Before the model, and also when there is nothing for it to read. It
-        # never raises, so the events around it do not depend on it.
-        impact, impact_error = impact_or_error(
-            pattern_report,
+        yield from _checks_and_impact(
             top,
             readings,
-        )
-
-        yield named_event(
-            "impact",
-            json.dumps(
-                {"error": impact_error} if impact is None else impact,
-            ),
         )
 
         # One read of the index, which is also what the model is shown.
@@ -285,6 +248,55 @@ def review_events(
                 },
             ),
         )
+
+
+def _checks_and_impact(
+    top: Path,
+    readings: Readings | None,
+) -> Iterator[str]:
+    """The two events that need no model."""
+
+    pattern_report = review_staged(
+        top,
+        block=False,
+        accept_reviewed=False,
+    )
+    report = json.loads(
+        render_json(
+            pattern_report,
+        ),
+    )
+
+    # The page opens the file a finding names, so it must know when
+    # masking changed that name: a wrong path would open the wrong file.
+    for row, reviewed in zip(
+        report.get("findings", []),
+        pattern_report.findings,
+        strict=False,
+    ):
+        row["path_hidden"] = row["path"] != reviewed.finding.path
+
+    yield named_event(
+        "checks",
+        json.dumps(
+            report,
+        ),
+    )
+
+    # Before the model, and also when there is nothing for it to read. It
+    # never raises, so the events around it do not depend on it.
+    impact, impact_error = impact_or_error(
+        pattern_report,
+        top,
+        readings,
+    )
+
+    yield named_event(
+        "impact",
+        json.dumps(
+            {"error": impact_error} if impact is None else impact,
+        ),
+    )
 
 
 def _opinion_event(

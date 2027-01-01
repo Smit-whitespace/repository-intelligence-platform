@@ -1,6 +1,6 @@
 # Sprint 20 — Code Graph, Import Rules and Keys
 
-> **In progress.** This report grows with each task and holds only what is true so far (2026-12-31: tasks 1 to 14).
+> **Complete** (2027-01-01), not yet released. One point is open: the speed limits were met by the code after task 14, but could not be confirmed on the finished code (exit criterion 8).
 
 ## Sprint Objective
 
@@ -11,8 +11,6 @@ A fifth use, adding code from the graph to chat answers, depended on an early te
 Design: [Code graph, import rules and keys](../superpowers/specs/2026-12-22-code-graph-design.md). Plan: [Code Graph, Import Rules and Keys](../superpowers/plans/2026-12-22-code-graph.md). Decision record: [ADR-0026](../adr/adr-0026-code-graph.md).
 
 ## Architecture Changes
-
-So far:
 
 - **A staged secret file always blocks the commit.** The review looks for secret files first and runs every later step on its own, so a step that fails is reported as "Did not run" and no longer hides the finding. Exit code of `rip review --staged`: 1 if anything blocks, else 2 if a check did not run, else 0.
 - **Keys in ordinary files are flagged (RIP-S4).** A key of a known shape on an added line is found in any text file, generated files and very long lines included. Google, Stripe live and GitLab keys are new shapes, which RIP-S1, RIP-S2 and the masking for the review model know too. The report now says "Checked for keys only" for files without other rules, and "Not checked" only for files nothing reads.
@@ -218,7 +216,7 @@ The ten criteria of the [design](../superpowers/specs/2026-12-22-code-graph-desi
 | 5. Import rules: every form in the "counts" column is caught, no false alarm on the clean cases; this repository's rules pass and CI runs them; a rule whose target is renamed fails | **Met, but CI has not run yet.** Each form has a test in both languages; 8 of 8 planted problems found, 6 of 6 clean cases silent; 7 rules, 0 broken; a renamed target gives RIP-B3, and `rip boundaries` exits with 2. The step is in the CI file, but this branch is not pushed, so it has only run locally |
 | 6. Keys: every planted case caught, no false alarm in this history, at most 1 in the external diffs | **Met:** all caught, 0 findings in 249 commits and in 119 external diffs. Keys in those diffs were masked before, so this was not measured on real keys |
 | 7. RIP-G1: every planted case caught, no false alarm in this history | **Met:** all 114 planted cases of the review are as expected, 0 findings in 342 commits. The first version also passed the history; the review still found false alarms in it, since corrected |
-| 8. The hook takes at most 30 ms more with no rules file and nothing removed, otherwise at most 0.5 s more for 20 files; `--impact` takes under 5 s with files in the cache | **Met on a quiet computer, with little room for `--impact`.** Hook: -3 to +16 ms, and at most +396 ms. On a busy computer the first went up to +48 ms. `--impact`: 3.9 to 4.2 s in the last six runs. Two hours earlier, on nearly the same code, 4.5 to 5.1 s after a first run of 5.9 s, so **not every earlier run was under 5 s** |
+| 8. The hook takes at most 30 ms more with no rules file and nothing removed, otherwise at most 0.5 s more for 20 files; `--impact` takes under 5 s with files in the cache | **Met after task 14, not confirmed on the finished code.** On 2027-01-01 the computer ran about four times slower (processor at about 54% of its speed), and there the finished code missed the limits: -80 to -94 ms, +1,311 to +1,318, +757 to +763 and +1,764 to +1,797 ms, and 18.9 to 19.2 s for `--impact`. The code after task 14, run in turns with it, was slower in every case: +99 to +101, +1,668 to +1,689, +1,137 to +1,144 and +1,916 to +1,924 ms, and 19.5 to 20.0 s. So nothing got slower since. After task 14, on a quiet computer: hook -3 to +16 ms, and at most +396 ms. On a busy computer the first went up to +48 ms. `--impact`: 3.9 to 4.2 s in the last six runs. Two hours earlier, on nearly the same code, 4.5 to 5.1 s after a first run of 5.9 s, so **not every earlier run was under 5 s** |
 | 9. Better answers, if built | **Not built.** The early test showed 1 more expected file, and the rule asked for 3. No answer was judged |
 | 10. Ready to pause | **Open.** Done: without the parser everything else runs and the output says so; [one page](../development/while-paused.md) lists what can go wrong, the switches, and the open work with its commands. RIP-S4 and RIP-G1 are on because they passed, and have **no switch** of their own. To do: offer the owner the release and the hook for this repository |
 
@@ -227,11 +225,13 @@ The ten criteria of the [design](../superpowers/specs/2026-12-22-code-graph-desi
 | Gate | Result | Notes |
 |------|--------|-------|
 | Ruff | ✅ All checks passed | `ruff check .` |
-| MyPy | ✅ No issues | `mypy app eval`, 253 files |
-| Pytest | ✅ 4,492 passed, 10 skipped | After task 14; the skipped ones need links or file modes that Windows does not allow here |
+| MyPy | ✅ No issues | `mypy app eval`, 258 files |
+| Pytest | ✅ 4,631 passed, 11 skipped | On Windows only. The skipped ones need links, file modes or a system that Windows does not offer here; the tests of the git fix for Linux and macOS are among them |
 | Import rules | ✅ 7 rules, 0 broken | `rip boundaries` |
-| Frontend | ✅ 359 passed | After task 14; `tsc` and ESLint clean |
-| Rendered checks (Playwright) | ✅ 96 passed | After task 3 |
+| Frontend | ✅ 411 passed | `tsc` and ESLint clean |
+| Rendered checks (Playwright) | ✅ 144 passed | |
+| Planted cases of the review | ✅ All found, no false alarm on 30 clean cases | `python -m eval.review` |
+| CI | Not run | The branch is not pushed |
 
 ## Known Technical Debt
 

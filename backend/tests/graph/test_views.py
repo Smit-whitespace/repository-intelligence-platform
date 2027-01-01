@@ -308,3 +308,33 @@ def test_what_was_just_added_is_found_at_once() -> None:
     with pytest.raises(DefinitionNotFoundError):
         ask_file_graph(service, files, "a.py", "gone")
     assert files.walks == 4
+
+
+def test_a_graph_read_since_the_question_is_not_read_again() -> None:
+    files = Files({"a.py": "def f(): ...\n"})
+
+    for newest in (False, True):
+        files.walks = 0
+
+        with pytest.raises(DefinitionNotFoundError):
+            ask_file_graph(
+                CodeGraphService(recheck_seconds=60),
+                files,
+                "a.py",
+                "gone",
+                newest=newest,
+            )
+
+        assert files.walks == 1
+
+
+def test_an_outdated_graph_does_not_say_that_something_is_gone() -> None:
+    old = replace(snapshot({"a.py": "def f(): ...\n"}), outdated=True)
+
+    new_file = file_graph(old, "new.py", None)
+    assert new_file.outdated
+    assert not new_file.partly_read
+    assert new_file.not_read == []
+
+    with pytest.raises(DefinitionNotFoundError, match="still being read again"):
+        file_graph(old, "a.py", "g")

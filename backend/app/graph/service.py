@@ -60,6 +60,9 @@ class _Build:
     """One reading of a project's files, in a thread of its own."""
 
     start: float
+    # The same moment by the finer clock, on which an edit, a question and a
+    # reading in quick succession do not fall together.
+    began: float = field(default_factory=time.perf_counter)
     # Filled by the thread, and read by requests that can't wait longer.
     texts: dict[str, str] = field(default_factory=dict)
     not_read: list[str] = field(default_factory=list)
@@ -188,7 +191,8 @@ class _Project:
     # The graph of all files, which only a newer one of all replaces.
     whole: Snapshot | None = None
     contents: tuple[object, ...] = ()
-    # When its files were last found unchanged, and that reading's start.
+    # When its files were last found unchanged, and when that reading began
+    # (by ``perf_counter``).
     checked: float = 0.0
     read_from: float = 0.0
 
@@ -209,7 +213,7 @@ class CodeGraphService:
         keep: int = 4,
         recheck_seconds: float = 2.0,
         give_up_seconds: float = 120.0,
-        newer_seconds: float = 2.0,
+        newer_seconds: float = 5.0,
     ) -> None:
         self._seconds = seconds
         self._keep = keep
@@ -234,52 +238,98 @@ class CodeGraphService:
         self,
         files: SourceFiles,
         *,
-        recheck: bool = False,
+        since: float | None = None,
     ) -> Snapshot:
-        """The graph of a project as its files are now.
+        """The graph of a project, if need be after reading its files again.
 
-        A change is seen after at most ``recheck_seconds``, or later if
-        reading the files takes longer than ``newer_seconds``: until then
-        the last whole graph is given. If there is none yet, ``missing``
-        is not 0, and ``reading`` says whether to ask again. It is False
-        for a project with more files than can be read, and after a
-        reading that failed or hung, until one succeeds. ``recheck``
-        looks at the files now, however short ago they were looked at,
-        and waits for that up to the time limit.
+        A whole graph is used for ``recheck_seconds``. After that the files
+        are read again, and if that takes longer than ``newer_seconds`` the
+        last whole graph is given, with ``outdated`` set. ``since`` is a
+        ``time.perf_counter()``: only a reading that began after it is new
+        enough, and it is waited for until the time limit, counted from
+        ``since``.
+
+        If there is no whole graph yet, ``missing`` is not 0, and
+        ``reading`` says whether to ask again. It is False for a project
+        with more files than can be read, and after a reading that failed
+        or hung, until one succeeds.
         """
 
+        until = time.monotonic() + (
+            self._newer_seconds
+            if since is None
+            else self._seconds - (time.perf_counter() - since)
+        )
+
+        while True:
+            with self._lock:
+                project = self._project(files.key)
+                kept = self._kept(project, since)
+
+                if kept is not None:
+                    return kept
+
+                has_whole = project.whole is not None
+                build = self._build(project, files)
+
+            if build is None:
+                return self._last(project, None) or _nothing_yet()
+
+            first = build.start + self._seconds * _SHARE_FOR_WAITING
+            limit = until if has_whole else first
+            build.done.wait(max(0.0, limit - time.monotonic()))
+
+            # It may have read a file before the caller changed it.
+            if (
+                since is None
+                or build.began >= since
+                or project.whole is None
+                or not build.done.is_set()
+                or time.monotonic() >= until
+            ):
+                break
+
+        # A whole graph that is ready by now is better than a part.
+        last = self._last(project, build.began if since is None else since)
+
+        return last or self._part(project, build)
+
+    def _kept(
+        self,
+        project: _Project,
+        since: float | None,
+    ) -> Snapshot | None:
+        """The whole graph, if it is new enough. Called under the lock."""
+
+        whole = project.whole
+
+        if whole is None:
+            return None
+
+        if since is not None:
+            return whole if project.read_from >= since else None
+
+        if time.monotonic() - project.checked >= self._recheck_seconds:
+            return None
+
+        return replace(whole, outdated=True) if project.has_failed else whole
+
+    def _last(
+        self,
+        project: _Project,
+        since: float | None,
+    ) -> Snapshot | None:
+        """The whole graph there is; outdated unless it was read since then."""
+
         with self._lock:
-            project = self._project(files.key)
             whole = project.whole
 
-            if (
-                whole is not None
-                and not recheck
-                and time.monotonic() - project.checked < self._recheck_seconds
+            if whole is None or (
+                since is not None and project.read_from >= since
             ):
                 return whole
 
-            build = self._build(project, files)
-
-        if build is None:
-            return whole or _nothing_yet()
-
-        if whole is None:
-            seconds = self._seconds * _SHARE_FOR_WAITING
-        else:
-            seconds = self._seconds if recheck else self._newer_seconds
-
-        limit = build.start + seconds
-        build.done.wait(max(0.0, limit - time.monotonic()))
-
-        # A whole graph that is ready by now is better than a part.
-        if project.whole is not None:
-            return project.whole
-
-        if build.error is not None and build.part is None:
-            raise build.error
-
-        return self._part(project, build)
+            return replace(whole, outdated=True)
 
     def _project(
         self,
@@ -350,6 +400,9 @@ class CodeGraphService:
         build: _Build,
     ) -> Snapshot:
         """What can be said of a project before all of it is read."""
+
+        if build.error is not None and build.part is None:
+            raise build.error
 
         if build.part is None:
             with build.part_lock:
@@ -437,11 +490,11 @@ class CodeGraphService:
 
         with self._lock:
             # An older reading may end after a newer one.
-            if build.start >= project.read_from:
+            if build.began >= project.read_from:
                 project.whole = whole
                 project.has_failed = False
                 project.contents = contents
-                project.read_from = build.start
+                project.read_from = build.began
                 project.checked = time.monotonic()
 
 

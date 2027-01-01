@@ -1,6 +1,6 @@
 # Code Graph
 
-> **Status:** In progress: the graph is built and measured; review, the app and MCP do not show it yet
+> **Status:** In progress: review, the API and MCP use the graph; the Graph tab is being built
 > **Sprint Introduced:** Sprint 20
 > **Last Updated:** Sprint 20
 > **Reading Time:** 8 minutes
@@ -143,6 +143,7 @@ The uses the graph lists are compared with what **mypy** and the **TypeScript co
 | `app/graph/resolver.py`, `typescript_paths.py`, `aliases.py`, `tsconfig.py` | Imports to files |
 | `app/graph/python_uses.py`, `typescript_uses.py` | Uses across files |
 | `app/graph/snapshot.py`, `overrides.py`, `service.py` | The joined graph, and one per open project |
+| `app/graph/views.py` | `FileGraph`: the answer of `GET /workspace/graph`, `file_graph` and `find_usages` |
 | `app/graph/removed.py`, `guards.py`, `python_lost_uses.py`, `python_star_names.py` | What a file no longer offers, who goes on without it, and uses of it that no import names, see [Review](review.md#removed-but-still-imported) |
 | `app/graph/python_made_names.py`, `typescript_made_exports.py` | Files with names that their text does not show |
 | `app/graph/rules.py` | Import rules, see [Review](review.md#import-rules) |

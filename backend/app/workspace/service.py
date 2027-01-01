@@ -317,6 +317,28 @@ class RepositoryWorkspace:
 
     # --- Tools -----------------------------------------------------------
 
+    def file_path(
+        self,
+        path: str,
+    ) -> str:
+        """Return a file's path as ``texts`` gives it, without reading it.
+
+        Refuses what ``read_file`` refuses for its path: one outside the
+        repository, a protected or secret-like file, and no file at all.
+        """
+
+        target = self._file(
+            path,
+        )
+
+        self._refuse_secret(
+            target,
+        )
+
+        return self._relative(
+            target,
+        )
+
     def read_file(
         self,
         path: str,
@@ -339,14 +361,9 @@ class RepositoryWorkspace:
                 "end_line must not be less than start_line.",
             )
 
-        target = self._resolve(
+        target = self._file(
             path,
         )
-
-        if not target.is_file():
-            raise WorkspaceFileNotFoundError(
-                f"File not found: {path}",
-            )
 
         lines = _split_lines(
             self._read_text(
@@ -866,6 +883,23 @@ class RepositoryWorkspace:
 
         return candidate
 
+    def _file(
+        self,
+        path: str,
+    ) -> Path:
+        """Resolve a path that must be a file."""
+
+        target = self._resolve(
+            path,
+        )
+
+        if not target.is_file():
+            raise WorkspaceFileNotFoundError(
+                f"File not found: {path}",
+            )
+
+        return target
+
     def _relative_path(
         self,
         absolute_path: Path,
@@ -895,18 +929,26 @@ class RepositoryWorkspace:
 
         return relative.as_posix()
 
-    def _read_text(
-        self,
+    @staticmethod
+    def _refuse_secret(
         target: Path,
-    ) -> str:
-        """Read a resolved file as text, enforcing the read policy."""
-
+    ) -> None:
         if _is_secret_like(
             target,
         ):
             raise WorkspacePathError(
                 "File looks like it holds secrets; workspace tools do not read it.",
             )
+
+    def _read_text(
+        self,
+        target: Path,
+    ) -> str:
+        """Read a resolved file as text, enforcing the read policy."""
+
+        self._refuse_secret(
+            target,
+        )
 
         size = target.stat().st_size
 

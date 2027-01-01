@@ -133,6 +133,14 @@ class CodeGraphService:
         self._projects: OrderedDict[str, _Project] = OrderedDict()
         self._threads = 0
 
+    @property
+    def readings(
+        self,
+    ) -> Readings:
+        """What was read of each text, for others that read the same files."""
+
+        return self._readings
+
     def snapshot(
         self,
         files: SourceFiles,

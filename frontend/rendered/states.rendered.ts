@@ -663,6 +663,15 @@ for (const theme of THEMES) {
       await textRatio(page, info, "finding place", "src/app.py:12", true);
     });
 
+    test("an impact place reads, and is a button", async ({ page }, info) => {
+      await textRatio(page, info, "changed definition", "count_tokens", true);
+      await textRatio(page, info, "impact place", "src/service.py:19", true);
+      await textRatio(page, info, "impact note", "imports it; 1 more use in this file", true);
+      await textRatio(page, info, "incomplete list", /This list may be incomplete/);
+      await textRatio(page, info, "no impact list", /^No list: the impact list did not work/);
+      await expect(page.getByRole("button", { name: "Open src/service.py, line 19" })).toBeVisible();
+    });
+
     test("a cited line reads, and its place is a button", async ({ page }, info) => {
       await textRatio(page, info, "cited line", /Before: x was 1/);
       await textRatio(page, info, "cited place", "src/app.py:10-13", true);

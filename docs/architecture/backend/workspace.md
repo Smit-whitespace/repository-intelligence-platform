@@ -5,7 +5,7 @@
 > **Reading Time:** 4 minutes
 > **Audience:** Backend contributors, MCP adapter authors
 > **Prerequisites:** [System Overview](../system-overview.md)
-> **Related APIs:** `GET /workspace/file`, `GET /workspace/tree`, `GET /workspace/search/text`, `GET /workspace/symbols`, `GET /workspace/search/semantic`
+> **Related APIs:** `GET /workspace/file`, `GET /workspace/tree`, `GET /workspace/search/text`, `GET /workspace/symbols`, `GET /workspace/graph`, `GET /workspace/search/semantic`
 > **Next Reading:** [Editing](editing.md)
 
 ---
@@ -21,6 +21,7 @@ The Workspace subsystem gives external clients (REST now, MCP next) read-only to
 - Validate that a root is a registered RIP project before any tool runs.
 - Resolve repository-relative paths safely (the single path-security boundary).
 - Provide bounded, read-only tools whose results say when they were cut short.
+- Give the code graph its files (`key`, `texts`), under the same read policy.
 - Delegate semantic search to the existing `RetrievalService`, without indexing.
 
 ## Ownership Boundaries
@@ -29,6 +30,7 @@ The Workspace subsystem gives external clients (REST now, MCP next) read-only to
 |------|--------------|
 | Path resolution and read policy for client tools | Writing files (Editing owns all modification) |
 | Tree traversal, text search, Python symbol extraction | Indexing or embeddings (Indexing) |
+| The files the code graph is built from | The graph itself ([Code graph](graph.md)) |
 | Result limits and truncation reporting | Ranking (Retrieval) |
 
 ---
@@ -48,6 +50,8 @@ REST routes (app/api/routes/workspace.py)    MCP server (app/mcp_server/)
                                  |
             filesystem          PythonSymbolExtractor        RetrievalService
 ```
+
+`GET /workspace/graph` and the MCP tools `file_graph` and `find_usages` check the path with `file_path` first, and then hand the workspace to the one shared `CodeGraphService` (`get_code_graph()`), which reads the files with `texts()` in a background thread. That service does not depend on a model, so a model change keeps the graphs. The answer is `FileGraph` (`app/graph/views.py`): who uses a file or one definition of it, and what it uses. It needs no git repository. After 15 seconds it is a part, with `complete: false` and the number of files missing, and the caller asks again. An unknown path gives the same error as `GET /workspace/file`, an unknown `name` a 404 that names it.
 
 Routes are thin adapters: they translate query parameters and nothing else. Validation, limits and errors live in the workspace, so the MCP adapter will behave identically without duplicating logic.
 
@@ -82,6 +86,7 @@ Routes are thin adapters: they translate query parameters and nothing else. Vali
 | `search_text` | 1–500 matches (truncated only when more exist), 10 s time budget that also bounds each single regex match, lines cut to 10,000 characters before matching (a longer line without a match in that part makes the result truncated and is named in the reason), 300-character excerpts |
 | `find_symbols` | 1–500 definitions |
 | `search_semantic` | 1–50 chunks |
+| `graph` | 200 lines a side, 20 unread files named, 15 s before a part is given |
 
 6. **Line numbers match editors.** Lines split only on `\n`, `\r\n` and `\r`, and returned content keeps its original line endings.
 7. **"Not found" is never ambiguous.** Symbol results list the languages searched and the files skipped for syntax errors, and semantic results say whether the project is indexed at all.
@@ -99,7 +104,7 @@ Routes are thin adapters: they translate query parameters and nothing else. Vali
 ## Known Limitations
 
 - Symbol lookup covers Python only; JavaScript, TypeScript and Java are not parsed yet.
-- There is no find-references tool. Text search is the textual substitute.
+- The graph can miss a use, and covers Python, TypeScript and JavaScript only. Text search is the textual substitute.
 - Regular expressions use the `regex` engine (already installed with `tiktoken`) because Python's `re` cannot time out a match; a catastrophically backtracking pattern ends the search with a truncation reason instead of hanging a server thread.
 - Hard links are indistinguishable from ordinary files, so a hard link inside the repository to a file outside it is readable. Creating one requires write access to the repository already.
 - Paths containing NUL bytes, and on Windows any `:` (alternate data streams), are rejected.

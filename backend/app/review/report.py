@@ -91,6 +91,24 @@ class ReviewReport:
         return 2 if self.not_run else 0
 
 
+def impact_skipped(report: ReviewReport) -> str | None:
+    """Why the impact list must not be made, or None if it may be.
+
+    It loads a parser, and one that ends the process must not let a commit with
+    a secret file through.
+    """
+
+    if any(item.finding.always_blocks for item in report.findings):
+        return f"not run: {SKIPPED_FOR_SECRET}"
+    return None
+
+
+def impact_failed(error: Exception) -> str:
+    """Only the type: the text of an error could quote code."""
+
+    return f"the impact list did not work ({type(error).__name__})"
+
+
 def safe_text(text: str) -> str:
     """Make ``text`` safe to print: no acceptance syntax, no credentials."""
 

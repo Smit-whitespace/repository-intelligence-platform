@@ -148,3 +148,78 @@ def test_invalid_symbol_match_mode_is_a_validation_error(
     )
 
     assert response.status_code == 422
+
+
+def test_the_graph_of_a_project_that_is_no_git_repository(
+    project: Path,
+) -> None:
+    (project / "start.py").write_bytes(
+        b"from main import App\n\nApp().run()\n",
+    )
+
+    (project / "notes.md").write_bytes(
+        b"# Notes\n",
+    )
+
+    graph = _get("graph", project, path="main.py").json()
+
+    assert graph["language"] == "python"
+
+    assert graph["definitions"] == ["App", "App.run"]
+
+    assert graph["used_by"] == [
+        {
+            "path": "start.py",
+            "lines": [1, 3],
+            "names": ["App", "App.run"],
+            "is_test": False,
+        },
+    ]
+
+    assert graph["complete"] is True
+
+    method = _get("graph", project, path="main.py", name="App.run").json()
+
+    assert method["name"] == "App.run"
+
+    assert method["used_by"][0]["lines"] == [3]
+
+    notes = _get("graph", project, path="notes.md").json()
+
+    assert notes["language"] is None
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "missing.py",
+        "../escape.txt",
+        ".git/config",
+        ".env",
+    ],
+)
+def test_the_graph_refuses_a_path_as_the_file_route_does(
+    project: Path,
+    path: str,
+) -> None:
+    (project / ".env").write_bytes(
+        b"API_KEY=TODO\n",
+    )
+
+    refused = _get("graph", project, path=path)
+
+    file = _get("file", project, path=path)
+
+    assert refused.status_code == file.status_code >= 400
+
+    assert refused.json() == file.json()
+
+
+def test_the_graph_of_an_unknown_name_is_a_404_that_names_it(
+    project: Path,
+) -> None:
+    response = _get("graph", project, path="main.py", name="App.stop")
+
+    assert response.status_code == 404
+
+    assert "App.stop" in response.json()["detail"]

@@ -537,6 +537,7 @@ def test_json_holds_the_whole_list(
                 "line": 5,
                 "inside": "go",
                 "note": None,
+                "path_hidden": False,
                 "is_import": False,
                 "more_uses": 0,
             }

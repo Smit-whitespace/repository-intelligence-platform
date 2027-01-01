@@ -100,6 +100,39 @@ export type ProjectInfo = {
   created_at: string;
 };
 
+/** A file at one end of a use, and the lines and names found there. */
+export type GraphPlace = {
+  /** Repository-relative POSIX path. */
+  path: string;
+  lines: number[];
+  names: string[];
+  is_test: boolean;
+};
+
+/** What uses a file, or one name of it, and what it uses, from `GET /workspace/graph`. */
+export type FileGraph = {
+  path: string;
+  /** The function or class asked about; null for the whole file. */
+  name: string | null;
+  /** Null when the graph does not cover the file's language. */
+  language: string | null;
+  definitions: string[];
+  /** At most 200 places, as in `uses`; `truncated` says when there are more. */
+  used_by: GraphPlace[];
+  uses: GraphPlace[];
+  /** The decorator through which a framework calls it, such as `@router.post`. */
+  called_by: string | null;
+  partly_read: boolean;
+  /** False while the project is still being read. */
+  complete: boolean;
+  files_missing: number;
+  truncated: boolean;
+  /** Says that the lists may be incomplete; shown with every list. */
+  note: string;
+  /** Files and imports that could not be followed, at most 20. */
+  not_read: string[];
+};
+
 /** A line range of one text file, from `GET /workspace/file`. */
 export type FileContent = {
   /** Repository-relative POSIX path. */

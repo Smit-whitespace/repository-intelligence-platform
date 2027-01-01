@@ -16,6 +16,15 @@ describe("uiStore code panel", () => {
     expect(useUiStore.getState().codePanelOpenCount).toBe(2);
   });
 
+  it("shows a file in the Code tab, whichever tab was open", () => {
+    useUiStore.getState().openFile(target);
+    useUiStore.getState().showCodePanelTab("graph");
+    expect(useUiStore.getState().codePanelTab).toBe("graph");
+
+    useUiStore.getState().openFile({ ...target, path: "src/b.py" });
+    expect(useUiStore.getState().codePanelTab).toBe("code");
+  });
+
   it("toggles maximized", () => {
     useUiStore.getState().openFile(target);
     useUiStore.getState().toggleCodePanelMaximized();

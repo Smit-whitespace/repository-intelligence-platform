@@ -189,6 +189,10 @@ def test_openapi_contract_metadata() -> None:
         ): "findWorkspaceSymbols",
         (
             "GET",
+            "/api/v1/workspace/graph",
+        ): "getWorkspaceFileGraph",
+        (
+            "GET",
             "/api/v1/workspace/search/semantic",
         ): "searchWorkspaceSemantic",
         (

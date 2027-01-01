@@ -8,7 +8,7 @@ import hashlib
 import threading
 import time
 from collections import OrderedDict
-from collections.abc import Collection, Iterable, Mapping
+from collections.abc import Callable, Collection, Iterable, Mapping
 from dataclasses import dataclass, field, replace
 from typing import Any
 
@@ -73,6 +73,14 @@ class Snapshot:
     _overrides: Overrides = field(repr=False)
     # A file -> the test files that import it.
     _tests: Mapping[str, frozenset[str]] = field(repr=False)
+    # Every import that leads to a file of the project.
+    _imports: tuple[ImportEdge, ...] = field(repr=False)
+
+    reading: bool = False
+    """The files are still being read, so a later graph will have more."""
+
+    outdated: bool = False
+    """The files were to be read again, and this graph is from before that."""
 
     def syntax(
         self,
@@ -130,6 +138,34 @@ class Snapshot:
             found |= self._tests.get(path, frozenset())
 
         return tuple(sorted(found))
+
+    def importers_of(
+        self,
+        path: str,
+    ) -> dict[str, int]:
+        """The files that import a file, each with the line of its first import.
+
+        Also an import that uses no definition: for what the file does, or
+        for a name that it only passes on.
+        """
+
+        found: dict[str, int] = {}
+
+        for edge in self._imports:
+            if edge.target == path:
+                found[edge.path] = min(edge.line, found.get(edge.path, edge.line))
+
+        return found
+
+    def imported_by(
+        self,
+        path: str,
+    ) -> frozenset[str]:
+        """The files of the project that a file imports."""
+
+        return frozenset(
+            edge.target for edge in self._imports if edge.path == path
+        )
 
 
 class Readings:
@@ -216,6 +252,7 @@ def build_snapshot(
     not_read: Collection[str] = (),
     deadline: float | None = None,
     aliases: Aliases | None = None,
+    on_read: Callable[[], None] | None = None,
 ) -> Snapshot:
     """Join the texts of a project into its graph.
 
@@ -225,11 +262,11 @@ def build_snapshot(
     have had one. ``deadline`` is a ``time.monotonic()``: past it, files
     that are not in ``readings`` yet, and those whose imports or uses were
     not followed, count as missing. ``aliases`` saves reading those of
-    ``files`` again.
+    ``files`` again. ``on_read`` is called after each file that is read.
     """
 
     paths = frozenset(files).union(extra_paths, not_read)
-    read = _read_all(files, readings, deadline)
+    read = _read_all(files, readings, deadline, on_read)
     syntax = {
         path: reading.syntax
         for found in read.by_language
@@ -247,6 +284,9 @@ def build_snapshot(
         *(item.not_reached for item in results),
     )
 
+    partly_read = {path for path, item in syntax.items() if item.partly_read}
+    partly_read.update(*(item.partly_read for item in results))
+
     return Snapshot(
         paths=paths,
         missing=read.missing + len(not_reached),
@@ -256,17 +296,13 @@ def build_snapshot(
             aliases.problems,
             without_assets(imports.not_followed, paths),
         ),
-        partly_read=tuple(
-            sorted(
-                {path for path, item in syntax.items() if item.partly_read}
-                | {path for item in results for path in item.partly_read},
-            ),
-        ),
+        partly_read=tuple(sorted(partly_read)),
         _syntax=syntax,
         _uses_of=_by_target(results),
         _uses_in=_by_file(results),
         _overrides=Overrides(results),
         _tests=_importing_tests(imports.edges),
+        _imports=tuple(imports.edges),
     )
 
 
@@ -324,6 +360,7 @@ def _read_all(
     files: Mapping[str, str],
     readings: Readings,
     deadline: float | None,
+    on_read: Callable[[], None] | None,
 ) -> _Read:
     stop = None
 
@@ -371,6 +408,9 @@ def _read_all(
 
             else:
                 found[path] = reading
+
+        if on_read is not None:
+            on_read()
 
     return replace(result, missing=missing)
 

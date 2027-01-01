@@ -1,6 +1,6 @@
 # Code Graph
 
-> **Status:** In progress: the graph is built and measured; review, the app and MCP do not show it yet
+> **Status:** In progress: review, the API and MCP use the graph; the Graph tab is being built
 > **Sprint Introduced:** Sprint 20
 > **Last Updated:** Sprint 20
 > **Reading Time:** 8 minutes
@@ -48,7 +48,7 @@ Service           service                              one graph per open projec
 3. **Resolver.** It leads an import to a file by looking the name up in the list of paths, through `__init__.py` files, re-exports and the aliases of `tsconfig.json`. Import rules use the same resolver.
 4. **Uses.** The notes of all files are joined: imports to the defining file, methods through the types that the code states, members through base classes.
 5. **Snapshot.** `build_snapshot(files, readings)` gives an immutable object. Uses through overrides are worked out only when asked, since there can be very many.
-6. **Service.** `CodeGraphService` builds the graph of an open project in a background thread. A request waits up to 15 seconds and then gets a part, with `missing` saying that files are left out. A later request gets the whole graph.
+6. **Service.** `CodeGraphService` builds the graph of an open project in a background thread. A request waits up to 15 seconds and then gets a part, with `missing` saying that files are left out. The part does not grow while the files are still being collected. While they are then parsed, it is made again from time to time, after at least five times as long as the last one took, so `missing` goes down and the lists grow. `reading` says whether a later request will get more. It is false for a project over the file limit and after a reading that failed or hung, so nobody waits for ever. A reading hangs when the project gives no new file for 120 seconds; one that is only slow is never given up. Once there is a whole graph, files are looked at again after 2 seconds, and a request waits up to 5 seconds for the newer graph before it gets the last one, marked `outdated`. With `since` only a reading that began after that moment counts: a running one is waited for and then one more is started, within 15 seconds together. The MCP tools always ask so, and the route does for a file or name that the graph does not know.
 
 The readers, the resolver and the rules are **light**: the commit hook loads them, so they use the standard library only. `tree_sitter` is loaded when the first TypeScript file is read. Without it, those files are in `not_read` and Python works as usual.
 
@@ -59,6 +59,7 @@ The readers, the resolver and the rules are **light**: the commit hook loads the
 | `uses_of(key)` | Who uses a definition, ordinary code before tests |
 | `uses_in(path)` | What a file uses, from top to bottom |
 | `related(key)` | The methods this one overrides, and those that override it |
+| `importers_of(path)`, `imported_by(path)` | The files that import a file, and those it imports, also where no definition is used |
 | `tests_importing(paths)` | The test files that import these files themselves |
 | `not_read`, `partly_read`, `not_followed`, `missing` | What the answers above leave out |
 
@@ -143,6 +144,7 @@ The uses the graph lists are compared with what **mypy** and the **TypeScript co
 | `app/graph/resolver.py`, `typescript_paths.py`, `aliases.py`, `tsconfig.py` | Imports to files |
 | `app/graph/python_uses.py`, `typescript_uses.py` | Uses across files |
 | `app/graph/snapshot.py`, `overrides.py`, `service.py` | The joined graph, and one per open project |
+| `app/graph/views.py` | `FileGraph`: the answer of `GET /workspace/graph`, `file_graph` and `find_usages` |
 | `app/graph/removed.py`, `guards.py`, `python_lost_uses.py`, `python_star_names.py` | What a file no longer offers, who goes on without it, and uses of it that no import names, see [Review](review.md#removed-but-still-imported) |
 | `app/graph/python_made_names.py`, `typescript_made_exports.py` | Files with names that their text does not show |
 | `app/graph/rules.py` | Import rules, see [Review](review.md#import-rules) |

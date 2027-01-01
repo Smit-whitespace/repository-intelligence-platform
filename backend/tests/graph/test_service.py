@@ -4,12 +4,13 @@ import logging
 import threading
 import time
 from collections.abc import Iterator
+from typing import Any
 
 import pytest
 
 from app.dependencies import providers
-from app.graph.service import CodeGraphService
-from app.graph.snapshot import Snapshot
+from app.graph.service import CodeGraphService, _Build
+from app.graph.snapshot import Readings, Snapshot
 
 
 class Files:
@@ -60,6 +61,12 @@ class NoList(list[str]):
 
 def many(count: int = 10) -> dict[str, str]:
     return {f"m{number}.py": "def f(): ..." for number in range(count)}
+
+
+def is_from_before(found: Snapshot, whole: Snapshot) -> bool:
+    """Whether it is the earlier graph, and says that it is outdated."""
+
+    return found.outdated and found._uses_of is whole._uses_of
 
 
 def until_complete(service: CodeGraphService, files: Files) -> Snapshot:
@@ -281,7 +288,7 @@ def test_a_source_that_starts_to_hang_leaves_the_whole_graph(
 
     start = time.monotonic()
 
-    assert service.snapshot(hanging) is whole
+    assert is_from_before(service.snapshot(hanging), whole)
     assert time.monotonic() - start < 0.5
 
 
@@ -301,7 +308,7 @@ def test_a_whole_graph_is_never_replaced_by_a_part() -> None:
 
     assert "new.py" in seen[-1].paths
     assert all(item.missing == 0 for item in seen)
-    assert seen[0] is whole
+    assert is_from_before(seen[0], whole)
 
 
 def test_a_slow_unchanged_source_keeps_its_whole_graph() -> None:
@@ -311,7 +318,8 @@ def test_a_slow_unchanged_source_keeps_its_whole_graph() -> None:
     files.pause = 0.01
 
     for _ in range(10):
-        assert service.snapshot(files) is whole
+        found = service.snapshot(files)
+        assert found is whole or is_from_before(found, whole)
         time.sleep(0.02)
 
 
@@ -324,8 +332,10 @@ def test_a_recheck_that_fails_keeps_the_whole_graph(
     files.fail_from_walk = 2
 
     with caplog.at_level(logging.WARNING):
-        assert service.snapshot(files) is whole
+        old = service.snapshot(files)
 
+    # It is still the graph from before, and says so.
+    assert is_from_before(old, whole)
     assert "OSError" in caplog.text
     assert "secret name" not in caplog.text
 
@@ -387,3 +397,260 @@ def test_a_model_change_keeps_the_graphs(
     providers.refresh_model_configuration_if_changed()
 
     assert providers.get_code_graph() is before
+
+
+def test_reading_is_true_for_a_part_and_false_for_the_whole_graph() -> None:
+    files = Files(many(), pause=0.02)
+    service = CodeGraphService(seconds=0.1)
+
+    assert service.snapshot(files).reading
+    assert not until_complete(service, files).reading
+
+
+def test_a_project_over_the_file_limit_is_not_being_read_any_more() -> None:
+    files = Files(many(2))
+    files.unread = [""]
+    found = CodeGraphService().snapshot(files)
+
+    assert found.missing == 1
+    assert not found.reading
+
+
+def test_a_read_that_fails_every_time_does_not_say_that_it_goes_on() -> None:
+    files = Files(many(4), pause=0.03)
+    files.unread = NoList()
+    service = CodeGraphService(seconds=0.05)
+    seen = [service.snapshot(files)]
+
+    assert seen[0].reading
+
+    # What a client does that asks again for as long as ``reading`` is true.
+    while seen[-1].reading and len(seen) < 100:
+        time.sleep(0.01)
+        seen.append(service.snapshot(files))
+
+    assert not seen[-1].reading
+    assert seen[-1].missing > 0
+
+    # Later reads of it are no promise either.
+    for _ in range(20):
+        assert not service.snapshot(files).reading
+        time.sleep(0.01)
+
+    files.unread = []
+
+    assert until_complete(service, files).paths == set(files.files)
+
+
+def test_a_read_that_was_given_up_does_not_say_that_it_goes_on(
+    hanging: Files,
+) -> None:
+    service = CodeGraphService(seconds=0.02, give_up_seconds=0.03)
+
+    assert service.snapshot(hanging).reading
+
+    for _ in range(6):
+        time.sleep(0.03)
+        assert not service.snapshot(hanging).reading
+
+
+def test_a_project_that_no_thread_is_left_for_is_not_being_read(
+    monkeypatch: pytest.MonkeyPatch,
+    hanging: Files,
+) -> None:
+    monkeypatch.setattr("app.graph.service._MOST_THREADS", 1)
+    service = CodeGraphService(seconds=0.02)
+    service.snapshot(hanging)
+
+    other = service.snapshot(Files(many(1), key="other"))
+
+    assert other.missing == 1
+    assert not other.reading
+
+
+def test_a_hanging_read_that_cannot_be_tried_again_does_not_go_on_either(
+    monkeypatch: pytest.MonkeyPatch,
+    hanging: Files,
+) -> None:
+    monkeypatch.setattr("app.graph.service._MOST_THREADS", 1)
+    service = CodeGraphService(seconds=0.02, give_up_seconds=0.05)
+
+    assert service.snapshot(hanging).reading
+
+    time.sleep(0.06)
+
+    assert not service.snapshot(hanging).reading
+    assert hanging.walks == 1
+
+
+@pytest.fixture
+def slow_parser(monkeypatch: pytest.MonkeyPatch) -> None:
+    read = Readings.read
+
+    def slowly(self: Readings, *args: Any) -> Any:
+        if self.get(*args[:2]) is None:
+            time.sleep(0.03)
+
+        return read(self, *args)
+
+    monkeypatch.setattr(Readings, "read", slowly)
+
+
+def test_a_slow_source_that_moves_on_is_not_given_up() -> None:
+    files = Files(many(), pause=0.05)
+    service = CodeGraphService(seconds=0.02, give_up_seconds=0.2)
+    seen = [service.snapshot(files)]
+    end = time.monotonic() + 5
+
+    while seen[-1].missing and time.monotonic() < end:
+        assert seen[-1].reading
+        time.sleep(0.02)
+        seen.append(service.snapshot(files))
+
+    assert seen[-1].paths == set(files.files)
+    assert files.walks == 1
+
+
+def test_parsing_for_long_is_no_reason_to_give_up(slow_parser: None) -> None:
+    files = Files(many())
+    service = CodeGraphService(seconds=0.02, give_up_seconds=0.1)
+    seen = [service.snapshot(files)]
+    end = time.monotonic() + 5
+
+    while seen[-1].missing and time.monotonic() < end:
+        assert seen[-1].reading
+        time.sleep(0.02)
+        seen.append(service.snapshot(files))
+
+    assert not seen[-1].missing
+    assert files.walks == 1
+
+
+def test_a_part_grows_while_the_rest_is_read(slow_parser: None) -> None:
+    files = Files(
+        {"a.py": "def f(): ...", **{f"b{n:02}.py": "from a import f" for n in range(30)}},
+    )
+    service = CodeGraphService(seconds=0.1)
+    parts = [service.snapshot(files)]
+    end = time.monotonic() + 5
+
+    while parts[-1].missing and time.monotonic() < end:
+        time.sleep(0.02)
+        parts.append(service.snapshot(files))
+
+    missing = [part.missing for part in parts]
+    uses = [len(part.uses_of(("a.py", "f"))) for part in parts]
+
+    assert len(set(missing)) > 4
+    assert missing == sorted(missing, reverse=True)
+    assert uses == sorted(uses)
+    assert uses[-1] == 30
+    # Asking is what shows a part, not what makes it.
+    assert files.walks == 1
+
+
+def test_nobody_waits_long_for_a_newer_graph_when_there_is_one() -> None:
+    files = Files(many(5))
+    service = CodeGraphService(recheck_seconds=0, newer_seconds=0.05)
+    whole = service.snapshot(files)
+    files.pause = 0.1
+    files.files["new.py"] = "def g(): ..."
+    asked = time.perf_counter()
+    old = service.snapshot(files)
+
+    assert time.perf_counter() - asked < 0.3
+    assert is_from_before(old, whole)
+
+    # Who must know waits for it, and a reading since then is new enough.
+    new = service.snapshot(files, since=asked)
+    assert "new.py" in new.paths
+    assert not new.outdated
+    assert service.snapshot(files, since=asked) is new
+    assert files.walks == 2
+
+
+def edit_behind_a_running_walk(service: CodeGraphService, files: Files) -> None:
+    """a.py changes after the second walk has read it."""
+
+    service.snapshot(files)
+    files.hang_from_walk = 2
+    files.go_on.clear()
+    assert service.snapshot(files).outdated
+    assert files.walks == 2
+    files.hang_from_walk = None
+    files.files["a.py"] = "def g(): ..."
+
+
+def test_a_reading_from_before_the_edit_is_not_enough() -> None:
+    files = Files({"a.py": "def f(): ...", "b.py": ""})
+    service = CodeGraphService(recheck_seconds=0, newer_seconds=0.05)
+    edit_behind_a_running_walk(service, files)
+    asked = time.perf_counter()
+    threading.Timer(0.1, files.go_on.set).start()
+
+    new = service.snapshot(files, since=asked)
+
+    syntax = new.syntax("a.py")
+    assert syntax is not None
+    assert [item.qualified_name for item in syntax.definitions] == ["g"]
+    assert not new.outdated
+    assert files.walks == 3
+
+
+def test_a_graph_that_is_ready_while_a_part_is_made_is_checked_too(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    files = Files({"a.py": "def f(): ..."})
+    files.hang_from_walk = 1
+    service = CodeGraphService(seconds=0.1)
+    make_part = _Build.make_part
+
+    def slowly(build: _Build, readings: Readings, deadline: float) -> None:
+        make_part(build, readings, deadline)
+        files.go_on.set()
+        assert build.done.wait(5)
+
+    monkeypatch.setattr(_Build, "make_part", slowly)
+    # Started for another caller, this reading has a.py before the edit.
+    build = service._build(service._project(files.key), files)
+    assert build is not None
+
+    while not build.texts:
+        time.sleep(0.001)
+
+    files.files["a.py"] = "def g(): ..."
+    found = service.snapshot(files, since=time.perf_counter())
+
+    assert found.missing == 0
+    assert found.outdated
+    assert files.walks == 1
+
+
+def test_both_readings_have_one_time_limit_together() -> None:
+    files = Files({"a.py": "def f(): ..."})
+    service = CodeGraphService(seconds=0.5, recheck_seconds=0, newer_seconds=0.05)
+    edit_behind_a_running_walk(service, files)
+    files.pause = 0.8
+    asked = time.perf_counter()
+    threading.Timer(0.2, files.go_on.set).start()
+
+    old = service.snapshot(files, since=asked)
+
+    assert old.outdated
+    assert time.perf_counter() - asked < 0.75
+    assert files.walks == 3
+
+
+def test_a_reading_that_fails_after_the_question_is_not_tried_for_ever() -> None:
+    files = Files(many(2))
+    service = CodeGraphService(recheck_seconds=60)
+    service.snapshot(files)
+    files.fail_from_walk = 2
+
+    assert service.snapshot(files, since=time.perf_counter()).outdated
+    assert files.walks == 2
+    # Also while the files are not looked at again.
+    assert service.snapshot(files).outdated
+
+    files.fail_from_walk = None
+    assert not service.snapshot(files, since=time.perf_counter()).outdated

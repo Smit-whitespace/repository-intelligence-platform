@@ -9,10 +9,12 @@ import { useUiStore } from "@/stores/uiStore";
 import type {
   ReviewChecks,
   ReviewFinding,
+  ReviewImpact,
   ReviewOpinion,
   ReviewProgress,
 } from "@/types/api";
 import { RangeButton } from "../chat/CitationMarks";
+import { Impact } from "./Impact";
 import { Opinion } from "./Opinion";
 
 type Stream = ReturnType<typeof createSseClient>;
@@ -20,6 +22,7 @@ type Stream = ReturnType<typeof createSseClient>;
 type Run = {
   status: "idle" | "running" | "done" | "stopped" | "failed";
   checks: ReviewChecks | null;
+  impact: ReviewImpact | null;
   progress: ReviewProgress | null;
   opinion: ReviewOpinion | null;
   error: string | null;
@@ -30,6 +33,7 @@ type Run = {
 const IDLE: Run = {
   status: "idle",
   checks: null,
+  impact: null,
   progress: null,
   opinion: null,
   error: null,
@@ -125,6 +129,8 @@ export function ReviewPage() {
 
           if (event === "checks") {
             update((run) => ({ ...run, checks: payload as unknown as ReviewChecks }));
+          } else if (event === "impact") {
+            update((run) => ({ ...run, impact: payload as unknown as ReviewImpact }));
           } else if (event === "progress") {
             update((run) => ({ ...run, progress: payload as unknown as ReviewProgress }));
           } else if (event === "opinion") {
@@ -220,9 +226,9 @@ export function ReviewPage() {
 
         {root && run.status === "idle" ? (
           <p className="max-w-[72ch] text-sm leading-relaxed text-muted-foreground">
-            The pattern checks run first. Then the configured model reads only the staged changes and
-            gives an opinion that can be wrong and takes about a minute on a laptop. Nothing is
-            blocked or changed.
+            The pattern checks run first. Then RIP looks for places the change may have broken. Last,
+            the configured model reads only the staged changes and gives an opinion that can be wrong
+            and takes about a minute on a laptop. Nothing is blocked or changed.
           </p>
         ) : null}
 
@@ -239,6 +245,8 @@ export function ReviewPage() {
         </p>
 
         {run.checks && root ? <Checks checks={run.checks} root={root} /> : null}
+
+        {run.impact && root ? <Impact impact={run.impact} root={root} /> : null}
 
         {run.error ? (
           <p
@@ -272,7 +280,11 @@ function progressText(run: Run): string {
       : `Checking problem ${progress.number} of ${progress.total}…`;
   }
 
-  return run.checks ? "Waiting for the model…" : "Running the pattern checks…";
+  if (!run.checks) {
+    return "Running the pattern checks…";
+  }
+
+  return run.impact ? "Waiting for the model…" : "Looking for what the change may have broken…";
 }
 
 export function Checks({ checks, root }: { checks: ReviewChecks; root: string }) {

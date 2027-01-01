@@ -100,6 +100,44 @@ export type ProjectInfo = {
   created_at: string;
 };
 
+/** A file at one end of a use, and the lines and names found there. */
+export type GraphPlace = {
+  /** Repository-relative POSIX path. */
+  path: string;
+  lines: number[];
+  /** Empty: imported, with no definition known to be used. */
+  names: string[];
+  is_test: boolean;
+};
+
+/** What uses a file, or one name of it, and what it uses, from `GET /workspace/graph`. */
+export type FileGraph = {
+  path: string;
+  /** The function or class asked about; null for the whole file. */
+  name: string | null;
+  /** Null when the graph does not cover the file's language. */
+  language: string | null;
+  definitions: string[];
+  /** At most 200 places, as in `uses`; `truncated` says when there are more. */
+  used_by: GraphPlace[];
+  uses: GraphPlace[];
+  /** The decorator through which a framework calls it, such as `@router.post`. */
+  called_by: string | null;
+  partly_read: boolean;
+  /** False when files of the project are missing from the graph, also if `reading` is over. */
+  complete: boolean;
+  /** True while RIP still reads the project, so that asking again can give more. */
+  reading: boolean;
+  /** The files were read again too slowly, or that failed: this answer is from before. */
+  outdated: boolean;
+  files_missing: number;
+  truncated: boolean;
+  /** Says that the lists may be incomplete; shown with every list. */
+  note: string;
+  /** Files and imports that could not be followed, at most 20. */
+  not_read: string[];
+};
+
 /** A line range of one text file, from `GET /workspace/file`. */
 export type FileContent = {
   /** Repository-relative POSIX path. */
@@ -296,6 +334,57 @@ export type ReviewChecks = {
   not_followed: { path: string; line: number | null; what: string }[];
   seconds: number;
 };
+
+/** A place that a change may have broken. */
+export type ImpactPlace = {
+  path: string;
+  /** True where masking changed `path`, so it must not be opened. */
+  path_hidden: boolean;
+  line: number;
+  /** The definition around the line; empty at the top level. */
+  inside: string;
+  note: string | null;
+  /** The line is the import of a removed name; the file has `more_uses` more. */
+  is_import: boolean;
+  more_uses: number;
+};
+
+/** One changed definition and the places that use it. */
+export type ImpactItem = {
+  path: string;
+  name: string;
+  what: string;
+  places: ImpactPlace[];
+  more: number;
+  already_updated: number;
+  through: string | null;
+  called_by: string | null;
+};
+
+/** What a staged change may have broken, as `rip review --staged --impact --json` gives it. */
+export type ImpactData = {
+  /** Removed but still used, or called differently now: each place is one to check. */
+  items: ImpactItem[];
+  /** Definitions that changed inside only. */
+  others: ImpactItem[];
+  other_places: number;
+  tests: string[];
+  not_followed: { path: string; line: number }[];
+  partly_read: string[];
+  /** How many files there was no time for. */
+  missing: number;
+  untracked: number;
+  not_read: string[];
+  not_compared: string[];
+  /** Why no use was looked for at all, if so. */
+  not_looked_for: string | null;
+  changed_aliases: string[];
+  /** The sentence that ends every list of uses. */
+  may_be_incomplete: string;
+};
+
+/** The `impact` event of a review: the data, or why there is none. */
+export type ReviewImpact = ImpactData | { error: string };
 
 export type ReviewProgress = { phase: "reading" | "checking"; number: number; total: number };
 

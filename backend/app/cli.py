@@ -292,14 +292,12 @@ def _find_impact(
 ) -> tuple[dict[str, object] | None, str | None, str]:
     """What the staged change may have broken, in the form of ``_ask_model``.
 
-    The code for it is loaded only here, and never with a secret file staged: a
-    parser that ends the process must not let such a commit through.
+    The code for it is loaded only here, and never with a secret file staged.
     """
 
-    from app.review.report import SKIPPED_FOR_SECRET
+    from app.review.report import impact_failed, impact_skipped
 
-    if any(item.finding.always_blocks for item in report.findings):
-        reason = f"not run: {SKIPPED_FOR_SECRET}"
+    if reason := impact_skipped(report):
         return None, reason, f"Impact: {reason}.\n"
     try:
         from app.review.impact import impact_data, render_impact, staged_impact
@@ -309,8 +307,8 @@ def _find_impact(
         gc.disable()
         impact = staged_impact(Path.cwd())
         return impact_data(impact), None, render_impact(impact, show_all=show_all)
-    except Exception as error:  # its text could quote code, so only the type is shown
-        return None, f"the impact list did not work ({type(error).__name__})", ""
+    except Exception as error:
+        return None, impact_failed(error), ""
     finally:
         gc.enable()
 

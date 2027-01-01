@@ -1,5 +1,14 @@
 import { ExternalLink, Maximize2, Minimize2, X } from "lucide-react";
-import { Component, lazy, Suspense, useState, type ReactNode } from "react";
+import {
+  Component,
+  lazy,
+  Suspense,
+  useRef,
+  useState,
+  type KeyboardEvent,
+  type ReactNode,
+  type RefObject,
+} from "react";
 import { ApiErrorState } from "@/components/common/ApiErrorState";
 import { EmptyState } from "@/components/common/EmptyState";
 import { LoadingState } from "@/components/common/LoadingState";
@@ -7,7 +16,7 @@ import { Button, buttonVariants } from "@/components/ui/Button";
 import { ApiError } from "@/lib/api/errors";
 import { useFileWindow } from "@/lib/api/queries";
 import { cn } from "@/lib/utils/cn";
-import { useUiStore, type CodeTarget } from "@/stores/uiStore";
+import { useUiStore, type CodePanelTab, type CodeTarget } from "@/stores/uiStore";
 import {
   initialWindow,
   joinLines,
@@ -15,6 +24,7 @@ import {
   previousWindow,
   type LoadedLines,
 } from "./fileWindow";
+import { GraphView } from "./GraphView";
 import type { Edge } from "./MonacoView";
 import { vscodeLink } from "./vscodeLink";
 
@@ -75,18 +85,31 @@ function targetEndLine(target: CodeTarget): number | null {
   return Math.max(1, endLine);
 }
 
+const TABS: { id: CodePanelTab; label: string }[] = [
+  { id: "code", label: "Code" },
+  { id: "graph", label: "Graph" },
+];
+
+const tabId = (tab: CodePanelTab) => `code-panel-tab-${tab}`;
+const viewId = (tab: CodePanelTab) => `code-panel-view-${tab}`;
+
 type CodePanelProps = {
   /** Placement in the shell's grid. */
   className?: string;
 };
 
-/** The read-only file view on the right of the shell, opened through `openFile`. */
+/**
+ * The read-only file view on the right of the shell, opened through
+ * `openFile`: the file's code, and in a second tab what uses it.
+ */
 export function CodePanel({ className }: CodePanelProps) {
   const target = useUiStore((state) => state.codePanel);
   const openCount = useUiStore((state) => state.codePanelOpenCount);
   const maximized = useUiStore((state) => state.codePanelMaximized);
   const closeCodePanel = useUiStore((state) => state.closeCodePanel);
   const toggleMaximized = useUiStore((state) => state.toggleCodePanelMaximized);
+  const openFile = useUiStore((state) => state.openFile);
+  const codeTabRef = useRef<HTMLButtonElement>(null);
 
   if (target === null) {
     return null;
@@ -141,9 +164,115 @@ export function CodePanel({ className }: CodePanelProps) {
           <X className="h-4 w-4" aria-hidden="true" />
         </Button>
       </header>
-      {/* Every opening starts over, the same file included: read from disk, target revealed. */}
-      <CodeView key={openCount} target={target} />
+      <Tabs codeTabRef={codeTabRef} />
+      {/* Both views share one cell: the code keeps its size, so its scroll position, while hidden. */}
+      <div className="grid min-h-0 flex-1 grid-cols-[minmax(0,1fr)] grid-rows-[minmax(0,1fr)]">
+        <TabView tab="code">
+          {/* Every opening starts over, the same file included: read from disk, target revealed. */}
+          <CodeView key={openCount} target={target} />
+        </TabView>
+        <TabView tab="graph">
+          <GraphTab
+            key={`${target.rootDirectory}\n${target.path}`}
+            target={target}
+            onOpen={(path, line) => {
+              openFile({ rootDirectory: target.rootDirectory, path, line });
+              // The button that was pressed goes away with the graph.
+              codeTabRef.current?.focus();
+            }}
+          />
+        </TabView>
+      </div>
     </aside>
+  );
+}
+
+/**
+ * Keeps the picked function or class over a look at the code; keyed by file,
+ * so another file starts whole. The graph is there only while it is shown, so
+ * the backend is not asked for a hidden one.
+ */
+function GraphTab({
+  target,
+  onOpen,
+}: {
+  target: CodeTarget;
+  onOpen: (path: string, line: number | null) => void;
+}) {
+  const shown = useUiStore((state) => state.codePanelTab === "graph");
+  const [name, setName] = useState<string | null>(null);
+  return shown ? <GraphView target={target} name={name} onPick={setName} onOpen={onOpen} /> : null;
+}
+
+function Tabs({ codeTabRef }: { codeTabRef: RefObject<HTMLButtonElement | null> }) {
+  const shown = useUiStore((state) => state.codePanelTab);
+  const showTab = useUiStore((state) => state.showCodePanelTab);
+  const graphTabRef = useRef<HTMLButtonElement>(null);
+  const refs = { code: codeTabRef, graph: graphTabRef };
+
+  const onKeyDown = (event: KeyboardEvent) => {
+    // Alt and an arrow is the browser's back or forward.
+    if (event.altKey || event.ctrlKey || event.metaKey) return;
+    let next: CodePanelTab;
+    if (event.key === "Home") next = "code";
+    else if (event.key === "End") next = "graph";
+    // With two tabs, the one on the left and the one on the right are the same.
+    else if (event.key === "ArrowLeft" || event.key === "ArrowRight") {
+      next = shown === "code" ? "graph" : "code";
+    } else return;
+    event.preventDefault();
+    showTab(next);
+    refs[next].current?.focus();
+  };
+
+  return (
+    <div
+      role="tablist"
+      aria-label="Code panel views"
+      onKeyDown={onKeyDown}
+      className="flex shrink-0 border-b border-border px-1"
+    >
+      {TABS.map(({ id, label }) => (
+        <button
+          key={id}
+          ref={refs[id]}
+          type="button"
+          role="tab"
+          id={tabId(id)}
+          aria-selected={shown === id}
+          aria-controls={viewId(id)}
+          tabIndex={shown === id ? 0 : -1}
+          onClick={() => showTab(id)}
+          className={cn(
+            "-mb-px border-b-2 px-3 py-1.5 text-xs font-medium transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus",
+            shown === id
+              ? "border-accent text-foreground"
+              : "border-transparent text-muted-foreground hover:text-foreground",
+          )}
+        >
+          {label}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+/**
+ * One tab's view. Hidden it is invisible, not gone, as the screen under a
+ * maximized panel is; and transparent, as Monaco keeps its scrollbars visible.
+ */
+function TabView({ tab, children }: { tab: CodePanelTab; children: ReactNode }) {
+  const shown = useUiStore((state) => state.codePanelTab === tab);
+  return (
+    <div
+      role="tabpanel"
+      id={viewId(tab)}
+      aria-labelledby={tabId(tab)}
+      inert={!shown}
+      className={cn("col-start-1 row-start-1 flex min-h-0 min-w-0 flex-col", !shown && "invisible opacity-0")}
+    >
+      {children}
+    </div>
   );
 }
 

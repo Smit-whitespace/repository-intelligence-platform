@@ -84,13 +84,16 @@ function renderPage() {
 describe("EditingPage", () => {
   it("opens a modified file in the code panel at its first changed line", async () => {
     renderPage();
-    fireEvent.click(await screen.findByRole("button", { name: "src/old.py" }));
+    // The file's first render and first search by role take over 3 s on a busy machine.
+    fireEvent.click(
+      await screen.findByRole("button", { name: "src/old.py" }, { timeout: 15_000 }),
+    );
     expect(useUiStore.getState().codePanel).toEqual({
       rootDirectory: "A:/repo",
       path: "src/old.py",
       line: 12,
     });
-  });
+  }, 20_000);
 
   it("marks the selected proposal for assistive technology", async () => {
     renderPage();

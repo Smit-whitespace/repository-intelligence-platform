@@ -11,15 +11,21 @@ export type CodeTarget = {
   endLine?: number | null;
 };
 
+/** The two views of the code panel's file: its text, and what uses it. */
+export type CodePanelTab = "code" | "graph";
+
 /** Shell UI state. Not persisted: a reload starts with the code panel closed. */
 type UiState = {
   codePanel: CodeTarget | null;
   codePanelMaximized: boolean;
   /** Counts every `openFile`, so opening the open file again reads it again. */
   codePanelOpenCount: number;
+  codePanelTab: CodePanelTab;
+  /** Shows the file in the Code tab, whichever tab was open. */
   openFile: (target: CodeTarget) => void;
   /** Reads the panel's file again if it is one of `paths` (repository-relative) under `rootDirectory`. */
   reloadIfShown: (rootDirectory: string, paths: string[]) => void;
+  showCodePanelTab: (tab: CodePanelTab) => void;
   closeCodePanel: () => void;
   toggleCodePanelMaximized: () => void;
   /** Back from maximized to beside the screen; the file stays open. */
@@ -40,8 +46,13 @@ export const useUiStore = create<UiState>((set, get) => ({
   codePanel: null,
   codePanelMaximized: false,
   codePanelOpenCount: 0,
+  codePanelTab: "code",
   openFile: (target) =>
-    set((state) => ({ codePanel: target, codePanelOpenCount: state.codePanelOpenCount + 1 })),
+    set((state) => ({
+      codePanel: target,
+      codePanelOpenCount: state.codePanelOpenCount + 1,
+      codePanelTab: "code",
+    })),
   reloadIfShown: (rootDirectory, paths) => {
     const shown = get().codePanel;
     if (shown === null) return;
@@ -50,6 +61,7 @@ export const useUiStore = create<UiState>((set, get) => ({
       get().openFile(shown);
     }
   },
+  showCodePanelTab: (tab) => set({ codePanelTab: tab }),
   closeCodePanel: () => set({ codePanel: null, codePanelMaximized: false }),
   toggleCodePanelMaximized: () =>
     set((state) => ({ codePanelMaximized: !state.codePanelMaximized })),

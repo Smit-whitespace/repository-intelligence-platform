@@ -152,7 +152,7 @@ It is left out when the answer was empty or the check could not run, and never a
 
 | Method | Path | Operation ID | Description |
 |--------|------|-------------|-------------|
-| GET | `/review/staged/stream` | `streamStagedReview` | Review the staged git changes: pattern report, then another model's opinion (SSE) |
+| GET | `/review/staged/stream` | `streamStagedReview` | Review the staged git changes: pattern report, what the change may have broken, then another model's opinion (SSE) |
 
 ### GET /review/staged/stream
 
@@ -163,6 +163,7 @@ It is left out when the answer was empty or the check could not run, and never a
 | Event | Data |
 |-------|------|
 | `checks` | The pattern report as JSON (the `rip review --staged --json` report). Always first, and valid whatever happens next. Each finding also has `path_hidden`, true where masking changed its path, so the page opens nothing for it. |
+| `impact` | What the change may have broken: the `impact` data of `rip review --staged --impact --json`, or `{"error": "…"}` with the reason there is none (an error's type only; a staged secret file). Sent before the model is asked, also when there is nothing for it to read. Each place has `path_hidden`, as a finding has. An empty `items` says nothing when `not_looked_for` is set. |
 | `progress` | `{"phase": "reading" or "checking", "number": n, "total": n}`, before each request to the model. A part is read (once, or twice if the answer could not be read), then up to six reported problems get a second look ("checking"). |
 | `opinion` | The model's opinion, last: `model`, `runs_on`, `changes`, `problems`, `excerpts`, `files`, `left_out`, `seconds`, and `changed_in_working_copy`. |
 | `error` | `{"status": 500, "detail": "…"}`: the status and detail the same error would return as an HTTP response. The stream ends; `checks` stays valid. |
@@ -175,7 +176,7 @@ data: {"model": "qwen3:8b", "runs_on": "this machine", "changes": [{"text": "Bef
 - Unlike the MCP tool, `problems` holds the problems the second look rejected, with `second_look: "rejected"`, so the page can offer every problem on a button (none is shown until the reader asks). `second_look` is `confirmed`, `rejected` or `not checked again`.
 - `changed_in_working_copy` lists the labels of the cited excerpts whose added and kept lines differ from the same line numbers of the file as it is now (read through the workspace). A deleted or unreadable file counts as changed; an excerpt of only removed lines is never listed.
 - Every text is masked as in `rip review --ask-model`. An excerpt's `path` is the real path, so the page can open it; where masking would change a path, `path` is `null` and the excerpt cannot be opened.
-- When nothing is staged that the model can read (only secret files, lock files and the like), no model is chosen or asked: `opinion` follows `checks` with empty `model` and `runs_on`, no `changes` or `problems`, and the files in `left_out`.
+- When nothing is staged that the model can read (only secret files, lock files and the like), no model is chosen or asked: `opinion` follows `impact` with empty `model` and `runs_on`, no `changes` or `problems`, and the files in `left_out`.
 - The opinion is untrusted text written by a model that read the staged code. It can be wrong, and the staged code is sent to wherever that model runs (`runs_on`).
 - Closing the connection stops the review before its next request to the model. A request to the model that is already running is not interrupted: it finishes, and its answer is dropped.
 
@@ -241,9 +242,10 @@ Read-only repository tools for external clients. Every endpoint takes `root_dire
 | GET | `/workspace/tree` | `listWorkspaceTree` | Paginated directory tree, ignored and protected directories skipped |
 | GET | `/workspace/search/text` | `searchWorkspaceText` | Literal or regex line search, optional `path_glob` |
 | GET | `/workspace/symbols` | `findWorkspaceSymbols` | Class, function and method definitions (Python only) |
+| GET | `/workspace/graph` | `getWorkspaceFileGraph` | What uses a file (`path`), or one definition of it (`name`), and what it uses |
 | GET | `/workspace/search/semantic` | `searchWorkspaceSemantic` | Indexed chunks ranked by similarity |
 
-**Errors:** `400` invalid argument, path outside the root, protected path, or secret-like file; `403` unregistered root; `404` missing file or directory; `413` file over 1 MB; `415` binary or non-UTF-8 file; `409` (semantic search) index built with a different embedding model.
+**Errors:** `400` invalid argument, path outside the root, protected path, or secret-like file; `403` unregistered root; `404` missing file or directory, or a `name` the file does not define; `413` file over 1 MB; `415` binary or non-UTF-8 file; `409` (semantic search) index built with a different embedding model.
 
 **See:** [Workspace Architecture](../architecture/backend/workspace.md)
 

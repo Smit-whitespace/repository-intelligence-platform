@@ -1,10 +1,11 @@
 import { act, fireEvent, render, screen } from "@testing-library/react";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { focusManager, QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { api } from "@/lib/api/endpoints";
 import { ApiError } from "@/lib/api/errors";
+import { FILE_GRAPH_POLL_MS } from "@/lib/api/queries";
 import { useUiStore, type CodeTarget } from "@/stores/uiStore";
-import type { FileContent } from "@/types/api";
+import type { FileContent, FileGraph } from "@/types/api";
 import { CodePanel } from "./CodePanel";
 import type { MonacoViewProps } from "./MonacoView";
 
@@ -44,10 +45,29 @@ vi.mock("./MonacoView", () => ({
 }));
 
 vi.mock("@/lib/api/endpoints", () => ({
-  api: { readFile: vi.fn() },
+  api: { readFile: vi.fn(), fileGraph: vi.fn() },
 }));
 
 const readFile = vi.mocked(api.readFile);
+const fileGraph = vi.mocked(api.fileGraph);
+
+const graph: FileGraph = {
+  path: "src/a.py",
+  name: null,
+  language: "python",
+  definitions: ["load"],
+  used_by: [{ path: "src/b.py", lines: [7], names: ["load"], is_test: false }],
+  uses: [],
+  called_by: null,
+  partly_read: false,
+  complete: true,
+  reading: false,
+  outdated: false,
+  files_missing: 0,
+  truncated: false,
+  note: "This list may be incomplete: RIP cannot follow every call.",
+  not_read: [],
+};
 
 /** Lines `start`..`end` of a `total`-line file, each reading `line <n>`. */
 function lines(start: number, end: number, total: number): FileContent {
@@ -68,8 +88,10 @@ const target: CodeTarget = { rootDirectory: "A:/repo", path: "src/a.py", line: 3
 
 beforeEach(() => {
   readFile.mockReset();
+  fileGraph.mockReset();
+  fileGraph.mockImplementation(async (_root, path, name) => ({ ...graph, path, name }));
   view.fails = false;
-  useUiStore.setState({ codePanel: null, codePanelMaximized: false, codePanelOpenCount: 0 });
+  useUiStore.setState({ codePanel: null, codePanelMaximized: false, codePanelOpenCount: 0, codePanelTab: "code" });
 });
 
 function renderPanel(opened: CodeTarget = target) {
@@ -262,5 +284,130 @@ describe("CodePanel", () => {
     expect(await screen.findByText("The code view could not be shown")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Close code panel" })).toBeInTheDocument();
     consoleError.mockRestore();
+  });
+});
+
+describe("CodePanel tabs", () => {
+  const small = { ...target, line: 2 };
+  const tab = (name: string) => screen.getByRole("tab", { name });
+  const panel = (name: string) => screen.getByRole("tabpanel", { name });
+
+  beforeEach(() => readFile.mockResolvedValue(version("text", 3)));
+
+  it("starts on Code, and asks for the graph only when its tab is shown", async () => {
+    renderPanel(small);
+    await screen.findByText(/text 1/);
+
+    expect(screen.getByRole("tablist", { name: "Code panel views" })).toBeInTheDocument();
+    expect(tab("Code")).toHaveAttribute("aria-selected", "true");
+    expect(fileGraph).not.toHaveBeenCalled();
+
+    fireEvent.click(tab("Graph"));
+    expect(await screen.findByText(/Used by 1 place/)).toBeInTheDocument();
+    expect(fileGraph).toHaveBeenCalledWith("A:/repo", "src/a.py", null);
+    expect(tab("Graph")).toHaveAttribute("aria-selected", "true");
+    expect(panel("Code")).toHaveAttribute("inert");
+    expect(panel("Graph")).not.toHaveAttribute("inert");
+  });
+
+  it("moves between the tabs with the arrow keys, Home and End", async () => {
+    renderPanel(small);
+    await screen.findByText(/text 1/);
+    tab("Code").focus();
+    expect(tab("Graph")).toHaveAttribute("tabindex", "-1");
+
+    const press = (key: string) => fireEvent.keyDown(document.activeElement as Element, { key });
+    for (const [key, name] of [
+      ["ArrowRight", "Graph"],
+      ["ArrowRight", "Code"],
+      ["ArrowLeft", "Graph"],
+      ["Home", "Code"],
+      ["End", "Graph"],
+    ]) {
+      press(key);
+      expect(tab(name)).toHaveFocus();
+      expect(tab(name)).toHaveAttribute("aria-selected", "true");
+      expect(tab(name)).toHaveAttribute("tabindex", "0");
+    }
+    await screen.findByText(/Used by 1 place/);
+  });
+
+  it("leaves the keys of the browser and the system alone", async () => {
+    renderPanel(small);
+    await screen.findByText(/text 1/);
+
+    for (const held of [{ altKey: true }, { ctrlKey: true }, { metaKey: true }]) {
+      expect(fireEvent.keyDown(tab("Code"), { key: "ArrowLeft", ...held })).toBe(true);
+      expect(tab("Code")).toHaveAttribute("aria-selected", "true");
+    }
+  });
+
+  it("stops asking for a graph that is still read when the Code tab is shown", async () => {
+    vi.useFakeTimers();
+    // jsdom is not "visible", and polling pauses in a background tab.
+    focusManager.setFocused(true);
+    try {
+      const wait = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms + 10));
+      fileGraph.mockResolvedValue({ ...graph, complete: false, reading: true, files_missing: 9 });
+      renderPanel(small);
+      fireEvent.click(tab("Graph"));
+      await wait(0);
+      await wait(FILE_GRAPH_POLL_MS);
+      expect(fileGraph).toHaveBeenCalledTimes(2);
+
+      fireEvent.click(tab("Code"));
+      await wait(FILE_GRAPH_POLL_MS * 5);
+      expect(fileGraph).toHaveBeenCalledTimes(2);
+    } finally {
+      vi.useRealTimers();
+      focusManager.setFocused(undefined);
+    }
+  });
+
+  it("keeps what the Code tab shows while the Graph tab is open", async () => {
+    renderPanel(small);
+    const code = await screen.findByText(/text 1/);
+
+    fireEvent.click(tab("Graph"));
+    await screen.findByText(/Used by 1 place/);
+    fireEvent.click(tab("Code"));
+
+    expect(screen.getByText(/text 1/)).toBe(code);
+    expect(readFile).toHaveBeenCalledTimes(1);
+  });
+
+  it("opens a used line in the Code tab and keeps the focus in the panel", async () => {
+    renderPanel(small);
+    fireEvent.click(tab("Graph"));
+
+    fireEvent.click(await screen.findByRole("button", { name: "Open src/b.py at line 7" }));
+
+    expect(useUiStore.getState().codePanel).toEqual({
+      rootDirectory: "A:/repo",
+      path: "src/b.py",
+      line: 7,
+    });
+    expect(tab("Code")).toHaveAttribute("aria-selected", "true");
+    expect(tab("Code")).toHaveFocus();
+    await screen.findByText(/text 1/);
+  });
+
+  it("keeps the picked name over a look at the code, and drops it with the file", async () => {
+    renderPanel(small);
+    fireEvent.click(tab("Graph"));
+    fireEvent.change(await screen.findByLabelText("Show"), { target: { value: "load" } });
+    await screen.findByText(/Used by 1 place/);
+
+    fireEvent.click(tab("Code"));
+    fireEvent.click(tab("Graph"));
+    expect(await screen.findByLabelText("Show")).toHaveDisplayValue("load");
+    await screen.findByText(/Used by 1 place/);
+
+    for (const path of ["src/b.py", "src/a.py"]) {
+      act(() => useUiStore.getState().openFile({ ...small, path }));
+      fireEvent.click(tab("Graph"));
+      expect(await screen.findByLabelText("Show")).toHaveDisplayValue("Whole file");
+      expect(fileGraph).toHaveBeenLastCalledWith("A:/repo", path, null);
+    }
   });
 });

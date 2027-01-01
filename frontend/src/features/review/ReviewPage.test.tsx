@@ -59,6 +59,43 @@ const CHECKS = {
   seconds: 0.1,
 };
 
+const IMPACT = {
+  items: [
+    {
+      path: "src/tools.py",
+      name: "count",
+      what: "was removed",
+      places: [
+        {
+          path: "src/caller.py",
+          path_hidden: false,
+          line: 1,
+          inside: "",
+          note: null,
+          is_import: true,
+          more_uses: 1,
+        },
+      ],
+      more: 0,
+      already_updated: 0,
+      through: null,
+      called_by: null,
+    },
+  ],
+  others: [],
+  other_places: 0,
+  tests: [],
+  not_followed: [],
+  partly_read: [],
+  missing: 0,
+  untracked: 0,
+  not_read: [],
+  not_compared: [],
+  not_looked_for: null,
+  changed_aliases: [],
+  may_be_incomplete: "This list may be incomplete: RIP cannot follow every call.",
+};
+
 const EXCERPT = {
   label: "E1",
   path: "src/very/long/path/to/module.py",
@@ -197,6 +234,49 @@ describe("ReviewPage while it runs", () => {
     const count = screen.getByText(/^0 findings\. Checked/);
     expect(screen.getByText("Did not run: file counts (ValueError)")).toBeInTheDocument();
     expect(first.compareDocumentPosition(count) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
+  it("shows the impact between the checks and the opinion, and keeps it after the opinion closes the stream", () => {
+    render(<ReviewPage />);
+    start();
+    send("checks", CHECKS);
+    expect(screen.getByRole("status")).toHaveTextContent("Looking for what the change may have broken…");
+
+    send("impact", IMPACT);
+    expect(screen.getByRole("heading", { name: "Check these" })).toBeInTheDocument();
+    expect(screen.getByRole("status")).toHaveTextContent("Waiting for the model…");
+
+    send("opinion", OPINION);
+    expect(mocks.close).toHaveBeenCalled();
+    const headings = screen.getAllByRole("heading", { level: 2 }).map((heading) => heading.textContent);
+    expect(headings.slice(0, 2)).toEqual(["Pattern findings", "Check these"]);
+    expect(headings.length).toBeGreaterThan(2);
+
+    fireEvent.click(screen.getByRole("button", { name: "Open src/caller.py, line 1" }));
+    expect(useUiStore.getState().codePanel).toMatchObject({ path: "src/caller.py", line: 1 });
+  });
+
+  it("keeps the impact after an error ends the stream", () => {
+    render(<ReviewPage />);
+    start();
+    send("checks", CHECKS);
+    send("impact", IMPACT);
+    send("error", { status: 500, detail: "Ollama is not running." });
+
+    expect(screen.getByRole("alert")).toHaveTextContent("Ollama is not running.");
+    expect(screen.getByRole("button", { name: "Open src/caller.py, line 1" })).toBeInTheDocument();
+  });
+
+  it("goes on to the opinion when there is no impact list", () => {
+    render(<ReviewPage />);
+    start();
+    send("checks", CHECKS);
+    send("impact", { error: "the impact list did not work (ValueError)" });
+    send("opinion", OPINION);
+
+    expect(screen.getByText("The impact list did not work (ValueError).")).toBeInTheDocument();
+    expect(screen.getByText("debug-print")).toBeInTheDocument();
+    expect(screen.getByText(/Opinion of qwen3:8b/)).toBeInTheDocument();
   });
 
   it("says nothing about checks that did not run when all of them ran", () => {

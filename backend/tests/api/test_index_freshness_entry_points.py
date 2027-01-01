@@ -68,6 +68,8 @@ NO_SEMANTIC_SEARCH = {
     ("GET", "/api/v1/workspace/search/text"),
     ("GET", "/api/v1/workspace/symbols"),
     ("GET", "/api/v1/workspace/index-status"),
+    # The code graph is made from the text of the files, not from the index.
+    ("GET", "/api/v1/workspace/graph"),
     # The review reads the staged change with git and the working files through
     # the workspace; it never searches the index.
     ("GET", "/api/v1/review/staged/stream"),

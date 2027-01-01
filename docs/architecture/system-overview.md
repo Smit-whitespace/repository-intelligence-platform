@@ -2,10 +2,10 @@
 
 > **Status:** Complete
 > **Sprint Introduced:** Sprint 4
-> **Last Updated:** Sprint 12.1
+> **Last Updated:** Sprint 20
 > **Reading Time:** 4 minutes
 > **Audience:** All contributors
-> **Prerequisites:** [Vision](../../vision/README.md)
+> **Prerequisites:** [Vision](../vision/README.md)
 
 ---
 
@@ -26,6 +26,10 @@ graph TD
     API --> REPO["Repository Understanding"]
     API --> CHAT["Chat"]
     API --> EDIT["Editing"]
+    API --> REVIEW["Review"]
+    API --> GRAPH["Code Graph"]
+    CLI["rip command and commit hook"] --> REVIEW
+    REVIEW --> GRAPH
     PM --> REPO
     PM --> INDEX["Indexing"]
     REPO --> INDEX
@@ -53,6 +57,8 @@ graph TD
 | Retrieval | [backend/retrieval.md](backend/retrieval.md) | Semantic search over indexed content |
 | Chat | [backend/chat.md](backend/chat.md) | Repository-aware conversational AI |
 | Editing | [backend/editing.md](backend/editing.md) | Controlled code modification with rollback |
+| Review | [backend/review.md](backend/review.md) | Checks on staged changes, import rules, what a change may have broken, a model's opinion |
+| Code Graph | [backend/graph.md](backend/graph.md) | What uses what, in Python, TypeScript and JavaScript |
 | Storage | [backend/storage.md](backend/storage.md) | Filesystem and vector persistence |
 | Frontend | [frontend/overview.md](frontend/overview.md) | User interface and presentation |
 
@@ -94,6 +100,7 @@ sequenceDiagram
 5. **Storage never contains business logic.** Storage owns persistence mechanisms only.
 6. **ProjectInitializationService orchestrates only.** It delegates all work and contains no business logic.
 7. **Persistence identity comes from the opened project.** All project-local persistence (metadata, vectors, snapshots) lives under `<project root>/.rip/` and is independent of the process working directory.
+8. **The graph depends on Repository and Core only.** Review, the API and MCP use it, never the other way round. `rip boundaries` checks this and other import rules in CI ([dependency map](../reference/dependency-map.md)).
 
 ---
 
@@ -104,5 +111,5 @@ sequenceDiagram
 | Architecture Evolution | [evolution.md](evolution.md) |
 | Backend Subsystems | [backend/](backend/) |
 | Frontend | [frontend/overview.md](frontend/overview.md) |
-| ADR Index | [adr/](../../adr/README.md) |
-| Glossary | [reference/](../../reference/) |
+| ADR Index | [adr/](../adr/README.md) |
+| Glossary | [reference/](../reference/) |

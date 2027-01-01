@@ -26,13 +26,15 @@ Instead of treating a repository as a collection of isolated text chunks, RIP pr
 
 - **✏️ Reviewable Editing** — Describe a change (or let an agent propose one), review the diff, then apply it. Edits are exact search/replace operations applied by proposal id, with a snapshot, all-or-nothing writes, conflict detection, rollback, and your own validation commands (for example `pytest -q`) run afterwards.
 
-- **🛡️ Checks Before Commit** — `rip review --staged` checks staged changes for what AI coding tools tend to get wrong: secrets copied into tests or example files, weakened tests, silenced errors. Patterns only, no model, no network; an optional pre-commit hook runs it on every commit.
+- **🛡️ Checks Before Commit** — `rip review --staged` checks staged changes for what AI coding tools tend to get wrong: secrets copied into tests or example files, keys of a known shape in any text file, weakened tests, silenced errors, and removed names that other files still import. No model, no network; an optional pre-commit hook runs it on every commit.
+
+- **🧭 What Uses What** — RIP reads Python, TypeScript and JavaScript into a graph of the code. `rip review --staged --impact` lists the places a change may have broken, the Graph tab beside a file shows what uses it and what it uses, and agents get the same over MCP. `rip-rules.toml` says which files may not import which, and `rip boundaries` checks it. The lists can miss a use, and say so: in this repository 97.7% of the uses of public Python methods outside tests are found, in httpx it was 86.2%. See [Code Graph](docs/architecture/backend/graph.md) and [ADR-0026](docs/adr/adr-0026-code-graph.md).
 
 - **🔍 A Second Reader (opinion)** — `rip review --staged --ask-model` asks your configured model, which sees only the staged change, to describe what changed and to name possible problems. Every line cites the code it rests on or is marked unverified, and it can be wrong: with `qwen3:8b`, 17 of 24 held-out buggy changes were described in a way that names the bug, but only 38% of sampled lines were correct, and 11 of 24 fine changes drew a possible problem. So possible problems are hidden by default (`--all` shows them). Staged code stays on your machine unless you choose a hosted review model. The same review is a Review page in the app and the MCP tool `review_staged_changes`. See [Review](docs/architecture/backend/review.md#the-models-opinion) and [ADR-0025](docs/adr/adr-0025-model-review.md).
 
 - **🔗 Cited Answers** — Each sentence in an answer that names code ends in a link to the few lines it came from, and a click opens them highlighted in the code panel. RIP checks that the model was shown those lines and that the file still has them; a sentence without a valid link is marked unverified, and the chat says how many claims are cited. "Cited" means the lines exist, not that the sentence is true: with `qwen3:8b`, about 3 claims in 4 are cited, and the share the code does not support is measured on a sample (see [Chat](docs/architecture/backend/chat.md#measuring-answer-quality)). The MCP tool `answer_question` returns the same checked citations to agents.
 
-- **🤖 MCP Server for AI Agents** — `python -m app.mcp_server --root <repo>` gives Claude Code, Claude Desktop and other MCP clients read, search, symbol, semantic-search, question-answering with checked citations, reindex and (opt-in) editing tools for one repository. Settings shows the exact command to connect one.
+- **🤖 MCP Server for AI Agents** — `python -m app.mcp_server --root <repo>` gives Claude Code, Claude Desktop and other MCP clients read, search, symbol, semantic-search, question-answering with checked citations, what-uses-what, review, reindex and (opt-in) editing tools for one repository. Settings shows the exact command to connect one.
 
 - **🧩 Configurable Models** — A required primary model, optional per-capability and per-task overrides, and a separate embedding model; Ollama, any OpenAI-compatible API, or Anthropic. The Settings page shows which model each operation uses and why.
 
@@ -94,6 +96,8 @@ RIP is built as a modular pipeline with clear subsystem boundaries:
 | **Chat** | Orchestrate retrieval, prompt assembly, and LLM generation |
 | **Workspace** | Read-only, path-safe repository tools shared by REST and MCP |
 | **Editing** | Proposals, review, apply, validation, and rollback of code changes |
+| **Review** | Checks on staged changes, import rules, and a model's opinion on request |
+| **Graph** | What uses what, in Python, TypeScript and JavaScript |
 | **Models** | Provider adapters and task → capability → primary model resolution |
 | **MCP Server** | Exposes the workspace, indexing, and editing tools to AI agents |
 
@@ -193,7 +197,7 @@ Register RIP as an MCP server in Claude Code, Claude Desktop, or another MCP cli
 
 ### Install and review before commit
 
-`rip review --staged` checks your staged git changes for what AI coding tools tend to get wrong: a secret copied into a test or an example file, a test skipped or stripped of its assertions, an error silenced or swallowed. It needs no model and no network, and takes milliseconds on a typical commit. It is a floor, not a guarantee: it catches common, literal forms, and "0 findings" does not mean "safe".
+`rip review --staged` checks your staged git changes for what AI coding tools tend to get wrong: a secret copied into a test or an example file, a key in any other text file, a test skipped or stripped of its assertions, an error silenced or swallowed, a removed name that is still imported. It needs no model and no network, and takes well under a second on a typical commit. It is a floor, not a guarantee: it catches common, literal forms, and "0 findings" does not mean "safe".
 
 Install RIP as an isolated tool, so the `rip` command works in any git repository:
 
@@ -207,11 +211,13 @@ Then, in any repository:
 rip review --staged                  # check what you have staged
 rip review --install-hook            # run it on every commit; warns
 rip review --install-hook --block    # run it on every commit; blocks
+rip review --staged --impact         # also list the places the change may have broken (never in the hook)
+rip boundaries                       # check every tracked file against the import rules in rip-rules.toml
 rip review --staged --ask-model      # also ask the configured model (never in the hook)
 rip review --staged --ask-model --all   # ... and show every possible problem it raised
 ```
 
-What blocks: a staged secret file (`.env`, keys) always blocks the commit, in every mode, and RIP never reads its content. With `--block`, every other open finding also blocks, except informational ones. Without it, they are only reported. If you commit from a GUI git client, use `--block`: those clients hide the output of a hook that succeeds. Accepting a finding on purpose, the checks and their measured noise are in [Review](docs/architecture/backend/review.md) and [ADR-0023](docs/adr/adr-0023-ai-code-checks.md).
+What blocks: a staged secret file (`.env`, keys) always blocks the commit, in every mode, and RIP never reads its content. With `--block`, every other open finding also blocks, except informational ones. Without it, they are only reported. If you commit from a GUI git client, use `--block`: those clients hide the output of a hook that succeeds. Accepting a finding on purpose, the checks and their measured noise are in [Review](docs/architecture/backend/review.md), [ADR-0023](docs/adr/adr-0023-ai-code-checks.md) and [ADR-0026](docs/adr/adr-0026-code-graph.md).
 
 `--ask-model` adds a model's opinion after the findings, and it never blocks: it describes the staged change, cites each line, and hides its possible problems unless you pass `--all`. It uses a model set for review, or your primary model only if that runs on this machine; it never sends staged code to a hosted model you did not choose for review. It can be wrong, and the numbers are in [Review](docs/architecture/backend/review.md#results-of-the-measurement).
 
@@ -252,16 +258,17 @@ The repository contains detailed architecture, development, reference, and proje
 
 RIP is under active development.
 
-Repository scanning, indexing, retrieval, chat, reviewable editing, checks before commit, a model's opinion on staged changes, model configuration, the MCP server, cited answers and the app's themes and code panel are functional and covered by tests:
+Repository scanning, indexing, retrieval, chat, reviewable editing, checks before commit, the code graph, a model's opinion on staged changes, model configuration, the MCP server, cited answers and the app's themes and code panel are functional and covered by tests:
 
 ```text
 repository → indexing → retrieval → chat → editing
                                   ↘ MCP server for agents
 staged changes → rip review → pre-commit hook
+                ↘ --impact → places the change may have broken (never blocks)
                 ↘ --ask-model → model opinion (cited, never blocks)
 ```
 
-Next on the [roadmap](docs/roadmap/README.md): a code graph, which code calls which and what a change affects (Sprint 20). Development pauses after it.
+Development pauses after Sprint 20, the code graph. [While Development Is Paused](docs/development/while-paused.md) says what to watch for, and the [roadmap](docs/roadmap/README.md) what comes after: report mode first.
 
 See the [vision document](docs/vision/README.md) for the broader project direction.
 

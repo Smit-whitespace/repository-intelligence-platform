@@ -289,7 +289,7 @@ class TypeScriptImports:
             for exported, local in syntax.exports:
                 if local in imported:
                     passed_on[exported] = imported[local]
-                    del own[exported]
+                    own.pop(exported, None)
 
         return _Exports(frozenset(own), passed_on, tuple(stars), has_lost_star)
 

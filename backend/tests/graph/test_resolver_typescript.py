@@ -707,3 +707,36 @@ def test_every_import_of_this_repositorys_frontend_is_followed() -> None:
 
     assert [miss for item in found for miss in item.not_followed] == []
     assert sum(len(item.edges) for item in found) > 300
+
+
+@pytest.mark.parametrize(
+    "index",
+    [
+        """
+        import { A } from "./a"
+        import { B } from "./b"
+        export { A as W }
+        export { B as W }
+        """,
+        """
+        import A from "./a"
+        import { B } from "./b"
+        export default A
+        export { B as default }
+        """,
+    ],
+)
+def test_an_index_that_exports_a_name_twice_does_not_stop_the_reading(index: str) -> None:
+    """Not valid, but a bad merge leaves it."""
+
+    project = Project(
+        {
+            "ui/index.ts": index,
+            "ui/a.ts": "export const A = 1\nexport default A",
+            "ui/b.ts": "export const B = 1",
+        }
+    )
+
+    targets = project.targets("x.ts", 'import D, { W } from "./ui"')
+
+    assert "ui/index.ts" in targets

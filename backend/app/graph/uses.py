@@ -3,6 +3,7 @@
 Standard library only: the commit hook's ``--impact`` loads this file.
 """
 
+import time
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from pathlib import PurePosixPath
@@ -98,6 +99,14 @@ class Language(Generic[ReadingT]):
         [Mapping[str, ReadingT], Resolver, float | None],
         FoundUses,
     ]
+
+
+def is_past(
+    deadline: float | None,
+) -> bool:
+    """``deadline`` is a ``time.monotonic()``; None never comes."""
+
+    return deadline is not None and time.monotonic() > deadline
 
 
 def is_test_path(

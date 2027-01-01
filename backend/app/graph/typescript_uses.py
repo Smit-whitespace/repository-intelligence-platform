@@ -23,7 +23,6 @@ Known limits:
 - ``vi.mock("m")`` and ``jest.mock("m")`` are no uses.
 """
 
-import time
 from collections.abc import Mapping
 from dataclasses import replace
 
@@ -37,6 +36,7 @@ from app.graph.uses import (
     FoundUses,
     Language,
     Use,
+    is_past,
 )
 
 
@@ -55,7 +55,7 @@ def find_typescript_uses(
 
     for path, file in files.items():
         for site in file.sites:
-            if _is_past(deadline):
+            if is_past(deadline):
                 found.not_reached.add(path)
 
                 break
@@ -79,7 +79,7 @@ def find_typescript_uses(
     )
 
     for path, file in files.items():
-        if _is_past(deadline):
+        if is_past(deadline):
             found.not_reached.add(path)
 
         else:
@@ -102,12 +102,6 @@ TYPESCRIPT = Language(
     read=read_typescript_file,
     find_uses=find_typescript_uses,
 )
-
-
-def _is_past(
-    deadline: float | None,
-) -> bool:
-    return deadline is not None and time.monotonic() > deadline
 
 
 def _add_uses(

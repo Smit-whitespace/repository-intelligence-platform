@@ -10,7 +10,6 @@ A limit: a class that satisfies a ``Protocol`` without inheriting it
 gets no uses through that protocol.
 """
 
-import time
 from collections.abc import Iterator, Mapping
 from dataclasses import replace
 
@@ -33,6 +32,7 @@ from app.graph.uses import (
     FoundUses,
     Language,
     Use,
+    is_past,
 )
 
 
@@ -59,7 +59,7 @@ def find_python_uses(
 
     for path, file in files.items():
         for site in file.sites:
-            if _is_past(deadline):
+            if is_past(deadline):
                 found.not_reached.add(path)
 
                 break
@@ -88,7 +88,7 @@ def find_python_uses(
     )
 
     for owner in names.classes:
-        if _is_past(deadline):
+        if is_past(deadline):
             found.not_reached.add(owner.path)
 
         else:
@@ -102,12 +102,6 @@ PYTHON = Language(
     read=read_python_file,
     find_uses=find_python_uses,
 )
-
-
-def _is_past(
-    deadline: float | None,
-) -> bool:
-    return deadline is not None and time.monotonic() > deadline
 
 
 def _meanings_at(

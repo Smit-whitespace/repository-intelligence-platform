@@ -290,9 +290,9 @@ class CodeGraphService:
                 break
 
         # A whole graph that is ready by now is better than a part.
-        last = self._last(project, build.began if since is None else since)
+        oldest = build.began if since is None else since
 
-        return last or self._part(project, build)
+        return self._last(project, oldest) or self._part(project, build, oldest)
 
     def _kept(
         self,
@@ -398,6 +398,7 @@ class CodeGraphService:
         self,
         project: _Project,
         build: _Build,
+        since: float,
     ) -> Snapshot:
         """What can be said of a project before all of it is read."""
 
@@ -413,9 +414,11 @@ class CodeGraphService:
                     )
 
         part = build.part
+        # It may be ready by now, and from before the question.
+        last = self._last(project, since)
 
-        if project.whole is not None or part is None:
-            return project.whole or _nothing_yet()
+        if last is not None or part is None:
+            return last or _nothing_yet()
 
         reading = not (build.done.is_set() or project.has_failed)
 

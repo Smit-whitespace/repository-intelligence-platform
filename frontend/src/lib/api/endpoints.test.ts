@@ -132,4 +132,21 @@ describe("api endpoints", () => {
     expect(urls[0]).toBe("/api/v1/repository/index?root_directory=A%3A%2Frepo&refresh=true");
     expect(urls[1]).toBe("/api/v1/repository/index?root_directory=A%3A%2Frepo");
   });
+
+  it("asks for the graph of a file, or of one name in it", async () => {
+    const fetchMock = vi.fn(
+      async () =>
+        new Response("{}", { status: 200, headers: { "Content-Type": "application/json" } }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    await api.fileGraph("A:/repo", "src/a.py", null);
+    await api.fileGraph("A:/repo", "src/a.py", "Service.load");
+
+    const urls = fetchMock.mock.calls.map((call) => String((call as unknown[])[0]));
+    expect(urls).toEqual([
+      "/api/v1/workspace/graph?root_directory=A%3A%2Frepo&path=src%2Fa.py",
+      "/api/v1/workspace/graph?root_directory=A%3A%2Frepo&path=src%2Fa.py&name=Service.load",
+    ]);
+  });
 });

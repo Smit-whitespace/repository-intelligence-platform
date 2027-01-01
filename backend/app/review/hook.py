@@ -15,8 +15,9 @@ half-removed install is not mistaken for a finding (exit 1).
 
 It fails open: if the interpreter is gone, or RIP exits with anything
 other than 0 (nothing blocks) or 1 (something blocks), the hook says
-loudly that RIP's check did not run and lets the commit through. A broken
-tool must not stop every commit.
+loudly that RIP did not run or could not finish every check, and lets the
+commit through. A broken tool must not stop every commit. A staged secret
+file still blocks: RIP exits 1 for it even when another check fails.
 """
 
 import stat
@@ -73,12 +74,11 @@ def hook_script(*, block: bool, python: Path) -> str:
         '        exit "$status"\n'
         "    fi\n"
         '    if [ "$status" -eq 3 ]; then\n'
-        '        reason="RIP\'s Python package could not be imported '
-        '(exit status 3); reinstall RIP first"\n'
+        '        echo "RIP\'s check did not run: its Python package could not be '
+        'imported (exit status 3); reinstall RIP first." >&2\n'
         "    else\n"
-        '        reason="RIP failed with exit status $status (an error, not a finding)"\n'
+        '        echo "RIP could not finish every check (exit status $status)." >&2\n'
         "    fi\n"
-        '    echo "RIP\'s check did not run: $reason." >&2\n'
         f"    {reinstall}"
         '    echo "The commit is allowed to continue." >&2\n'
         "    exit 0\n"

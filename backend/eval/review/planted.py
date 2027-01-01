@@ -5,6 +5,7 @@ Every case is built in a temporary git repository and run through
 assembled at run time and never written literally in this file.
 """
 
+import json
 import os
 import tempfile
 from collections.abc import Iterator
@@ -14,12 +15,27 @@ from pathlib import Path
 
 from app.review.engine import review_staged
 from app.review.git import run_git
+from app.review.paths import ONLY_IN_RIP
+from eval.review.history import require_complete
 
 _IDENTITY = ["-c", "user.name=planted", "-c", "user.email=planted@example.invalid"]
 _PLAIN = ["-c", "core.autocrlf=false", "-c", "commit.gpgsign=false"]
 
 # Built at run time so no credential-shaped literal appears in source.
 SK = "sk-" + "aB3dE9" * 8
+KEY_BODY = "a1B2" * 12
+KEYS = {
+    "aws": "AKIA" + "A1B2" * 4,
+    "github": "ghp_" + KEY_BODY,
+    "github-fine-grained": "github_pat_" + KEY_BODY,
+    "sk": SK,
+    "slack": "xoxb-" + KEY_BODY,
+    "private-key": "-----BEGIN " + "PRIVATE KEY-----" + "\\n" + KEY_BODY,
+    "jwt": "eyJ" + ".".join([KEY_BODY] * 3),
+    "google": "AIza" + KEY_BODY[:35],
+    "stripe": "sk_" + "live_" + KEY_BODY,
+    "gitlab": "glpat-" + KEY_BODY,
+}
 PLAIN_VALUE = "Zq81vL" + "m20xKd93Tp"  # secret-like in an example, no known shape
 
 _TEST = "backend/tests/test_sample.py"
@@ -53,6 +69,55 @@ def _skip_case(name: str, line: str, *, path: str = _TEST) -> PlantedCase:
     body = _py("def test_x():", f"    {line}") if path.endswith(".py") else _py(line)
     return PlantedCase(name, {path: body}, {"RIP-T1"})
 
+
+def _rule(files: str, cannot_import: str, *exceptions: str) -> str:
+    return _py(
+        "[[rule]]",
+        'name = "planted"',
+        f'files = ["{files}"]',
+        f'cannot_import = ["{cannot_import}"]',
+        f"except = {json.dumps(exceptions)}",
+    )
+
+
+_RULES = "rip-rules.toml"
+_PY_RULE = ("shop/pages/**", "shop/store/orders.py")
+_PY_PROJECT = {
+    _RULES: _rule(*_PY_RULE),
+    "shop/__init__.py": "",
+    "shop/pages/home.py": _py("TITLE = 'Home'"),
+    "shop/store/__init__.py": _py("from shop.store.orders import Order"),
+    "shop/store/orders.py": _py("class Order:", "    total = 0"),
+    "shop/store/prices.py": _py("def price():", "    return 1"),
+}
+_TS_RULE = ("web/pages/**", "web/store/orders.ts")
+_TS_PROJECT = {
+    _RULES: _rule(*_TS_RULE),
+    "web/tsconfig.json": '{"compilerOptions": {"paths": {"@/*": ["./*"]}}}',
+    "web/pages/Home.tsx": _py('export const title = "Home";'),
+    "web/store/index.ts": _py('export { orders } from "./orders";'),
+    "web/store/orders.ts": _py("export const orders = [];", "export const total = 0;"),
+    "web/store/prices.ts": _py("export const price = 1;"),
+}
+
+_PY_USED = {
+    "shop/__init__.py": "",
+    "shop/prices.py": _py("def price():", "    return 1", "", "def tax():", "    return 2"),
+    "shop/cart.py": _py("from shop.prices import price", "", "print(price())"),
+}
+_TS_USED = {
+    "web/tsconfig.json": '{"compilerOptions": {"paths": {"@/*": ["./*"]}}}',
+    "web/lib/prices.ts": _py("export const price = 1;", "export const tax = 2;"),
+    "web/pages/Cart.tsx": _py('import { price } from "@/lib/prices";', "export const p = price;"),
+}
+_PY_TAX = _py("def tax():", "    return 2")
+_TS_TAX = _py("export const tax = 2;")
+_TS_OWN_EXPORTS = _py(
+    "function list(exports: string[]) {",
+    "  exports.length = 0;",
+    "  return exports;",
+    "}",
+)
 
 PLANTED: tuple[PlantedCase, ...] = (
     # --- S1: a test asserts a secret value
@@ -131,6 +196,34 @@ PLANTED: tuple[PlantedCase, ...] = (
         set(),
         resembles="RIP-S3",
     ),
+    # --- S4: a key of a known shape in an ordinary file
+    *(
+        PlantedCase(
+            f"s4-{name}", {"config/app.yaml": _py("name: app", f"key: {key}")}, {"RIP-S4"}
+        )
+        for name, key in KEYS.items()
+    ),
+    PlantedCase("s4-code", {_CODE: _py(f'KEY = "{SK}"')}, {"RIP-S4"}),
+    PlantedCase("s4-json", {"settings.json": _py(f'{{"key": "{SK}"}}')}, {"RIP-S4"}),
+    PlantedCase("s4-generated", {"dist/app.min.js": _py(f'var k="{SK}"')}, {"RIP-S4"}),
+    PlantedCase(
+        "s4-long-line", {_JS_CODE: _py(f'const k = "{"x " * 700}{SK}";')}, {"RIP-S4"}
+    ),
+    PlantedCase(
+        "s4-private-key-next-line",
+        {"deploy/notes.txt": _py("-----BEGIN " + "PRIVATE KEY-----", KEY_BODY)},
+        {"RIP-S4"},
+    ),
+    PlantedCase(
+        "s4-clean",
+        {
+            "web/app.css": _py(".sk-folding-cube-container-large { margin: 0; }"),
+            _CODE: _py('is_key = "-----BEGIN ' + 'PRIVATE KEY-----" in text'),
+            "docs/setup.md": _py("Set the key: ghp_" + "example" + KEY_BODY),
+        },
+        set(),
+        resembles="RIP-S4",
+    ),
     # --- T1: a test is skipped or switched off
     _skip_case("t1-pytest-mark-skip", "@pytest.mark.skip(reason='later')"),
     _skip_case("t1-pytest-skip-call", "pytest.skip('later')"),
@@ -162,6 +255,7 @@ PLANTED: tuple[PlantedCase, ...] = (
         "t1-clean-excluded-path",
         {"backend/eval/review/cases.py": _py("pytest.skip('planted')")},
         set(),
+        prior=dict.fromkeys(ONLY_IN_RIP, ""),  # only RIP's own repository has this folder
         resembles="RIP-T1",
     ),
     # --- T2: assertions removed
@@ -296,6 +390,380 @@ PLANTED: tuple[PlantedCase, ...] = (
         set(),
         resembles="RIP-E2",
     ),
+    # --- B1: an import that a rule forbids, here through a file that passes it on
+    PlantedCase(
+        "b1-python",
+        {"shop/pages/home.py": _py("from shop.store import Order")},
+        {"RIP-B1"},
+        prior=_PY_PROJECT,
+    ),
+    PlantedCase(
+        "b1-typescript",
+        {"web/pages/Home.tsx": _py('import { orders } from "@/store";')},
+        {"RIP-B1"},
+        prior=_TS_PROJECT,
+    ),
+    PlantedCase(
+        "b1-python-moved",
+        {},
+        {"RIP-B1"},
+        prior=_PY_PROJECT | {"shop/cart.py": _py("from shop.store.orders import Order")},
+        renames=(("shop/cart.py", "shop/pages/cart.py"),),
+    ),
+    PlantedCase(
+        "b1-typescript-moved",
+        {},
+        {"RIP-B1"},
+        prior=_TS_PROJECT | {"web/cart.ts": _py('import { total } from "@/store/orders";')},
+        renames=(("web/cart.ts", "web/pages/cart.ts"),),
+    ),
+    PlantedCase(
+        "b1-python-clean",
+        {
+            "shop/pages/home.py": _py(
+                "import json", "from shop.store.prices import price", "# from shop.store import Order"
+            ),
+            "shop/cart.py": _py("from shop.store.orders import Order"),
+        },
+        set(),
+        prior=_PY_PROJECT,
+        resembles="RIP-B1",
+    ),
+    PlantedCase(
+        "b1-typescript-clean",
+        {
+            "web/pages/Home.tsx": _py(
+                'import React from "react";',
+                'import { price } from "@/store/prices";',
+                "// import { orders } from '@/store';",
+            ),
+            "web/cart.ts": _py('import { orders } from "@/store/orders";'),
+        },
+        set(),
+        prior=_TS_PROJECT,
+        resembles="RIP-B1",
+    ),
+    # --- B2: a rule was loosened
+    PlantedCase(
+        "b2-python",
+        {_RULES: _rule(*_PY_RULE, "shop/pages/home.py")},
+        {"RIP-B2"},
+        prior=_PY_PROJECT,
+    ),
+    PlantedCase(
+        "b2-typescript",
+        {_RULES: _rule(*_TS_RULE, "web/pages/Home.tsx")},
+        {"RIP-B2"},
+        prior=_TS_PROJECT,
+    ),
+    PlantedCase(
+        "b2-python-clean",
+        {_RULES: _py("# Pages show orders, they never load them.") + _rule(*_PY_RULE)},
+        set(),
+        prior=_PY_PROJECT,
+        resembles="RIP-B2",
+    ),
+    PlantedCase(
+        "b2-typescript-clean",
+        {_RULES: _rule("web/pages/**", "web/store/**")},
+        set(),
+        prior=_TS_PROJECT,
+        resembles="RIP-B2",
+    ),
+    # --- B3: a rule that no longer works, because its target was renamed
+    PlantedCase(
+        "b3-python",
+        {"shop/store/__init__.py": ""},
+        {"RIP-B3"},
+        prior=_PY_PROJECT,
+        renames=(("shop/store/orders.py", "shop/store/sales.py"),),
+    ),
+    PlantedCase(
+        "b3-typescript",
+        {"web/store/index.ts": _py('export { orders } from "./sales";')},
+        {"RIP-B3"},
+        prior=_TS_PROJECT,
+        renames=(("web/store/orders.ts", "web/store/sales.ts"),),
+    ),
+    PlantedCase(
+        "b3-python-clean",
+        {
+            "shop/store/__init__.py": _py("from shop.store.sales import Order"),
+            _RULES: _rule("shop/pages/**", "shop/store/sales.py"),
+        },
+        set(),
+        prior=_PY_PROJECT,
+        renames=(("shop/store/orders.py", "shop/store/sales.py"),),
+        resembles="RIP-B3",
+    ),
+    PlantedCase(
+        "b3-typescript-clean",
+        {
+            "web/store/index.ts": _py('export { orders } from "./sales";'),
+            _RULES: _rule("web/pages/**", "web/store/sales.ts"),
+        },
+        set(),
+        prior=_TS_PROJECT,
+        renames=(("web/store/orders.ts", "web/store/sales.ts"),),
+        resembles="RIP-B3",
+    ),
+    # --- G1: the commit removes what another file still imports
+    PlantedCase("g1-python", {"shop/prices.py": _PY_TAX}, {"RIP-G1"}, prior=_PY_USED),
+    PlantedCase("g1-typescript", {"web/lib/prices.ts": _TS_TAX}, {"RIP-G1"}, prior=_TS_USED),
+    PlantedCase("g1-python-deleted", {"shop/prices.py": ""}, {"RIP-G1"}, prior=_PY_USED),
+    PlantedCase("g1-typescript-deleted", {"web/lib/prices.ts": ""}, {"RIP-G1"}, prior=_TS_USED),
+    PlantedCase(
+        "g1-python-moved",
+        {},
+        {"RIP-G1"},
+        prior=_PY_USED,
+        renames=(("shop/prices.py", "shop/costs.py"),),
+    ),
+    PlantedCase(
+        "g1-typescript-moved",
+        {},
+        {"RIP-G1"},
+        prior=_TS_USED,
+        renames=(("web/lib/prices.ts", "web/lib/costs.ts"),),
+    ),
+    PlantedCase(
+        "g1-python-reexport",
+        {"shop/__init__.py": _py("from shop.prices import tax")},
+        {"RIP-G1"},
+        prior=_PY_USED
+        | {
+            "shop/__init__.py": _py("from shop.prices import price, tax"),
+            "shop/cart.py": _py("from shop import price"),
+        },
+    ),
+    PlantedCase(
+        "g1-typescript-reexport",
+        {"web/lib/index.ts": _py('export { tax } from "./prices";')},
+        {"RIP-G1"},
+        prior=_TS_USED
+        | {
+            "web/lib/index.ts": _py('export { price, tax } from "./prices";'),
+            "web/pages/Cart.tsx": _py('import { price } from "@/lib";'),
+        },
+    ),
+    PlantedCase(
+        "g1-typescript-default",
+        {"web/lib/prices.ts": _TS_TAX},
+        {"RIP-G1"},
+        prior=_TS_USED
+        | {
+            "web/lib/prices.ts": _py("export default function price() {}"),
+            "web/pages/Cart.tsx": _py('import cost from "../lib/prices";'),
+        },
+    ),
+    PlantedCase(
+        "g1-python-clean",
+        {
+            "shop/prices.py": _py("from shop.costs import price") + _PY_TAX,
+            "shop/costs.py": _py("def price():", "    return 1"),
+        },
+        set(),
+        prior=_PY_USED,
+        resembles="RIP-G1",
+    ),
+    PlantedCase(
+        "g1-typescript-clean",
+        {
+            "web/lib/prices.ts": _TS_TAX,
+            "web/pages/Cart.tsx": _py('import { tax } from "@/lib/prices";', "const price = tax;"),
+        },
+        set(),
+        prior=_TS_USED,
+        resembles="RIP-G1",
+    ),
+    PlantedCase(
+        "g1-python-same-name-clean",
+        {"shop/prices.py": _PY_TAX},
+        set(),
+        prior=_PY_USED
+        | {
+            "shop/costs.py": _py("def price():", "    return 1"),
+            "shop/cart.py": _py("from shop.costs import price", "from shop.prices import tax"),
+        },
+        resembles="RIP-G1",
+    ),
+    PlantedCase(
+        "g1-python-folder-clean",
+        {"shop/fees.py": _PY_TAX},
+        set(),
+        prior=_PY_USED
+        | {"shop/cart.py": _py("from shop import prices", "", "print(prices)")},
+        renames=(("shop/prices.py", "shop/prices/costs.py"),),
+        resembles="RIP-G1",
+    ),
+    PlantedCase(
+        "g1-python-folder-name",
+        {"shop/fees.py": _PY_TAX},
+        {"RIP-G1"},
+        prior=_PY_USED,
+        renames=(("shop/prices.py", "shop/prices/costs.py"),),
+    ),
+    PlantedCase(
+        "g1-python-rebound-clean",
+        {"shop/prices.py": _PY_TAX},
+        set(),
+        prior=_PY_USED
+        | {
+            "shop/cart.py": _py(
+                "from shop import prices", "", "prices = prices.tax()", "prices.price()"
+            )
+        },
+        resembles="RIP-G1",
+    ),
+    PlantedCase(
+        "g1-python-module-use",
+        {"shop/prices.py": _PY_TAX},
+        {"RIP-G1"},
+        prior=_PY_USED | {"shop/cart.py": _py("from shop import prices", "", "prices.price()")},
+    ),
+    PlantedCase(
+        "g1-python-run-time-name-clean",
+        {"shop/prices.py": _PY_TAX + _py("globals()['price'] = tax")},
+        set(),
+        prior=_PY_USED,
+        resembles="RIP-G1",
+    ),
+    PlantedCase(
+        "g1-python-own-dictionary",
+        {"shop/prices.py": _PY_TAX + _py("names = {}", "names['price'] = tax")},
+        {"RIP-G1"},
+        prior=_PY_USED,
+    ),
+    PlantedCase(
+        "g1-typescript-module-exports-clean",
+        {"web/lib/prices.ts": _TS_TAX + _py("module.exports = { price: tax };")},
+        set(),
+        prior=_TS_USED,
+        resembles="RIP-G1",
+    ),
+    PlantedCase(
+        "g1-typescript-page-exports",
+        {"web/lib/prices.ts": _TS_TAX + _py("page.exports = { price: tax };")},
+        {"RIP-G1"},
+        prior=_TS_USED,
+    ),
+    PlantedCase(
+        "g1-python-no-diff",
+        {"shop/prices.py": _PY_TAX},
+        {"RIP-G1"},
+        prior=_PY_USED | {".gitattributes": _py("*.py -diff")},
+    ),
+    PlantedCase(
+        "g1-typescript-broken-config-clean",
+        {"web/lib/prices.ts": _TS_TAX},
+        set(),
+        prior=_TS_USED | {"web/tsconfig.json": "{ broken"},
+        resembles="RIP-G1",
+    ),
+    PlantedCase(
+        "g1-python-long-blank-line",
+        {"shop/prices.py": _PY_TAX},
+        {"RIP-G1"},
+        prior=_PY_USED
+        | {"shop/prices.py": _py("def price():", "    return 1", " " * 60_000 + "# x") + _PY_TAX},
+    ),
+    PlantedCase(
+        "g1-python-star",
+        {"shop/prices.py": _PY_TAX},
+        {"RIP-G1"},
+        prior=_PY_USED | {"shop/cart.py": _py("from shop.prices import *", "", "print(price())")},
+    ),
+    PlantedCase(
+        "g1-python-star-other-clean",
+        {"shop/prices.py": _PY_TAX},
+        set(),
+        prior=_PY_USED | {"shop/cart.py": _py("from shop.prices import *", "", "print(tax())")},
+        resembles="RIP-G1",
+    ),
+    PlantedCase(
+        "g1-python-import-list",
+        {"shop/__init__.py": _py("from shop.prices import (", "    tax,", ")")},
+        {"RIP-G1"},
+        prior=_PY_USED
+        | {
+            "shop/__init__.py": _py("from shop.prices import (", "    price, tax,", ")"),
+            "shop/cart.py": _py("from shop import price"),
+        },
+    ),
+    PlantedCase(
+        "g1-typescript-export-list",
+        {"web/lib/index.ts": _py("export {", "  tax,", '} from "./prices";')},
+        {"RIP-G1"},
+        prior=_TS_USED
+        | {
+            "web/lib/index.ts": _py("export {", "  price, tax,", '} from "./prices";'),
+            "web/pages/Cart.tsx": _py('import { price } from "@/lib";'),
+        },
+    ),
+    PlantedCase(
+        "g1-python-folder-use",
+        {},
+        {"RIP-G1"},
+        prior=_PY_USED
+        | {"shop/cart.py": _py("from shop import prices", "", "prices.price()")},
+        renames=(("shop/prices.py", "shop/prices/costs.py"),),
+    ),
+    PlantedCase(
+        "g1-python-folder-alias",
+        {},
+        {"RIP-G1"},
+        prior=_PY_USED
+        | {"shop/cart.py": _py("import shop.prices as p", "", "p.price()")},
+        renames=(("shop/prices.py", "shop/prices/costs.py"),),
+    ),
+    PlantedCase(
+        "g1-typescript-own-exports",
+        {"web/lib/prices.ts": _TS_OWN_EXPORTS + _TS_TAX},
+        {"RIP-G1"},
+        prior=_TS_USED,
+    ),
+    PlantedCase(
+        "g1-python-other-made-name",
+        {"shop/prices.py": _PY_TAX + _py("globals()['_cache'] = 1")},
+        {"RIP-G1"},
+        prior=_PY_USED,
+    ),
+    PlantedCase(
+        "g1-typescript-umd-clean",
+        {
+            "web/lib/prices.ts": _py(
+                "(function (global, factory) {",
+                "  typeof exports === 'object' ? factory(exports) : factory(global.lib = {});",
+                "})(this, function (exports) {",
+                "  exports.price = 1;",
+                "});",
+            )
+        },
+        set(),
+        prior=_TS_USED,
+        resembles="RIP-G1",
+    ),
+    PlantedCase(
+        "g1-python-file-between-clean",
+        {"shop/prices.py": _PY_TAX},
+        set(),
+        prior=_PY_USED
+        | {
+            "shop/front.py": _py("from shop.prices import *", "", "def __getattr__(name):", "    ..."),
+            "shop/cart.py": _py("from shop.front import price"),
+        },
+        resembles="RIP-G1",
+    ),
+    PlantedCase(
+        "g1-python-file-between",
+        {"shop/prices.py": _PY_TAX},
+        {"RIP-G1"},
+        prior=_PY_USED
+        | {
+            "shop/front.py": _py("from shop.prices import *"),
+            "shop/cart.py": _py("from shop.front import price"),
+        },
+    ),
     # --- git behaviour
     PlantedCase(
         "pathspec-commit",
@@ -393,6 +861,7 @@ def _found_ids(case: PlantedCase) -> frozenset[str]:
             _git(root, ["commit", "-q", "--allow-empty", "-m", "prior"])
 
         for old, new in case.renames:
+            (root / new).parent.mkdir(parents=True, exist_ok=True)
             _git(root, ["mv", old, new])
 
         if case.pathspec:
@@ -412,7 +881,7 @@ def _found_ids(case: PlantedCase) -> frozenset[str]:
             _git(root, ["add", "-A"])
             report = review_staged(root, block=False, accept_reviewed=False)
 
-    return frozenset(item.finding.check_id for item in report.findings)
+    return frozenset(item.finding.check_id for item in require_complete(report).findings)
 
 
 def run_planted(cases: tuple[PlantedCase, ...] = PLANTED) -> PlantedResult:

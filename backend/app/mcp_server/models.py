@@ -153,6 +153,22 @@ class StagedReview(BaseModel):
         "Read these first: they are plain checks, not a model's guess.",
     )
 
+    impact: dict[str, object] | None = Field(
+        default=None,
+        description="Places the change may have broken: `items` holds what was removed or "
+        "is called differently now, each with the `places` that were not updated. `others` "
+        "changed inside only. Check each place; the list can miss some. "
+        "At most 200 places over all items and 100 over all others are given; `more` of an "
+        "entry counts the rest. An empty list says "
+        "nothing when `not_looked_for` is set, and little when `missing`, `untracked`, "
+        "`not_read` or `not_compared` name what was not looked at. Null: see impact_error.",
+    )
+
+    impact_error: str | None = Field(
+        default=None,
+        description="Why there is no impact list. The report is still valid.",
+    )
+
     opinion: Opinion | None = Field(
         default=None,
         description="Another model's opinion of the staged change. It can be wrong. "

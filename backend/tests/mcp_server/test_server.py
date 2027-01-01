@@ -71,6 +71,13 @@ REVIEW_TOOLS = {
 }
 
 
+# Present only when the server is given a code graph (``__main__`` does).
+GRAPH_TOOLS = {
+    "file_graph",
+    "find_usages",
+}
+
+
 PROPOSE_TOOLS = {
     "propose_edit",
     "get_proposal",
@@ -815,7 +822,9 @@ async def test_stdio_server_registers_root_and_serves_tools(
         )
 
     # Started without --editing, the server is in "propose" mode.
-    assert tools == EXPECTED_TOOLS | CHAT_TOOLS | REVIEW_TOOLS | PROPOSE_TOOLS
+    assert tools == (
+        EXPECTED_TOOLS | CHAT_TOOLS | REVIEW_TOOLS | GRAPH_TOOLS | PROPOSE_TOOLS
+    )
 
     assert symbols.structured_content["symbols"][0]["path"] == "main.py"
 

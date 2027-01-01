@@ -1,15 +1,17 @@
 import subprocess
+import time
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
 import pytest
 
+from app.review import engine
 from app.review import git as review_git
 from app.review.diff import DiffLine, FileDiff, Hunk
 from app.review.engine import review_parsed, review_staged
 from app.review.git import StagedPath
-from app.review.report import ReviewReport
+from app.review.report import NotRun, ReviewReport, render_json, render_text
 
 from .conftest import git
 
@@ -412,3 +414,155 @@ def test_example_file_in_build_still_gets_s2(repo: Path, stage: Callable) -> Non
     stage({"build/.env.example": "API_KEY=" + "s3cr3t-Pa55-" + "real\n"})
 
     assert _ids(_review(repo)) == ["RIP-S2"]
+
+
+# --- a crash after the staged paths are known -------------------------------------
+
+
+def _raise(error: Exception) -> Callable[..., Any]:
+    def explode(*args: Any, **kwargs: Any) -> Any:
+        raise error
+
+    return explode
+
+
+@pytest.mark.parametrize(
+    ("target", "check"),
+    [
+        ("staged_change", "reading the change"),
+        ("parse_diff", "reading the change"),
+        ("_examples", "secrets in tests"),
+        ("check_test_secrets", "secrets in tests"),
+        ("check_example_values", "example files"),
+        ("check_ordinary_keys", "keys in ordinary files"),
+        ("_changes_non_test_code", "weakened tests and errors"),
+        ("check_weakening", "weakened tests and errors"),
+        ("parse_notes", "acceptance notes"),
+        ("_matching_note", "acceptance notes"),
+        ("_file_counts", "file counts"),
+        ("long_added_lines", "file counts"),
+    ],
+)
+def test_secret_file_blocks_when_a_later_step_crashes(
+    repo: Path, stage: Callable, monkeypatch: pytest.MonkeyPatch, target: str, check: str
+) -> None:
+    # A finding a note could accept, so that matching notes has work to do.
+    stage({".env": "A=1\n", "a.py": "x = 1  # type: ignore\n"})
+    monkeypatch.setattr(engine, target, _raise(RuntimeError("boom")))
+
+    report = review_staged(repo, block=False, accept_reviewed=False)
+
+    assert report.exit_code == 1
+    assert [f.finding.check_id for f in report.findings if f.blocks] == ["RIP-S3"]
+    assert report.not_run == (NotRun(check, "RuntimeError"),)
+    assert f"Did not run: {check} (RuntimeError)" in render_text(report)
+    assert "boom" not in render_text(report) + render_json(report)
+
+
+def test_secret_files_are_checked_before_any_content_is_read(
+    repo: Path, stage: Callable, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    stage({".env": "A=1\n", "a.py": "x = 1\n"})
+    real_run = review_git.subprocess.run
+
+    def only_names(command: list[str], **kwargs: Any) -> Any:
+        if "rev-parse" in command or "--name-status" in command:
+            return real_run(command, **kwargs)
+        raise PermissionError(13, "Permission denied")
+
+    monkeypatch.setattr(review_git.subprocess, "run", only_names)
+    denied = _raise(review_git.GitError("git could not be started"))
+    monkeypatch.setattr(review_git, "start_git", denied)
+
+    report = _review(repo)
+
+    assert report.exit_code == 1
+    assert report.not_run == (
+        NotRun("reading the change", "GitError"),
+        NotRun("secrets in tests", "GitError"),
+        NotRun("import rules", "GitError"),
+    )
+
+
+@pytest.mark.parametrize("block", [False, True])
+def test_a_crashed_check_is_not_a_pass(
+    repo: Path, stage: Callable, monkeypatch: pytest.MonkeyPatch, block: bool
+) -> None:
+    stage({"a.py": "x = 1\n"})
+    monkeypatch.setattr(engine, "check_weakening", _raise(RuntimeError("boom")))
+
+    assert _review(repo, block=block).exit_code == 2
+
+    stage({".env.example": EXAMPLE, "tests/test_cfg.py": TEST_FILE})
+    report = _review(repo, block=block)
+
+    assert "RIP-S1" in _ids(report)  # the other checks still ran
+    assert report.exit_code == (1 if block else 2)
+
+
+def test_a_finding_blocks_when_its_note_cannot_be_read(
+    repo: Path, stage: Callable, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    stage({"web/a.test.js": SKIP_WITH_NOTE})
+    monkeypatch.setattr(engine, "parse_notes", _raise(RuntimeError("boom")))
+
+    report = _review(repo, block=True, accept=True)
+
+    assert _ids(report) == ["RIP-T1"]
+    assert report.exit_code == 1
+
+
+def test_nothing_counts_as_checked_when_the_change_could_not_be_read(
+    repo: Path, stage: Callable, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    stage({"a.py": "x = 1\n"})
+    monkeypatch.setattr(engine, "staged_change", _raise(RuntimeError("boom")))
+
+    report = _review(repo)
+
+    assert report.checked_files == 0
+    assert report.exit_code == 2
+
+
+def test_a_check_that_fails_twice_is_listed_once() -> None:
+    not_run: list[NotRun] = []
+
+    assert engine.run_check("example files", _raise(ValueError("a")), not_run, 7) == 7
+    assert engine.run_check("example files", _raise(TypeError("b")), not_run, 8) == 8
+
+    assert not_run == [NotRun("example files", "ValueError")]
+
+
+def test_many_staged_secret_files_block(repo: Path) -> None:
+    for number in range(1000):
+        folder = repo / "certs" / f"area{number:04}"
+        folder.mkdir(parents=True)
+        (folder / "server.pem").write_text("key\n", encoding="utf-8")
+    (repo / "a.py").write_text(
+        "try:\n    go()\nexcept Exception:\n    pass\n", encoding="utf-8"
+    )
+    git(repo, "add", ".")
+
+    report = _review(repo)
+
+    assert report.exit_code == 1
+    assert _ids(report).count("RIP-S3") == 1000
+    assert "RIP-E2" in _ids(report)
+    assert report.not_run == ()
+
+
+def test_a_note_with_very_many_spaces_is_read_at_once(repo: Path, stage: Callable) -> None:
+    marker = "rip: " + "accepted"
+    stage(
+        {
+            "a.py": f"# {marker} {' ' * 60_000}x\n",
+            "b.ts": f"// {marker} {'} ' * 30_000}x\n",
+            "c.ts": f"// {marker} {'} ' * 30_000}\n",
+        }
+    )
+    started = time.perf_counter()
+
+    report = _review(repo)
+
+    assert time.perf_counter() - started < 5
+    assert [item.finding.check_id for item in report.findings] == ["RIP-NOTE"] * 3

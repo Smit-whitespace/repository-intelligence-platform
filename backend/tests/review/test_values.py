@@ -1,6 +1,8 @@
+from pathlib import Path
+
 import pytest
 
-from app.review.paths import classify_path
+from app.review.paths import ONLY_IN_RIP, classify_path, is_rip_itself, own_rules
 from app.review.values import (
     has_credential_shape,
     is_placeholder,
@@ -84,13 +86,20 @@ def test_classify_path() -> None:
     assert classify_path("cfg.dist").is_example
     assert classify_path("app/main.py").is_code
     assert not classify_path("README.md").is_code
-    for path in (
-        "backend/app/review/x.py",
-        "backend/eval/review/x.json",
-        "backend/tests/review/test_x.py",
-    ):
-        assert classify_path(path).is_excluded
-    assert not classify_path("backend/app/reviewer/x.py").is_excluded
+
+
+def test_rips_own_rules_are_known_by_files_that_only_rip_has() -> None:
+    own = [
+        "backend/app/review/x.py", "backend/eval/review/x.json", "backend/tests/review/test_x.py"
+    ]  # fmt: skip
+    listing = "".join(f"100644 1 0\t{path}\0" for path in ONLY_IN_RIP)
+
+    assert own_rules([*own, "backend/app/reviewer/x.py"]) == set(own)
+    assert is_rip_itself(listing)
+    assert not is_rip_itself("".join(f"100644 1 0\t{path}\0" for path in own))
+    assert not is_rip_itself(listing.replace("\t", "\tcopy/"))
+    # If one of these moves, RIP's reviews of itself start to report their own examples.
+    assert all((Path(__file__).parents[3] / path).is_file() for path in ONLY_IN_RIP)
 
 
 @pytest.mark.parametrize(

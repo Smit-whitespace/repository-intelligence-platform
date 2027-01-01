@@ -121,11 +121,12 @@ def test_the_events_come_in_order_and_the_opinion_keeps_the_rejected_problems(
     assert response.status_code == 200
     assert "text/event-stream" in response.headers["content-type"]
     events = _events(response)
-    assert [name for name, _ in events] == ["checks", "progress", "progress", "opinion"]
+    assert [name for name, _ in events] == ["checks", "impact", "progress", "progress", "opinion"]
     assert "findings" in events[0][1] and "exit_code" in events[0][1]
-    assert events[1][1] == {"phase": "reading", "number": 1, "total": 1}
-    assert events[2][1] == {"phase": "checking", "number": 1, "total": 1}
-    opinion = events[3][1]
+    assert events[1][1]["others"] == [] and events[1][1]["items"] == []
+    assert events[2][1] == {"phase": "reading", "number": 1, "total": 1}
+    assert events[3][1] == {"phase": "checking", "number": 1, "total": 1}
+    opinion = events[4][1]
     assert opinion["model"] == "fake-model"
     assert opinion["problems"][0]["second_look"] == "rejected"
     assert opinion["excerpts"]["E1"]["path"] == "a.py"
@@ -225,8 +226,8 @@ def test_nothing_the_model_can_read_builds_no_model(
     events = _events(_stream(client, repo))
 
     assert asked == []
-    assert [name for name, _ in events] == ["checks", "opinion"]
-    opinion = events[1][1]
+    assert [name for name, _ in events] == ["checks", "impact", "opinion"]
+    opinion = events[2][1]
     assert opinion["model"] == "" and opinion["runs_on"] == ""
     assert opinion["changes"] == [] and opinion["problems"] == []
     assert opinion["left_out"] == [{"path": "package-lock.json", "reason": "lock file"}]
@@ -242,8 +243,8 @@ def test_a_provider_error_after_the_report_is_an_error_event(
 
     assert response.status_code == 200
     events = _events(response)
-    assert [name for name, _ in events] == ["checks", "progress", "error"]
-    assert events[2][1] == {"status": 500, "detail": "the model is not running"}
+    assert [name for name, _ in events] == ["checks", "impact", "progress", "error"]
+    assert events[3][1] == {"status": 500, "detail": "the model is not running"}
     assert "findings" in events[0][1]
 
 
@@ -257,8 +258,8 @@ def test_a_model_that_cannot_be_chosen_is_an_error_event_after_the_report(
 
     events = _events(_stream(client, staged))
 
-    assert [name for name, _ in events] == ["checks", "error"]
-    assert events[1][1]["status"] == 400
+    assert [name for name, _ in events] == ["checks", "impact", "error"]
+    assert events[2][1]["status"] == 400
 
 
 def test_an_error_text_is_masked(client: TestClient, staged: Path) -> None:
@@ -347,6 +348,7 @@ def test_a_client_that_goes_away_stops_the_review(
     events = review_route.review_events(staged, MagicMock(), lambda: _model([]))
 
     assert next(events).startswith("event: checks")
+    assert next(events).startswith("event: impact")
     assert next(events).startswith("event: progress")
     events.close()
 

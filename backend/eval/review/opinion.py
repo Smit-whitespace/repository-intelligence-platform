@@ -34,12 +34,11 @@ from pathlib import Path, PurePosixPath
 from typing import Any
 
 from app.review.diff import parse_diff
-from app.review.git import DIFF_OPTIONS, GitError, StagedPath, run_git
+from app.review.git import DIFF_OPTIONS, GitError, StagedPath, is_secret_staged, run_git
 from app.review.opinion.change import CONTEXT_LINES, PROSE_SUFFIXES, build_change
 from app.review.opinion.models import Change, LeftOutReason, Opinion
 from app.review.opinion.reviewer import OpinionReviewer
 from app.review.paths import classify_path
-from app.review.secrets import is_secret_staged
 from eval.review.external import EXTERNAL_DIR
 from eval.review.history import _name_status
 from eval.review.opinion_cases import (

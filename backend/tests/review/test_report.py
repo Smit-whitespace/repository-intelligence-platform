@@ -47,7 +47,7 @@ def test_text_lists_self_accepted_section_and_footer() -> None:
     text = render_text(_report())
 
     assert "Self-accepted in this commit" in text
-    assert "Not checked: 2 files (.go, .rs)" in text
+    assert "Checked for keys only: 2 files (.go, .rs)" in text
     assert "These checks catch common forms only" in text
     assert "(removed)" in text
     assert "3 findings" in text and "2 self-accepted" in text
@@ -103,9 +103,9 @@ def test_generated_files_listed_by_path_and_long_lines_counted() -> None:
     text = render_text(report)
     data = json.loads(render_json(report))
 
-    assert "Not checked (generated or minified): web/app.min.js, dist/bundle.js" in text
-    assert "no rules for these languages" not in text
-    assert "Not checked (line over 1,000 characters): web/hand.js:3, app/mod.py:7" in text
+    assert "Checked for keys only (generated or minified): web/app.min.js, dist/bundle.js" in text
+    assert "no other rules for these files" not in text
+    assert "Checked for keys only (line over 1,000 characters): web/hand.js:3, app/mod.py:7" in text
     assert data["generated"] == ["web/app.min.js", "dist/bundle.js"]
     assert data["long_lines_skipped"] == 2
     assert data["long_lines"] == [
@@ -119,8 +119,8 @@ def test_minified_file_named_in_real_review(repo: Path, stage: Callable) -> None
 
     text = render_text(review_staged(repo, block=False, accept_reviewed=False))
 
-    assert "Not checked (generated or minified): web/app.min.js" in text
-    assert "Not checked: 1 files (.go)" in text
+    assert "Checked for keys only (generated or minified): web/app.min.js" in text
+    assert "Checked for keys only: 1 files (.go)" in text
 
 
 def test_control_characters_in_paths_are_escaped() -> None:
@@ -177,7 +177,7 @@ def test_padded_long_lines_listed_by_location_without_content(
     assert report.findings == ()
     for where in ("web/a.test.js:2", "web/b.js:2", "app/c.py:3"):
         assert where in text
-    assert "Not checked (line over 1,000 characters):" in text
+    assert "Checked for keys only (line over 1,000 characters):" in text
     assert {(i["path"], i["line"]) for i in json.loads(raw)["long_lines"]} == {
         ("web/a.test.js", 2),
         ("web/b.js", 2),
@@ -204,3 +204,37 @@ def test_render_json_ends_with_one_new_line() -> None:
 
     assert plain.endswith("}\n") and not plain.endswith("\n\n")
     assert extra.endswith("}\n") and not extra.endswith("\n\n")
+
+
+def test_checks_that_did_not_run_are_shown_after_the_findings_and_in_json() -> None:
+    from dataclasses import replace
+
+    from app.review.report import NotRun
+
+    report = replace(
+        _report(), not_run=(NotRun("example files", "ValueError"), NotRun("file\x1b[2K", "x"))
+    )
+
+    text = render_text(report)
+
+    assert "Did not run: example files (ValueError)\n" in text
+    assert text.index("RIP-") < text.index("Did not run: example files")
+    assert "\x1b" not in text
+    assert json.loads(render_json(report))["not_run"][0] == {
+        "check": "example files",
+        "reason": "ValueError",
+    }
+    assert json.loads(render_json(_report()))["not_run"] == []
+
+
+def test_exit_code_when_a_check_did_not_run() -> None:
+    from app.review.report import NotRun
+
+    not_run = (NotRun("file counts", "ValueError"),)
+    report = ReviewReport(
+        findings=(), checked_files=0, changed_lines=0, not_checked={}, notes=0, seconds=0.0,
+        not_run=not_run,
+    )
+
+    assert report.exit_code == 2
+    assert "nothing was blocked" not in render_text(report)

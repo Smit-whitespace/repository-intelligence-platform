@@ -47,10 +47,53 @@ const CHECKS = {
   checked_files: 2,
   changed_lines: 9,
   not_checked: {},
+  not_read: {},
+  keys_only_tests: 0,
+  import_rules_and_keys: [],
+  import_rules_only: [],
   generated: [],
   long_lines: [],
   long_lines_skipped: 0,
+  not_run: [],
+  not_followed: [],
   seconds: 0.1,
+};
+
+const IMPACT = {
+  items: [
+    {
+      path: "src/tools.py",
+      name: "count",
+      what: "was removed",
+      places: [
+        {
+          path: "src/caller.py",
+          path_hidden: false,
+          line: 1,
+          inside: "",
+          note: null,
+          is_import: true,
+          more_uses: 1,
+        },
+      ],
+      more: 0,
+      already_updated: 0,
+      through: null,
+      called_by: null,
+    },
+  ],
+  others: [],
+  other_places: 0,
+  tests: [],
+  not_followed: [],
+  partly_read: [],
+  missing: 0,
+  untracked: 0,
+  not_read: [],
+  not_compared: [],
+  not_looked_for: null,
+  changed_aliases: [],
+  may_be_incomplete: "This list may be incomplete: RIP cannot follow every call.",
 };
 
 const EXCERPT = {
@@ -173,6 +216,75 @@ describe("ReviewPage while it runs", () => {
 
     send("progress", { phase: "checking", number: 1, total: 2 });
     expect(screen.getByRole("status")).toHaveTextContent("Checking problem 1 of 2…");
+  });
+
+  it("names the checks that did not run, above the finding count", () => {
+    render(<ReviewPage />);
+    start();
+    send("checks", {
+      ...CHECKS,
+      findings: [],
+      not_run: [
+        { check: "weakened tests and errors", reason: "RuntimeError" },
+        { check: "file counts", reason: "ValueError" },
+      ],
+    });
+
+    const first = screen.getByText("Did not run: weakened tests and errors (RuntimeError)");
+    const count = screen.getByText(/^0 findings\. Checked/);
+    expect(screen.getByText("Did not run: file counts (ValueError)")).toBeInTheDocument();
+    expect(first.compareDocumentPosition(count) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
+  it("shows the impact between the checks and the opinion, and keeps it after the opinion closes the stream", () => {
+    render(<ReviewPage />);
+    start();
+    send("checks", CHECKS);
+    expect(screen.getByRole("status")).toHaveTextContent("Looking for what the change may have broken…");
+
+    send("impact", IMPACT);
+    expect(screen.getByRole("heading", { name: "Check these" })).toBeInTheDocument();
+    expect(screen.getByRole("status")).toHaveTextContent("Waiting for the model…");
+
+    send("opinion", OPINION);
+    expect(mocks.close).toHaveBeenCalled();
+    const headings = screen.getAllByRole("heading", { level: 2 }).map((heading) => heading.textContent);
+    expect(headings.slice(0, 2)).toEqual(["Pattern findings", "Check these"]);
+    expect(headings.length).toBeGreaterThan(2);
+
+    fireEvent.click(screen.getByRole("button", { name: "Open src/caller.py, line 1" }));
+    expect(useUiStore.getState().codePanel).toMatchObject({ path: "src/caller.py", line: 1 });
+  });
+
+  it("keeps the impact after an error ends the stream", () => {
+    render(<ReviewPage />);
+    start();
+    send("checks", CHECKS);
+    send("impact", IMPACT);
+    send("error", { status: 500, detail: "Ollama is not running." });
+
+    expect(screen.getByRole("alert")).toHaveTextContent("Ollama is not running.");
+    expect(screen.getByRole("button", { name: "Open src/caller.py, line 1" })).toBeInTheDocument();
+  });
+
+  it("goes on to the opinion when there is no impact list", () => {
+    render(<ReviewPage />);
+    start();
+    send("checks", CHECKS);
+    send("impact", { error: "the impact list did not work (ValueError)" });
+    send("opinion", OPINION);
+
+    expect(screen.getByText("The impact list did not work (ValueError).")).toBeInTheDocument();
+    expect(screen.getByText("debug-print")).toBeInTheDocument();
+    expect(screen.getByText(/Opinion of qwen3:8b/)).toBeInTheDocument();
+  });
+
+  it("says nothing about checks that did not run when all of them ran", () => {
+    render(<ReviewPage />);
+    start();
+    send("checks", CHECKS);
+
+    expect(screen.queryByText(/Did not run/)).toBeNull();
   });
 
   it("opens the code panel at a finding's place", () => {
@@ -553,6 +665,30 @@ describe("ReviewPage states", () => {
     expect(screen.queryByText(/^Opinion of/)).toBeNull();
   });
 
+  it("does not say nothing is staged when the files could not be counted", () => {
+    render(<ReviewPage />);
+    start();
+    send("checks", {
+      ...CHECKS,
+      findings: [],
+      checked_files: 0,
+      changed_lines: 0,
+      not_run: [{ check: "file counts", reason: "RuntimeError" }],
+    });
+    send("opinion", {
+      ...OPINION,
+      changes: [],
+      problems: [],
+      excerpts: {},
+      files: [],
+      left_out: [],
+      changed_in_working_copy: [],
+    });
+
+    expect(screen.queryByText("Nothing is staged")).toBeNull();
+    expect(screen.getByText(/^Nothing to review/)).toBeInTheDocument();
+  });
+
   it("says when staged files exist but none can be read by the model", () => {
     render(<ReviewPage />);
     start();
@@ -776,8 +912,63 @@ describe("ReviewPage states", () => {
     });
 
     expect(
-      screen.getByText("Not checked (line over 1,000 characters): bundle.js:1, src/a.py:9"),
+      screen.getByText("Checked for keys only (line over 1,000 characters): bundle.js:1, src/a.py:9"),
     ).toBeInTheDocument();
+  });
+
+  it("tells files checked for keys only from files nothing reads", () => {
+    render(<ReviewPage />);
+    start();
+    send("checks", {
+      ...CHECKS,
+      not_checked: { ".go": 1, ".md": 2, ".png": 1, ".svg": 2 },
+      not_read: { ".png": 1, ".svg": 1 },
+      generated: ["dist/app.js"],
+    });
+
+    for (const text of [
+      "Checked for keys only: 4 files (.go, .md, .svg) — no other rules for these files.",
+      "Not checked: 2 files (.png, .svg) — not text, or part of RIP's own check rules.",
+      "Checked for keys only (generated or minified): dist/app.js",
+    ]) {
+      expect(screen.getByText(text)).toBeInTheDocument();
+    }
+  });
+
+  it("does not say keys only about what the import rules judged", () => {
+    render(<ReviewPage />);
+    start();
+    send("checks", {
+      ...CHECKS,
+      generated: ["dist/app.js", "dist/other.js"],
+      long_lines: [
+        { path: "src/a.ts", line: 9 },
+        { path: "src/b.ts", line: 1 },
+      ],
+      long_lines_skipped: 2,
+      import_rules_and_keys: ["dist/app.js", "src/a.ts:9", "src/new.mts"],
+      import_rules_only: ["backend/app/review/x.py"],
+    });
+
+    for (const text of [
+      "Checked by the import rules, and otherwise for keys only: dist/app.js, src/a.ts:9, src/new.mts",
+      "Checked by the import rules only: backend/app/review/x.py",
+      "Checked for keys only (generated or minified): dist/other.js",
+      "Checked for keys only (line over 1,000 characters): src/b.ts:1",
+    ]) {
+      expect(screen.getByText(text)).toBeInTheDocument();
+    }
+  });
+
+  it("says what is checked in test files only when there are some", () => {
+    const text = "In test files, only quoted or assigned values are checked for keys.";
+    render(<ReviewPage />);
+    start();
+    send("checks", { ...CHECKS, not_checked: { ".txt": 1 } });
+    expect(screen.queryByText(text)).not.toBeInTheDocument();
+
+    send("checks", { ...CHECKS, not_checked: { ".txt": 1 }, keys_only_tests: 1 });
+    expect(screen.getByText(text)).toBeInTheDocument();
   });
 
   it("lists each finding with its rule id, place and message", () => {

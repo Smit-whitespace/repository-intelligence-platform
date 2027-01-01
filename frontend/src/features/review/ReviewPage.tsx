@@ -9,10 +9,12 @@ import { useUiStore } from "@/stores/uiStore";
 import type {
   ReviewChecks,
   ReviewFinding,
+  ReviewImpact,
   ReviewOpinion,
   ReviewProgress,
 } from "@/types/api";
 import { RangeButton } from "../chat/CitationMarks";
+import { Impact } from "./Impact";
 import { Opinion } from "./Opinion";
 
 type Stream = ReturnType<typeof createSseClient>;
@@ -20,6 +22,7 @@ type Stream = ReturnType<typeof createSseClient>;
 type Run = {
   status: "idle" | "running" | "done" | "stopped" | "failed";
   checks: ReviewChecks | null;
+  impact: ReviewImpact | null;
   progress: ReviewProgress | null;
   opinion: ReviewOpinion | null;
   error: string | null;
@@ -30,6 +33,7 @@ type Run = {
 const IDLE: Run = {
   status: "idle",
   checks: null,
+  impact: null,
   progress: null,
   opinion: null,
   error: null,
@@ -125,6 +129,8 @@ export function ReviewPage() {
 
           if (event === "checks") {
             update((run) => ({ ...run, checks: payload as unknown as ReviewChecks }));
+          } else if (event === "impact") {
+            update((run) => ({ ...run, impact: payload as unknown as ReviewImpact }));
           } else if (event === "progress") {
             update((run) => ({ ...run, progress: payload as unknown as ReviewProgress }));
           } else if (event === "opinion") {
@@ -220,9 +226,9 @@ export function ReviewPage() {
 
         {root && run.status === "idle" ? (
           <p className="max-w-[72ch] text-sm leading-relaxed text-muted-foreground">
-            The pattern checks run first. Then the configured model reads only the staged changes and
-            gives an opinion that can be wrong and takes about a minute on a laptop. Nothing is
-            blocked or changed.
+            The pattern checks run first. Then RIP looks for places the change may have broken. Last,
+            the configured model reads only the staged changes and gives an opinion that can be wrong
+            and takes about a minute on a laptop. Nothing is blocked or changed.
           </p>
         ) : null}
 
@@ -239,6 +245,8 @@ export function ReviewPage() {
         </p>
 
         {run.checks && root ? <Checks checks={run.checks} root={root} /> : null}
+
+        {run.impact && root ? <Impact impact={run.impact} root={root} /> : null}
 
         {run.error ? (
           <p
@@ -272,18 +280,48 @@ function progressText(run: Run): string {
       : `Checking problem ${progress.number} of ${progress.total}…`;
   }
 
-  return run.checks ? "Waiting for the model…" : "Running the pattern checks…";
+  if (!run.checks) {
+    return "Running the pattern checks…";
+  }
+
+  return run.impact ? "Waiting for the model…" : "Looking for what the change may have broken…";
 }
 
 export function Checks({ checks, root }: { checks: ReviewChecks; root: string }) {
   const openFile = useUiStore((state) => state.openFile);
-  const skipped = Object.values(checks.not_checked).reduce((sum, count) => sum + count, 0);
+  const keysOnly = Object.fromEntries(
+    Object.entries(checks.not_checked)
+      .map(([kind, count]): [string, number] => [kind, count - (checks.not_read[kind] ?? 0)])
+      .filter(([, count]) => count > 0),
+  );
+  const notRead = checks.not_read;
+  const judged = new Set(checks.import_rules_and_keys);
+  const longLines = checks.long_lines.map((item) => `${item.path}:${item.line}`);
+  const places: [string, string[]][] = [
+    ["Checked by the import rules, and otherwise for keys only", checks.import_rules_and_keys],
+    ["Checked by the import rules only", checks.import_rules_only],
+    [
+      "Checked for keys only (line over 1,000 characters)",
+      longLines.filter((place) => !judged.has(place)),
+    ],
+    [
+      "Checked for keys only (generated or minified)",
+      checks.generated.filter((path) => !judged.has(path)),
+    ],
+  ];
 
   return (
     <section aria-labelledby="review-findings" className="max-w-[72ch] space-y-2">
       <h2 id="review-findings" className="text-sm font-semibold text-foreground">
         Pattern findings
       </h2>
+      {checks.not_run.length ? (
+        <ul className="space-y-1 rounded-[var(--radius-sm)] border border-warning/40 bg-warning/10 px-4 py-3 text-sm text-warning">
+          {checks.not_run.map((item) => (
+            <li key={item.check}>{`Did not run: ${item.check} (${item.reason})`}</li>
+          ))}
+        </ul>
+      ) : null}
       <p className="text-xs text-muted-foreground">
         {`${formatCount(checks.findings.length, "finding")}. Checked ${formatCount(checks.checked_files, "file")}, ${formatCount(checks.changed_lines, "changed line")}.`}
       </p>
@@ -301,23 +339,36 @@ export function Checks({ checks, root }: { checks: ReviewChecks; root: string })
           ))}
         </ul>
       ) : null}
-      {skipped ? (
+      {Object.keys(keysOnly).length ? (
         <p className="text-xs text-muted-foreground">
-          {`Not checked: ${formatCount(skipped, "file")} (${Object.keys(checks.not_checked).sort().join(", ")}) — no rules for these languages.`}
+          {`Checked for keys only: ${filesByKind(keysOnly)} — no other rules for these files.`}
         </p>
       ) : null}
-      {checks.long_lines.length ? (
+      {Object.keys(notRead).length ? (
         <p className="text-xs text-muted-foreground">
-          {`Not checked (line over 1,000 characters): ${checks.long_lines.map((item) => `${item.path}:${item.line}`).join(", ")}`}
+          {`Not checked: ${filesByKind(notRead)} — not text, or part of RIP's own check rules.`}
         </p>
       ) : null}
-      {checks.generated.length ? (
+      {places.map(([what, found]) =>
+        found.length ? (
+          <p key={what} className="text-xs text-muted-foreground">
+            {`${what}: ${found.join(", ")}`}
+          </p>
+        ) : null,
+      )}
+      {checks.keys_only_tests ? (
         <p className="text-xs text-muted-foreground">
-          {`Not checked (generated or minified): ${checks.generated.join(", ")}`}
+          In test files, only quoted or assigned values are checked for keys.
         </p>
       ) : null}
     </section>
   );
+}
+
+function filesByKind(counts: Record<string, number>): string {
+  const total = Object.values(counts).reduce((sum, count) => sum + count, 0);
+
+  return `${formatCount(total, "file")} (${Object.keys(counts).sort().join(", ")})`;
 }
 
 /** The check about a secret file: the workspace never opens such a file. */

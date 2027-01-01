@@ -5,7 +5,7 @@ from pathlib import PurePosixPath
 
 from app.core.security.secret_files import is_secret_like_name
 from app.review.diff import DiffLine, FileDiff
-from app.review.git import StagedPath
+from app.review.git import StagedPath, is_secret_staged
 from app.review.models import Finding
 from app.review.paths import classify_path
 from app.review.values import (
@@ -19,22 +19,13 @@ from app.review.values import (
 )
 
 
-def _added_lines(file: FileDiff) -> Iterator[DiffLine]:
+def added_lines(file: FileDiff) -> Iterator[DiffLine]:
     if file.is_binary or file.is_submodule or file.is_deleted:
         return
     for hunk in file.hunks:
         for line in hunk.lines:
             if line.side == "added":
                 yield line
-
-
-def is_secret_staged(item: StagedPath) -> bool:
-    """True when the path, or the path a rename or copy came from, is secret-like."""
-
-    return is_secret_like_name(PurePosixPath(item.path).name) or (
-        item.old_path is not None
-        and is_secret_like_name(PurePosixPath(item.old_path).name)
-    )
 
 
 def check_secret_files(staged: list[StagedPath]) -> list[Finding]:
@@ -75,9 +66,9 @@ def check_example_values(files: list[FileDiff]) -> list[Finding]:
     findings: list[Finding] = []
     for file in files:
         kind = classify_path(file.path)
-        if not kind.is_example or kind.is_excluded:
+        if not kind.is_example:
             continue
-        for line in _added_lines(file):
+        for line in added_lines(file):
             message = _example_message(line.text)
             if message is not None:
                 findings.append(
@@ -111,9 +102,9 @@ def check_test_secrets(
     findings: list[Finding] = []
     for file in files:
         kind = classify_path(file.path)
-        if not kind.is_test or kind.is_excluded:
+        if not kind.is_test:
             continue
-        for line in _added_lines(file):
+        for line in added_lines(file):
             message = _test_message(line.text, example_values)
             if message is not None:
                 findings.append(

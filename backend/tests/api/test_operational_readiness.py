@@ -174,6 +174,7 @@ def test_application_factory_registers_routes_and_openapi() -> None:
         "/api/v1/workspace/tree",
         "/api/v1/workspace/search/text",
         "/api/v1/workspace/symbols",
+        "/api/v1/workspace/graph",
         "/api/v1/workspace/search/semantic",
         "/api/v1/workspace/index-status",
     }
@@ -215,7 +216,7 @@ def test_health_endpoint_is_ready_after_startup() -> None:
     assert response.json() == {
         "status": "healthy",
         "application": "Repository Intelligence Platform (RIP)",
-        "version": "1.5.0",
+        "version": "1.6.0",
     }
 
 

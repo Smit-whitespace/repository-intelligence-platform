@@ -34,6 +34,7 @@ from app.editing.validation import ValidationRunner
 from app.editing.snapshot_store import (
     SnapshotStore,
 )
+from app.graph.service import CodeGraphService
 from app.indexing.freshness import IndexFreshness
 from app.indexing.indexer import (
     RepositoryIndexer,
@@ -354,6 +355,16 @@ def get_workspace_opener() -> WorkspaceOpener:
         )
 
     return open_workspace
+
+
+@lru_cache(maxsize=1)
+def get_code_graph() -> CodeGraphService:
+    """Return the service that keeps the graphs of the open projects.
+
+    It does not depend on any model, so a model change leaves it alone.
+    """
+
+    return CodeGraphService()
 
 
 @lru_cache(maxsize=1)

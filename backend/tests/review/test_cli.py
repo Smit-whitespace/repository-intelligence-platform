@@ -709,3 +709,114 @@ def test_json_output_ends_with_one_new_line(
 
     out = capfd.readouterr().out
     assert out.endswith("}\n") and not out.endswith("\n\n")
+
+
+# --- a staged secret file blocks even when the report cannot be shown ---------------
+
+
+class _BrokenOutput:
+    """A standard stream whose every write fails, like a closed pipe."""
+
+    encoding = "utf-8"
+
+    @property
+    def buffer(self) -> "_BrokenOutput":
+        return self
+
+    def write(self, data: object) -> int:
+        raise OSError("broken-text-that-must-not-print")
+
+    def flush(self) -> None:
+        raise OSError("broken-text-that-must-not-print")
+
+
+def _explode(*args: object, **kwargs: object) -> str:
+    raise RuntimeError("boom")
+
+
+@pytest.mark.parametrize("extra", [[], ["--json"], ["--block"]])
+def test_secret_file_blocks_when_rendering_crashes(
+    repo: Path, stage, monkeypatch, capsys, extra: list[str]  # type: ignore[no-untyped-def]
+) -> None:
+    stage({".env": "A=1\n", "sub/k\u202e.pem": "A=1\n"})
+    monkeypatch.chdir(repo)
+    monkeypatch.setattr("app.review.report.render_text", _explode)
+    monkeypatch.setattr("app.review.report.render_json", _explode)
+
+    assert main(["review", "--staged", *extra]) == 1
+
+    err = capsys.readouterr().err
+    assert "RIP-S3  .env\n" in err
+    assert "RIP-S3  sub/k\\u{202e}.pem\n" in err
+    assert "boom" not in err and "did not run" not in err
+
+
+def test_secret_file_blocks_when_writing_fails(
+    repo: Path, stage, monkeypatch, capsys  # type: ignore[no-untyped-def]
+) -> None:
+    stage({".env": "A=1\n"})
+    monkeypatch.chdir(repo)
+    monkeypatch.setattr(sys, "stdout", _BrokenOutput())
+
+    assert main(["review", "--staged"]) == 1
+
+    err = capsys.readouterr().err
+    assert "RIP-S3  .env\n" in err
+    assert "must-not-print" not in err
+
+
+def test_secret_file_blocks_when_stderr_fails_too(
+    repo: Path, stage, monkeypatch  # type: ignore[no-untyped-def]
+) -> None:
+    stage({".env": "A=1\n"})
+    monkeypatch.chdir(repo)
+    monkeypatch.setattr(sys, "stdout", _BrokenOutput())
+    monkeypatch.setattr(sys, "stderr", _BrokenOutput())
+
+    assert main(["review", "--staged"]) == 1
+
+
+def test_secret_file_blocks_when_the_opinion_cannot_be_written(
+    staged_edit: Path, stage, fake_model, monkeypatch, capfd  # type: ignore[no-untyped-def]
+) -> None:
+    stage({".env": "A=1\n"})
+    fake_model([ONE_PROBLEM], ["VERDICT: CONFIRMED"])
+    monkeypatch.setattr("app.cli._ask_model", _explode)
+
+    assert _ask() == 1
+    assert "RIP-S3  .env\n" in capfd.readouterr().err
+
+
+def test_a_report_that_cannot_be_shown_is_an_error_when_nothing_blocks(
+    repo: Path, stage, monkeypatch, capsys  # type: ignore[no-untyped-def]
+) -> None:
+    stage({"a.py": "x = 1\n"})
+    monkeypatch.chdir(repo)
+    monkeypatch.setattr("app.review.report.render_text", _explode)
+
+    assert main(["review", "--staged"]) == 2
+    assert "did not run (RuntimeError)" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("streams", [("stdout",), ("stdout", "stderr")])
+def test_secret_file_blocks_when_the_reader_of_the_output_is_gone(
+    repo: Path, stage, streams: tuple[str, ...]  # type: ignore[no-untyped-def]
+) -> None:
+    # A real process: Python itself exits with 120 if its last flush fails,
+    # which the hook would read as "RIP did not run".
+    stage({".env": "A=1\n"})
+    read_end, write_end = os.pipe()
+    os.close(read_end)
+    try:
+        process = subprocess.run(
+            [sys.executable, "-m", "app.cli", "review", "--staged"],
+            cwd=repo,
+            env={**os.environ, "PYTHONPATH": str(BACKEND)},
+            stdout=write_end,
+            stderr=write_end if "stderr" in streams else subprocess.PIPE,
+            check=False,
+        )
+    finally:
+        os.close(write_end)
+
+    assert process.returncode == 1

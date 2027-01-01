@@ -12,7 +12,9 @@ time cap, and every result says when it was cut short.
 """
 
 import io
+import logging
 import os
+import re
 import stat
 import time
 from collections.abc import Callable, Iterator
@@ -58,6 +60,30 @@ from app.workspace.symbols import (
     PYTHON_SUFFIXES,
     PythonSymbolExtractor,
 )
+
+logger = logging.getLogger(__name__)
+
+_SOURCE_SUFFIXES = frozenset(
+    {
+        ".py",
+        ".ts",
+        ".tsx",
+        ".js",
+        ".jsx",
+        ".mjs",
+        ".cjs",
+        ".mts",
+        ".cts",
+    },
+)
+"""Files the code graph finds definitions and uses in."""
+
+_ALIAS_FILES = re.compile(
+    r"package\.json|(.+\.)?[tj]sconfig(\..+)?\.json",
+    re.IGNORECASE,
+)
+"""Names of files that say where an import such as ``@/lib`` leads."""
+
 
 def _is_secret_like(
     path: Path,
@@ -251,7 +277,67 @@ class RepositoryWorkspace:
 
         return self._root
 
+    @property
+    def key(
+        self,
+    ) -> str:
+        """The same text for the same project, however it was opened."""
+
+        return str(
+            self._root,
+        )
+
+    def texts(
+        self,
+    ) -> Iterator[tuple[str, str | None]]:
+        """Yield (relative_path, text) of every source file.
+
+        For the code graph, with the configuration files that its import
+        aliases are read from. The files are those every other tool may
+        read: no ignored or secret-like ones. The text is None for a
+        file that is too large, not text or can't be opened. A last
+        ``("", None)`` says that the project has more files than can be
+        walked.
+        """
+
+        try:
+            for _, relative_path, text in self._iter_files(
+                suffixes=_SOURCE_SUFFIXES,
+                names=_ALIAS_FILES,
+            ):
+                yield relative_path, text
+
+        except _WalkLimitReached:
+            logger.warning(
+                "The code graph covers the first %d entries of a project only.",
+                self.MAX_WALK_ENTRIES,
+            )
+
+            yield "", None
+
     # --- Tools -----------------------------------------------------------
+
+    def file_path(
+        self,
+        path: str,
+    ) -> str:
+        """Return a file's path as ``texts`` gives it, without reading it.
+
+        Refuses what ``read_file`` refuses for its path: one outside the
+        repository, a protected or secret-like file, and no file at all.
+        """
+
+        target = self._file(
+            path,
+        )
+
+        self._refuse_secret(
+            target,
+        )
+
+        return self._relative(
+            target,
+        )
 
     def read_file(
         self,
@@ -275,14 +361,9 @@ class RepositoryWorkspace:
                 "end_line must not be less than start_line.",
             )
 
-        target = self._resolve(
+        target = self._file(
             path,
         )
-
-        if not target.is_file():
-            raise WorkspaceFileNotFoundError(
-                f"File not found: {path}",
-            )
 
         lines = _split_lines(
             self._read_text(
@@ -802,6 +883,23 @@ class RepositoryWorkspace:
 
         return candidate
 
+    def _file(
+        self,
+        path: str,
+    ) -> Path:
+        """Resolve a path that must be a file."""
+
+        target = self._resolve(
+            path,
+        )
+
+        if not target.is_file():
+            raise WorkspaceFileNotFoundError(
+                f"File not found: {path}",
+            )
+
+        return target
+
     def _relative_path(
         self,
         absolute_path: Path,
@@ -831,18 +929,26 @@ class RepositoryWorkspace:
 
         return relative.as_posix()
 
-    def _read_text(
-        self,
+    @staticmethod
+    def _refuse_secret(
         target: Path,
-    ) -> str:
-        """Read a resolved file as text, enforcing the read policy."""
-
+    ) -> None:
         if _is_secret_like(
             target,
         ):
             raise WorkspacePathError(
                 "File looks like it holds secrets; workspace tools do not read it.",
             )
+
+    def _read_text(
+        self,
+        target: Path,
+    ) -> str:
+        """Read a resolved file as text, enforcing the read policy."""
+
+        self._refuse_secret(
+            target,
+        )
 
         size = target.stat().st_size
 
@@ -1026,19 +1132,43 @@ class RepositoryWorkspace:
     ) -> Iterator[tuple[Path, str, str]]:
         """Yield (resolved_path, relative_path, text) for searchable files.
 
-        Skips secret-like, oversized, binary and non-UTF-8 files. Every
-        check runs on the resolved target, so a symlink named
-        ``notes.txt`` that points at ``.env`` is skipped too.
+        Skips secret-like, oversized, binary and non-UTF-8 files.
+        """
+
+        for resolved, relative_path, text in self._iter_files(
+            path_glob=path_glob,
+            suffixes=suffixes,
+        ):
+            if text is not None:
+                yield resolved, relative_path, text
+
+    def _iter_files(
+        self,
+        path_glob: str | None = None,
+        suffixes: frozenset[str] | None = None,
+        names: re.Pattern[str] | None = None,
+    ) -> Iterator[tuple[Path, str, str | None]]:
+        """The same with None for the text of a file that has none.
+
+        ``names`` are files to add to those with one of the ``suffixes``.
+
+        Secret-like files are not even named. Every check runs on the
+        resolved target, so a symlink named ``notes.txt`` that points at
+        ``.env`` is skipped too.
         """
 
         for entry in self._iter_entries(
             directory=self._root,
             max_depth=None,
         ):
-            if entry.is_directory or entry.size > self.MAX_FILE_BYTES:
+            if entry.is_directory:
                 continue
 
-            if suffixes is not None and entry.resolved.suffix.casefold() not in suffixes:
+            if (
+                suffixes is not None
+                and entry.resolved.suffix.casefold() not in suffixes
+                and not (names and names.fullmatch(entry.resolved.name))
+            ):
                 continue
 
             relative_path = self._relative(
@@ -1058,13 +1188,16 @@ class RepositoryWorkspace:
             ):
                 continue
 
-            try:
-                text = _decode(
-                    entry.resolved.read_bytes(),
-                )
+            text = None
 
-            except (OSError, NotATextFileError):
-                continue
+            if entry.size <= self.MAX_FILE_BYTES:
+                try:
+                    text = _decode(
+                        entry.resolved.read_bytes(),
+                    )
+
+                except (OSError, NotATextFileError):
+                    pass
 
             yield entry.resolved, relative_path, text
 

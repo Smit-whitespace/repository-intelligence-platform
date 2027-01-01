@@ -22,12 +22,17 @@ CHECK_IDS = (
     "RIP-S1",
     "RIP-S2",
     "RIP-S3",
+    "RIP-S4",
+    "RIP-B1",
+    "RIP-B2",
+    "RIP-B3",
     "RIP-T1",
     "RIP-T2",
     "RIP-T3",
     "RIP-T4",
     "RIP-E1",
     "RIP-E2",
+    "RIP-G1",
 )
 REPO_ROOT = Path(__file__).resolve().parents[3]
 
@@ -41,6 +46,19 @@ def test_every_check_has_planted_and_clean_case() -> None:
             and case.resembles == check_id
             for case in PLANTED
         ), check_id
+
+
+def test_import_rules_have_cases_in_both_languages() -> None:
+    names = {case.name for case in PLANTED}
+    for number in (1, 2, 3):
+        for language in ("python", "typescript"):
+            assert {f"b{number}-{language}", f"b{number}-{language}-clean"} <= names
+
+
+def test_removed_names_have_cases_in_both_languages() -> None:
+    names = {case.name for case in PLANTED}
+    for language in ("python", "typescript"):
+        assert {f"g1-{language}", f"g1-{language}-moved", f"g1-{language}-clean"} <= names
 
 
 def test_required_named_cases_exist() -> None:
@@ -215,3 +233,15 @@ def test_unlabelled_findings_are_detected() -> None:
 
     assert missing == [("aaa", "k2"), ("bbb", "k1")]
     assert unlabelled(result, {"aaa": {"k1": "real", "k2": "false"}, "bbb": {"k1": "real"}}) == []
+
+
+def test_a_crashed_check_stops_the_measurement(monkeypatch: pytest.MonkeyPatch) -> None:
+    from app.review import engine
+
+    def explode(*args: object, **kwargs: object) -> None:
+        raise ValueError("boom")
+
+    monkeypatch.setattr(engine, "check_weakening", explode)
+
+    with pytest.raises(RuntimeError, match=r"weakened tests and errors \(ValueError\)"):
+        run_planted(PLANTED[:1])

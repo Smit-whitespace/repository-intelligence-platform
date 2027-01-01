@@ -69,7 +69,6 @@ def check_weakening(
         kind = classify_path(file.path)
         if (
             not kind.is_code
-            or kind.is_excluded
             or file.is_binary
             or file.is_submodule
             or is_generated_path(file.path)

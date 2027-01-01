@@ -544,16 +544,31 @@ for (const theme of THEMES) {
           editor.setPosition({ lineNumber, column: 10 });
           editor.focus();
         }, line);
-        await page.waitForTimeout(300);
-        const caret = await page.evaluate(() => {
-          const rect = document.querySelector(".monaco-editor .cursors-layer .cursor")?.getBoundingClientRect();
-          return rect ? { x: rect.left, y: rect.top + 3, width: Math.max(1, rect.width), height: rect.height - 6 } : null;
-        });
-        expect(caret, `line ${line} has a caret`).not.toBeNull();
-        const drawn = await pixelsNear(page, caret!, accent);
+        // The editor takes the focus and draws the caret a few frames later; on a busy
+        // machine the one of the line before is still there, so its line is checked too.
+        const caretOnLine = () =>
+          page.evaluate((lineNumber) => {
+            const editor = (
+              window as unknown as { __rendered: { editor: { getEditors(): PageEditor[] } } }
+            ).__rendered.editor.getEditors()[0];
+            const rect = document.querySelector(".monaco-editor .cursors-layer .cursor")?.getBoundingClientRect();
+            const node = editor.getDomNode();
+            const place = editor.getScrolledVisiblePosition({ lineNumber, column: 10 });
+            if (!rect || !node || !place) return null;
+            const top = node.getBoundingClientRect().top + place.top;
+            if (Math.abs(rect.top - top) > 3) return null;
+            return { x: rect.left, y: rect.top + 3, width: Math.max(1, rect.width), height: rect.height - 6 };
+          }, line);
+        await expect.poll(caretOnLine, { message: `line ${line} has a caret` }).not.toBeNull();
+        const caret = (await caretOnLine()) as Box;
+        let drawn = 0;
+        await expect
+          .poll(async () => (drawn = await pixelsNear(page, caret, accent)), {
+            message: `line ${line}: the caret is drawn in the accent`,
+          })
+          .toBeGreaterThan(0);
         info.annotations.push({ type: "measured", description: `line ${line}: caret pixels in the accent ${drawn}` });
         console.log(`MEASURED ${theme} | caret on line ${line}: ${drawn} accent pixels`);
-        expect(drawn, `line ${line}: the caret is drawn in the accent`).toBeGreaterThan(0);
       }
     });
 
@@ -628,6 +643,21 @@ for (const theme of THEMES) {
   });
 }
 
+/** The text of an element against the colour it is drawn on. */
+async function textRatio(page: Page, info: TestInfo, what: string, text: string | RegExp, exact = false) {
+  const element = page.getByText(text, { exact }).first();
+  await element.scrollIntoViewIfNeeded();
+  const box = await element.boundingBox();
+  expect(box, `${what} is drawn`).not.toBeNull();
+  const letters = await element.evaluate((node): Rgb => {
+    const [red, green, blue] = getComputedStyle(node).color.match(/[\d.]+/g)?.map(Number) ?? [];
+    return [Math.round(red), Math.round(green), Math.round(blue)];
+  });
+  const background = await modalColour(page, box as Box);
+  const ratio = measured(info, `${what}: text on its background`, contrast(letters, background));
+  expect.soft(ratio, `${what}: text on its background`).toBeGreaterThanOrEqual(TEXT);
+}
+
 /**
  * The Review page's parts (`?view=review` of the same page), drawn with the
  * real components: text must read on what it sits on, a marker must not rest
@@ -642,25 +672,19 @@ for (const theme of THEMES) {
       await page.mouse.move(890, 790);
     });
 
-    /** The text of an element against the colour it is drawn on. */
-    async function textRatio(page: Page, info: TestInfo, what: string, text: string | RegExp, exact = false) {
-      const element = page.getByText(text, { exact }).first();
-      await element.scrollIntoViewIfNeeded();
-      const box = await element.boundingBox();
-      expect(box, `${what} is drawn`).not.toBeNull();
-      const letters = await element.evaluate((node): Rgb => {
-        const [red, green, blue] = getComputedStyle(node).color.match(/[\d.]+/g)?.map(Number) ?? [];
-        return [Math.round(red), Math.round(green), Math.round(blue)];
-      });
-      const background = await modalColour(page, box as Box);
-      const ratio = measured(info, `${what}: text on its background`, contrast(letters, background));
-      expect.soft(ratio, `${what}: text on its background`).toBeGreaterThanOrEqual(TEXT);
-    }
-
     test("a pattern finding reads: rule id, place and message", async ({ page }, info) => {
       await textRatio(page, info, "rule id", "debug-print", true);
       await textRatio(page, info, "finding message", "A print call is left in.");
       await textRatio(page, info, "finding place", "src/app.py:12", true);
+    });
+
+    test("an impact place reads, and is a button", async ({ page }, info) => {
+      await textRatio(page, info, "changed definition", "count_tokens", true);
+      await textRatio(page, info, "impact place", "src/service.py:19", true);
+      await textRatio(page, info, "impact note", "imports it; 1 more use in this file", true);
+      await textRatio(page, info, "incomplete list", /This list may be incomplete/);
+      await textRatio(page, info, "no impact list", /^The impact list did not work/);
+      await expect(page.getByRole("button", { name: "Open src/service.py, line 19" })).toBeVisible();
     });
 
     test("a cited line reads, and its place is a button", async ({ page }, info) => {
@@ -742,6 +766,118 @@ for (const theme of THEMES) {
       expect(measure.width).toBe(800);
       expect(measure.scroll, "the column does not scroll sideways").toBeLessThanOrEqual(measure.width);
       expect(measure.page, "the page does not scroll sideways").toBeLessThanOrEqual(measure.viewport);
+    });
+  });
+}
+
+/**
+ * The code panel's Graph tab (`?view=graph&state=`) at the panel's least
+ * width: every state reads, and nothing pushes the panel sideways.
+ */
+const GRAPH_STATES: Record<string, string[]> = {
+  lists: [
+    "Used by 34 places (may be incomplete)",
+    "api/routes/chat.py",
+    "165",
+    "Tests: 2 files (not counted above)",
+    "Uses 3 project files",
+    "citations/checker.py",
+    "20",
+    "CitationChecker",
+    "only imports it",
+    "only imported",
+    "This list may be incomplete: RIP cannot follow every call.",
+  ],
+  incomplete: [
+    "Reading the project: 120 files to go.",
+    "RIP could not read all of this file, so uses may be missing from both lists.",
+    "Used by at least 34 places (may be incomplete)",
+    "There is more than is listed: at most 200 places each way, and 1,000 names.",
+    "Not read or not followed: 2",
+  ],
+  "not-all-read": [
+    "RIP did not read all files of this project, so uses in the other files are missing here.",
+  ],
+  outdated: [
+    "RIP has not finished reading the files again. This may be from before your last edit.",
+    "Look again",
+  ],
+  "no-use": ["No use found. That does not mean there is none."],
+  framework: ["Called by the framework (@router.post)."],
+  "not-covered": ["This language is not covered"],
+  loading: ["Loading graph"],
+  error: ["The project folder was not found.", "Try again"],
+};
+
+for (const theme of THEMES) {
+  test.describe(`graph tab, ${theme}`, () => {
+    const open = async (page: Page, state: string) => {
+      await page.goto(`/rendered.html?theme=${theme}&view=graph&state=${state}`);
+      await page.waitForSelector("#panel .monaco-editor .view-line");
+      await page.evaluate(() => document.fonts.ready);
+    };
+
+    /** Scrolls the code if given a position, and tells where it is. */
+    const scrollCode = (page: Page, top?: number) =>
+      page.evaluate((to) => {
+        const view = (
+          window as unknown as { __rendered: { editor: { getEditors(): PageEditor[] } } }
+        ).__rendered.editor.getEditors()[0];
+        if (to !== undefined) view.setScrollTop(to);
+        return view.getScrollTop();
+      }, top);
+
+    for (const [state, texts] of Object.entries(GRAPH_STATES)) {
+      test(`${state}: reads, and fits in 360 px`, async ({ page }, info) => {
+        await open(page, state);
+        await page.getByRole("tab", { name: "Graph" }).click();
+        await page.mouse.move(890, 790);
+        for (const text of texts) await textRatio(page, info, text, text, true);
+
+        for (const fold of await page.locator("#panel summary").all()) await fold.click();
+        const widths = await page.evaluate(() => {
+          const panel = document.getElementById("panel") as HTMLElement;
+          const view = document.querySelector("#code-panel-view-graph > div") as HTMLElement;
+          return [panel, view].map((node) => [node.clientWidth, node.scrollWidth]);
+        });
+        expect(widths[0][0]).toBe(360);
+        for (const [width, scroll] of widths) expect(scroll).toBeLessThanOrEqual(width);
+        // To look at; nothing compares it.
+        await page.locator("#panel").screenshot({ path: info.outputPath(`${state}.png`) });
+      });
+    }
+
+    test("nothing of the code shows through the graph", async ({ page }) => {
+      await open(page, "no-use");
+      await page.getByRole("tab", { name: "Graph" }).click();
+      await expect(page.getByText("No use found. That does not mean there is none.")).toBeVisible();
+      const view = (await page.locator("#code-panel-view-graph").boundingBox()) as Box;
+      const surface = hex(await modalColour(page, view));
+
+      // Scrolled, Monaco shows its scrollbar for a moment, also inside an invisible parent.
+      await scrollCode(page, 1234);
+      await expect(page.locator("#panel .scrollbar.vertical")).toHaveClass(/(^| )visible( |$)/);
+      const edge = { ...view, x: view.x + view.width - 10, width: 8 };
+      const colours = (await colourCounts(page, edge)).map(([colour]) => hex(colour));
+      expect(colours).toEqual([surface]);
+    });
+
+    test("the code keeps its place behind the graph, and is out of reach there", async ({ page }) => {
+      await open(page, "lists");
+      const before = await scrollCode(page, 1234);
+      expect(before).toBe(1234);
+
+      await page.getByRole("tab", { name: "Code" }).focus();
+      await page.keyboard.press("ArrowRight");
+      await expect(page.getByRole("tab", { name: "Graph" })).toBeFocused();
+      await expect(page.getByLabel("Show")).toBeVisible();
+      await expect(page.locator("#panel .monaco-editor .view-line").first()).toBeHidden();
+      await page.keyboard.press("Tab");
+      await expect(page.getByLabel("Show")).toBeFocused();
+
+      await page.getByRole("tab", { name: "Code" }).click();
+      await expect(page.locator("#panel .monaco-editor .view-line").first()).toBeVisible();
+      expect(await scrollCode(page)).toBe(before);
     });
   });
 }

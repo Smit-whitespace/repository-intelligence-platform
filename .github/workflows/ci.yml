@@ -39,6 +39,9 @@ jobs:
         working-directory: backend
         run: uv run python -m mypy app eval
 
+      - name: Import rules
+        run: uv run rip boundaries
+
       - name: Pytest
         working-directory: backend
         run: uv run python -m pytest -q

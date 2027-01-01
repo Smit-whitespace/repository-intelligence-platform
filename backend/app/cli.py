@@ -5,11 +5,13 @@ never loads the index, models or web server.
 
 The review code is imported inside ``main``: an import failure in a broken
 install is then caught like any other error and reported as exit code 2,
-which the pre-commit hook treats as "RIP did not run" and lets the commit
-through. Exit code 1 always means a real finding blocks.
+which the pre-commit hook treats as "RIP did not finish" and lets the commit
+through. Exit code 1 always means a real finding blocks, and it is kept when
+the report cannot be shown.
 """
 
 import argparse
+import gc
 import io
 import os
 import sys
@@ -20,6 +22,7 @@ if TYPE_CHECKING:
     from collections.abc import Generator
 
     from app.review.opinion.model_choice import ReviewModel
+    from app.review.report import ReviewReport
 
 __all__ = ["ACCEPT_REVIEWED_ENV", "main"]
 
@@ -57,6 +60,13 @@ def _parser() -> argparse.ArgumentParser:
     )
     review.add_argument("--json", action="store_true", help="print the report as JSON")
     review.add_argument(
+        "--impact",
+        nargs="?",
+        const=True,
+        choices=["all"],
+        help="with --staged, also list the places the change may have broken; =all lists everything",
+    )
+    review.add_argument(
         "--ask-model",
         action="store_true",
         help="with --staged, also ask the configured model for its opinion (can be wrong)",
@@ -74,12 +84,31 @@ def _parser() -> argparse.ArgumentParser:
     review.add_argument(
         "--uninstall-hook", action="store_true", help="remove the hook RIP installed"
     )
+
+    _add_boundaries(commands)
     return parser
+
+
+def _add_boundaries(commands: "argparse._SubParsersAction[argparse.ArgumentParser]") -> None:
+    from app.review.help_text import BOUNDARIES_EPILOG
+
+    boundaries = commands.add_parser(
+        "boundaries",
+        help="check every tracked file against the import rules in rip-rules.toml",
+        description="Check every tracked file against the import rules in rip-rules.toml.",
+        epilog=BOUNDARIES_EPILOG,
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+    )
+    boundaries.add_argument(
+        "--init",
+        action="store_true",
+        help="write a rip-rules.toml with one example, switched off",
+    )
 
 
 def _write(text: str) -> None:
     sys.stdout.flush()
-    sys.stdout.buffer.write(text.encode("utf-8"))
+    sys.stdout.buffer.write(text.encode("utf-8", errors="replace"))
     sys.stdout.buffer.flush()
 
 
@@ -147,7 +176,6 @@ def _run(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
     from app.review.engine import review_staged
     from app.review.git import hooks_dir, repo_root
     from app.review.hook import install_hook, uninstall_hook
-    from app.review.report import render_json, render_text
 
     if args.all and not args.ask_model:
         parser.error("--all only works with --ask-model")
@@ -155,6 +183,11 @@ def _run(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
         parser.error("--ask-model cannot be combined with --install-hook or --uninstall-hook")
     if args.ask_model and not args.staged:
         parser.error("--ask-model needs --staged")
+
+    if args.impact and (args.install_hook or args.uninstall_hook):
+        parser.error("--impact cannot be combined with --install-hook or --uninstall-hook")
+    if args.impact and not args.staged:
+        parser.error("--impact needs --staged")
 
     if args.install_hook:
         repo = repo_root(Path.cwd())
@@ -184,24 +217,147 @@ def _run(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
         args.accept_reviewed or os.environ.get(ACCEPT_REVIEWED_ENV) == "1"
     )
     report = review_staged(Path.cwd(), block=args.block, accept_reviewed=accept_reviewed)
+    try:
+        return _show(args, report)
+    except Exception as error:
+        if report.exit_code != 1:
+            raise
+        _say_what_blocks(report, error)
+        return 1
+
+
+def _boundaries(args: argparse.Namespace) -> int:
+    from app.review.import_rules import (
+        RULES_FILE,
+        check_everything,
+        create_rules_file,
+        render_boundaries,
+    )
+
+    if args.init:
+        if not create_rules_file(Path.cwd()):
+            _write(f"{RULES_FILE} already exists; nothing was changed.\n")
+            return 2
+        _write(
+            f"Created {RULES_FILE} with one example, switched off. "
+            'Write a rule of your own in it, then run "rip boundaries".\n'
+        )
+        return 0
+
+    report = check_everything(Path.cwd())
+    _write(render_boundaries(report))
+    return report.exit_code
+
+
+def _say_what_blocks(report: "ReviewReport", error: Exception) -> None:
+    """The report could not be shown, but the commit is blocked all the same:
+    name the staged secret files on stderr, if that still works."""
+
+    try:
+        from app.review.report import terminal_text
+
+        lines = [f"rip: the report could not be shown ({type(error).__name__})."]
+        lines += [
+            f"RIP-S3  {terminal_text(item.finding.path)}"
+            for item in report.findings
+            if item.finding.check_id == "RIP-S3"
+        ]
+        lines.append("The commit is blocked.")
+        sys.stderr.write("\n".join(lines) + "\n")
+        sys.stderr.flush()
+    except Exception:  # nothing more can be said; the exit code still blocks
+        pass
+    _drop_broken_streams()
+
+
+def _drop_broken_streams() -> None:
+    """Replace a standard stream that cannot be written to.
+
+    Python flushes both when it ends, and exits with 120 instead of our code if
+    that fails; the hook would then let the commit through.
+    """
+
+    try:
+        sys.stdout.flush()
+    except Exception:
+        sys.stdout = io.StringIO()
+    try:
+        sys.stderr.flush()
+    except Exception:
+        sys.stderr = io.StringIO()
+
+
+def _find_impact(
+    report: "ReviewReport", *, show_all: bool
+) -> tuple[dict[str, object] | None, str | None, str]:
+    """What the staged change may have broken, in the form of ``_ask_model``.
+
+    The code for it is loaded only here, and never with a secret file staged.
+    """
+
+    from app.review.report import impact_failed, impact_skipped
+
+    if reason := impact_skipped(report):
+        return None, reason, f"Impact: {reason}.\n"
+    try:
+        from app.review.impact import impact_data, render_impact, staged_impact
+
+        # The files read stay in memory to the end, so looking for garbage among
+        # them is a tenth of the time for nothing.
+        gc.disable()
+        impact = staged_impact(Path.cwd())
+        return impact_data(impact), None, render_impact(impact, show_all=show_all)
+    except Exception as error:
+        return None, impact_failed(error), ""
+    finally:
+        gc.enable()
+
+
+def _show_impact(report: "ReviewReport", *, show_all: bool) -> None:
+    """Print the list below the report. Nothing here changes the exit code."""
+
+    try:
+        _, error, text = _find_impact(report, show_all=show_all)
+        if text:
+            _write("\n" + text)
+        else:
+            sys.stderr.write(f"rip: {error}\n")
+            sys.stderr.flush()
+    except Exception:  # the output cannot be written to any more
+        _drop_broken_streams()
+
+
+def _show(args: argparse.Namespace, report: "ReviewReport") -> int:
+    """Print the report, and what else was asked for; returns the exit code."""
+
+    from app.review.report import render_json, render_text, safe_text, terminal_text
+
+    extra: dict[str, object] = {}
+    show_all = args.impact == "all"
+    if not args.json:
+        _write(render_text(report))  # the pattern report comes first, before all that takes time
+    try:
+        if args.impact and args.json:
+            extra["impact"], extra["impact_error"], _ = _find_impact(report, show_all=show_all)
+        elif args.impact:
+            _show_impact(report, show_all=show_all)
+    except KeyboardInterrupt:
+        sys.stderr.write("Stopped.\n")
+        return 130
+
     if not args.ask_model:
-        _write(render_json(report) if args.json else render_text(report))
+        if args.json:
+            _write(render_json(report, extra))
         return report.exit_code
 
-    from app.review.report import safe_text, terminal_text
-
-    if not args.json:
-        _write(render_text(report))  # the pattern report comes first, before the model is asked
     try:
         opinion, error, text = _ask_model(Path.cwd(), show_all=args.all)
     except KeyboardInterrupt:
         sys.stderr.write("Stopped.\n")
         return 130
     if args.json:
-        extra: dict[str, object] = {
-            "opinion": opinion,
-            "opinion_error": safe_text(error) if error is not None else None,
-        }
+        extra["opinion"] = opinion
+        extra["opinion_error"] = safe_text(error) if error is not None else None
         _write(render_json(report, extra))
     elif error is not None:
         sys.stderr.write(f"rip: {terminal_text(error)}\n")
@@ -221,7 +377,7 @@ def main(argv: list[str] | None = None) -> int:
     try:
         parser = _parser()
         args = parser.parse_args(argv)
-        return _run(args, parser)
+        return _boundaries(args) if args.command == "boundaries" else _run(args, parser)
     except Exception as error:  # a broken install or a bug must not look like a finding
         _error(error)
         return 2
@@ -233,7 +389,7 @@ def _error(error: Exception) -> None:
     exception is named by type only, since its text could quote content."""
 
     message = _git_error_message(error) or (
-        f"the review did not run ({type(error).__name__}). "
+        f"the check did not run ({type(error).__name__}). "
         "Reinstall RIP, or report the problem if it persists."
     )
     sys.stderr.write(f"rip: {message}\n")

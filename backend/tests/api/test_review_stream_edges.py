@@ -58,6 +58,7 @@ def test_a_client_that_disconnects_through_asgi_gets_no_further_request(
 
     monkeypatch.setattr(review_route, "review_staged", lambda *a, **k: SimpleNamespace(findings=()))
     monkeypatch.setattr(review_route, "render_json", lambda report: "{}")
+    monkeypatch.setattr(review_route, "impact_or_error", lambda *a: ({}, None))
     monkeypatch.setattr(review_route, "read_staged_change", lambda top: _Change())
     monkeypatch.setattr(review_route, "review_change", fake_review)
 

@@ -156,7 +156,7 @@ Retrieval is separated from indexing to prevent circular dependencies and to all
 
 ## Measuring Search Quality
 
-`backend/eval/benchmarks.py` holds 34 questions about this repository, each with the files a good answer needs. Run them against a real index:
+`backend/eval/benchmarks.py` holds 44 questions about this repository, each with the files a good answer needs (34 before Sprint 20, which added the first 10 about the frontend; the results below are from the 34). Run them against a real index:
 
 ```powershell
 cd backend

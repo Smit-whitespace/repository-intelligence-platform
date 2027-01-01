@@ -4,6 +4,7 @@ import type {
   EffectiveModelsResponse,
   EvalRunsResponse,
   FileContent,
+  FileGraph,
   FreshnessResult,
   HealthResponse,
   McpConnection,
@@ -113,6 +114,14 @@ export const api = {
         path,
         start_line: String(startLine),
         end_line: String(endLine),
+      }),
+    ),
+  fileGraph: (rootDirectory: string, path: string, name: string | null) =>
+    request<FileGraph>(
+      pathWithQuery("/workspace/graph", {
+        root_directory: rootDirectory,
+        path,
+        ...(name !== null ? { name } : {}),
       }),
     ),
 };

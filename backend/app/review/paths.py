@@ -1,9 +1,6 @@
-"""Classify a staged path: test, example or code file, or excluded.
+"""Classify a staged path: test, example or code file, or part of RIP's own rules."""
 
-RIP's own check rules, evaluation corpus and their tests deliberately
-contain fake secrets, skips and suppressions, so they are excluded.
-"""
-
+from collections.abc import Iterable
 from dataclasses import dataclass
 from fnmatch import fnmatchcase
 from pathlib import PurePosixPath
@@ -12,11 +9,17 @@ from app.core.security.secret_files import is_example_name
 from app.review.diff import FileDiff
 
 _CODE_SUFFIXES = frozenset({".py", ".js", ".jsx", ".ts", ".tsx", ".mjs", ".cjs"})
-_EXCLUDED_PREFIXES = (
+_OWN_RULES = (
     "backend/app/review/",
     "backend/eval/review/",
     "backend/tests/review/",
 )
+ONLY_IN_RIP = (
+    "backend/app/review/removed_names.py",
+    "backend/eval/review/planted.py",
+    "docs/adr/adr-0023-ai-code-checks.md",
+)
+"""Files that together are in no other project by accident."""
 _TEST_NAME_PATTERNS = ("test_*.py", "*_test.py", "*.test.*", "*.spec.*")
 _TEST_DIRS = frozenset({"tests", "__tests__"})
 
@@ -26,7 +29,6 @@ class PathClass:
     is_test: bool
     is_example: bool
     is_code: bool
-    is_excluded: bool
 
 
 def classify_path(path: str) -> PathClass:
@@ -39,8 +41,23 @@ def classify_path(path: str) -> PathClass:
         is_test=is_test,
         is_example=is_example_name(name),
         is_code=pure.suffix in _CODE_SUFFIXES,
-        is_excluded=path.startswith(_EXCLUDED_PREFIXES),
     )
+
+
+def is_rip_itself(listing: str) -> bool:
+    """Whether an index listing, as ``list_index`` returns it, is of RIP's own repository."""
+
+    return all(f"\t{path}\0" in listing for path in ONLY_IN_RIP)
+
+
+def own_rules(paths: Iterable[str]) -> frozenset[str]:
+    """Those of ``paths``, in RIP's own repository, that no check looks at.
+
+    RIP's check rules, evaluation corpus and their tests deliberately contain
+    fake secrets, skips and suppressions.
+    """
+
+    return frozenset(path for path in paths if path.startswith(_OWN_RULES))
 
 
 _GENERATED_SUFFIXES = (".min.js", ".min.mjs", ".min.cjs", ".min.css")

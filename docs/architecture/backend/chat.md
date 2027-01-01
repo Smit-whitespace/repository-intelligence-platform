@@ -273,7 +273,7 @@ Context assembly is a separate abstraction because prompt construction strategy 
 - **Refusals**, length and time per answer.
 - **Claims** (since Sprint 18): claims per answer, the share that are cited and the unverified ones by reason, and seconds per answer. Coverage is scored on the text with its citation labels removed, so a label such as `E12` is never mistaken for an invented name and the number stays comparable with runs from before citations. An answer that cites `[E7]` instead of writing the path scores lower, although the reader sees the file; "coverage counting cited files" is reported beside the strict number.
 
-`python -m eval.citations` measures the other half: whether cited code supports its sentence (see Round 4). The held-out set is now 40 questions (it was 15). Every held-out run also reports the original 15 on their own. Retrieval and coverage numbers from before Sprint 18 compare only with those 15.
+`python -m eval.citations` measures the other half: whether cited code supports its sentence (see Round 4). The held-out set is now 52 questions (15 at first, 25 added in Sprint 18, 12 in Sprint 20); `HOLDOUT_SPRINT_20` names the last 12, so a run's saved answers can be reported apart. The tuning set grew from 34 to 44. Results in the rounds below are from the 34 and the 40. Every held-out run also reports the original 15 on their own. Retrieval and coverage numbers from before Sprint 18 compare only with those 15.
 
 ```powershell
 cd backend

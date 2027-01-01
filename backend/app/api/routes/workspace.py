@@ -20,9 +20,12 @@ from app.api.response_docs import (
     VALIDATION_ERROR_RESPONSE,
 )
 from app.dependencies.providers import (
+    get_code_graph,
     get_index_freshness,
     get_workspace_opener,
 )
+from app.graph.service import CodeGraphService
+from app.graph.views import FileGraph, ask_file_graph
 from app.indexing.freshness import IndexFreshness
 from app.indexing.models import FreshnessResult
 from app.workspace.models import (
@@ -253,6 +256,57 @@ def find_symbols(
         kind=kind,
         match=match,
         limit=limit,
+    )
+
+
+@router.get(
+    "/graph",
+    response_model=FileGraph,
+    operation_id="getWorkspaceFileGraph",
+    summary="What uses a file, and what it uses",
+    description=(
+        "Return the files and lines that use a Python, TypeScript or "
+        "JavaScript file, and the project files it uses. `name` narrows both "
+        "lists to one definition of the file. The lists can miss a use. While "
+        "the project is still being read, after 15 seconds, `reading` is "
+        "true: ask again. When the files are read again and that takes more "
+        "than 5 seconds, the answer is from before and `outdated` is true. "
+        "`files_missing` says how many files are left out."
+    ),
+    response_description="Both lists, and what was not read.",
+    responses=_COMMON_RESPONSES,
+)
+def get_file_graph(
+    path: str = Query(
+        ...,
+        description="Repository-relative file path.",
+        examples=[
+            "backend/app/main.py",
+        ],
+    ),
+    name: str | None = Query(
+        default=None,
+        description="A definition of the file, such as Class.method.",
+    ),
+    workspace: RepositoryWorkspace = Depends(
+        _open_workspace,
+    ),
+    code_graph: CodeGraphService = Depends(
+        get_code_graph,
+    ),
+) -> FileGraph:
+    """Return what uses a file and what it uses."""
+
+    # First, so a wrong path does not wait for the graph.
+    file = workspace.file_path(
+        path,
+    )
+
+    return ask_file_graph(
+        code_graph,
+        workspace,
+        file,
+        name,
     )
 
 

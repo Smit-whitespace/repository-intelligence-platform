@@ -17,6 +17,7 @@ from app.editing.exceptions import (
     UnregisteredRepositoryError,
     UntrustedStateError,
 )
+from app.graph.views import DefinitionNotFoundError
 from app.indexing.exceptions import (
     IndexIncompatibleError,
     IndexingBusyError,
@@ -61,6 +62,7 @@ _STATUS_BY_EXCEPTION: dict[type[Exception], int] = {
     WorkspaceError: 400,
     UnregisteredWorkspaceError: 403,
     WorkspaceFileNotFoundError: 404,
+    DefinitionNotFoundError: 404,
     FileTooLargeError: 413,
     NotATextFileError: 415,
     # A folder that is not a repository, or not its top (the review routes);

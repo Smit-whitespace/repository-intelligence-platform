@@ -2,10 +2,10 @@
 
 > **Status:** Complete
 > **Sprint Introduced:** Sprint 4
-> **Last Updated:** Sprint 12.1
+> **Last Updated:** Sprint 20
 > **Reading Time:** 2 minutes
 > **Audience:** All contributors
-> **Prerequisites:** [Vision](../../vision/README.md)
+> **Prerequisites:** [Vision](../vision/README.md)
 
 ---
 
@@ -25,6 +25,7 @@ This section documents everything required to develop, validate, and release Rep
 | [Testing Guide](testing.md) | Test structure, conventions, coverage |
 | [Release Process](release-process.md) | Versioning, tagging, release checklist |
 | [Sprint Workflow](sprint-workflow.md) | Planning, implementation, freeze process |
+| [While Development Is Paused](while-paused.md) | What can go wrong unattended, how to turn parts off, open work |
 
 ## Extension Guides
 

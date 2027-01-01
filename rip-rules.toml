@@ -1,0 +1,106 @@
+# Import rules for this repository, checked by `rip boundaries` in CI and by
+# `rip review --staged`. docs/reference/dependency-map.md explains them.
+#
+# A new folder in backend/app is not covered by the long lists below until it
+# is added to them.
+
+[[rule]]
+name = "Chat never indexes"
+files = ["backend/app/chat/**"]
+cannot_import = ["backend/app/indexing/indexer.py", "backend/app/indexing/service.py"]
+reason = "ADR-0012"
+
+[[rule]]
+name = "Retrieval never indexes"
+files = [
+    "backend/app/indexing/retrieval_service.py",
+    "backend/app/indexing/retrieval_models.py",
+]
+cannot_import = ["backend/app/indexing/indexer.py", "backend/app/indexing/service.py"]
+reason = "ADR-0004"
+
+[[rule]]
+name = "Indexing never searches"
+files = ["backend/app/indexing/indexer.py", "backend/app/indexing/service.py"]
+cannot_import = ["backend/app/indexing/retrieval_service.py"]
+reason = "ADR-0004"
+
+[[rule]]
+name = "Repository stands alone"
+files = ["backend/app/repository/**"]
+cannot_import = [
+    "backend/app/api/**",
+    "backend/app/chat/**",
+    "backend/app/citations/**",
+    "backend/app/context_assembly/**",
+    "backend/app/dependencies/**",
+    "backend/app/editing/**",
+    "backend/app/graph/**",
+    "backend/app/indexing/**",
+    "backend/app/llm/**",
+    "backend/app/mcp_server/**",
+    "backend/app/projects/**",
+    "backend/app/review/**",
+    "backend/app/system/**",
+    "backend/app/workspace/**",
+    "backend/app/cli.py",
+    "backend/app/main.py",
+]
+reason = "it may use Core only"
+
+[[rule]]
+name = "Graph uses only Repository and Core"
+files = ["backend/app/graph/**"]
+cannot_import = [
+    "backend/app/api/**",
+    "backend/app/chat/**",
+    "backend/app/citations/**",
+    "backend/app/context_assembly/**",
+    "backend/app/dependencies/**",
+    "backend/app/editing/**",
+    "backend/app/indexing/**",
+    "backend/app/llm/**",
+    "backend/app/mcp_server/**",
+    "backend/app/projects/**",
+    "backend/app/review/**",
+    "backend/app/system/**",
+    "backend/app/workspace/**",
+    "backend/app/cli.py",
+    "backend/app/main.py",
+]
+reason = "review, chat, the API and MCP use the graph, never the other way round"
+
+[[rule]]
+name = "The light graph files stay light"
+files = [
+    "backend/app/graph/__init__.py",
+    "backend/app/graph/aliases.py",
+    "backend/app/graph/assets.py",
+    "backend/app/graph/call_change.py",
+    "backend/app/graph/edges.py",
+    "backend/app/graph/guards.py",
+    "backend/app/graph/impact*.py",
+    "backend/app/graph/module_names.py",
+    "backend/app/graph/overrides.py",
+    "backend/app/graph/packages.py",
+    "backend/app/graph/python_*.py",
+    "backend/app/graph/removed.py",
+    "backend/app/graph/resolver.py",
+    "backend/app/graph/rules.py",
+    "backend/app/graph/snapshot.py",
+    "backend/app/graph/star_groups.py",
+    "backend/app/graph/syntax.py",
+    "backend/app/graph/tsconfig.py",
+    "backend/app/graph/typescript_*.py",
+    "backend/app/graph/uses.py",
+    "backend/app/graph/versions.py",
+    "backend/app/graph/wording.py",
+]
+cannot_import = ["backend/app/graph/service.py", "backend/app/graph/views.py", "backend/app/repository/**"]
+reason = "the commit hook loads them, and Repository loads pathspec and pydantic"
+
+[[rule]]
+name = "UI components know no feature"
+files = ["frontend/src/components/ui/**"]
+cannot_import = ["frontend/src/features/**"]
+reason = "features use them, never the other way round"

@@ -3,7 +3,7 @@
 from pathlib import Path
 
 from eval.benchmarks import BENCHMARKS
-from eval.holdout import HOLDOUT, HOLDOUT_ORIGINAL_COUNT
+from eval.holdout import HOLDOUT, HOLDOUT_ORIGINAL_COUNT, HOLDOUT_SPRINT_20
 from eval.models import RetrievalTestCase
 
 
@@ -72,14 +72,39 @@ class TestBenchmarks:
             case.query for case in BENCHMARKS
         }
 
-    def test_holdout_has_40_questions(self) -> None:
-        """15 original questions plus 25 added in Sprint 18, none repeated."""
+    def test_holdout_has_52_questions(self) -> None:
+        """15 original, 25 from Sprint 18 and 12 from Sprint 20, none repeated."""
 
         queries = [case.query for case in HOLDOUT]
 
         assert HOLDOUT_ORIGINAL_COUNT == 15
-        assert len(HOLDOUT) == 40
-        assert len(set(queries)) == 40
+        assert len(HOLDOUT) == 52
+        assert len(set(queries)) == 52
+
+    def test_sprint_20_marker_names_the_last_12_held_out_questions(self) -> None:
+        """Half are about the frontend, and the 40 before them are not marked."""
+
+        added = [case for case in HOLDOUT if case.query in HOLDOUT_SPRINT_20]
+
+        assert len(HOLDOUT_SPRINT_20) == 12
+        assert added == HOLDOUT[40:]
+
+        frontend = [
+            case
+            for case in added
+            if all(path.startswith("frontend/") for path in case.expected_file_paths)
+        ]
+
+        assert len(frontend) == 6
+
+    def test_tuning_set_has_10_frontend_questions(self) -> None:
+        frontend = [
+            case
+            for case in BENCHMARKS
+            if all(path.startswith("frontend/") for path in case.expected_file_paths)
+        ]
+
+        assert len(frontend) == 10
 
     def test_added_holdout_questions_use_files_no_tuning_question_expects(self) -> None:
         tuned = {path for case in BENCHMARKS for path in case.expected_file_paths}

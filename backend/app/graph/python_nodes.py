@@ -1,0 +1,242 @@
+"""Small questions about the tree of one Python file.
+
+What a statement binds, how a function is written, what may change a
+class. Standard library only.
+"""
+
+import ast
+from collections.abc import Iterator, Sequence
+from typing import Literal
+
+from app.graph.syntax import ImportFailure, ImportRef, bound_name
+
+FunctionNode = ast.FunctionDef | ast.AsyncFunctionDef
+
+_INIT_MAKERS = frozenset(
+    {"attrs", "dataclass", "define", "frozen", "mutable"},
+)
+
+
+# Class decorators that add nothing a caller could use unseen.
+_PLAIN_CLASS_DECORATORS = frozenset(
+    {"dataclass_transform", "final", "runtime_checkable", "total_ordering"},
+)
+
+# Metaclasses that leave it to the class what calling it gives.
+PLAIN_METACLASSES = frozenset({"ABCMeta", "type"})
+
+
+def bound_names(
+    body: Sequence[ast.AST],
+) -> Iterator[tuple[str, Literal["global", "nonlocal"] | None]]:
+    """Names a scope binds; the ``global`` and ``nonlocal`` ones last."""
+
+    declared: list[tuple[str, Literal["global", "nonlocal"]]] = []
+    stack: list[ast.AST] = list(body)
+
+    while stack:
+        node = stack.pop()
+
+        if isinstance(
+            node,
+            (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef),
+        ):
+            yield node.name, None
+
+        elif isinstance(
+            node,
+            (ast.ListComp, ast.SetComp, ast.GeneratorExp, ast.DictComp),
+        ):
+            # Its own names stay inside, except those given with ``:=``.
+            for inner in ast.walk(node):
+                if isinstance(inner, ast.NamedExpr):
+                    yield inner.target.id, None
+
+        elif isinstance(node, (ast.Import, ast.ImportFrom)):
+            for ref in import_refs(node):
+                name = bound_name(ref)
+
+                if name:
+                    yield name, None
+
+        elif isinstance(node, ast.Global):
+            declared.extend((name, "global") for name in node.names)
+
+        elif isinstance(node, ast.Nonlocal):
+            declared.extend((name, "nonlocal") for name in node.names)
+
+        elif not isinstance(node, ast.Lambda):
+            name = _name_given_by(node)
+
+            if name:
+                yield name, None
+
+            stack.extend(ast.iter_child_nodes(node))
+
+    yield from declared
+
+
+def only_functions(
+    body: Sequence[ast.stmt],
+) -> frozenset[str]:
+    """The names of a class body that nothing but a ``def`` binds."""
+
+    functions = set()
+    others = []
+
+    for node in body:
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            functions.add(node.name)
+
+        else:
+            others.append(node)
+
+    return frozenset(
+        functions.difference(name for name, _ in bound_names(others)),
+    )
+
+
+def _name_given_by(
+    node: ast.AST,
+) -> str | None:
+    """The name that this node itself binds, if any."""
+
+    if isinstance(node, ast.Name):
+        return None if isinstance(node.ctx, ast.Load) else node.id
+
+    if isinstance(node, (ast.ExceptHandler, ast.MatchAs, ast.MatchStar)):
+        return node.name
+
+    return node.rest if isinstance(node, ast.MatchMapping) else None
+
+
+def import_refs(
+    node: ast.Import | ast.ImportFrom,
+    may_fail: frozenset[ImportFailure] = frozenset(),
+) -> Iterator[ImportRef]:
+    """One for each name of an import statement."""
+
+    source = node if isinstance(node, ast.ImportFrom) else None
+
+    for alias in node.names:
+        yield ImportRef(
+            module=(source.module or "") if source else alias.name,
+            level=source.level if source else 0,
+            name=alias.name if source else None,
+            alias=alias.asname,
+            line=alias.lineno,
+            end_line=node.end_lineno or alias.lineno,
+            may_fail=may_fail,
+        )
+
+
+def returns_receiver(
+    node: FunctionNode,
+) -> bool:
+    """``def f(self: T) -> T``, the older way to write ``Self``."""
+
+    first = [*node.args.posonlyargs, *node.args.args][:1]
+
+    return (
+        bool(first)
+        and isinstance(first[0].annotation, ast.Name)
+        and isinstance(node.returns, ast.Name)
+        and first[0].annotation.id == node.returns.id
+    )
+
+
+def first_argument(
+    node: FunctionNode,
+    *,
+    is_method: bool,
+) -> ast.expr | None:
+    """The stated type of the first argument a call gives."""
+
+    arguments = [*node.args.posonlyargs, *node.args.args]
+    first = arguments[1:2] if is_method else arguments[:1]
+
+    return first[0].annotation if first else None
+
+
+def all_arguments(
+    arguments: ast.arguments,
+) -> list[ast.arg]:
+    return [
+        *arguments.posonlyargs,
+        *arguments.args,
+        *arguments.kwonlyargs,
+        *(item for item in (arguments.vararg, arguments.kwarg) if item),
+    ]
+
+
+def makes_init(
+    decorator: ast.expr,
+) -> bool:
+    """``@dataclass``, or the same of attrs, unless ``init=False``."""
+
+    return last_name(decorator) in _INIT_MAKERS and not (
+        isinstance(decorator, ast.Call)
+        and any(
+            item.arg == "init"
+            and isinstance(item.value, ast.Constant)
+            and item.value.value is False
+            for item in decorator.keywords
+        )
+    )
+
+
+def is_remade(
+    node: ast.ClassDef,
+) -> bool:
+    """Whether a decorator or metaclass may give a class more than it has."""
+
+    return any(
+        last_name(item) not in _INIT_MAKERS | _PLAIN_CLASS_DECORATORS
+        for item in node.decorator_list
+    ) or any(
+        item.arg == "metaclass"
+        and last_name(item.value) not in PLAIN_METACLASSES
+        for item in node.keywords
+    )
+
+
+def operands_of(
+    node: ast.BinOp,
+) -> list[ast.expr]:
+    """``a``, ``b`` and ``c`` of ``a + b + c``."""
+
+    operands = [node.right]
+
+    while isinstance(node.left, ast.BinOp):
+        node = node.left
+        operands.append(node.right)
+
+    operands.append(node.left)
+    operands.reverse()
+
+    return operands
+
+
+def last_name(
+    node: ast.expr,
+) -> str:
+    """``c`` for ``a.b.c``, called or not; "" for anything else."""
+
+    if isinstance(node, ast.Call):
+        node = node.func
+
+    if isinstance(node, ast.Attribute):
+        return node.attr
+
+    return node.id if isinstance(node, ast.Name) else ""
+
+
+def string_in(
+    node: ast.expr,
+) -> str | None:
+    """The text of a fixed string."""
+
+    if isinstance(node, ast.Constant) and isinstance(node.value, str):
+        return node.value
+
+    return None

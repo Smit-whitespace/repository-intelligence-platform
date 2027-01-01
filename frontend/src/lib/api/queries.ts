@@ -35,6 +35,8 @@ export const queryKeys = {
     ["workspace", "index-status", rootDirectory] as const,
   fileWindow: (rootDirectory: string, path: string, lines: LineWindow) =>
     ["workspace", "file", rootDirectory, path, lines.start, lines.end] as const,
+  fileGraph: (rootDirectory: string, path: string, name: string | null) =>
+    ["workspace", "graph", rootDirectory, path, name] as const,
 };
 
 export function useBackendHealth() {
@@ -296,6 +298,11 @@ export function useIndexStatus(rootDirectory: string | null) {
   });
 }
 
+/** One more try, unless the backend refused the request: it would again. */
+function retryServerErrorOnce(failureCount: number, error: Error): boolean {
+  return !(error instanceof ApiError && error.status < 500) && failureCount < 1;
+}
+
 /**
  * One window of a file's lines for the code panel; idle while `target` is
  * null. Never cached: the file may have changed on disk (an applied edit,
@@ -314,7 +321,29 @@ export function useFileWindow(target: CodeTarget | null, lines: LineWindow) {
     refetchOnWindowFocus: false,
     refetchOnReconnect: false,
     // A file that is not text, too large or gone stays so on a retry.
-    retry: (failureCount, error) =>
-      !(error instanceof ApiError && error.status < 500) && failureCount < 1,
+    retry: retryServerErrorOnce,
+  });
+}
+
+/** How often the graph is asked for again while the backend reads the project. */
+export const FILE_GRAPH_POLL_MS = 2_000;
+
+/**
+ * What uses a file, or one `name` of it, and what it uses; idle while
+ * `target` is null. Never cached, as the files may have changed on disk. It
+ * asks again while the backend still reads the project, until an error.
+ */
+export function useFileGraph(target: CodeTarget | null, name: string | null) {
+  const rootDirectory = target?.rootDirectory ?? "";
+  const path = target?.path ?? "";
+  return useQuery({
+    queryKey: queryKeys.fileGraph(rootDirectory, path, name),
+    queryFn: () => api.fileGraph(rootDirectory, path, name),
+    enabled: target !== null,
+    staleTime: 0,
+    gcTime: 0,
+    retry: retryServerErrorOnce,
+    refetchInterval: ({ state }) =>
+      state.status === "success" && state.data?.reading ? FILE_GRAPH_POLL_MS : false,
   });
 }

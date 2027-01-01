@@ -3,11 +3,16 @@
 import subprocess
 import sys
 import time
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
 
 from app.graph import python_reader, typescript_reader
+from app.graph import snapshot as snapshot_module
+from app.graph.python_terms import PythonFile
+from app.graph.python_uses import PYTHON
+from app.graph.python_walk import read_python_file
 from app.graph.resolver import NotFollowed
 from app.graph.snapshot import (
     LANGUAGES,
@@ -484,3 +489,25 @@ def test_following_uses_stops_at_the_deadline() -> None:
     assert whole.missing == 0
     assert part.missing > 0
     assert len(part.uses_in("main.py")) < len(whole.uses_in("main.py"))
+
+
+def test_a_file_that_is_too_deep_costs_no_graph(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def too_deep(path: str, text: str) -> PythonFile:
+        if path == "deep.py":
+            raise RecursionError
+
+        return read_python_file(path, text)
+
+    monkeypatch.setattr(
+        snapshot_module,
+        "LANGUAGES",
+        (replace(PYTHON, read=too_deep),),
+    )
+    snapshot = build_snapshot(FILES | {"deep.py": "x = 1\n"}, Readings())
+
+    assert snapshot.not_followed == (
+        NotFollowed("deep.py", 1, "this file is too deeply nested to read"),
+    )
+    assert len(snapshot.uses_of(("app/a.py", "run"))) == 6

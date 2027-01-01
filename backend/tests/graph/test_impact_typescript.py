@@ -640,3 +640,49 @@ def test_a_constructor_closed_to_subclasses(
 
     assert what == f"is now {access}"
     assert sorted(found) == lines
+
+
+API = "export const api = { get(a) { return a; }, put() {} }%s;\n"
+USES_API = 'import { api } from "./a"\napi.get(1);\napi.put();\n'
+
+
+@pytest.mark.parametrize(
+    "new",
+    [
+        "export const api = createApi({ put() {} });\n",
+        "export const api = Object.freeze({ put() {} });\n",
+        "export const api = { ...base, put() {} };\n",
+        "export const api = { put() {}, ...base };\n",
+        "const real = make();\nexport const api: Real = real;\n",
+        "export const api = cond ? { put() {} } : mock;\n",
+        "export const api = { put() {}, [key]() {} };\n",
+        "export const api = { put() {}, [key]: 1 };\n",
+        'export const api = { put() {}, ["get"]: run };\n',
+    ],
+)
+def test_an_object_made_in_another_way_may_have_its_members(new: str) -> None:
+    assert listed(change_of(API % "", new, USES_API)) == []
+
+
+@pytest.mark.parametrize(
+    "new",
+    [
+        "export const api = { put() {} };\n",
+        "export const api = { put() {} } as const;\n",
+        "export const api = { put() {} } satisfies Api;\n",
+        "export const api: Api = ({ put, /* no get */ 1: 2, 'a-b': 3 });\n",
+        "export const api = { put() {}, get size() { return 1; } };\n",
+    ],
+)
+def test_a_member_taken_out_of_an_object_is_removed(new: str) -> None:
+    assert listed(change_of(API % "", new, USES_API)) == [
+        ("api.get", "was removed", [2]),
+    ]
+
+
+def test_an_object_that_was_made_in_another_way_before() -> None:
+    old = API.replace("{ get", "{ ...base, get") % ""
+
+    assert listed(
+        change_of(old, "export const api = { put() {} };\n", USES_API),
+    ) == [("api.get", "was removed", [2])]

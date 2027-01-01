@@ -24,117 +24,23 @@ Known limits:
   ``@patch("app.t.count")``.
 """
 
-from collections.abc import Callable, Collection, Generator, Iterator
-from dataclasses import dataclass, replace
+from collections.abc import Generator, Iterator
 
-from app.graph.module_names import is_folder_left
-from app.graph.removed import bound_name, is_inside_a_definition, offers
-from app.graph.resolver import Resolver
-from app.graph.syntax import FileSyntax, ImportFailure, ImportRef
+from app.graph.removed import makes
+from app.graph.star_groups import Covered, StarGroups
+from app.graph.syntax import (
+    FileSyntax,
+    ImportFailure,
+    ImportRef,
+    bound_name,
+)
+from app.graph.versions import Change, Module, StarsNow, Version
 
-
-@dataclass(frozen=True)
-class _Module:
-    """A module by the name that a file calls it."""
-
-    path: str
-    level: int
-    name: str
-
-    def child(
-        self,
-        name: str,
-    ) -> "_Module":
-        return replace(self, name=f"{self.name}.{name}" if self.name else name)
-
-
-class _PassedOn:
-    """The imports that give a file its names, by the name they give."""
-
-    def __init__(
-        self,
-        syntax: FileSyntax,
-    ) -> None:
-        self.all = [
-            ref
-            for ref in syntax.imports
-            if not is_inside_a_definition(syntax, ref)
-        ]
-        # With its number, to keep the order of the file.
-        self._by_name: dict[str, list[tuple[int, ImportRef]]] = {}
-
-        for item in enumerate(self.all):
-            ref = item[1]
-            name = "*" if ref.name == "*" else bound_name(ref)
-            self._by_name.setdefault(name, []).append(item)
-
-    def giving(
-        self,
-        name: str,
-    ) -> list[ImportRef]:
-        """Those that give this name, or may do so as ``import *``."""
-
-        stars = self._by_name.get("*", [])
-        named = self._by_name.get(name, []) if name != "*" else []
-
-        return [
-            ref
-            for _, ref in sorted([*stars, *named], key=lambda item: item[0])
-        ]
-
+__all__ = ["Guards", "Version"]
 
 # A file, or a module without one, and what is asked of it.
-_Asked = tuple[str | _Module, str]
-_Value = tuple[str | _Module, tuple[str, ...]]
-
-
-class Version:
-    """The files of a project at one time.
-
-    ``read`` gives a file's syntax, or None if it cannot be read. It is
-    asked only for files that an import leads to.
-    """
-
-    def __init__(
-        self,
-        paths: Collection[str],
-        read: Callable[[str], FileSyntax | None],
-    ) -> None:
-        self.paths = paths
-        self.read = read
-        self._resolver = Resolver(paths, read)
-        self._files: dict[_Module, str | None] = {}
-        self._passed_on: dict[str, _PassedOn] = {}
-
-    def passed_on(
-        self,
-        syntax: FileSyntax,
-    ) -> "_PassedOn":
-        if syntax.path not in self._passed_on:
-            self._passed_on[syntax.path] = _PassedOn(syntax)
-
-        return self._passed_on[syntax.path]
-
-    def file(
-        self,
-        module: _Module,
-    ) -> str | None:
-        """None for a plain folder, and for what is not there."""
-
-        if module not in self._files:
-            # Any file of the folder will do, but not the module itself.
-            path = (
-                f"{module.path.rpartition('/')[0]}/ "
-                if module.level
-                else module.path
-            )
-            ref = ImportRef(module.name, module.level, None, None, 1, 1)
-            edges = self._resolver.resolve(
-                FileSyntax(path, "python", (), (ref,), ()),
-            ).edges
-            self._files[module] = edges[0].target if edges else None
-
-        return self._files[module]
+_Asked = tuple[str | Module, str]
+_Value = tuple[str | Module, tuple[str, ...]]
 
 
 class Guards:
@@ -157,6 +63,8 @@ class Guards:
             ImportFailure | None,
         ] = {}
         self._failures: dict[_Asked, ImportFailure | None] = {}
+        self._change = Change(before, now)
+        self._stars = StarsNow(self._change)
 
     def goes_on_without(
         self,
@@ -229,9 +137,9 @@ class Guards:
     ) -> ImportFailure | None:
         """How an import fails now; None if it works or can't be told."""
 
-        module = _Module(path, ref.level, ref.module)
+        module = Module(path, ref.level, ref.module)
 
-        if self._is_gone(module):
+        if self._change.is_gone(module):
             return "file"
 
         if ref.name is None or ref.name == "*":
@@ -239,19 +147,9 @@ class Guards:
 
         return self._name_failure(module, ref.name)
 
-    def _is_gone(
-        self,
-        module: _Module,
-    ) -> bool:
-        return (
-            self._before.file(module) is not None
-            and self._now.file(module) is None
-            and not self._is_folder_now(module)
-        )
-
     def _name_failure(
         self,
-        module: _Module,
+        module: Module,
         name: str,
     ) -> ImportFailure | None:
         """How ``from module import name`` fails, if there is the module.
@@ -264,7 +162,7 @@ class Guards:
 
         in_circle: set[_Asked] = set()
         first = self._asked(module, name)
-        open_steps = {first: self._steps(module, name)}
+        open_steps = {first: self._steps(module, name, False)}
         answer: ImportFailure | None = None
         # Of the open ones, those whose answer depends on a circle.
         unsure: set[_Asked] = set()
@@ -296,7 +194,7 @@ class Guards:
 
                 continue
 
-            asked = self._asked(*question)
+            asked = self._asked(question[0], question[1])
             answer = None
 
             if asked in self._failures:
@@ -310,7 +208,7 @@ class Guards:
 
     def _asked(
         self,
-        module: _Module,
+        module: Module,
         name: str,
     ) -> _Asked:
         """The same for one file, however it is called."""
@@ -319,14 +217,18 @@ class Guards:
 
     def _steps(
         self,
-        module: _Module,
+        module: Module,
         name: str,
+        by_star: bool,
     ) -> Generator[
-        tuple[_Module, str],
+        tuple[Module, str, bool],
         ImportFailure | None,
         ImportFailure | None,
     ]:
-        """``_name_failure``; asks for the answers it needs."""
+        """``_name_failure``; asks for the answers it needs.
+
+        The bool of a question says that an ``import *`` asks it.
+        """
 
         file = self._now.file(module)
 
@@ -336,27 +238,31 @@ class Guards:
             if syntax is None or syntax.partly_read:
                 return None
 
+            # Otherwise the file with the ``import *`` was looked at so.
+            if not by_star and self._stars.are_lacking(file, name):
+                failure = self._stars.broken(file)
+
+                return failure or self._change.child_failure(module, name)
+
             refs = [
-                (ref, _Module(file, ref.level, ref.module))
-                for ref in self._now.passed_on(syntax).giving(name)
+                (ref, Module(file, ref.level, ref.module))
+                for ref in syntax.lookup.top_imports.giving(name)
             ]
 
             for ref, source in refs:
-                failure: ImportFailure | None = None
+                failure = None
 
-                if self._is_gone(source):
+                if self._change.is_gone(source):
                     failure = "file"
 
                 elif ref.name is not None and ref.name != "*":
-                    failure = yield source, ref.name
+                    failure = yield source, ref.name, False
 
                 # Then the file itself can't be imported.
                 if failure is not None and failure not in ref.may_fail:
                     return failure
 
-            if offers(replace(syntax, imports=()), name) or any(
-                ref.name != "*" for ref, _ in refs
-            ):
+            if makes(syntax, name) or name in syntax.lookup.top_imports.named:
                 return None
 
             for _, source in refs:
@@ -365,39 +271,10 @@ class Guards:
                     if self._before.file(source) is None:
                         return None
 
-                elif (yield source, name) is None:
+                elif (yield source, name, True) is None:
                     return None
 
-        return self._child_failure(module, name)
-
-    def _child_failure(
-        self,
-        module: _Module,
-        name: str,
-    ) -> ImportFailure | None:
-        """How importing ``name`` fails if only a file can give it."""
-
-        child = module.child(name)
-
-        if self._now.file(child) is not None or self._is_folder_now(child):
-            return None
-
-        if self._before.file(child) is not None:
-            return "name"
-
-        is_there = self._now.file(module) is not None
-
-        return "name" if is_there or self._is_folder_now(module) else None
-
-    def _is_folder_now(
-        self,
-        module: _Module,
-    ) -> bool:
-        """Whether a file that is gone can be imported as a folder."""
-
-        before = self._before.file(module)
-
-        return before is not None and is_folder_left(before, self._now.paths)
+        return self._change.child_failure(module, name)
 
 
 # Stands for a file as a whole, among its names.
@@ -416,6 +293,7 @@ class _Search:
         self._target = target
         # What does not lead there, for all questions that follow.
         self._others: set[_Value] = set()
+        self._starred = StarGroups(self._star_sources, self._names_in)
 
     def reached(
         self,
@@ -427,9 +305,10 @@ class _Search:
 
         seen: set[_Value] = set()
         names: set[str] = set()
+        covered = Covered(self._starred)
         waiting = [
             value
-            for use in sorted({(), *uses.get(bound_name(ref), ())})
+            for use in sorted({(), *uses.get(bound_name(ref) or "", ())})
             for value in _values(path, ref, use)
         ]
 
@@ -449,41 +328,95 @@ class _Search:
 
                 names.add(attributes[0])
 
-            waiting.extend(self._sources(module, file, attributes))
+            if not attributes:
+                waiting.extend(self._parts(file))
+
+            elif file is None:
+                waiting.append((module.child(attributes[0]), attributes[1:]))
+
+            elif covered.add(file, attributes):
+                if self._target in (self._starred.of(file) or ()):
+                    names.add(attributes[0])
+
+                waiting.extend(self._sources(module, file, attributes))
 
         if not names:
             self._others |= seen
 
         return names
 
+    def _parts(
+        self,
+        file: str | None,
+    ) -> Iterator[tuple[Module, tuple[str, ...]]]:
+        """Everything that a file has from elsewhere."""
+
+        if file is not None:
+            for ref in self._version.imports(file).all:
+                yield from _values(file, ref, ())
+
     def _sources(
         self,
-        module: _Module,
-        file: str | None,
+        module: Module,
+        file: str,
         attributes: tuple[str, ...],
-    ) -> Iterator[tuple[_Module, tuple[str, ...]]]:
-        """Where a module, or ``.a.b`` of it, may come from."""
+    ) -> Iterator[tuple[Module, tuple[str, ...]]]:
+        """Where ``.a.b`` of a file may come from, also by ``import *``."""
 
-        syntax = None if file is None else self._version.read(file)
+        name = attributes[0]
+        rest = attributes[1:]
+        group = self._starred.of(file) or {}
 
-        if file is not None and syntax is not None:
-            passed_on = self._version.passed_on(syntax)
+        for member in self._starred.holders(file, name):
+            if isinstance(member, str):
+                for ref in self._version.imports(member).named.get(name, ()):
+                    yield from _values(member, ref, rest)
 
-            if not attributes:
-                # Everything that the module has.
-                for ref in passed_on.all:
-                    yield from _values(file, ref, ())
+            if name in self._version.child_names(member):
+                # By the name that it was imported by.
+                yield (group.get(member) or module).child(name), rest
 
-            else:
-                for ref in passed_on.giving(attributes[0]):
-                    if ref.name == "*":
-                        yield _Module(file, ref.level, ref.module), attributes
+    def _star_sources(
+        self,
+        path: str,
+    ) -> dict[str | Module, Module | None]:
+        """A file and all that an ``import *`` leads to from there.
 
-                    else:
-                        yield from _values(file, ref, attributes[1:])
+        Each with the module that one of them says; None for the first.
+        """
 
-        if attributes:
-            yield module.child(attributes[0]), attributes[1:]
+        found: dict[str | Module, Module | None] = {}
+        waiting: list[tuple[str | Module, Module | None]] = [(path, None)]
+
+        while waiting:
+            member, module = waiting.pop()
+
+            if member in found:
+                continue
+
+            found[member] = module
+
+            if isinstance(member, str):
+                for ref in self._version.imports(member).stars:
+                    module = Module(member, ref.level, ref.module)
+                    waiting.append(
+                        (self._version.file(module) or module, module),
+                    )
+
+        return found
+
+    def _names_in(
+        self,
+        member: str | Module,
+    ) -> list[str]:
+        return [
+            *self._version.child_names(member),
+            *(
+                self._version.imports(member).named
+                if isinstance(member, str)
+                else ()
+            ),
+        ]
 
 
 def _uses(
@@ -504,10 +437,10 @@ def _values(
     path: str,
     ref: ImportRef,
     rest: tuple[str, ...],
-) -> Iterator[tuple[_Module, tuple[str, ...]]]:
+) -> Iterator[tuple[Module, tuple[str, ...]]]:
     """What an import gives, with ``.a.b`` after its name."""
 
-    module = _Module(path, ref.level, ref.module)
+    module = Module(path, ref.level, ref.module)
 
     if ref.name == "*":
         yield module, ()
@@ -515,11 +448,11 @@ def _values(
     elif ref.name is not None:
         yield module, (ref.name, *rest)
 
-    elif ref.alias is not None or "." not in ref.module:
+    elif ref.alias is not None or "." not in ref.module or not ref.binds:
         yield module, rest
 
     else:
         # ``import a.b`` loads that file, and gives the name ``a``.
         yield module, ()
-        yield _Module(path, ref.level, ref.module.partition(".")[0]), rest
+        yield Module(path, ref.level, ref.module.partition(".")[0]), rest
 

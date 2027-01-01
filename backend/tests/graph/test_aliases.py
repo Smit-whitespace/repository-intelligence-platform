@@ -770,3 +770,30 @@ def test_patterns_shared_by_many_projects_are_built_once() -> None:
     aliases = load(files)
 
     assert aliases.expand("@org/p7/a.ts", "@org/p1999") == ["@org/p1999/src"]
+
+
+@pytest.mark.parametrize("key", ["include", "exclude"])
+def test_a_very_long_file_pattern_is_left_out(key: str) -> None:
+    longest = "a*" * 150
+    aliases = load(
+        {
+            "tsconfig.json": config(
+                {"@/*": ["./own/*"]},
+                **{key: [longest, longest + "a", "src/*.ts"]},
+                references=[{"path": "./b.json"}],
+            ),
+            "b.json": config({"@/*": ["./b/*"]}),
+        },
+    )
+
+    assert problems(aliases) == [
+        (
+            "tsconfig.json",
+            1,
+            f'"{key}" has a pattern of more than 300 characters, '
+            "which is left out",
+        ),
+    ]
+    assert aliases.expand("src/a.ts", "@/x") == (
+        ["own/x"] if key == "include" else ["b/x"]
+    )

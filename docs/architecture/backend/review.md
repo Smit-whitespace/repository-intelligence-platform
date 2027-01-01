@@ -215,6 +215,7 @@ Some files make names that their text does not show. In Python they write to `gl
 - Names that a `for` or `with` at the top level of a file gives, and the keys of a `module.exports = { … }` over several lines, do not start the check either.
 - `import("./x").y` as a type, and `importlib.import_module("app.tokens")`, are not seen.
 - Only the guards above count. A use is reported also if `hasattr`, `except AttributeError`, `except Exception` or `pytest.raises` stands around it, or if the import is in the `except` branch of another one that works now, or in an `if` on the version. So is `tokens.count` in a file that sets `tokens.count = …` itself.
+- After a guarded import that now fails, a name that nothing else gives is missing, and using it later raises `NameError`. That is not listed.
 - A definition that was put inside a string by adding lines only is not noticed: no line was removed.
 - A file that hands its `globals()` to a function is not known to make names.
 - If an `import *` no longer brings a name that Python has itself, such as `max`, nothing is said: Python uses its own. `--impact` does name the place.
@@ -227,7 +228,7 @@ Some files make names that their text does not show. In Python they write to `gl
 
 Files that could not be read, before or after the change, or that say a removed name but can't be parsed, are listed under "Not checked for removed names". So is a `tsconfig.json` that can't be read, if an import could mean what was removed. Secret-like source files are left out of the search, so git does not open them either; if something was removed, they are listed there too. If a staged secret file blocks the commit, the check is skipped. If tree-sitter can't load, Python files are still checked and the report says `Did not run: removed names in TypeScript (the parser could not load)`.
 
-The code is in `backend/app/review/removed_names.py`, and in `removed.py`, `guards.py`, `python_lost_uses.py`, `python_star_names.py`, `python_made_names.py` and `typescript_made_exports.py` in `backend/app/graph/`.
+The code is in `backend/app/review/removed_names.py`, and in `removed.py`, `guards.py`, `versions.py`, `star_groups.py`, `python_lost_uses.py`, `python_star_names.py`, `python_made_names.py` and `typescript_made_exports.py` in `backend/app/graph/`.
 
 ### Limits to know about
 
@@ -339,6 +340,9 @@ It does not see:
 - a new field of a dataclass, and `def` that became `async def`
 - a new, renamed or missing prop of a React component: it counts as changed inside. A component that took no props and now takes some is listed with all its elements, even if every prop is optional
 - calls on objects whose type the code does not state
+- a member that left a TypeScript object, if the object is not written out as a plain `{…}` any more: with `createApi({…})`, `...base` or `[key]` in it, it may still have the member
+
+A name can be called removed although it is still there, if it comes from a place that RIP doesn't connect with it: a method set from outside the class (`C.m = _m`) or a member of an object set that way, and a pytest fixture that moved to a module named in `pytest_plugins`.
 
 ---
 

@@ -10,7 +10,9 @@ Known limits:
 - A name that another file puts in (``module.x = 1``) is not seen.
 """
 
-from app.graph.syntax import Definition, FileSyntax, ImportRef
+from collections.abc import Collection
+
+from app.graph.syntax import Definition, FileSyntax, ImportsByName
 
 
 def removed_definitions(
@@ -27,8 +29,6 @@ def removed_definitions(
     if new is not None and new.partly_read:
         return ()
 
-    kinds = _kinds(old)
-    kept = {} if new is None else _kinds(new)
     found: dict[str, Definition] = {}
 
     for item in old.definitions:
@@ -40,11 +40,13 @@ def removed_definitions(
 
         if owner:
             # If something else took the owner's place, or it is only
-            # imported now, what it still has is not known.
+            # imported now, what it still has is not known. Nor is it of
+            # an object that is made in another way now.
             is_removed = (
-                name not in kept
-                and kept.get(owner) == kinds.get(owner)
-                and _is_offered(old, owner.partition(".")[0])
+                _kind(new, name) is None
+                and _kind(new, owner) == _kind(old, owner)
+                and _shows_members(new, owner)
+                and bool(_offered_as(old, owner.partition(".")[0]))
             )
 
         else:
@@ -90,30 +92,30 @@ def dropped_names(
     if new is not None and new.partly_read:
         return frozenset()
 
-    kinds = _kinds(old)
-    names: set[str] = set()
+    imports = old.lookup.top_imports
 
-    for ref in old.imports:
-        if old.language == "typescript" and not ref.is_reexport:
-            continue
+    if old.language == "typescript":
+        imports = ImportsByName(
+            [ref for ref in imports.all if ref.is_reexport],
+        )
 
-        if is_inside_a_definition(old, ref):
-            continue
+    names = {
+        *imports.named,
+        *(
+            exported
+            for exported, local in old.exports
+            if local not in old.lookup.definitions
+        ),
+    }
+    stars = {(ref.module, ref.level) for ref in imports.stars}
 
-        if ref.name == "*" and ref.alias is None:
-            if new is None or not any(
-                (item.name, item.module, item.level)
-                == ("*", ref.module, ref.level)
-                for item in new.imports
-            ):
-                names.add("*")
+    if new is not None:
+        stars.difference_update(
+            (ref.module, ref.level) for ref in new.imports if ref.name == "*"
+        )
 
-        else:
-            names.add(bound_name(ref))
-
-    names.update(
-        exported for exported, local in old.exports if local not in kinds
-    )
+    if stars:
+        names.add("*")
 
     return frozenset(
         name
@@ -131,87 +133,74 @@ def offers(
     if name == "*":
         return False
 
-    if syntax.has_unknown_names:
-        return True
-
     if syntax.language == "typescript":
-        return any(name == exported for exported, _ in syntax.exports) or any(
-            _passes_on(ref, name) for ref in syntax.imports if ref.is_reexport
+        passed_on = syntax.lookup.passed_on
+
+        return (
+            syntax.has_unknown_names
+            or name in syntax.lookup.exported
+            or name in passed_on.named
+            or (bool(passed_on.stars) and name != "default")
         )
 
-    # ``__getattr__`` answers for any name itself.
-    names = {name, "__getattr__"}
+    imports = syntax.lookup.top_imports
 
     return (
-        not names.isdisjoint(syntax.other_names)
-        or any(item.qualified_name in names for item in syntax.definitions)
-        or any(
-            any(_binds(ref, item) for item in names)
-            and not is_inside_a_definition(syntax, ref)
-            for ref in syntax.imports
-        )
+        makes(syntax, name)
+        or name in imports.named
+        or "__getattr__" in imports.named
+        or (bool(imports.stars) and not name.startswith("_"))
     )
 
 
-def _kinds(
-    syntax: FileSyntax,
-) -> dict[str, str]:
-    return {item.qualified_name: item.kind for item in syntax.definitions}
-
-
-def _is_offered(
+def makes(
     syntax: FileSyntax,
     name: str,
 ) -> bool:
-    return bool(_offered_as(syntax, name))
+    """Whether a Python file has a name that no import gives it.
+
+    ``__getattr__`` answers for any name itself.
+    """
+
+    return syntax.has_unknown_names or any(
+        item in syntax.other_names or item in syntax.lookup.definitions
+        for item in (name, "__getattr__")
+    )
+
+
+def _kind(
+    syntax: FileSyntax | None,
+    name: str,
+) -> str | None:
+    """Of two definitions with one name, the later one counts."""
+
+    found = None if syntax is None else syntax.lookup.definitions.get(name)
+
+    return found[-1].kind if found else None
+
+
+def _shows_members(
+    syntax: FileSyntax | None,
+    name: str,
+) -> bool:
+    """Whether an object of TypeScript has no member but those listed.
+
+    What a class has from a base is for ``impact_removed`` to find out.
+    """
+
+    return syntax is not None and all(
+        syntax.language == "python"
+        or item.kind != "value"
+        or item.shows_members
+        for item in syntax.lookup.definitions.get(name, ())
+    )
 
 
 def _offered_as(
     syntax: FileSyntax,
     name: str,
-) -> tuple[str, ...]:
+) -> Collection[str]:
     if syntax.language == "python":
         return (name,)
 
-    return tuple(
-        exported for exported, local in syntax.exports if local == name
-    )
-
-
-def _passes_on(
-    ref: ImportRef,
-    name: str,
-) -> bool:
-    if ref.name == "*" and ref.alias is None:
-        return name != "default"
-
-    return (ref.alias or ref.name) == name
-
-
-def _binds(
-    ref: ImportRef,
-    name: str,
-) -> bool:
-    if ref.name == "*":
-        return not name.startswith("_")
-
-    return bound_name(ref) == name
-
-
-def bound_name(
-    ref: ImportRef,
-) -> str:
-    return ref.alias or ref.name or ref.module.partition(".")[0]
-
-
-def is_inside_a_definition(
-    syntax: FileSyntax,
-    ref: ImportRef,
-) -> bool:
-    """An import in a function gives the file no name."""
-
-    return any(
-        item.line <= ref.line <= item.end_line
-        for item in syntax.definitions
-        if item.kind != "value"
-    )
+    return syntax.lookup.exported_as.get(name, ())

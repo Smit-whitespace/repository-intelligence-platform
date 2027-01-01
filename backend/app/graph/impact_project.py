@@ -16,10 +16,9 @@ from app.graph.resolver import ImportEdge, NotFollowed, Resolver
 from app.graph.snapshot import LANGUAGES, Readings, build_snapshot
 from app.graph.syntax import FileSyntax, ImportRef, Unreadable
 from app.graph.typescript_paths import ENDINGS
-from app.graph.typescript_reader import ParserUnavailable, read_typescript
+from app.graph.typescript_reader import ParserUnavailable
 from app.graph.uses import DefinitionKey, Reading, Use
 
-_NO_PARSER = "the TypeScript parser could not be loaded"
 _WORD = re.compile(r"[\w$]+")
 
 
@@ -68,7 +67,8 @@ class Project:
         self._deadline = deadline
         # Path -> why its old version could not be read.
         self._unreadable: dict[str, str] = {}
-        self._syntax: dict[str, FileSyntax | None] = {}
+        # Files whose old version no parser was there for.
+        self._without_parser: set[str] = set()
         self._words: dict[str, frozenset[str]] = {}
         # For ``uses_with_old``, by language.
         self._joined: list[dict[str, Reading]] = []
@@ -176,12 +176,9 @@ class Project:
 
         for path, text in old.items():
             if path.lower().endswith(suffixes):
-                language = next(
-                    item for item in LANGUAGES if item.suffixes == suffixes
-                )
-                found = self._readings.read(path, text, language)
+                found = self._read(path, text)
 
-                if not isinstance(found, Unreadable):
+                if found is not None and not isinstance(found, Unreadable):
                     files[path] = found
 
         return files
@@ -247,7 +244,7 @@ class Project:
 
             return None
 
-        return found
+        return None if found is None else found.syntax
 
     def syntax(
         self,
@@ -255,40 +252,24 @@ class Project:
     ) -> FileSyntax | None:
         """The staged version of a file, or None if it wasn't read."""
 
-        known = self.now.syntax(path)
-
-        if known is not None or not path.lower().endswith(ENDINGS):
-            return known
-
-        # Until the snapshot reads TypeScript itself.
-        if path not in self._syntax:
-            text = self.index.get(path)
-            found = None if text is None else self._read(path, text)
-            self._syntax[path] = (
-                None if isinstance(found, Unreadable) else found
-            )
-
-        return self._syntax[path]
+        return self.now.syntax(path)
 
     def _read(
         self,
         path: str,
         text: str,
-    ) -> FileSyntax | Unreadable | None:
+    ) -> Reading | Unreadable | None:
+        """An old version; None for no source file, and without a parser."""
+
         for language in LANGUAGES:
             if path.lower().endswith(language.suffixes):
-                found = self._readings.read(path, text, language)
+                try:
+                    return self._readings.read(path, text, language)
 
-                return found if isinstance(found, Unreadable) else found.syntax
+                except ParserUnavailable:
+                    self._without_parser.add(path)
 
-        if not path.lower().endswith(ENDINGS):
-            return None
-
-        try:
-            return read_typescript(path, text)
-
-        except ParserUnavailable:
-            return Unreadable(_NO_PARSER)
+        return None
 
     def not_read(
         self,
@@ -303,7 +284,9 @@ class Project:
             and file.old_path not in self._head
         }
 
-        return tuple(sorted(before.union(self.now.not_read)))
+        return tuple(
+            sorted(before.union(self.now.not_read, self._without_parser)),
+        )
 
     def not_followed(
         self,
@@ -343,6 +326,11 @@ class Edges:
 
     def __post_init__(self) -> None:
         self._known: dict[str, tuple[ImportEdge, ...]] = {}
+        # Path -> the line and the name of an import -> where it leads.
+        self._targets: dict[
+            str,
+            dict[tuple[int, str | None], set[str]],
+        ] = {}
         self._resolver = Resolver(
             self.project.now.paths.union(self.old),
             self._syntax,
@@ -369,11 +357,7 @@ class Edges:
     ) -> set[str]:
         """All files that the import of an edge leads to here."""
 
-        return {
-            item.target
-            for item in self.of(edge.path)
-            if (item.line, item.name) == (edge.line, edge.name)
-        }
+        return self._targets_at(edge.path, edge.line, edge.name)
 
     def follow(
         self,
@@ -382,11 +366,23 @@ class Edges:
     ) -> set[str]:
         """All files that one import of a file leads to here."""
 
-        return {
-            item.target
-            for item in self.of(path)
-            if (item.line, item.name) == (ref.line, ref.name)
-        }
+        return self._targets_at(path, ref.line, ref.name)
+
+    def _targets_at(
+        self,
+        path: str,
+        line: int,
+        name: str | None,
+    ) -> set[str]:
+        if path not in self._targets:
+            found: dict[tuple[int, str | None], set[str]] = {}
+
+            for item in self.of(path):
+                found.setdefault((item.line, item.name), set()).add(item.target)
+
+            self._targets[path] = found
+
+        return self._targets[path].get((line, name), set())
 
     def _syntax(
         self,

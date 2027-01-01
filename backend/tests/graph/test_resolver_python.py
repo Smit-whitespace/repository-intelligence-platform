@@ -1015,3 +1015,33 @@ def test_a_name_bound_twice_does_not_double_the_work() -> None:
 
     assert time.monotonic() - start < 0.5
     assert [edge.target for edge in resolved.edges] == ["a/__init__.py", last]
+
+
+@pytest.mark.parametrize(
+    "call",
+    [
+        'importlib.import_module("config.settings")',
+        '__import__("config.settings")',
+    ],
+)
+def test_a_module_loaded_by_a_call_gives_the_file_no_name(call: str) -> None:
+    files = {
+        "config/__init__.py": "",
+        "config/settings.py": "",
+        "config/other.py": "",
+        "app/__init__.py": "",
+        "app/config/__init__.py": "",
+        "app/config/other.py": "",
+        "app/user.py": (
+            f"import importlib\nfrom app import config\n{call}\nconfig.other.x\n"
+        ),
+    }
+
+    resolved = Project(files).resolve("app/user.py", files["app/user.py"])
+
+    assert [(edge.target, edge.line) for edge in resolved.edges] == [
+        ("app/config/__init__.py", 2),
+        # The module itself is imported.
+        ("config/settings.py", 3),
+        ("app/config/other.py", 4),
+    ]

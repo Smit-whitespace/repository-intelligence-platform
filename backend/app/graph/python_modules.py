@@ -92,7 +92,7 @@ class Modules:
         folder = _parent(path)
 
         if level:
-            base = _parent_above(path, level)
+            base = folder_above(path, level)
 
             if base is None:
                 return Miss.MISSING
@@ -333,7 +333,7 @@ def _with_parents(
     return folders
 
 
-def _parent_above(
+def folder_above(
     path: str,
     level: int,
 ) -> str | None:

@@ -337,6 +337,19 @@ class ConfigFiles:
             lambda: _line_of(document.text, key),
         )
 
+    def too_long(
+        self,
+        document: Document,
+        key: str,
+        limit: int,
+    ) -> None:
+        self._report(
+            document.path,
+            f'"{key}" has a pattern of more than {limit} characters, '
+            "which is left out",
+            lambda: _line_of(document.text, key),
+        )
+
     def _report(
         self,
         path: str,

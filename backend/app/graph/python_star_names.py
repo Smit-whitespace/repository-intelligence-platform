@@ -7,16 +7,13 @@ commit hook loads this file.
 """
 
 from collections.abc import Callable, Collection
-from dataclasses import replace
+from functools import cached_property
 
 from app.graph.module_names import module_name
-from app.graph.removed import (
-    bound_name,
-    is_inside_a_definition,
-    offers,
-)
+from app.graph.removed import makes
 from app.graph.resolver import Resolver
-from app.graph.syntax import FileSyntax, ImportRef
+from app.graph.star_groups import Children, Covered, StarGroups
+from app.graph.syntax import FileSyntax, ImportRef, ImportsByName
 
 # The files that an import of a file leads to.
 Follow = Callable[[str, ImportRef], Collection[str]]
@@ -62,6 +59,13 @@ class StarNames:
         self._now = now
         self._before = before
         self._steps: dict[_Asked, list[_Asked] | None] = {}
+        self._groups = StarGroups(self._starred, self._names_in)
+
+    @cached_property
+    def _children(
+        self,
+    ) -> Children:
+        return Children(self._paths)
 
     def may_have(
         self,
@@ -69,6 +73,7 @@ class StarNames:
         name: str,
     ) -> bool:
         seen: set[_Asked] = set()
+        covered = Covered(self._groups)
         waiting = [(path, name)]
 
         while waiting:
@@ -78,6 +83,9 @@ class StarNames:
                 continue
 
             seen.add(asked)
+
+            if not covered.add(*asked):
+                continue
 
             if asked not in self._steps:
                 self._steps[asked] = self._look(*asked)
@@ -101,62 +109,114 @@ class StarNames:
         if path not in self._paths:
             return []
 
-        syntax = self._read(path)
-
-        if syntax is None or syntax.partly_read:
+        if self._groups.of(path) is None:
             return None
 
-        passing = [
-            ref
-            for ref in syntax.imports
-            if (ref.name == "*" or bound_name(ref) == name)
-            and not is_inside_a_definition(syntax, ref)
-        ]
-        rest = tuple(ref for ref in syntax.imports if ref not in passing)
-
-        if offers(replace(syntax, imports=rest), name) or self._has_submodule(
-            path,
-            name,
+        # An imported ``__getattr__`` answers for any name but its own.
+        if name != "__getattr__" and any(
+            "__getattr__" in self._imports(file).named
+            for file in self._groups.holders(path, "__getattr__")
         ):
             return None
 
         others: list[_Asked] = []
 
-        for ref in passing:
-            targets = self._now(path, ref)
+        for file in self._groups.holders(path, name):
+            syntax = self._read(file)
 
-            if not targets and not self._before(path, ref):
-                # Of an installed package, nobody can tell.
+            if (
+                syntax is None
+                or makes(syntax, name)
+                or name in self._children.of_package(file)
+            ):
                 return None
 
-            if ref.name is None or any(
-                module_name(target) == ref.name for target in targets
-            ):
-                # The module itself.
-                if targets:
+            for ref in syntax.lookup.top_imports.named.get(name, ()):
+                found = self._given_by(file, ref)
+
+                if found is None:
                     return None
 
-                continue
-
-            others.extend(
-                (target, name if ref.name == "*" else ref.name)
-                for target in targets
-            )
+                others.extend(found)
 
         return others
 
-    def _has_submodule(
+    def _given_by(
         self,
         path: str,
-        name: str,
-    ) -> bool:
-        folder, _, last = path.rpartition("/")
+        ref: ImportRef,
+    ) -> list[_Asked] | None:
+        """The same for one import that gives the file the name."""
 
-        if last != "__init__.py":
-            return False
+        targets = self._now(path, ref)
 
-        inner = f"{folder}/{name}".lstrip("/")
+        if not targets and not self._before(path, ref):
+            # Of an installed package, nobody can tell.
+            return None
 
-        return f"{inner}.py" in self._paths or any(
-            other.startswith(f"{inner}/") for other in self._paths
-        )
+        if ref.name is None or any(
+            module_name(target) == ref.name for target in targets
+        ):
+            # The module itself.
+            return None if targets else []
+
+        return [(target, ref.name) for target in targets]
+
+    def _starred(
+        self,
+        path: str,
+    ) -> dict[str, None] | None:
+        """A file and all that an ``import *`` leads to from there.
+
+        None if one of them may have any name.
+        """
+
+        found: dict[str, None] = {}
+        waiting = [path]
+
+        while waiting:
+            file = waiting.pop()
+
+            if file in found or file not in self._paths:
+                continue
+
+            found[file] = None
+            syntax = self._read(file)
+
+            if (
+                syntax is None
+                or syntax.partly_read
+                or makes(syntax, "__getattr__")
+            ):
+                return None
+
+            for ref in syntax.lookup.top_imports.stars:
+                targets = self._now(file, ref)
+
+                if not targets and not self._before(file, ref):
+                    return None
+
+                waiting.extend(targets)
+
+        return found
+
+    def _names_in(
+        self,
+        path: str,
+    ) -> Collection[str]:
+        syntax = self._read(path)
+
+        return [
+            *self._children.of_package(path),
+            *self._imports(path).named,
+            *(syntax.lookup.definitions if syntax else ()),
+            *(syntax.other_names if syntax else ()),
+        ]
+
+    def _imports(
+        self,
+        path: str,
+    ) -> ImportsByName:
+        syntax = self._read(path)
+
+        return syntax.lookup.top_imports if syntax else ImportsByName(())

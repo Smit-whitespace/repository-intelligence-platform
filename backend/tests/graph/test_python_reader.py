@@ -8,6 +8,7 @@ from pathlib import Path
 
 import pytest
 
+from app.graph import python_reader
 from app.graph.python_reader import read_python
 from app.workspace.symbols import PythonSymbolExtractor
 from app.graph.syntax import (
@@ -311,8 +312,8 @@ def test_dynamic_imports_with_a_fixed_string() -> None:
     )
 
     assert syntax.imports[1:] == (
-        ImportRef("a.b", 0, None, None, 3, 3),
-        ImportRef("c.d", 0, None, None, 4, 4),
+        ImportRef("a.b", 0, None, None, 3, 3, binds=False),
+        ImportRef("c.d", 0, None, None, 4, 4, binds=False),
     )
     assert len(syntax.imports) == 3
 
@@ -873,3 +874,24 @@ def test_a_strange_type_never_stops_the_reader(annotation: str) -> None:
     [item] = read_python("a.py", f"def f(a: {annotation}): ...").definitions
 
     assert item.name == "f"
+
+
+def test_a_long_chain_of_dictionaries_is_read() -> None:
+    chain = "x" + ".__dict__" * 1_500
+
+    syntax = read(f"def run(): ...\nglobals()\nvars({chain})\n{chain}[name] = 1\n")
+
+    assert [item.name for item in syntax.definitions] == ["run"]
+    assert not syntax.has_unknown_names
+
+
+def test_too_deep_for_one_of_the_walks_is_unreadable(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def too_deep(*_: object) -> None:
+        raise RecursionError
+
+    monkeypatch.setattr(python_reader, "made_names", too_deep)
+
+    with pytest.raises(Unreadable, match="too deeply nested"):
+        read_python("a.py", "x = 1\n")

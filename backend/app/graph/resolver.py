@@ -34,7 +34,8 @@ from dataclasses import dataclass
 from app.graph.aliases import Aliases
 from app.graph.edges import ImportEdge, NotFollowed, Resolved, in_order
 from app.graph.python_modules import Miss, Modules, PythonModule, is_init
-from app.graph.syntax import FileSyntax, ImportRef
+from app.graph.star_groups import StarGroups
+from app.graph.syntax import FileSyntax, ImportRef, bound_name
 from app.graph.typescript_paths import TypeScriptImports
 
 __all__ = ["ImportEdge", "NotFollowed", "Resolved", "Resolver"]
@@ -115,6 +116,7 @@ class _PassedOn(Modules):
         super().__init__(paths)
         self._read_file = read
         self._readings: dict[str, FileSyntax | None] = {}
+        self._starred = StarGroups(self._star_targets, self._names_in)
 
     def _named(
         self,
@@ -167,7 +169,7 @@ class _PassedOn(Modules):
         if syntax is None:
             return []
 
-        imports = [ref for ref in syntax.imports if _bound_name(ref) == name]
+        imports = syntax.lookup.imports.named.get(name)
 
         if imports:
             return [
@@ -176,7 +178,7 @@ class _PassedOn(Modules):
                 for value in self._binding(file, ref, steps - 1, seen)
             ] or [file]
 
-        if _defines(syntax, name):
+        if name in syntax.lookup.definitions:
             return [file]
 
         if name.startswith("_"):
@@ -184,8 +186,7 @@ class _PassedOn(Modules):
 
         return [
             value
-            for ref in syntax.imports
-            if ref.name == "*"
+            for ref in self._stars_with(file, name)
             for value in self._from_star(file, ref, name, steps - 1, seen)
         ]
 
@@ -219,6 +220,56 @@ class _PassedOn(Modules):
 
         return (module.file,)
 
+    def _stars_with(
+        self,
+        path: str,
+        name: str,
+    ) -> list[ImportRef]:
+        """The ``import *`` of a file that may bring a name, in order."""
+
+        group = self._starred.of(path) or {}
+
+        return [
+            ref
+            for _, ref in sorted(
+                (group[file] for file in self._starred.holders(path, name)),
+                key=lambda item: item[0],
+            )
+        ]
+
+    def _star_targets(
+        self,
+        path: str,
+    ) -> dict[str, tuple[int, ImportRef]]:
+        """Each file that an ``import *`` leads to, by the first that does."""
+
+        syntax = self._read(path)
+        found: dict[str, tuple[int, ImportRef]] = {}
+
+        for item in enumerate(syntax.lookup.imports.stars if syntax else ()):
+            module = self._module(path, item[1].level, _module_parts(item[1]))
+
+            if not isinstance(module, Miss) and module.file is not None:
+                found.setdefault(module.file, item)
+
+        return found
+
+    def _names_in(
+        self,
+        path: str,
+    ) -> Collection[str] | None:
+        """None for a package that has names by an ``import *`` of its own."""
+
+        syntax = self._read(path)
+
+        if syntax is None:
+            return ()
+
+        if is_init(path) and syntax.lookup.imports.stars:
+            return None
+
+        return [*syntax.lookup.definitions, *syntax.lookup.imports.named]
+
     def _from_star(
         self,
         path: str,
@@ -241,8 +292,8 @@ class _PassedOn(Modules):
         syntax = self._read(module.file)
 
         if syntax is not None and (
-            _defines(syntax, name)
-            or any(_bound_name(item) == name for item in syntax.imports)
+            name in syntax.lookup.definitions
+            or name in syntax.lookup.imports.named
         ):
             return [module.file]
 
@@ -337,7 +388,7 @@ class _PythonImports(_PassedOn):
         imports: dict[str, list[ImportRef]] = {}
 
         for ref in syntax.imports:
-            bound = _bound_name(ref)
+            bound = bound_name(ref)
 
             if bound is not None:
                 imports.setdefault(bound, []).append(ref)
@@ -390,7 +441,7 @@ class _PythonImports(_PassedOn):
 
             return [(module, attributes[shared - 1 :])]
 
-        seen = {(path, _bound_name(ref) or "")}
+        seen = {(path, bound_name(ref) or "")}
 
         return [
             (value, attributes)
@@ -435,28 +486,11 @@ class _PythonImports(_PassedOn):
 
         return found
 
+
 def _module_parts(
     ref: ImportRef,
 ) -> tuple[str, ...]:
     return tuple(ref.module.split(".")) if ref.module else ()
-
-
-def _bound_name(
-    ref: ImportRef,
-) -> str | None:
-    """The name an import gives to the file it is in."""
-
-    if ref.name == "*":
-        return None
-
-    return ref.alias or ref.name or ref.module.partition(".")[0]
-
-
-def _defines(
-    syntax: FileSyntax,
-    name: str,
-) -> bool:
-    return any(item.qualified_name == name for item in syntax.definitions)
 
 
 def _as_written(

@@ -41,6 +41,8 @@ __all__ = [
 LANGUAGES: tuple[Language[Any], ...] = (PYTHON, TYPESCRIPT)
 """Every language with uses. Uses never cross from one to another."""
 
+_TOO_DEEP = "this file is too deeply nested to read"
+
 # Of the time there is: the rest is for joining the files read.
 _SHARE_FOR_READING = 0.7
 
@@ -225,6 +227,9 @@ class Readings:
 
         except Unreadable as error:
             found = Unreadable(error.reason)
+
+        except RecursionError:
+            found = Unreadable(_TOO_DEEP)
 
         with self._lock:
             self._kept[path, text_hash(text)] = found

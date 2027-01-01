@@ -32,13 +32,12 @@ from app.graph.impact_project import (
 from app.graph.module_names import is_module_gone, same_module
 from app.graph.python_star_names import StarNames
 from app.graph.removed import (
-    bound_name,
     dropped_names,
     lost_names,
     offers,
     removed_definitions,
 )
-from app.graph.syntax import Definition, FileSyntax
+from app.graph.syntax import Definition, FileSyntax, bound_name
 from app.graph.uses import DefinitionKey, Use
 
 _REMOVED = "was removed"
@@ -296,11 +295,7 @@ def _can_be_told(
         # The class can still be called: ``impact_calls`` looks at that.
         return False
 
-    kind = next(
-        item.kind for item in old.definitions if item.qualified_name == owner
-    )
-
-    if kind != "class":
+    if old.lookup.definitions[owner][0].kind != "class":
         return True
 
     return old.language == "python" and not project.python.may_have(at, owner, name)
@@ -593,10 +588,8 @@ class _Search:
         if syntax is None:
             return False
 
-        defined = {item.qualified_name for item in syntax.definitions}
-
         return any(
-            name == exported and local in defined
+            name == exported and local in syntax.lookup.definitions
             for exported, local in syntax.exports
         )
 

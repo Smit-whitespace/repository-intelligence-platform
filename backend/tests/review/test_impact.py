@@ -859,3 +859,27 @@ def test_only_a_change_that_can_move_an_import_gives_the_note(
         stage({name: new})
 
     assert (ALIASES in shown(capfd)) is is_named
+
+
+def test_without_the_typescript_parser_python_is_still_compared(
+    project: Path, stage: Stage, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    web = {"web/a.ts": "export function run() {}\n", "web/gone.ts": "export const b = 1\n"}
+    stage(web)
+    git(project, "commit", "-qm", "web")
+    git(project, "rm", "-q", "web/gone.ts")
+    stage({"app/service.py": NEW_SERVICE, "web/a.ts": "export const other = 1\n"})
+    # What Python does when a package is not installed.
+    monkeypatch.setitem(sys.modules, "tree_sitter_typescript", None)
+
+    main(["review", "--staged", "--impact=all"])
+    out, err = capsys.readouterr()
+
+    assert "did not work" not in err
+    assert 'Service(...) now requires "checker"' in out
+    assert "was removed" not in out
+    assert "web/a.ts" in out and "web/gone.ts" in out
+
+    impact = staged_impact(project)
+    assert impact.not_read == ("web/a.ts", "web/gone.ts")
+    assert impact.not_compared == ("web/a.ts", "web/gone.ts")

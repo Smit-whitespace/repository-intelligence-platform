@@ -387,3 +387,22 @@ def test_the_commit_hook_can_load_it() -> None:
     )
 
     assert result.stdout.strip() == "[]"
+
+
+@pytest.mark.parametrize(
+    "call",
+    [
+        'import_module("run.fast")',
+        '__import__("run.fast")',
+        'patch("run.fast.x")',
+    ],
+)
+def test_a_module_named_in_a_call_is_no_name_of_the_file(call: str) -> None:
+    assert names(python(OLD), python(OLD.replace("def run(): ...", call))) == ["run"]
+    assert dropped_names(python(call), python("")) == frozenset()
+
+
+def test_a_name_that_is_loaded_and_bound_is_still_there() -> None:
+    new = OLD.replace("def run(): ...", "for run in import_module('run.fast').all: ...")
+
+    assert names(python(OLD), python(new)) == []

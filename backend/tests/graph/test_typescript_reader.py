@@ -8,11 +8,13 @@ from concurrent.futures import ThreadPoolExecutor
 
 import pytest
 
+from app.graph import typescript_reader
 from app.graph.syntax import (
     Definition,
     FileSyntax,
     ImportRef,
     Parameter,
+    Unreadable,
 )
 from app.graph.typescript_reader import (
     ParserUnavailable,
@@ -640,7 +642,7 @@ def test_import_lines_and_order() -> None:
     )
 
     assert syntax.imports == (
-        ImportRef("late", 0, None, None, 2, 2),
+        ImportRef("late", 0, None, None, 2, 2, binds=False),
         ImportRef("m", 0, "a", None, 5, 7),
         ImportRef("m", 0, "b", None, 6, 7),
     )
@@ -869,3 +871,29 @@ def test_importing_the_reader_does_not_load_the_parser() -> None:
     )
 
     assert result.stdout.strip() == "[]"
+
+
+def test_a_file_that_takes_the_parser_too_long_is_unreadable(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(typescript_reader, "_PARSE_SECONDS", 0.05)
+
+    with pytest.raises(Unreadable, match="takes too long to read"):
+        read_typescript("a.tsx", "a < b > (c\n" * 8_000)
+
+    # The next one is read as ever.
+    assert read_typescript("a.ts", "export const a = 1").exports == (("a", "a"),)
+
+
+def test_text_longer_than_what_the_parser_asks_for_at_once() -> None:
+    """Also where a character of several bytes stands on the border."""
+
+    for shift in range(3):
+        name = "größe" * 100
+        text = f"{' ' * shift}{'é' * 40_000}\n".replace("é", "/*é*/")
+        syntax = read_typescript("a.ts", f'{text}import {{ {name} }} from "./größe"\n')
+
+        assert not syntax.partly_read
+        assert [(ref.module, ref.name) for ref in syntax.imports] == [
+            ("./größe", name),
+        ]

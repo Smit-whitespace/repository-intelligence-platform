@@ -43,6 +43,8 @@ _CONFIG_NAMES = ("tsconfig.json", "jsconfig.json")
 _NOT_A_FOLDER = re.compile(r"[.*?]")
 # In one ``include`` or ``exclude``.
 _MAX_PATTERNS = 1_000
+# Of one of them. Longer than any path, and quick to compile.
+_MAX_PATTERN_LENGTH = 300
 # A wildcard in ``include`` does not stand for these.
 _INSTALLED = {"node_modules", "bower_components", "jspm_packages"}
 
@@ -483,6 +485,15 @@ class _Loader:
         if key != "files" and len(written) > _MAX_PATTERNS:
             self._files.too_many(document, key, _MAX_PATTERNS)
             written = written[:_MAX_PATTERNS]
+
+        if key != "files":
+            short = [
+                item for item in written if len(str(item)) <= _MAX_PATTERN_LENGTH
+            ]
+
+            if len(short) < len(written):
+                self._files.too_long(document, key, _MAX_PATTERN_LENGTH)
+                written = short
 
         places = (_place((item, document), config_dir) for item in written)
 

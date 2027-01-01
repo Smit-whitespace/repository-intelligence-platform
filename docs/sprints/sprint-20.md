@@ -1,6 +1,6 @@
 # Sprint 20 — Code Graph, Import Rules and Keys
 
-> **Complete** (2027-01-01), not yet released. One point is open: the speed limits were met by the code after task 14, but could not be confirmed on the finished code (exit criterion 8).
+> **Complete** (2027-01-01), released as v1.6.0.
 
 ## Sprint Objective
 
@@ -203,6 +203,8 @@ Two reviewers read the whole branch. Everything they called critical or importan
 - **Wrong answers:** `import_module("config.settings")` counted as a name and could break an import rule by mistake; `--impact` called a member of a TypeScript object removed when it was only written in another way, and failed for Python too without the TypeScript parser.
 - **The reviews of tasks 15 and 16** found that a file which is only imported looked unused, and that an agent could get an answer from before its last edit.
 
+An automatic review of the pull request by Graphify, which read 66 of 188 files, found three more small faults, since corrected: in a damaged TypeScript file, imports after a self-closing tag inside an element of the same name, or on the line of the first backtick, were lost; and an empty impact list did not say so in its first line when some imports could not be followed. Its fourth point, a guard that raises only under an `if`, is as intended: when RIP can't tell, it reports the file.
+
 ## Exit Criteria
 
 The ten criteria of the [design](../superpowers/specs/2026-12-22-code-graph-design.md#exit-criteria), as measured.
@@ -213,10 +215,10 @@ The ten criteria of the [design](../superpowers/specs/2026-12-22-code-graph-desi
 | 2. At least 95% of listed uses are real, in each language | **Met:** Python 99.99%, TypeScript 99.94% |
 | 3. At least 90% of Python method uses outside tests are found, and at least 95% for functions, classes and TypeScript top-level names; published for each kind | **Met in this repository, missed in another.** Here: public methods 97.72%, all methods 98.70%, the rest 100%. In httpx, with an earlier version (2026-12-23), **86.2% of the uses of public methods**. No limit was set for two kinds that do worse: in TypeScript 14 of 15 constructor uses and none of 151 calls of interface members are found |
 | 4. Over the last 100 commits, the impact list is empty for at least 70% and never over 20 lines | **Met:** 99 empty, 9 lines at most. That says little about finding places, since the authors had updated them all. With each file put alone on the version before it, over 300 commits, 56 places were listed in Python, 55 of them right, and only **7 in TypeScript**, all right; the last 100 commits have none in TypeScript |
-| 5. Import rules: every form in the "counts" column is caught, no false alarm on the clean cases; this repository's rules pass and CI runs them; a rule whose target is renamed fails | **Met, but CI has not run yet.** Each form has a test in both languages; 8 of 8 planted problems found, 6 of 6 clean cases silent; 7 rules, 0 broken; a renamed target gives RIP-B3, and `rip boundaries` exits with 2. The step is in the CI file, but this branch is not pushed, so it has only run locally |
+| 5. Import rules: every form in the "counts" column is caught, no false alarm on the clean cases; this repository's rules pass and CI runs them; a rule whose target is renamed fails | **Met.** Each form has a test in both languages; 8 of 8 planted problems found, 6 of 6 clean cases silent; 7 rules, 0 broken; a renamed target gives RIP-B3, and `rip boundaries` exits with 2. CI runs the step |
 | 6. Keys: every planted case caught, no false alarm in this history, at most 1 in the external diffs | **Met:** all caught, 0 findings in 249 commits and in 119 external diffs. Keys in those diffs were masked before, so this was not measured on real keys |
 | 7. RIP-G1: every planted case caught, no false alarm in this history | **Met:** all 114 planted cases of the review are as expected, 0 findings in 342 commits. The first version also passed the history; the review still found false alarms in it, since corrected |
-| 8. The hook takes at most 30 ms more with no rules file and nothing removed, otherwise at most 0.5 s more for 20 files; `--impact` takes under 5 s with files in the cache | **Met after task 14, not confirmed on the finished code.** On 2027-01-01 the computer ran about four times slower (processor at about 54% of its speed), and there the finished code missed the limits: -80 to -94 ms, +1,311 to +1,318, +757 to +763 and +1,764 to +1,797 ms, and 18.9 to 19.2 s for `--impact`. The code after task 14, run in turns with it, was slower in every case: +99 to +101, +1,668 to +1,689, +1,137 to +1,144 and +1,916 to +1,924 ms, and 19.5 to 20.0 s. So nothing got slower since. After task 14, on a quiet computer: hook -3 to +16 ms, and at most +396 ms. On a busy computer the first went up to +48 ms. `--impact`: 3.9 to 4.2 s in the last six runs. Two hours earlier, on nearly the same code, 4.5 to 5.1 s after a first run of 5.9 s, so **not every earlier run was under 5 s** |
+| 8. The hook takes at most 30 ms more with no rules file and nothing removed, otherwise at most 0.5 s more for 20 files; `--impact` takes under 5 s with files in the cache | **Met at full processor speed, with little room.** On the finished code, in four runs of 20: -10 to -20 ms, +304 to +340, +187 to +209 and +422 to +470 ms, and 4.3 to 5.0 s for `--impact` (six runs, the first the slowest). A fifth run fell into a slow spell of the computer, which also made the old code take almost three times as long, and missed the 0.5 s. While the processor ran at about half its speed, everything took about four times as long: up to 1.8 s more in the hook, and 19 s for `--impact`. There the code after task 14 was slower than the finished code in every case, so the last fixes cost no time |
 | 9. Better answers, if built | **Not built.** The early test showed 1 more expected file, and the rule asked for 3. No answer was judged |
 | 10. Ready to pause | **Open.** Done: without the parser everything else runs and the output says so; [one page](../development/while-paused.md) lists what can go wrong, the switches, and the open work with its commands. RIP-S4 and RIP-G1 are on because they passed, and have **no switch** of their own. To do: offer the owner the release and the hook for this repository |
 
@@ -231,7 +233,7 @@ The ten criteria of the [design](../superpowers/specs/2026-12-22-code-graph-desi
 | Frontend | ✅ 411 passed | `tsc` and ESLint clean |
 | Rendered checks (Playwright) | ✅ 144 passed | |
 | Planted cases of the review | ✅ All found, no false alarm on 30 clean cases | `python -m eval.review` |
-| CI | Not run | The branch is not pushed |
+| CI | ✅ Backend and Frontend (rendered checks included) on PR #27 | The first run of this code on Linux. macOS is not tested |
 
 ## Known Technical Debt
 

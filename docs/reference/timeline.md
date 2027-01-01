@@ -241,7 +241,7 @@ gantt
 
 ---
 
-### Sprint 20 — Code Graph, Import Rules and Keys
+### Sprint 20 — Code Graph, Import Rules and Keys (v1.6.0)
 
 **Objective:** Before the commit, know what a change may have broken and whether it broke a rule.
 

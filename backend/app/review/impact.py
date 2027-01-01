@@ -37,7 +37,13 @@ from app.review.index_files import (
     read_blobs,
     unstaged_removed_lines,
 )
-from app.review.report import safe_text, terminal_text
+from app.review.report import (
+    ReviewReport,
+    impact_failed,
+    impact_skipped,
+    safe_text,
+    terminal_text,
+)
 from app.review.secrets import added_lines
 from app.review.source_files import is_configuration
 
@@ -611,6 +617,19 @@ def impact_data(impact: StagedImpact) -> dict[str, object]:
     }
 
 
+def impact_or_error(
+    report: ReviewReport, repo: Path, readings: Readings | None = None
+) -> tuple[dict[str, object] | None, str | None]:
+    """The data, or why there is none: for the app and MCP, and never an exception."""
+
+    if reason := impact_skipped(report):
+        return None, reason
+    try:
+        return impact_data(staged_impact(repo, readings)), None
+    except Exception as error:
+        return None, impact_failed(error)
+
+
 def _item_data(item: ImpactItem) -> dict[str, object]:
     return {
         "path": safe_text(item.path),
@@ -619,6 +638,8 @@ def _item_data(item: ImpactItem) -> dict[str, object]:
         "places": [
             {
                 "path": safe_text(place.path),
+                # A masked path would open the wrong file, or none.
+                "path_hidden": safe_text(place.path) != place.path,
                 "line": place.line,
                 "inside": safe_text(place.inside),
                 "note": place.note,

@@ -18,6 +18,7 @@ from app.core.logging.configuration import configure_logging
 from app.core.storage.locations import is_registered_project
 from app.dependencies.providers import (
     get_chat_service,
+    get_code_graph,
     get_index_freshness,
     get_indexing_service,
     get_project_service,
@@ -114,6 +115,7 @@ def main(
         index_freshness=get_index_freshness(),
         chat_service=get_chat_service,
         review_model=get_review_model,
+        code_graph=get_code_graph(),
     ).run(
         "stdio",
     )

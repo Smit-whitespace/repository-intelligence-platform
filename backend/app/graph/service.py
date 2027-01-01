@@ -112,6 +112,10 @@ class _Project:
     build: _Build | None = None
     threads: int = 0
 
+    # A reading failed or was given up, and none has succeeded since. The
+    # next may do no better, so nobody is told to wait for it.
+    has_failed: bool = False
+
 
 class CodeGraphService:
     """One graph per project, built once and shared by every caller."""
@@ -133,6 +137,14 @@ class CodeGraphService:
         self._projects: OrderedDict[str, _Project] = OrderedDict()
         self._threads = 0
 
+    @property
+    def readings(
+        self,
+    ) -> Readings:
+        """What was read of each text, for others that read the same files."""
+
+        return self._readings
+
     def snapshot(
         self,
         files: SourceFiles,
@@ -142,7 +154,9 @@ class CodeGraphService:
         A change is seen after at most ``recheck_seconds``, or later if
         reading the files takes longer than the time limit: until then
         the last whole graph is given. If there is none yet, ``missing``
-        is not 0, and a later call gives the whole graph.
+        is not 0, and ``reading`` says whether to ask again. It is False
+        for a project with more files than can be read, and after a
+        reading that failed or hung, until one succeeds.
         """
 
         with self._lock:
@@ -206,6 +220,8 @@ class CodeGraphService:
             if now - current.start < self._give_up_seconds:
                 return current
 
+            project.has_failed = True
+
             if project.threads >= _MOST_THREADS_PER_PROJECT:
                 return current
 
@@ -247,7 +263,15 @@ class CodeGraphService:
                     deadline=build.start + self._seconds,
                 )
 
-            return project.whole or build.part
+            if project.whole is not None:
+                return project.whole
+
+            reading = not (build.done.is_set() or project.has_failed)
+
+            if build.part.reading != reading:
+                build.part = replace(build.part, reading=reading)
+
+            return build.part
 
     def _run(
         self,
@@ -282,6 +306,7 @@ class CodeGraphService:
             with self._lock:
                 # The graph there is stays, and is not checked at once.
                 project.checked = time.monotonic()
+                project.has_failed = True
 
         finally:
             with self._lock:
@@ -310,13 +335,18 @@ class CodeGraphService:
             # An older reading may end after a newer one.
             if build.start >= project.read_from:
                 project.whole = whole
+                project.has_failed = False
                 project.contents = contents
                 project.read_from = build.start
                 project.checked = time.monotonic()
 
 
 def _nothing_yet() -> Snapshot:
-    """The graph of a project whose files could not even be asked for."""
+    """The graph of a project whose files could not even be asked for.
+
+    ``reading`` is False: no thread is at work on it, and those of other
+    projects may hang for good.
+    """
 
     return replace(
         build_snapshot({}, Readings()),

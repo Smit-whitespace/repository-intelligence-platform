@@ -162,7 +162,7 @@ function Answer({ graph, onOpen }: { graph: FileGraph; onOpen: OpenPlace }) {
     <>
       {!graph.complete && !graph.reading && (
         <p className="text-warning">
-          This project has more files than RIP reads, so uses in the other files are missing here.
+          RIP did not read all files of this project, so uses in the other files are missing here.
         </p>
       )}
       {graph.partly_read && (

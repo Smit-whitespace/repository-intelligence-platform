@@ -19,10 +19,14 @@ from app.api.response_docs import (
     VALIDATION_ERROR_RESPONSE,
 )
 from app.dependencies.providers import (
+    get_code_graph,
     get_review_model_factory,
     get_workspace_opener,
 )
+from app.graph.service import CodeGraphService
+from app.graph.snapshot import Readings
 from app.review.engine import review_staged
+from app.review.impact import impact_or_error
 from app.review.opinion.change import read_staged_change
 from app.review.opinion.flow import review_change
 from app.review.opinion.model_choice import ReviewModel
@@ -68,7 +72,10 @@ def _open_workspace(
     description=(
         "Review the changes staged in git, with server-sent events. `checks` "
         "comes first: the pattern report, which is complete whatever happens "
-        "next. Then `progress` before each request to the model, and last "
+        "next. Then `impact`: the places the change may have broken, as "
+        "`rip review --staged --impact --json` gives them, or `error` with the "
+        "reason there are none. It holds names, paths and lines, never code. "
+        "Then `progress` before each request to the model, and last "
         "`opinion`: another model's opinion, which can be wrong, with "
         "`changed_in_working_copy`, the labels of the cited excerpts whose "
         "staged lines differ from the file as it is now. An excerpt whose "
@@ -90,6 +97,14 @@ def _open_workspace(
                     "example": (
                         "event: checks\n"
                         'data: {"findings": [], "exit_code": 0}\n\n'
+                        "event: impact\n"
+                        'data: {"items": [{"path": "app/tokens.py", '
+                        '"name": "count_tokens", "what": "was removed", '
+                        '"places": [{"path": "app/jobs.py", "path_hidden": false, '
+                        '"line": 3, "inside": "", "note": null, "is_import": true, '
+                        '"more_uses": 1}], "more": 0, "already_updated": 0, '
+                        '"through": null, "called_by": null}], "others": [], '
+                        '"missing": 0}\n\n'
                         "event: progress\n"
                         'data: {"phase": "reading", "number": 1, "total": 1}\n\n'
                         "event: opinion\n"
@@ -115,8 +130,11 @@ def stream_staged_review(
     review_model: Callable[[], ReviewModel] = Depends(
         get_review_model_factory,
     ),
+    code_graph: CodeGraphService = Depends(
+        get_code_graph,
+    ),
 ) -> StreamingResponse:
-    """Stream the pattern report and the model's opinion of the staged changes."""
+    """Stream the pattern report, the impact and the model's opinion of the staged changes."""
 
     # Before the stream starts, so these are ordinary HTTP errors.
     top = require_repository_top(
@@ -128,6 +146,7 @@ def stream_staged_review(
             top,
             workspace,
             review_model,
+            code_graph.readings,
         ),
         media_type="text/event-stream",
     )
@@ -137,8 +156,9 @@ def review_events(
     top: Path,
     workspace: RepositoryWorkspace,
     review_model: Callable[[], ReviewModel],
+    readings: Readings | None = None,
 ) -> Iterator[str]:
-    """The events of one review.
+    """The events of one review. ``readings`` saves reading the same files again.
 
     All of this runs inside the response iterator, so the headers are not
     delayed and the work stays off the event loop. When the client goes away,
@@ -171,6 +191,21 @@ def review_events(
             "checks",
             json.dumps(
                 report,
+            ),
+        )
+
+        # Before the model, and also when there is nothing for it to read. It
+        # never raises, so the events around it do not depend on it.
+        impact, impact_error = impact_or_error(
+            pattern_report,
+            top,
+            readings,
+        )
+
+        yield named_event(
+            "impact",
+            json.dumps(
+                {"error": impact_error} if impact is None else impact,
             ),
         )
 

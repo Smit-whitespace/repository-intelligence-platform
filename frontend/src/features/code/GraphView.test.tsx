@@ -328,14 +328,14 @@ describe("GraphView while the project is read", () => {
     expect(fileGraph).toHaveBeenCalledTimes(3);
   });
 
-  it("asks once about a project with more files than RIP reads, and says what is missing", async () => {
+  it("asks once about a project that RIP will not read further, and says what is missing", async () => {
     fileGraph.mockResolvedValue({ ...service, complete: false, files_missing: 1 });
     renderGraph();
     await wait(0);
 
     expect(
       screen.getByText(
-        "This project has more files than RIP reads, so uses in the other files are missing here.",
+        "RIP did not read all files of this project, so uses in the other files are missing here.",
       ),
     ).toBeInTheDocument();
     expect(screen.queryByText(/to go/)).not.toBeInTheDocument();

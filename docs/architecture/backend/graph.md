@@ -1,6 +1,6 @@
 # Code Graph
 
-> **Status:** In progress: the graph is built and measured; review, the app and MCP do not show it yet
+> **Status:** In progress: review, the API and MCP use the graph; the Graph tab is being built
 > **Sprint Introduced:** Sprint 20
 > **Last Updated:** Sprint 20
 > **Reading Time:** 8 minutes
@@ -48,7 +48,7 @@ Service           service                              one graph per open projec
 3. **Resolver.** It leads an import to a file by looking the name up in the list of paths, through `__init__.py` files, re-exports and the aliases of `tsconfig.json`. Import rules use the same resolver.
 4. **Uses.** The notes of all files are joined: imports to the defining file, methods through the types that the code states, members through base classes.
 5. **Snapshot.** `build_snapshot(files, readings)` gives an immutable object. Uses through overrides are worked out only when asked, since there can be very many.
-6. **Service.** `CodeGraphService` builds the graph of an open project in a background thread. A request waits up to 15 seconds and then gets a part, with `missing` saying that files are left out. A later request gets the whole graph.
+6. **Service.** `CodeGraphService` builds the graph of an open project in a background thread. A request waits up to 15 seconds and then gets a part, with `missing` saying that files are left out. `reading` says whether a later request will get more. It is false for a project over the file limit and after a reading that failed or hung, so nobody waits for ever.
 
 The readers, the resolver and the rules are **light**: the commit hook loads them, so they use the standard library only. `tree_sitter` is loaded when the first TypeScript file is read. Without it, those files are in `not_read` and Python works as usual.
 
@@ -143,6 +143,7 @@ The uses the graph lists are compared with what **mypy** and the **TypeScript co
 | `app/graph/resolver.py`, `typescript_paths.py`, `aliases.py`, `tsconfig.py` | Imports to files |
 | `app/graph/python_uses.py`, `typescript_uses.py` | Uses across files |
 | `app/graph/snapshot.py`, `overrides.py`, `service.py` | The joined graph, and one per open project |
+| `app/graph/views.py` | `FileGraph`: the answer of `GET /workspace/graph`, `file_graph` and `find_usages` |
 | `app/graph/removed.py`, `guards.py`, `python_lost_uses.py`, `python_star_names.py` | What a file no longer offers, who goes on without it, and uses of it that no import names, see [Review](review.md#removed-but-still-imported) |
 | `app/graph/python_made_names.py`, `typescript_made_exports.py` | Files with names that their text does not show |
 | `app/graph/rules.py` | Import rules, see [Review](review.md#import-rules) |

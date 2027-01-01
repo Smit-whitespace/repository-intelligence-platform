@@ -387,3 +387,87 @@ def test_a_model_change_keeps_the_graphs(
     providers.refresh_model_configuration_if_changed()
 
     assert providers.get_code_graph() is before
+
+
+def test_reading_is_true_for_a_part_and_false_for_the_whole_graph() -> None:
+    files = Files(many(), pause=0.02)
+    service = CodeGraphService(seconds=0.1)
+
+    assert service.snapshot(files).reading
+    assert not until_complete(service, files).reading
+
+
+def test_a_project_over_the_file_limit_is_not_being_read_any_more() -> None:
+    files = Files(many(2))
+    files.unread = [""]
+    found = CodeGraphService().snapshot(files)
+
+    assert found.missing == 1
+    assert not found.reading
+
+
+def test_a_read_that_fails_every_time_does_not_say_that_it_goes_on() -> None:
+    files = Files(many(4), pause=0.03)
+    files.unread = NoList()
+    service = CodeGraphService(seconds=0.05)
+    seen = [service.snapshot(files)]
+
+    assert seen[0].reading
+
+    # What a client does that asks again for as long as ``reading`` is true.
+    while seen[-1].reading and len(seen) < 100:
+        time.sleep(0.01)
+        seen.append(service.snapshot(files))
+
+    assert not seen[-1].reading
+    assert seen[-1].missing > 0
+
+    # Later reads of it are no promise either.
+    for _ in range(20):
+        assert not service.snapshot(files).reading
+        time.sleep(0.01)
+
+    files.unread = []
+
+    assert until_complete(service, files).paths == set(files.files)
+
+
+def test_a_read_that_was_given_up_does_not_say_that_it_goes_on(
+    hanging: Files,
+) -> None:
+    service = CodeGraphService(seconds=0.02, give_up_seconds=0.03)
+
+    assert service.snapshot(hanging).reading
+
+    for _ in range(6):
+        time.sleep(0.03)
+        assert not service.snapshot(hanging).reading
+
+
+def test_a_project_that_no_thread_is_left_for_is_not_being_read(
+    monkeypatch: pytest.MonkeyPatch,
+    hanging: Files,
+) -> None:
+    monkeypatch.setattr("app.graph.service._MOST_THREADS", 1)
+    service = CodeGraphService(seconds=0.02)
+    service.snapshot(hanging)
+
+    other = service.snapshot(Files(many(1), key="other"))
+
+    assert other.missing == 1
+    assert not other.reading
+
+
+def test_a_hanging_read_that_cannot_be_tried_again_does_not_go_on_either(
+    monkeypatch: pytest.MonkeyPatch,
+    hanging: Files,
+) -> None:
+    monkeypatch.setattr("app.graph.service._MOST_THREADS", 1)
+    service = CodeGraphService(seconds=0.02, give_up_seconds=0.05)
+
+    assert service.snapshot(hanging).reading
+
+    time.sleep(0.06)
+
+    assert not service.snapshot(hanging).reading
+    assert hanging.walks == 1

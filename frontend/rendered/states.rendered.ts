@@ -663,6 +663,15 @@ for (const theme of THEMES) {
       await textRatio(page, info, "finding place", "src/app.py:12", true);
     });
 
+    test("an impact place reads, and is a button", async ({ page }, info) => {
+      await textRatio(page, info, "changed definition", "count_tokens", true);
+      await textRatio(page, info, "impact place", "src/service.py:19", true);
+      await textRatio(page, info, "impact note", "imports it; 1 more use in this file", true);
+      await textRatio(page, info, "incomplete list", /This list may be incomplete/);
+      await textRatio(page, info, "no impact list", /^No list: the impact list did not work/);
+      await expect(page.getByRole("button", { name: "Open src/service.py, line 19" })).toBeVisible();
+    });
+
     test("a cited line reads, and its place is a button", async ({ page }, info) => {
       await textRatio(page, info, "cited line", /Before: x was 1/);
       await textRatio(page, info, "cited place", "src/app.py:10-13", true);
@@ -769,8 +778,8 @@ const GRAPH_STATES: Record<string, string[]> = {
     "There are more: at most 200 places are listed each way.",
     "Not read or not followed: 2",
   ],
-  "too-large": [
-    "This project has more files than RIP reads, so uses in the other files are missing here.",
+  "not-all-read": [
+    "RIP did not read all files of this project, so uses in the other files are missing here.",
   ],
   "no-use": ["No use found. That does not mean there is none."],
   framework: ["Called by the framework (@router.post)."],

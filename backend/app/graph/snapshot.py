@@ -74,6 +74,9 @@ class Snapshot:
     # A file -> the test files that import it.
     _tests: Mapping[str, frozenset[str]] = field(repr=False)
 
+    reading: bool = False
+    """The files are still being read, so a later graph will have more."""
+
     def syntax(
         self,
         path: str,

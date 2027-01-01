@@ -4,7 +4,7 @@
  * (10 to 15) and the lines of a diff, so Playwright can select text and
  * read the drawn pixels. The theme comes from `?theme=`. Vite builds only
  * `index.html`, so this page never ships. With `?view=review` it shows the
- * Review page's parts instead (a finding, cited, changed and unverified lines,
+ * Review page's parts instead (a finding, places to check, cited, changed and unverified lines,
  * an open "Show change", a problem), in a column as wide as the page at 800 px.
  * With `?view=graph&state=` it shows the whole code panel at its least width,
  * 360 px, with that answer of the backend for its Graph tab.
@@ -16,12 +16,13 @@ import { CodePanel } from "@/features/code/CodePanel";
 import MonacoView from "@/features/code/MonacoView";
 import { editor } from "@/features/code/monacoSetup";
 import { DiffView } from "@/features/editing/DiffView";
+import { Impact } from "@/features/review/Impact";
 import { Checks } from "@/features/review/ReviewPage";
 import { StatefulOpinion } from "./StatefulOpinion";
 import { api } from "@/lib/api/endpoints";
 import { ApiError } from "@/lib/api/errors";
 import { useUiStore } from "@/stores/uiStore";
-import type { FileGraph, ReviewChecks, ReviewOpinion } from "@/types/api";
+import type { FileGraph, ImpactData, ReviewChecks, ReviewOpinion } from "@/types/api";
 import { isThemeChoice } from "@/theme/resolveTheme";
 import "@/assets/styles.css";
 
@@ -79,6 +80,52 @@ const REVIEW_CHECKS: ReviewChecks = {
   not_run: [{ check: "weakened tests and errors", reason: "RuntimeError" }],
   not_followed: [],
   seconds: 0.1,
+};
+
+const REVIEW_IMPACT: ImpactData = {
+  items: [
+    {
+      path: "src/tokens.py",
+      name: "count_tokens",
+      what: "was removed",
+      places: [
+        {
+          path: "src/service.py",
+          path_hidden: false,
+          line: 19,
+          inside: "",
+          note: null,
+          is_import: true,
+          more_uses: 1,
+        },
+        {
+          path: LONG_PATH,
+          path_hidden: false,
+          line: 4,
+          inside: "",
+          note: "changed in your working copy, not staged",
+          is_import: false,
+          more_uses: 0,
+        },
+      ],
+      more: 0,
+      already_updated: 1,
+      through: null,
+      called_by: null,
+    },
+  ],
+  others: [],
+  other_places: 0,
+  tests: ["tests/test_tokens.py"],
+  not_followed: [],
+  partly_read: [],
+  missing: 0,
+  untracked: 1,
+  not_read: [],
+  not_compared: [],
+  not_looked_for: null,
+  changed_aliases: [],
+  may_be_incomplete: "This list may be incomplete: RIP cannot follow every call.",
 };
 
 const REVIEW_OPINION: ReviewOpinion = {
@@ -173,7 +220,7 @@ const GRAPH_STATES: Record<string, () => Promise<FileGraph>> = {
     truncated: true,
     not_read: ["big.py", LONG_PATH],
   }),
-  "too-large": async () => ({ ...FILE_GRAPH, complete: false, files_missing: 1 }),
+  "not-all-read": async () => ({ ...FILE_GRAPH, complete: false, files_missing: 1 }),
   "no-use": async () => ({ ...FILE_GRAPH, used_by: [], uses: [] }),
   framework: async () => ({ ...FILE_GRAPH, used_by: [], called_by: "@router.post" }),
   "not-covered": async () => ({
@@ -223,6 +270,8 @@ ReactDOM.createRoot(document.getElementById("root") as HTMLElement).render(
         style={{ width: 800 }}
       >
         <Checks checks={REVIEW_CHECKS} root="A:/repo" />
+        <Impact impact={REVIEW_IMPACT} root="A:/repo" />
+        <Impact impact={{ error: "the impact list did not work (ValueError)" }} root="A:/repo" />
         <StatefulOpinion opinion={REVIEW_OPINION} checks={REVIEW_CHECKS} root="A:/repo" />
       </div>
     </React.StrictMode>

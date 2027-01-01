@@ -123,7 +123,7 @@ export type FileGraph = {
   /** The decorator through which a framework calls it, such as `@router.post`. */
   called_by: string | null;
   partly_read: boolean;
-  /** False when files of the project are missing from the graph, for now or for good. */
+  /** False when files of the project are missing from the graph, also if `reading` is over. */
   complete: boolean;
   /** True while RIP still reads the project, so that asking again can give more. */
   reading: boolean;
@@ -331,6 +331,57 @@ export type ReviewChecks = {
   not_followed: { path: string; line: number | null; what: string }[];
   seconds: number;
 };
+
+/** A place that a change may have broken. */
+export type ImpactPlace = {
+  path: string;
+  /** True where masking changed `path`, so it must not be opened. */
+  path_hidden: boolean;
+  line: number;
+  /** The definition around the line; empty at the top level. */
+  inside: string;
+  note: string | null;
+  /** The line is the import of a removed name; the file has `more_uses` more. */
+  is_import: boolean;
+  more_uses: number;
+};
+
+/** One changed definition and the places that use it. */
+export type ImpactItem = {
+  path: string;
+  name: string;
+  what: string;
+  places: ImpactPlace[];
+  more: number;
+  already_updated: number;
+  through: string | null;
+  called_by: string | null;
+};
+
+/** What a staged change may have broken, as `rip review --staged --impact --json` gives it. */
+export type ImpactData = {
+  /** Removed but still used, or called differently now: each place is one to check. */
+  items: ImpactItem[];
+  /** Definitions that changed inside only. */
+  others: ImpactItem[];
+  other_places: number;
+  tests: string[];
+  not_followed: { path: string; line: number }[];
+  partly_read: string[];
+  /** How many files there was no time for. */
+  missing: number;
+  untracked: number;
+  not_read: string[];
+  not_compared: string[];
+  /** Why no use was looked for at all, if so. */
+  not_looked_for: string | null;
+  changed_aliases: string[];
+  /** The sentence that ends every list of uses. */
+  may_be_incomplete: string;
+};
+
+/** The `impact` event of a review: the data, or why there is none. */
+export type ReviewImpact = ImpactData | { error: string };
 
 export type ReviewProgress = { phase: "reading" | "checking"; number: number; total: number };
 

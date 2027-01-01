@@ -114,6 +114,21 @@ describe("GraphView lists", () => {
     expect(onOpen).toHaveBeenLastCalledWith("citations/checker.py", 20);
   });
 
+  it("folds the test code among what a file uses, such as a fake of a base class", async () => {
+    fileGraph.mockResolvedValue({
+      ...service,
+      uses: [...service.uses, place("tests/test_chat.py", [155], { is_test: true })],
+    });
+    renderGraph();
+
+    const uses = await screen.findByRole("region", { name: "Uses 2 project files" });
+    const tests = within(uses).getByRole("group");
+    expect(within(tests).getByText("Tests: 1 file (not counted above)")).toBeInTheDocument();
+    expect(
+      within(tests).getByLabelText("Open tests/test_chat.py at line 155"),
+    ).toBeInTheDocument();
+  });
+
   it("says when only tests were found", async () => {
     fileGraph.mockResolvedValue({
       ...service,
@@ -135,7 +150,7 @@ describe("GraphView lists", () => {
       await screen.findByText("No use found. That does not mean there is none."),
     ).toBeInTheDocument();
     expect(
-      screen.getByText("No use of another project file found. That does not mean there is none."),
+      screen.getByText("No use of other project code found. That does not mean there is none."),
     ).toBeInTheDocument();
     expect(screen.queryByText(/ 0 /)).not.toBeInTheDocument();
     expect(screen.getByText(NOTE)).toBeInTheDocument();

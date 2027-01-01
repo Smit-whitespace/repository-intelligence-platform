@@ -192,8 +192,7 @@ function Answer({ graph, onOpen }: { graph: FileGraph; onOpen: OpenPlace }) {
 }
 
 function UsedBy({ graph, onOpen }: { graph: FileGraph; onOpen: OpenPlace }) {
-  const code = graph.used_by.filter((place) => !place.is_test);
-  const tests = graph.used_by.filter((place) => place.is_test);
+  const { code, tests } = split(graph.used_by);
   // Every line is a place; a file without one is listed too, so it counts.
   const places = code.reduce((sum, place) => sum + Math.max(1, place.lines.length), 0);
   const heading =
@@ -207,37 +206,67 @@ function UsedBy({ graph, onOpen }: { graph: FileGraph; onOpen: OpenPlace }) {
       {places > 0 ? (
         <PlaceList places={code} onOpen={onOpen} />
       ) : (
-        graph.called_by === null && (
-          <p>{`No use found${tests.length > 0 ? " outside tests" : ""}. That does not mean there is none.`}</p>
-        )
+        graph.called_by === null && <NoneFound what="use" besidesTests={tests.length > 0} />
       )}
-      {tests.length > 0 && (
-        <Fold
-          summary={`Tests: ${atLeast(graph)}${counted(tests.length, "file", "files")}${
-            places > 0 ? " (not counted above)" : ""
-          }`}
-        >
-          <PlaceList places={tests} onOpen={onOpen} />
-        </Fold>
-      )}
+      <Tests graph={graph} places={tests} besidesCode={places > 0} onOpen={onOpen} />
     </Section>
   );
 }
 
 function Uses({ graph, onOpen }: { graph: FileGraph; onOpen: OpenPlace }) {
-  const files = graph.uses.length;
-  if (files === 0) {
-    return (
-      <Section heading="Uses">
-        <p>No use of another project file found. That does not mean there is none.</p>
-      </Section>
-    );
-  }
+  // A method of a base class can be that of a fake in the tests.
+  const { code, tests } = split(graph.uses);
+  const heading =
+    code.length === 0
+      ? "Uses"
+      : `Uses ${atLeast(graph)}${counted(code.length, "project file", "project files")}`;
+
   return (
-    <Section heading={`Uses ${atLeast(graph)}${counted(files, "project file", "project files")}`}>
-      {/* The lines are where the used definitions begin. */}
-      <PlaceList places={graph.uses} withNames onOpen={onOpen} />
+    <Section heading={heading}>
+      {code.length > 0 ? (
+        // The lines are where the used definitions begin.
+        <PlaceList places={code} withNames onOpen={onOpen} />
+      ) : (
+        <NoneFound what="use of other project code" besidesTests={tests.length > 0} />
+      )}
+      <Tests graph={graph} places={tests} besidesCode={code.length > 0} withNames onOpen={onOpen} />
     </Section>
+  );
+}
+
+function split(places: GraphPlace[]): { code: GraphPlace[]; tests: GraphPlace[] } {
+  return {
+    code: places.filter((place) => !place.is_test),
+    tests: places.filter((place) => place.is_test),
+  };
+}
+
+function NoneFound({ what, besidesTests }: { what: string; besidesTests: boolean }) {
+  return (
+    <p>{`No ${what} found${besidesTests ? " outside tests" : ""}. That does not mean there is none.`}</p>
+  );
+}
+
+/** The test files of a list, folded, as the count above leaves them out. */
+function Tests({
+  graph,
+  places,
+  besidesCode,
+  withNames,
+  onOpen,
+}: {
+  graph: FileGraph;
+  places: GraphPlace[];
+  besidesCode: boolean;
+  withNames?: boolean;
+  onOpen: OpenPlace;
+}) {
+  if (places.length === 0) return null;
+  const count = `${atLeast(graph)}${counted(places.length, "file", "files")}`;
+  return (
+    <Fold summary={`Tests: ${count}${besidesCode ? " (not counted above)" : ""}`}>
+      <PlaceList places={places} withNames={withNames} onOpen={onOpen} />
+    </Fold>
   );
 }
 

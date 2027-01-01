@@ -108,7 +108,7 @@ def _add_boundaries(commands: "argparse._SubParsersAction[argparse.ArgumentParse
 
 def _write(text: str) -> None:
     sys.stdout.flush()
-    sys.stdout.buffer.write(text.encode("utf-8"))
+    sys.stdout.buffer.write(text.encode("utf-8", errors="replace"))
     sys.stdout.buffer.flush()
 
 

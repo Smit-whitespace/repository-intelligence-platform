@@ -32,7 +32,7 @@ MIN_REASON_WORDS = 3
 
 _MARKER = re.compile(r"rip:\s*accepted\b(.*)$", re.IGNORECASE)
 _BODY = re.compile(r"^\s*(RIP-[A-Z]\d)\b\s*(?:[—–-]+\s*(.*))?$")
-_COMMENT_CLOSERS = re.compile(r"\s*(?:\*/|-->|\}\s*)+\s*$")
+_COMMENT_CLOSERS = ("*/", "-->", "}")
 
 NOTE_MESSAGE = (
     "invalid acceptance note: it needs a known check ID and a reason of "
@@ -84,9 +84,28 @@ def parse_notes(fd: FileDiff) -> tuple[list[AcceptanceNote], list[Finding]]:
     return notes, invalid
 
 
+def _without_closers(text: str) -> str:
+    """``text`` without the spaces and the ends of a comment that it ends with.
+
+    Read once, from its end: the line can hold many thousand spaces.
+    """
+
+    end = len(text)
+
+    while True:
+        while end and text[end - 1].isspace():
+            end -= 1
+
+        closer = next((item for item in _COMMENT_CLOSERS if text.endswith(item, 0, end)), None)
+
+        if closer is None:
+            return text[:end]
+
+        end -= len(closer)
+
+
 def _parse_body(rest: str, line: int) -> AcceptanceNote | None:
-    rest = _COMMENT_CLOSERS.sub("", rest)
-    match = _BODY.match(rest)
+    match = _BODY.match(_without_closers(rest))
     if match is None or match.group(1) not in KNOWN_IDS:
         return None
     reason = (match.group(2) or "").strip()

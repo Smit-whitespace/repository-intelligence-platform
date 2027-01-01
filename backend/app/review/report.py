@@ -62,7 +62,8 @@ class ReviewReport:
     hold anything, a secret included, so it is never printed."""
     not_read: dict[str, int] = field(default_factory=dict)
     """The part of ``not_checked`` that no check reads, not even the one for
-    keys: binary files, submodules and RIP's own check rules."""
+    keys: binary files, submodules, files that a partial clone lacks and RIP's own
+    check rules."""
     keys_only_tests: int = 0
     """How many files checked for keys only, whole or for one long line, are
     test files. There RIP-S1 looks, and only at quoted or assigned values."""
@@ -77,6 +78,11 @@ class ReviewReport:
     """Imports the import rules could not follow, and files they could not read."""
     names_not_compared: "tuple[NotFollowed, ...]" = ()
     """Files that could not be read when looking for uses of removed names."""
+    examples_not_read: "tuple[NotFollowed, ...]" = ()
+    """Example files whose values the staged tests were not compared with."""
+    not_in_clone: tuple[str, ...] = ()
+    """Changed files that a partial clone lacks, secret ones too. In ``not_read``
+    the others are counted."""
 
     @property
     def long_lines_skipped(self) -> int:
@@ -91,9 +97,20 @@ class ReviewReport:
         return 2 if self.not_run else 0
 
 
+_SURROGATE = re.compile("[\ud800-\udfff]")
+
+
+def displayed(text: str) -> str:
+    """``text`` with a replacement character for what is no text: a byte of a path
+    that is not UTF-8. Inside RIP a path keeps it (``app.review.git``)."""
+
+    return _SURROGATE.sub("\N{REPLACEMENT CHARACTER}", text)
+
+
 def safe_text(text: str) -> str:
     """Make ``text`` safe to print: no acceptance syntax, no credentials."""
 
+    text = displayed(text)
     for token in sorted(set(credential_tokens(text)), key=len, reverse=True):
         text = text.replace(token, mask_value(token))
     return _SYNTAX.sub(_REDACTED, text)
@@ -108,7 +125,7 @@ def printable(text: str) -> str:
     ``\u{XXXX}``. Everything else is unchanged."""
 
     out: list[str] = []
-    for ch in text:
+    for ch in displayed(text):
         if unicodedata.category(ch) not in _ESCAPED_CATEGORIES:
             out.append(ch)
         elif ord(ch) <= 0xFF:
@@ -177,16 +194,30 @@ def _places(report: ReviewReport) -> list[str]:
 
 
 def _gaps(report: ReviewReport) -> list[str]:
-    """What the import rules and RIP-G1 could not read or follow."""
+    """What the checks could not read or follow, by name."""
 
     out: list[str] = []
     for what, items in (
-        ("by the import rules, because RIP could not follow or read it", report.not_followed),
-        ("for removed names, because RIP could not read it", report.names_not_compared),
+        (
+            "because this clone does not have the file, now or as it was before",
+            [f"  {terminal_text(path)}" for path in report.not_in_clone],
+        ),
+        (
+            "in tests: the values of an example file, because RIP could not read it",
+            [not_followed_row(item) for item in report.examples_not_read],
+        ),
+        (
+            "by the import rules, because RIP could not follow or read it",
+            [not_followed_row(item) for item in report.not_followed],
+        ),
+        (
+            "for removed names, because RIP could not read it",
+            [not_followed_row(item) for item in report.names_not_compared],
+        ),
     ):
         if items:
             out.append(f"Not checked {what}:")
-            out.extend(map(not_followed_row, items[:_NOT_FOLLOWED_SHOWN]))
+            out.extend(items[:_NOT_FOLLOWED_SHOWN])
         if len(items) > _NOT_FOLLOWED_SHOWN:
             out.append(f"  and {len(items) - _NOT_FOLLOWED_SHOWN} more")
     return out
@@ -225,9 +256,10 @@ def render_text(report: ReviewReport) -> str:
             f"Checked for keys only: {_kinds(keys_only)} — no other rules for these files."
         )
     if report.not_read:
+        missing = " not in this clone," if report.not_in_clone else ""
         out.append(
             f"Not checked: {_kinds(report.not_read)} — "
-            "not text, or part of RIP's own check rules."
+            f"not text,{missing} or part of RIP's own check rules."
         )
     out += _places(report)
     if report.keys_only_tests:
@@ -305,14 +337,11 @@ def render_json(report: ReviewReport, extra: dict[str, object] | None = None) ->
             for item in report.not_run
         ],
         "not_followed": [
-            {
-                "path": safe_text(item.path),
-                "line": item.line or None,
-                "what": safe_text(item.what),
-            }
-            for item in report.not_followed
+            _unread_json(item) | {"line": item.line or None} for item in report.not_followed
         ],
         "names_not_compared": [_unread_json(item) for item in report.names_not_compared],
+        "examples_not_read": [_unread_json(item) for item in report.examples_not_read],
+        "not_in_clone": [safe_text(path) for path in report.not_in_clone],
         "notes": report.notes,
         "seconds": round(report.seconds, 3),
         "blocking_requested": report.blocking_requested,

@@ -1,9 +1,9 @@
 """Read many tracked files, as staged or as committed, with one git call.
 
 Names come first. Git lists the paths of one version with the id of each
-blob; secret-like names, staged files that came from one, links and
-submodules are dropped from that list, and content is then requested by blob id. A refused path therefore never
-reaches git, and no path is ever parsed as git revision syntax.
+blob; secret-like names, staged files that came from one, links and submodules
+are dropped from that list, and content is then requested by blob id. A refused
+path therefore never reaches git, and no path is ever parsed as git revision syntax.
 """
 
 import contextlib
@@ -40,6 +40,7 @@ _BINARY_PROBE_BYTES = 8_000
 TOO_LARGE = "larger than 1 MB"
 NOT_TEXT = "not text"
 A_LINK = "a link"
+NOT_IN_CLONE = "not in this clone"
 
 
 @dataclass(frozen=True)
@@ -71,8 +72,9 @@ _WORKING_COPY_DIFF = (
 def tracked_paths(repo: Path, version: Version) -> list[str]:
     """The regular files of one version that RIP may read.
 
-    Secret-like names, staged files renamed or copied from one, links, submodules and files with an unresolved merge
-    conflict are left out. ``HEAD`` has no files before the first commit.
+    Secret-like names, staged files renamed or copied from one, links, submodules
+    and files with an unresolved merge conflict are left out. ``HEAD`` has no
+    files before the first commit.
     """
 
     return list(list_tracked(repo, version).blobs)
@@ -111,7 +113,7 @@ def read_blobs(
 
     for path, blob in wanted.items():
         if blob not in contents:
-            found.left_out[path] = TOO_LARGE if blob in sizes else "git does not have its content"
+            found.left_out[path] = TOO_LARGE if blob in sizes else NOT_IN_CLONE
         elif is_text(contents[blob]):
             found.texts[path] = contents[blob].decode("utf-8", errors="replace")
         else:
@@ -266,7 +268,7 @@ def _without_filter(repo: Path, paths: list[str]) -> list[str]:
     if not paths:
         return []
 
-    names = "".join(f"{path}\0" for path in paths).encode("utf-8")
+    names = "".join(f"{path}\0" for path in paths).encode("utf-8", "surrogateescape")
     answer = run_git_bytes(repo, ["check-attr", "-z", "--stdin", "filter"], names)
     # Three fields for each path, in the order asked: path, "filter", value.
     values = answer.split(b"\0")[2::3]

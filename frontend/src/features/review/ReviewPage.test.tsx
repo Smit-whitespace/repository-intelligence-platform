@@ -585,6 +585,30 @@ describe("ReviewPage states", () => {
     expect(screen.queryByText(/^Opinion of/)).toBeNull();
   });
 
+  it("does not say nothing is staged when the files could not be counted", () => {
+    render(<ReviewPage />);
+    start();
+    send("checks", {
+      ...CHECKS,
+      findings: [],
+      checked_files: 0,
+      changed_lines: 0,
+      not_run: [{ check: "file counts", reason: "RuntimeError" }],
+    });
+    send("opinion", {
+      ...OPINION,
+      changes: [],
+      problems: [],
+      excerpts: {},
+      files: [],
+      left_out: [],
+      changed_in_working_copy: [],
+    });
+
+    expect(screen.queryByText("Nothing is staged")).toBeNull();
+    expect(screen.getByText(/^Nothing to review/)).toBeInTheDocument();
+  });
+
   it("says when staged files exist but none can be read by the model", () => {
     render(<ReviewPage />);
     start();

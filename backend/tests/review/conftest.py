@@ -4,6 +4,8 @@ from pathlib import Path
 
 import pytest
 
+from app.review.paths import ONLY_IN_RIP
+
 
 def git(repo: Path, *args: str) -> None:
     subprocess.run(["git", "-C", str(repo), *args], check=True, capture_output=True)
@@ -45,6 +47,12 @@ def commit_and_conflict(repo: Path, kind: str, path: str, text: str) -> None:
         capture_output=True,
     )
     assert status.stdout.decode().startswith(f"{kind} ")
+
+
+def make_rip(stage: Callable[[dict[str, str]], None]) -> None:
+    """Stage the files that tell RIP's own repository from others."""
+
+    stage(dict.fromkeys(ONLY_IN_RIP, ""))
 
 
 def _blob(repo: Path, text: str) -> str:

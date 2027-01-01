@@ -79,11 +79,6 @@ def test_s1_ordinary_test_values_quiet() -> None:
     assert check_test_secrets(diff_of("web/a.test.ts", added=lines), {}) == []
 
 
-def test_excluded_paths_skipped() -> None:
-    files = diff_of("backend/tests/review/test_y.py", added=[f'"{SK}"'])
-    assert check_test_secrets(files, {}) == []
-
-
 def test_messages_mask_values() -> None:
     findings = [
         *check_test_secrets(diff_of("tests/test_x.py", added=[f'"{SK}"']), {}),

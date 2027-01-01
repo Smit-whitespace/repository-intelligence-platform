@@ -23,6 +23,7 @@ from pathlib import Path
 
 from pydantic import BaseModel, Field, ValidationError
 
+from app.core.security.programs import find_program, windows_endings
 from app.core.storage.integrity import sign, verify
 from app.core.storage.locations import (
     is_link,
@@ -313,9 +314,9 @@ class ValidationRunner:
             # Resolve the program explicitly: without a shell, Windows
             # does not search PATHEXT for "pytest" -> "pytest.exe" itself.
             # (Inside the try: a NUL byte makes even this raise.)
-            program = shutil.which(
+            program = _program(
                 command.argv[0],
-            ) or command.argv[0]
+            )
 
             # A new process group (Windows) or session (POSIX) lets a
             # timeout kill the whole tree. Killing only the direct child
@@ -387,6 +388,29 @@ class ValidationRunner:
         )
 
 
+def _program(
+    name: str,
+) -> str:
+    """The program to start for the first word of a command.
+
+    A bare name is looked for on ``PATH`` only. Windows, and ``shutil.which``
+    there, would look in RIP's current folder first, which may be a repository.
+    """
+
+    if os.path.dirname(name):
+        return shutil.which(name) or name
+
+    found = find_program(
+        name,
+        windows_endings(name) if sys.platform == "win32" else ("",),
+    )
+
+    if found is None:
+        raise FileNotFoundError("it was not found on PATH")
+
+    return found
+
+
 def _process_group_options() -> dict:
     if sys.platform == "win32":
         return {
@@ -406,7 +430,12 @@ def _kill_tree(
     if sys.platform == "win32":
         subprocess.run(
             [
-                "taskkill",
+                # In full, for the same reason as in ``_program``.
+                os.path.join(
+                    os.environ.get("SYSTEMROOT", r"C:\Windows"),
+                    "System32",
+                    "taskkill.exe",
+                ),
                 "/F",
                 "/T",
                 "/PID",

@@ -33,7 +33,7 @@ def check_ordinary_keys(files: list[FileDiff]) -> list[Finding]:
     findings: list[Finding] = []
     for file in files:
         kind = classify_path(file.path)
-        if kind.is_test or kind.is_example or kind.is_excluded:
+        if kind.is_test or kind.is_example:
             continue
         without_note = PurePosixPath(file.path).suffix.lower() in _NO_COMMENT_SUFFIXES
         findings.extend(

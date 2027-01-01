@@ -14,11 +14,12 @@ from app.review.git import (
     StagedPath,
     hooks_dir,
     list_staged,
-    read_staged_file,
+    refusal,
     repo_root,
     run_git,
     staged_diff,
 )
+from app.review.source_files import Sources
 
 
 def _git(repo: Path, *args: str) -> None:
@@ -85,35 +86,22 @@ def test_secret_content_never_requested(
     "path",
     [".env", "keys/server.pem", "0:.env", "1:.env", "2:.env", "/x", "sub/../.env"],
 )
-def test_read_staged_file_refuses_secret_paths(
-    git_repo: Path, monkeypatch: pytest.MonkeyPatch, path: str
-) -> None:
-    def forbidden(*args: Any, **kwargs: Any) -> Any:
-        raise AssertionError("git must not be called")
-
-    monkeypatch.setattr(review_git.subprocess, "run", forbidden)
-
-    with pytest.raises(GitError):
-        read_staged_file(git_repo, path, [])
+def test_secret_and_odd_paths_are_refused(path: str) -> None:
+    assert refusal(path) is not None
 
 
-def test_read_staged_file_reads_example(git_repo: Path) -> None:
-    (git_repo / ".env.example").write_text("KEY=\n", encoding="utf-8")
-    _git(git_repo, "add", ".env.example")
-
-    assert read_staged_file(git_repo, ".env.example", []) == "KEY=\n"
-
-
-def test_read_staged_file_refuses_a_file_renamed_from_a_secret(
+def test_an_example_file_renamed_from_a_secret_is_never_read(
     git_repo: Path, recorded: list[tuple[list[str], bytes]]
 ) -> None:
     _write(git_repo, {".env": CANARY})
     _git(git_repo, "add", ".env")
     _git(git_repo, "commit", "-q", "-m", "base")
     _git(git_repo, "mv", ".env", ".env.example")
+    _write(git_repo, {"test_a.py": "x = 1\n"})
+    _git(git_repo, "add", "test_a.py")
 
-    with pytest.raises(GitError, match="secret file"):
-        read_staged_file(git_repo, ".env.example", list_staged(git_repo))
+    with Sources(git_repo, list_staged(git_repo)) as sources:
+        assert sources.staged_texts(lambda path: path == ".env.example").texts == {}
 
     review_staged(git_repo, block=False, accept_reviewed=False)
 

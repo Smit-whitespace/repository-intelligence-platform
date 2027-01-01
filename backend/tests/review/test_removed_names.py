@@ -1314,10 +1314,10 @@ def test_grep_finds_whole_words_in_staged_source_files(repo: Path, stage: Stage)
     )  # fmt: skip
     (Path(repo) / "g.py").write_text("count\n", encoding="utf-8")
 
-    assert grep_index(repo, ["count"]) == ["a.py", "b.TSX", "ö [x].mts"]
-    assert grep_index(repo, ["$store", "count"], leave_out=["a.py"]) == ["b.TSX", "e.js", "ö [x].mts"]
-    assert grep_index(repo, ["missing"]) == []
-    assert grep_index(repo, []) == []
+    assert grep_index(repo, ["count"]).paths == ["a.py", "b.TSX", "ö [x].mts"]
+    assert grep_index(repo, ["$store", "count"], leave_out=["a.py"]).paths == ["b.TSX", "e.js", "ö [x].mts"]
+    assert grep_index(repo, ["missing"]).paths == []
+    assert grep_index(repo, []).paths == []
 
 
 def test_grep_is_split_into_commands_that_fit(
@@ -1326,7 +1326,7 @@ def test_grep_is_split_into_commands_that_fit(
     stage({"a.py": "w1\n", "b.py": "w8999\n"})
     calls = _git_calls(monkeypatch)
 
-    assert grep_index(repo, [f"w{n}" for n in range(9000)]) == ["a.py", "b.py"]
+    assert grep_index(repo, [f"w{n}" for n in range(9000)]).paths == ["a.py", "b.py"]
 
     assert len(calls) > 2
     assert all(sum(len(item) + 1 for item in args) < 21_000 for args, _ in calls)

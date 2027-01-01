@@ -17,7 +17,7 @@ from app.review.opinion.masking import mask_hunk
 from app.review.values import credential_spans, credential_tokens, has_credential_shape
 from app.review.report import ReviewedFinding, ReviewReport, render_json, render_text, safe_text
 
-from .conftest import git
+from .conftest import git, make_rip
 
 BODY = "a1B2" * 12
 HEADER = "-----BEGIN " + "PRIVATE KEY-----"
@@ -245,9 +245,9 @@ def test_a_header_without_a_key_does_not_hide_a_later_one() -> None:
 
 
 @pytest.mark.parametrize(
-    "path", ["tests/data/a.yaml", ".env.example", "backend/app/review/x.py"]
+    "path", ["tests/data/a.yaml", ".env.example"]
 )
-def test_tests_example_files_and_rips_own_rules_are_left_out(path: str) -> None:
+def test_tests_and_example_files_are_left_out(path: str) -> None:
     assert _found(OPENAI, path=path) == []
 
 
@@ -333,7 +333,28 @@ def test_the_review_document_gives_no_finding(repo: Path, stage: Callable) -> No
     assert _review(repo).findings == ()
 
 
+def test_the_same_folders_of_another_project_are_checked(repo: Path, stage: Callable) -> None:
+    own = {
+        "backend/app/review/service.py": f"key = '{OPENAI}'\n",
+        "backend/tests/review/test_a.py": f"key = '{OPENAI}'\nassert True\n",
+    }
+    stage(own)
+
+    found = [(item.finding.check_id, item.finding.path) for item in _review(repo).findings]
+    assert sorted(found) == [
+        ("RIP-S1", "backend/tests/review/test_a.py"),
+        ("RIP-S4", "backend/app/review/service.py"),
+        ("RIP-T3", "backend/tests/review/test_a.py"),
+    ]
+
+    make_rip(stage)
+
+    assert _review(repo).findings == ()
+
+
 def test_files_nothing_reads_are_told_apart(repo: Path, stage: Callable) -> None:
+    make_rip(stage)
+    git(repo, "commit", "-qm", "rip")
     stage({"main.go": "package main\n", "backend/eval/review/x.diff": "text\n"})
     for name in ("logo.png", "src/blob.js", "dist/blob.js"):
         (repo / name).parent.mkdir(parents=True, exist_ok=True)

@@ -12,6 +12,7 @@ from typing import TYPE_CHECKING
 from app.review.git import StagedPath
 from app.review.index_files import (
     BlobReader,
+    Contents,
     Version,
     list_index,
     list_tracked,
@@ -24,7 +25,6 @@ if TYPE_CHECKING:
     from app.graph.resolver import Resolved
     from app.graph.syntax import FileSyntax
 
-_PYTHON = ".py"
 _TYPESCRIPT = (".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".mts", ".cts")
 """Compared without case, as the reader does."""
 
@@ -108,7 +108,14 @@ class SourceFiles:
         )
         self._texts |= found.texts
         self._reasons |= found.left_out
-        self._parse(path for path in paths if is_source(path) and path not in self._syntax)
+
+        if sources := [path for path in paths if is_source(path) and path not in self._syntax]:
+            self._parse(sources)
+
+    def named_by(self, blobs: Collection[str]) -> list[str]:
+        """The files that may be read and have one of these blob ids."""
+
+        return sorted(path for path, blob in self._blobs.items() if blob in blobs)
 
     def follow(
         self, paths: Iterable[str], instead: "Mapping[str, FileSyntax] | None" = None
@@ -262,6 +269,18 @@ class Sources:
 
         return self._listing
 
+    def staged_texts(self, is_wanted: Callable[[str], bool]) -> Contents:
+        """The staged files that RIP may read and whose path is wanted.
+
+        Only their entries of the listing are looked at, which may be a long one.
+        """
+
+        entries = self.listing().split("\0")
+        listing = "\0".join(item for item in entries if is_wanted(item.partition("\t")[2]))
+        tracked = list_tracked(self._repo, "index", self._staged, listing)
+
+        return read_blobs(self._repo, tracked.blobs, self._reader)
+
     def version(self, version: Version, wanted: Collection[str]) -> SourceFiles:
         """One version, with the files in ``wanted`` read."""
 
@@ -281,7 +300,9 @@ class Sources:
 
 
 def is_source(path: str) -> bool:
-    return path.endswith(_PYTHON) or _is_typescript(path)
+    """Whether RIP reads the imports and definitions of this file."""
+
+    return path.lower().endswith((".py", *_TYPESCRIPT))
 
 
 def _is_typescript(path: str) -> bool:

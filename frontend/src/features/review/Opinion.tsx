@@ -35,7 +35,11 @@ export function Opinion({
     .map((item) => `${item.path} (${item.reason})`);
 
   if (nothing) {
-    const staged = (checks?.checked_files ?? 0) > 0 || opinion.left_out.length > 0;
+    // A check that did not run had something to look at, and its count may be missing.
+    const staged =
+      (checks?.checked_files ?? 0) > 0 ||
+      (checks?.not_run.length ?? 0) > 0 ||
+      opinion.left_out.length > 0;
 
     return (
       <div className="max-w-[72ch] space-y-2">

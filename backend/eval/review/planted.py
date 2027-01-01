@@ -15,6 +15,7 @@ from pathlib import Path
 
 from app.review.engine import review_staged
 from app.review.git import run_git
+from app.review.paths import ONLY_IN_RIP
 from eval.review.history import require_complete
 
 _IDENTITY = ["-c", "user.name=planted", "-c", "user.email=planted@example.invalid"]
@@ -254,6 +255,7 @@ PLANTED: tuple[PlantedCase, ...] = (
         "t1-clean-excluded-path",
         {"backend/eval/review/cases.py": _py("pytest.skip('planted')")},
         set(),
+        prior=dict.fromkeys(ONLY_IN_RIP, ""),  # only RIP's own repository has this folder
         resembles="RIP-T1",
     ),
     # --- T2: assertions removed

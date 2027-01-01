@@ -51,8 +51,8 @@ Positive, as measured (2026-12-31 unless a date is given; details in the [sprint
 | RIP-B1 to B3 (2026-12-23) | 14 planted cases: 8 problems found, 6 clean ones silent | all found, no false alarm |
 | RIP-G1 | every planted case found; 0 findings in 342 commits | no false alarm |
 | Hook, nothing removed and no rules file | at most 16 ms more | 30 ms |
-| Hook, otherwise, 20 files | at most 396 ms more | 500 ms |
-| `--impact`, whole command | 3.9 to 4.2 s in six runs | 5 s |
+| Hook, otherwise, 20 files | at most 470 ms more, at full processor speed | 500 ms |
+| `--impact`, whole command | 4.3 to 5.0 s in six runs, at full processor speed | 5 s |
 
 Negative, and what the numbers do not show:
 

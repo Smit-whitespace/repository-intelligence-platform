@@ -138,7 +138,7 @@ The limits, set before the measurement: the list is empty for at least 70 of the
 
 As if the author had stopped after one file, each changed file was put alone on the version before it, over all 300 commits. In Python 56 places were listed, and the real commit changed 55 of them; the wrong one is a call with `**options`. In TypeScript 7 were listed, all changed by the commit. Of the places the commits changed, one real use was missed: a name in a string. The table is in [review.md](../architecture/backend/review.md).
 
-**Time: met, with little room.** The limit is 5 s with files in the disk cache. On the final code, six runs on a quiet computer took 3.9 to 4.2 s. Two hours earlier, on nearly the same code, four runs took 4.5 to 5.1 s, after a first one of 5.9 s. The command only runs when asked for, never in the hook. After 30 s it stops and names what it did not look at.
+**Time: met, with little room.** The limit is 5 s with files in the disk cache. On the finished code six runs took 4.3 to 5.0 s. On the code after task 14, six runs on a quiet computer took 3.9 to 4.2 s. Two hours earlier, on nearly the same code, four runs took 4.5 to 5.1 s, after a first one of 5.9 s. The command only runs when asked for, never in the hook. After 30 s it stops and names what it did not look at.
 
 ### Removed but still imported
 
@@ -146,7 +146,7 @@ The limits, set before the measurement: every planted case found, and no false a
 
 The history alone would have passed the first version. The review, with about 170 small repositories made for it, found four shapes of false alarm, two kinds of file that were skipped in silence, one line that hung the hook for 40 s, and two missed forms. Two more rounds removed false alarms and gaps that the fixes had brought. The known limits are in [review.md](../architecture/backend/review.md#removed-but-still-imported).
 
-**Time of the hook, final code.** 10 Python and 10 TypeScript files, five runs of 20 rounds on a quiet computer, against the code before tasks 3 to 14 (302 to 317 ms). All 20 comparisons are within the limits:
+**Time of the hook, after task 14** (the finished code is in exit criterion 8). 10 Python and 10 TypeScript files, five runs of 20 rounds on a quiet computer, against the code before tasks 3 to 14 (302 to 317 ms). All 20 comparisons are within the limits:
 
 | Case | Added time | Limit |
 |---|---|---|

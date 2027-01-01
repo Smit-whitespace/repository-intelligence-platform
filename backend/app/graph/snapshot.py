@@ -73,6 +73,8 @@ class Snapshot:
     _overrides: Overrides = field(repr=False)
     # A file -> the test files that import it.
     _tests: Mapping[str, frozenset[str]] = field(repr=False)
+    # Every import that leads to a file of the project.
+    _imports: tuple[ImportEdge, ...] = field(repr=False)
 
     reading: bool = False
     """The files are still being read, so a later graph will have more."""
@@ -133,6 +135,34 @@ class Snapshot:
             found |= self._tests.get(path, frozenset())
 
         return tuple(sorted(found))
+
+    def importers_of(
+        self,
+        path: str,
+    ) -> dict[str, int]:
+        """The files that import a file, each with the line of its first import.
+
+        Also an import that uses no definition: for what the file does, or
+        for a name that it only passes on.
+        """
+
+        found: dict[str, int] = {}
+
+        for edge in self._imports:
+            if edge.target == path:
+                found[edge.path] = min(edge.line, found.get(edge.path, edge.line))
+
+        return found
+
+    def imported_by(
+        self,
+        path: str,
+    ) -> frozenset[str]:
+        """The files of the project that a file imports."""
+
+        return frozenset(
+            edge.target for edge in self._imports if edge.path == path
+        )
 
 
 class Readings:
@@ -270,6 +300,7 @@ def build_snapshot(
         _uses_in=_by_file(results),
         _overrides=Overrides(results),
         _tests=_importing_tests(imports.edges),
+        _imports=tuple(imports.edges),
     )
 
 

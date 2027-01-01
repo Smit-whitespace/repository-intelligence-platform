@@ -1,12 +1,19 @@
 """``file_graph``: what uses a file and what it uses, as the app and MCP give it."""
 
-from collections.abc import Mapping
+from collections.abc import Iterator, Mapping
 from dataclasses import replace
 
 import pytest
 
+from app.graph.service import CodeGraphService
 from app.graph.snapshot import Readings, Snapshot, build_snapshot
-from app.graph.views import DefinitionNotFoundError, FileGraph, GraphPlace, file_graph
+from app.graph.views import (
+    DefinitionNotFoundError,
+    FileGraph,
+    GraphPlace,
+    ask_file_graph,
+    file_graph,
+)
 from app.graph.wording import MAY_BE_INCOMPLETE
 
 PROJECT = {
@@ -172,3 +179,132 @@ def test_both_lists_end_at_200_places_and_say_so() -> None:
     assert sum(len(place.lines) for place in graph.used_by) == 200
     assert [place.path for place in graph.used_by] == ["m0.py", "m1.py"]
     assert graph.truncated
+
+
+def importers(files: Mapping[str, str], path: str) -> list[tuple[str, list[int], list[str], bool]]:
+    return [
+        (place.path, place.lines, place.names, place.is_test)
+        for place in file_graph(snapshot(files), path, None).used_by
+    ]
+
+
+def test_a_barrel_is_used_by_the_files_that_import_it() -> None:
+    files = {
+        "ui/Button.ts": "export function Button() {}\n",
+        "ui/index.ts": 'export { Button } from "./Button";\n',
+        "app.test.ts": 'import { Button } from "./ui";\nButton();\n',
+        "main.ts": '\nimport { Button } from "./ui";\nButton();\n',
+    }
+
+    assert importers(files, "ui/index.ts") == [
+        ("main.ts", [2], [], False),
+        ("app.test.ts", [1], [], True),
+    ]
+
+
+def test_an_init_file_is_used_by_the_files_that_import_from_it() -> None:
+    files = {
+        "pkg/__init__.py": "from pkg.a import A\n",
+        "pkg/a.py": "class A:\n    pass\n",
+        "m.py": "from pkg import A\n\nA()\n",
+        "tests/test_m.py": "from pkg import A\n\nA()\n",
+    }
+
+    assert importers(files, "pkg/__init__.py") == [
+        ("m.py", [1], [], False),
+        ("tests/test_m.py", [1], [], True),
+    ]
+
+
+@pytest.mark.parametrize(
+    ("files", "path", "importer"),
+    [
+        ({"models.py": "x = 1\n", "main.py": "\nimport models\n"}, "models.py", "main.py"),
+        ({"setup.ts": "start();\n", "main.ts": '\nimport "./setup";\n'}, "setup.ts", "main.ts"),
+    ],
+)
+def test_a_file_imported_for_what_it_does_has_its_importer_on_both_sides(
+    files: Mapping[str, str], path: str, importer: str
+) -> None:
+    assert importers(files, path) == [(importer, [2], [], False)]
+
+    uses = file_graph(snapshot(files), importer, None).uses
+    # Lines are of the file that is used, so here its beginning.
+    assert [(place.path, place.lines, place.names) for place in uses] == [(path, [1], [])]
+
+
+def test_an_importer_is_no_second_entry_and_stands_in_its_order() -> None:
+    files = {
+        "a.py": "def f():\n    pass\n",
+        "b.py": "import a\n",
+        "c.py": "from a import f\n\nf()\n",
+        "d.py": "import a\n",
+    }
+
+    assert importers(files, "a.py") == [
+        ("b.py", [1], [], False),
+        ("c.py", [1, 3], ["f"], False),
+        ("d.py", [1], [], False),
+    ]
+    # An import of the whole file is no use of one definition.
+    named = file_graph(snapshot(files), "a.py", "f")
+    assert [place.path for place in named.used_by] == ["c.py"]
+
+
+def test_importers_count_towards_the_200_places() -> None:
+    files = {"a.py": "x = 1\n", **{f"m{n:03}.py": "import a\n" for n in range(201)}}
+    graph = file_graph(snapshot(files), "a.py", None)
+
+    assert len(graph.used_by) == 200
+    assert graph.truncated
+
+
+def test_at_most_1000_definitions_are_listed_and_a_later_one_is_still_found() -> None:
+    files = {
+        "a.py": "".join(f"def f{n}(): ...\n" for n in range(1001)),
+        "b.py": "from a import f1000\n",
+    }
+    graph = file_graph(snapshot(files), "a.py", "f1000")
+
+    assert len(graph.definitions) == 1000
+    assert graph.truncated
+    assert [place.path for place in graph.used_by] == ["b.py"]
+
+
+class Files:
+    """A project whose files change between two questions."""
+
+    key = "project"
+
+    def __init__(self, texts: dict[str, str]) -> None:
+        self.files = texts
+        self.walks = 0
+
+    def texts(self) -> Iterator[tuple[str, str | None]]:
+        self.walks += 1
+        yield from list(self.files.items())
+
+
+def test_what_was_just_added_is_found_at_once() -> None:
+    files = Files({"a.py": "def f(): ...\n"})
+    service = CodeGraphService(recheck_seconds=60)
+    ask_file_graph(service, files, "a.py", "f")
+    assert files.walks == 1
+
+    files.files["a.py"] = "def f(): ...\ndef g(): ...\n"
+    assert ask_file_graph(service, files, "a.py", "g").name == "g"
+
+    files.files["new.py"] = "def h(): ...\n"
+    new = ask_file_graph(service, files, "new.py", None)
+    assert new.definitions == ["h"]
+    assert not new.partly_read
+    assert files.walks == 3
+
+    # What the graph knows is answered without another reading.
+    ask_file_graph(service, files, "new.py", "h")
+    ask_file_graph(service, files, "README.md", None)
+    assert files.walks == 3
+
+    with pytest.raises(DefinitionNotFoundError):
+        ask_file_graph(service, files, "a.py", "gone")
+    assert files.walks == 4

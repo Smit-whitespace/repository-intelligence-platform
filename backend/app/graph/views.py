@@ -7,14 +7,20 @@ from collections.abc import Iterable, Sequence
 
 from pydantic import BaseModel, Field
 
-from app.graph.snapshot import LANGUAGES, DefinitionKey, Snapshot, Use
+from app.graph.service import CodeGraphService, SourceFiles
+from app.graph.snapshot import LANGUAGES, DefinitionKey, Snapshot
 from app.graph.uses import is_test_path
 from app.graph.wording import MAY_BE_INCOMPLETE
 
 MAX_PLACES = 200
 """Lines on each side."""
 
+MAX_DEFINITIONS = 1_000
+
 MAX_NOT_READ = 20
+
+_Found = tuple[str, int, str]
+"""A file, a line of it, and the definition used; "" for an import alone."""
 
 # In the order of LANGUAGES, as ``FileSyntax.language`` has them.
 _LANGUAGE_NAMES = ("python", "typescript")
@@ -31,11 +37,13 @@ class GraphPlace(BaseModel):
 
     lines: list[int] = Field(
         description="Lines of this file. In used_by, where it uses the "
-        "definitions; in uses, where the definitions begin.",
+        "definitions, or imports the file; in uses, where the definitions "
+        "begin, or 1 for a file that is only imported.",
     )
 
     names: list[str] = Field(
-        description="The definitions that are used.",
+        description="The definitions that are used. Empty: the file is "
+        "imported, and no definition of it is known to be used.",
     )
 
     is_test: bool
@@ -57,12 +65,14 @@ class FileGraph(BaseModel):
     )
 
     definitions: list[str] = Field(
-        description="What the file defines, such as Class.method.",
+        description="What the file defines, such as Class.method. At most "
+        f"{MAX_DEFINITIONS:,}.",
     )
 
     used_by: list[GraphPlace] = Field(
         description="Who uses it: ordinary code first, then tests. Uses in "
-        "the file itself are listed only when a name was asked for.",
+        "the file itself are listed only when a name was asked for, and "
+        "files that only import it only when none was.",
     )
 
     uses: list[GraphPlace] = Field(
@@ -94,7 +104,8 @@ class FileGraph(BaseModel):
     )
 
     truncated: bool = Field(
-        description=f"A list had more than {MAX_PLACES} places.",
+        description=f"There are more than {MAX_PLACES} places on a side, or "
+        "more definitions than are listed.",
     )
 
     note: str
@@ -104,6 +115,26 @@ class FileGraph(BaseModel):
         f"not be followed as path:line. At most {MAX_NOT_READ}, this file's "
         "first.",
     )
+
+
+def ask_file_graph(
+    service: CodeGraphService,
+    files: SourceFiles,
+    path: str,
+    name: str | None,
+) -> FileGraph:
+    """``file_graph`` of a project as its files are now.
+
+    The graph that is kept can be a moment old. What it does not know may
+    have been written since, so then the files are looked at once more.
+    """
+
+    snapshot = service.snapshot(files)
+
+    if not snapshot.reading and _is_unknown(snapshot, path, name):
+        snapshot = service.snapshot(files, recheck=True)
+
+    return file_graph(snapshot, path, name)
 
 
 def file_graph(
@@ -128,8 +159,7 @@ def file_graph(
         )
 
     used_by, more_users = _places(
-        ((use.path, use.line), use.target[1])
-        for use in _users(snapshot, path, name, definitions)
+        _users(snapshot, path, name, definitions),
     )
     uses, more_used = _places(_used(snapshot, path, name))
 
@@ -137,7 +167,7 @@ def file_graph(
         path=path,
         name=name,
         language=language,
-        definitions=definitions,
+        definitions=definitions[:MAX_DEFINITIONS],
         used_by=used_by,
         uses=uses,
         called_by=next(
@@ -156,9 +186,29 @@ def file_graph(
         reading=snapshot.reading,
         complete=snapshot.missing == 0,
         files_missing=snapshot.missing,
-        truncated=more_users or more_used,
+        truncated=more_users
+        or more_used
+        or len(definitions) > MAX_DEFINITIONS,
         note=MAY_BE_INCOMPLETE,
         not_read=_not_read(snapshot, path),
+    )
+
+
+def _is_unknown(
+    snapshot: Snapshot,
+    path: str,
+    name: str | None,
+) -> bool:
+    """Whether the graph lacks the file, or the file lacks the name."""
+
+    if _language(path) is None:
+        return False
+
+    syntax = snapshot.syntax(path)
+
+    return syntax is None or (
+        name is not None
+        and all(item.qualified_name != name for item in syntax.definitions)
     )
 
 
@@ -189,7 +239,7 @@ def _users(
     path: str,
     name: str | None,
     definitions: Iterable[str],
-) -> list[Use]:
+) -> list[_Found]:
     """The uses from outside: of the file, or of the named definition."""
 
     found = {
@@ -201,22 +251,24 @@ def _users(
         or (name is not None and not _is_part_of(use.inside, name))
     }
 
-    return sorted(
-        found,
-        key=lambda use: (
-            is_test_path(use.path),
-            use.path,
-            use.line,
-            use.target,
-        ),
-    )
+    places: list[_Found] = [(use.path, use.line, use.target[1]) for use in found]
+
+    if name is None:
+        known = {use.path for use in found}
+        places += [
+            (importer, line, "")
+            for importer, line in snapshot.importers_of(path).items()
+            if importer not in known
+        ]
+
+    return _tests_last(places)
 
 
 def _used(
     snapshot: Snapshot,
     path: str,
     name: str | None,
-) -> list[tuple[tuple[str, int], str]]:
+) -> list[_Found]:
     """What is used, by the place where it is defined."""
 
     targets: set[DefinitionKey] = {
@@ -230,12 +282,26 @@ def _used(
         )
     }
 
+    places: list[_Found] = [
+        (target, _line_of(snapshot, (target, used)), used)
+        for target, used in targets
+    ]
+
+    if name is None:
+        known = {target for target, _ in targets}
+        places += [
+            (target, 1, "") for target in snapshot.imported_by(path) - known
+        ]
+
+    return _tests_last(places)
+
+
+def _tests_last(
+    places: Iterable[_Found],
+) -> list[_Found]:
     return sorted(
-        (
-            ((target, _line_of(snapshot, (target, used))), used)
-            for target, used in targets
-        ),
-        key=lambda item: (is_test_path(item[0][0]), *item),
+        set(places),
+        key=lambda place: (is_test_path(place[0]), *place),
     )
 
 
@@ -256,14 +322,14 @@ def _line_of(
 
 
 def _places(
-    found: Iterable[tuple[tuple[str, int], str]],
+    found: Iterable[_Found],
 ) -> tuple[list[GraphPlace], bool]:
     """One entry for each file, and whether there were too many lines."""
 
     places: dict[str, GraphPlace] = {}
     seen: set[tuple[str, int]] = set()
 
-    for (path, line), name in found:
+    for path, line, name in found:
         if (path, line) not in seen:
             if len(seen) == MAX_PLACES:
                 return list(places.values()), True
@@ -283,7 +349,7 @@ def _places(
         if line not in place.lines:
             place.lines.append(line)
 
-        if name not in place.names:
+        if name and name not in place.names:
             place.names.append(name)
 
     return list(places.values()), False

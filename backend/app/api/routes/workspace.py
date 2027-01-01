@@ -25,7 +25,7 @@ from app.dependencies.providers import (
     get_workspace_opener,
 )
 from app.graph.service import CodeGraphService
-from app.graph.views import FileGraph, file_graph
+from app.graph.views import FileGraph, ask_file_graph
 from app.indexing.freshness import IndexFreshness
 from app.indexing.models import FreshnessResult
 from app.workspace.models import (
@@ -300,10 +300,9 @@ def get_file_graph(
         path,
     )
 
-    return file_graph(
-        code_graph.snapshot(
-            workspace,
-        ),
+    return ask_file_graph(
+        code_graph,
+        workspace,
         file,
         name,
     )

@@ -33,13 +33,13 @@ from app.editing.proposals import (
 )
 from app.graph.service import CodeGraphService
 from app.graph.snapshot import Readings
-from app.graph.views import DefinitionNotFoundError, FileGraph
-from app.graph.views import file_graph as graph_of_file
+from app.graph.views import DefinitionNotFoundError, FileGraph, ask_file_graph
 from app.indexing.exceptions import IndexingError
 from app.indexing.freshness import IndexFreshness
 from app.indexing.models import FreshnessResult, IndexingResult, IndexStatus
 from app.indexing.service import IndexingService
 from app.llm.exceptions import ModelConfigurationError
+from app.mcp_server.impact import bounded_impact
 from app.mcp_server.models import (
     AnsweredQuestion,
     ProposalDetail,
@@ -578,17 +578,9 @@ def _add_graph_tools(
         name: str | None,
     ) -> FileGraph:
         # First, so a wrong path does not wait for the graph.
-        file = workspace.file_path(
-            path,
-        )
+        file = workspace.file_path(path)
 
-        return graph_of_file(
-            code_graph.snapshot(
-                workspace,
-            ),
-            file,
-            name,
-        )
+        return ask_file_graph(code_graph, workspace, file, name)
 
     @server.tool(
         annotations=_READ_ONLY,
@@ -650,8 +642,9 @@ def _add_review_tool(
         are in `report`. Its `not_run` names checks that did not run, so
         no findings is then no pass.
         `impact` lists places that the change may have broken, such as a
-        use of a removed function: check each one. It can miss places. If
-        it is null, `impact_error` says why.
+        use of a removed function: check each one. It can miss places. At
+        most 200 are given, and 100 for what changed inside only: `more`
+        counts the rest of an entry. If it is null, `impact_error` says why.
         The `opinion` is another model's and can be wrong.
         Check the cited lines before you rely on any sentence of it; a line
         marked unverified cites nothing.
@@ -665,46 +658,53 @@ def _add_review_tool(
         be the top of its git repository.
         """
 
-        def review() -> StagedReview:
-            try:
-                top = require_repository_top(root)
-                pattern_report = review_staged(
-                    top,
-                    block=False,
-                    accept_reviewed=False,
-                )
-                impact, impact_error = impact_or_error(
-                    pattern_report,
-                    top,
-                    readings,
-                )
-                result = StagedReview(
-                    report=json.loads(
-                        render_json(
-                            pattern_report,
-                        ),
-                    ),
-                    impact=impact,
-                    impact_error=impact_error,
-                )
-                # One read of the index, which is also what the model is shown.
-                change = read_staged_change(top)
-
-            except GitError as error:
-                raise ToolError(
-                    str(error),
-                ) from error
-
-            # Nothing the model can read (nothing staged, or only secret files,
-            # lock files and the like): no model is built and nothing is asked.
-            if not change.parts:
-                return result
-
-            return _with_opinion(result, top, change, review_model)
-
         return await call(
-            review,
+            lambda: _review(root, review_model, readings),
         )
+
+
+def _review(
+    root: Path,
+    review_model: Callable[[], ReviewModel],
+    readings: Readings | None,
+) -> StagedReview:
+    """The report, the impact and the opinion of the staged changes."""
+
+    try:
+        top = require_repository_top(root)
+        pattern_report = review_staged(
+            top,
+            block=False,
+            accept_reviewed=False,
+        )
+        impact, impact_error = impact_or_error(
+            pattern_report,
+            top,
+            readings,
+        )
+        result = StagedReview(
+            report=json.loads(
+                render_json(
+                    pattern_report,
+                ),
+            ),
+            impact=bounded_impact(impact) if impact is not None else None,
+            impact_error=impact_error,
+        )
+        # One read of the index, which is also what the model is shown.
+        change = read_staged_change(top)
+
+    except GitError as error:
+        raise ToolError(
+            str(error),
+        ) from error
+
+    # Nothing the model can read (nothing staged, or only secret files,
+    # lock files and the like): no model is built and nothing is asked.
+    if not change.parts:
+        return result
+
+    return _with_opinion(result, top, change, review_model)
 
 
 def _with_opinion(

@@ -51,7 +51,7 @@ REST routes (app/api/routes/workspace.py)    MCP server (app/mcp_server/)
             filesystem          PythonSymbolExtractor        RetrievalService
 ```
 
-`GET /workspace/graph` and the MCP tools `file_graph` and `find_usages` check the path with `file_path` first, and then hand the workspace to the one shared `CodeGraphService` (`get_code_graph()`), which reads the files with `texts()` in a background thread. That service does not depend on a model, so a model change keeps the graphs. The answer is `FileGraph` (`app/graph/views.py`): who uses a file or one definition of it, and what it uses. It needs no git repository. After 15 seconds it is a part, with `complete: false`, the number of files missing, and `reading: true`, and the caller asks again. `reading` is false, and `complete` too, for a project with more files than the walk visits, and after a reading that failed or hung, until one succeeds: so no caller asks for ever. An unknown path gives the same error as `GET /workspace/file`, an unknown `name` a 404 that names it.
+`GET /workspace/graph` and the MCP tools `file_graph` and `find_usages` check the path with `file_path` first, and then hand the workspace to the one shared `CodeGraphService` (`get_code_graph()`), which reads the files with `texts()` in a background thread. That service does not depend on a model, so a model change keeps the graphs. The answer is `FileGraph` (`app/graph/views.py`): who uses a file or one definition of it, and what it uses. Without a name, files that only import it or are only imported count too. Paths and names are not masked, as in `GET /workspace/file`: a masked one could not be opened. It needs no git repository. The kept graph can be 2 seconds old, so a file or name it does not know is looked for once more in the files as they are now. After 15 seconds it is a part, with `complete: false`, the number of files missing, and `reading: true`, and the caller asks again. `reading` is false, and `complete` too, for a project with more files than the walk visits, and after a reading that failed or hung, until one succeeds: so no caller asks for ever. An unknown path gives the same error as `GET /workspace/file`, an unknown `name` a 404 that names it.
 
 Routes are thin adapters: they translate query parameters and nothing else. Validation, limits and errors live in the workspace, so the MCP adapter will behave identically without duplicating logic.
 
@@ -86,7 +86,7 @@ Routes are thin adapters: they translate query parameters and nothing else. Vali
 | `search_text` | 1–500 matches (truncated only when more exist), 10 s time budget that also bounds each single regex match, lines cut to 10,000 characters before matching (a longer line without a match in that part makes the result truncated and is named in the reason), 300-character excerpts |
 | `find_symbols` | 1–500 definitions |
 | `search_semantic` | 1–50 chunks |
-| `graph` | 200 lines a side, 20 unread files named, 15 s before a part is given |
+| `graph` | 200 lines a side, 1,000 definitions, 20 unread files named, 15 s before a part is given |
 
 6. **Line numbers match editors.** Lines split only on `\n`, `\r\n` and `\r`, and returned content keeps its original line endings.
 7. **"Not found" is never ambiguous.** Symbol results list the languages searched and the files skipped for syntax errors, and semantic results say whether the project is indexed at all.

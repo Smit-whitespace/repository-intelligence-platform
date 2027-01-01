@@ -59,6 +59,7 @@ The readers, the resolver and the rules are **light**: the commit hook loads the
 | `uses_of(key)` | Who uses a definition, ordinary code before tests |
 | `uses_in(path)` | What a file uses, from top to bottom |
 | `related(key)` | The methods this one overrides, and those that override it |
+| `importers_of(path)`, `imported_by(path)` | The files that import a file, and those it imports, also where no definition is used |
 | `tests_importing(paths)` | The test files that import these files themselves |
 | `not_read`, `partly_read`, `not_followed`, `missing` | What the answers above leave out |
 

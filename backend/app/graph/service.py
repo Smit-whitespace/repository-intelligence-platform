@@ -148,6 +148,8 @@ class CodeGraphService:
     def snapshot(
         self,
         files: SourceFiles,
+        *,
+        recheck: bool = False,
     ) -> Snapshot:
         """The graph of a project as its files are now.
 
@@ -156,15 +158,18 @@ class CodeGraphService:
         the last whole graph is given. If there is none yet, ``missing``
         is not 0, and ``reading`` says whether to ask again. It is False
         for a project with more files than can be read, and after a
-        reading that failed or hung, until one succeeds.
+        reading that failed or hung, until one succeeds. ``recheck``
+        looks at the files now, however short ago they were looked at.
         """
 
         with self._lock:
             project = self._project(files.key)
             whole = project.whole
 
-            if whole is not None and (
-                time.monotonic() - project.checked < self._recheck_seconds
+            if (
+                whole is not None
+                and not recheck
+                and time.monotonic() - project.checked < self._recheck_seconds
             ):
                 return whole
 

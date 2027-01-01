@@ -44,7 +44,7 @@ export function GraphView({ target, name, onPick, onOpen }: GraphViewProps) {
   const unsettled = data?.reading
     ? stillReading(data.files_missing)
     : data?.outdated
-      ? "The files are being read again. This may be from before your last edit."
+      ? "RIP has not finished reading the files again. This may be from before your last edit."
       : null;
   const loading = graph.isFetching && !(data && !data.outdated);
 

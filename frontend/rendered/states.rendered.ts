@@ -799,7 +799,7 @@ const GRAPH_STATES: Record<string, string[]> = {
     "RIP did not read all files of this project, so uses in the other files are missing here.",
   ],
   outdated: [
-    "The files are being read again. This may be from before your last edit.",
+    "RIP has not finished reading the files again. This may be from before your last edit.",
     "Look again",
   ],
   "no-use": ["No use found. That does not mean there is none."],

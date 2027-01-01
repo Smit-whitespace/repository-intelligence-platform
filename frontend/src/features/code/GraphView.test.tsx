@@ -400,7 +400,7 @@ describe("GraphView while the project is read", () => {
     fileGraph.mockResolvedValue({ ...service, outdated: true });
     renderGraph();
     await wait(0);
-    const sentence = "The files are being read again. This may be from before your last edit.";
+    const sentence = "RIP has not finished reading the files again. This may be from before your last edit.";
     expect(screen.getByRole("status")).toHaveTextContent(sentence);
     expect(screen.getByText(/Used by 4 places/)).toBeInTheDocument();
     await wait(FILE_GRAPH_POLL_MS * 5);

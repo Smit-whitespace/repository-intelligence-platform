@@ -128,7 +128,7 @@ export type FileGraph = {
   complete: boolean;
   /** True while RIP still reads the project, so that asking again can give more. */
   reading: boolean;
-  /** True while the files are read again: this answer is from before that. */
+  /** The files were read again too slowly, or that failed: this answer is from before. */
   outdated: boolean;
   files_missing: number;
   truncated: boolean;

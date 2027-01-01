@@ -55,6 +55,8 @@ async def test_the_tools_answer_about_this_repository() -> None:
 
     data = file.structured_content
     assert data["complete"] is True and data["name"] is None
+    assert data["reading"] is False
+    assert usages.structured_content["reading"] is False
     assert data["note"] == MAY_BE_INCOMPLETE
     assert "ChatService.chat" in data["definitions"]
     assert "backend/app/citations/checker.py" in {place["path"] for place in data["uses"]}

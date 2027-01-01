@@ -54,8 +54,9 @@ RIP can run as a [Model Context Protocol](https://modelcontextprotocol.io) serve
 | `definitions` | The names `find_usages` takes |
 | `called_by` | The framework that calls the named definition, such as `@router.post`. Then no use in the project is expected |
 | `language` | Null if the graph does not cover this kind of file: empty lists then say nothing |
-| `partly_read` | This file was read only in part, or not at all (one that git ignores, for example) |
-| `complete`, `files_missing` | The first call on a project waits up to 15 seconds and then answers from what was read. `complete` is then false: ask again, the rest is read in the background |
+| `partly_read` | This file was read only in part, or not at all (one that git ignores, for example). False while RIP may still come to it |
+| `reading` | The first call on a project waits up to 15 seconds and then answers from what was read. `reading` is then true: ask again, the rest is read in the background |
+| `complete`, `files_missing` | Whether nothing is missing, and how many files are, at least. Both `reading` and `complete` false: RIP did not read all files, because the project has more than it reads, or reading them failed or hung. Asking again at once does not help |
 | `not_read` | Files that could not be read, and imports that could not be followed (`path:line`), at most 20 |
 | `note` | "This list may be incomplete: RIP cannot follow every call." An empty list does not prove that nothing uses a definition |
 

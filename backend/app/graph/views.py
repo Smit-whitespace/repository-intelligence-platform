@@ -75,15 +75,22 @@ class FileGraph(BaseModel):
     )
 
     partly_read: bool = Field(
-        description="The file itself was read only in part, or not at all.",
+        description="The file itself was read only in part, or not at all. "
+        "False while RIP may still come to it.",
+    )
+
+    reading: bool = Field(
+        description="RIP is still reading the project: ask again for more.",
     )
 
     complete: bool = Field(
-        description="False while the project is still being read: ask again.",
+        description="Nothing is missing. If this and reading are both false, "
+        "RIP stopped before it had read all files, and asking again at once "
+        "does not help.",
     )
 
     files_missing: int = Field(
-        description="How many files were not looked at yet, at least.",
+        description="How many files were not looked at, at least.",
     )
 
     truncated: bool = Field(
@@ -142,7 +149,11 @@ def file_graph(
             None,
         ),
         partly_read=language is not None
-        and (syntax is None or path in snapshot.partly_read),
+        and (
+            path in snapshot.partly_read
+            or (syntax is None and not snapshot.reading)
+        ),
+        reading=snapshot.reading,
         complete=snapshot.missing == 0,
         files_missing=snapshot.missing,
         truncated=more_users or more_used,
@@ -294,7 +305,7 @@ def _not_read(
 
     # An ignored file, for example, is in no list of the graph.
     if (
-        not snapshot.missing
+        not snapshot.reading
         and _language(path) is not None
         and snapshot.syntax(path) is None
     ):

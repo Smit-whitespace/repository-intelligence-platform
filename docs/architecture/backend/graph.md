@@ -48,7 +48,7 @@ Service           service                              one graph per open projec
 3. **Resolver.** It leads an import to a file by looking the name up in the list of paths, through `__init__.py` files, re-exports and the aliases of `tsconfig.json`. Import rules use the same resolver.
 4. **Uses.** The notes of all files are joined: imports to the defining file, methods through the types that the code states, members through base classes.
 5. **Snapshot.** `build_snapshot(files, readings)` gives an immutable object. Uses through overrides are worked out only when asked, since there can be very many.
-6. **Service.** `CodeGraphService` builds the graph of an open project in a background thread. A request waits up to 15 seconds and then gets a part, with `missing` saying that files are left out. A later request gets the whole graph.
+6. **Service.** `CodeGraphService` builds the graph of an open project in a background thread. A request waits up to 15 seconds and then gets a part, with `missing` saying that files are left out. `reading` says whether a later request will get more. It is false for a project over the file limit and after a reading that failed or hung, so nobody waits for ever.
 
 The readers, the resolver and the rules are **light**: the commit hook loads them, so they use the standard library only. `tree_sitter` is loaded when the first TypeScript file is read. Without it, those files are in `not_read` and Python works as usual.
 

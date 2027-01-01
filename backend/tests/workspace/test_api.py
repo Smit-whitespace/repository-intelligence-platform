@@ -178,6 +178,8 @@ def test_the_graph_of_a_project_that_is_no_git_repository(
 
     assert graph["complete"] is True
 
+    assert graph["reading"] is False
+
     method = _get("graph", project, path="main.py", name="App.run").json()
 
     assert method["name"] == "App.run"

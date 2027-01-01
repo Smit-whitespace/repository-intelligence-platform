@@ -1,6 +1,7 @@
 """``file_graph``: what uses a file and what it uses, as the app and MCP give it."""
 
 from collections.abc import Mapping
+from dataclasses import replace
 
 import pytest
 
@@ -58,7 +59,7 @@ def test_a_file_has_both_lists_with_tests_last() -> None:
     ]
     # What a file uses of itself is no answer to "what does it use".
     assert graph.uses == []
-    assert graph.complete and graph.files_missing == 0
+    assert graph.complete and not graph.reading and graph.files_missing == 0
     assert not graph.partly_read and not graph.truncated
     assert graph.note == MAY_BE_INCOMPLETE
 
@@ -120,12 +121,22 @@ def test_a_file_in_no_language_of_the_graph_has_no_language() -> None:
 
 
 def test_a_part_of_a_project_is_not_complete_and_says_how_much_is_missing() -> None:
-    graph = file_graph(snapshot(deadline=0.0), "app/store.py", "Store")
+    part = replace(snapshot(deadline=0.0), reading=True)
+    graph = file_graph(part, "app/store.py", "Store")
 
-    assert not graph.complete
+    assert graph.reading and not graph.complete
     assert graph.files_missing == 3
-    # Not read yet, so nothing can be said of the name.
-    assert graph.language == "python" and graph.partly_read
+    # Not reached yet, which says nothing of the file or of the name.
+    assert graph.language == "python" and not graph.partly_read
+    assert graph.not_read == []
+
+
+def test_a_file_that_was_left_out_for_good_was_not_read() -> None:
+    graph = file_graph(snapshot(deadline=0.0), "app/store.py", None)
+
+    assert not graph.reading and not graph.complete
+    assert graph.partly_read
+    assert graph.not_read == ["app/store.py"]
 
 
 def test_a_file_that_is_no_valid_code_is_named_first_among_what_was_not_read() -> None:

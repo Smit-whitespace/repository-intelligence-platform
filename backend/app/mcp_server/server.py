@@ -85,8 +85,8 @@ Repository Intelligence Platform (RIP): read-only tools for one repository.
 - file_graph says what uses a Python, TypeScript or JavaScript file and
   what it uses; find_usages does so for one class, function or method.
   Ask before you change or delete something. Both can miss a use, so an
-  empty list does not prove that nothing uses it. When complete is
-  false, ask again after a moment.
+  empty list does not prove that nothing uses it. When reading is
+  true, ask again after a moment.
 - Results are bounded. When a result says truncated, narrow the query
   (path_glob, a smaller line range) instead of repeating it.
 - search_semantic needs an index. Check index_status first; call reindex
@@ -600,7 +600,7 @@ def _add_graph_tools(
 
         For Python, TypeScript and JavaScript; language is null for any
         other file. Both lists may be incomplete: an empty one does not
-        prove that there is no use. When complete is false the project is
+        prove that there is no use. When reading is true the project is
         still being read, so ask again. not_read names files and imports
         that could not be read or followed.
         """
@@ -623,7 +623,7 @@ def _add_graph_tools(
         in definitions). A class includes its methods. used_by has the
         lines to check before you change or delete it. The list
         may be incomplete: an empty one does not prove that there is no
-        use. When complete is false, ask again.
+        use. When reading is true, ask again.
         """
 
         return await call(

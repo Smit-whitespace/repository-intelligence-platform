@@ -268,8 +268,8 @@ def find_symbols(
         "Return the files and lines that use a Python, TypeScript or "
         "JavaScript file, and the project files it uses. `name` narrows both "
         "lists to one definition of the file. The lists can miss a use. While "
-        "the project is still being read, after 15 seconds, `complete` is "
-        "false and `files_missing` says how much is left: ask again."
+        "the project is still being read, after 15 seconds, `reading` is "
+        "true: ask again. `files_missing` says how many files are left out."
     ),
     response_description="Both lists, and what was not read.",
     responses=_COMMON_RESPONSES,

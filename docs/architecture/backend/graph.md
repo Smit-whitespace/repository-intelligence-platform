@@ -1,6 +1,6 @@
 # Code Graph
 
-> **Status:** In progress: review, the API and MCP use the graph; the Graph tab is being built
+> **Status:** Implemented: the Graph tab, review, the API and MCP use it
 > **Sprint Introduced:** Sprint 20
 > **Last Updated:** Sprint 20
 > **Reading Time:** 8 minutes
@@ -98,6 +98,7 @@ These are known and accepted. The docstrings of the modules named here add detai
 - A class that fits a `Protocol` without inheriting it gets no uses through that protocol.
 - `import *` is followed from an `__init__.py` to a module that has the name, not through a second `import *` in an ordinary module.
 - In a folder without `__init__.py`, `import redis` beside a `redis.py` means that file, even if the installed package is meant.
+- A very deeply nested file loses the uses of modules (`indexing.indexer.X`) past that depth, and is in `partly_read`. One that is too deep to parse is listed as not read.
 
 **TypeScript** (`typescript_uses`, `typescript_paths`, `typescript_reader`)
 
@@ -106,7 +107,12 @@ These are known and accepted. The docstrings of the modules named here add detai
 - `module.exports`, `export =` and what `require()` gives are not followed, except in `import x = require("m")`.
 - A name that an ordinary file imports and then exports is followed for uses, but the import rules follow it only through an `index` file.
 - `vi.mock("m")` and `jest.mock("m")` are no uses.
-- Code that the grammar cannot read is skipped, the rest is kept, and the file is in `partly_read`.
+- Code that the grammar cannot read is skipped, the rest is kept, and the file is in `partly_read`. In such a file, text can be taken for an import.
+- A file that keeps the parser busy for more than 5 seconds of processor time is listed as not read. In practice only damaged code does.
+- Not listed as definitions or exports: `namespace A.B.C`, `export = a`, `export import y = …`, and declarations inside an `if` or `try` at the top level.
+- After `instanceof`, `=== false` and `try … finally` are not followed.
+- Not followed to a class: `new this()`, `const T = S`, classes in namespaces or functions, and static fields that hold a class.
+- A `tsconfig.json` that names a configuration the app does not read, such as one that git ignores, is said to name one that "is not in the repository". An `include` or `exclude` counts up to 1,000 patterns of 300 characters; the rest is listed as a problem.
 
 **Both.** Uses never cross from one language to the other: a request from the frontend is no use of the route that answers it. A name built at run time is not found.
 
@@ -145,7 +151,8 @@ The uses the graph lists are compared with what **mypy** and the **TypeScript co
 | `app/graph/python_uses.py`, `typescript_uses.py` | Uses across files |
 | `app/graph/snapshot.py`, `overrides.py`, `service.py` | The joined graph, and one per open project |
 | `app/graph/views.py` | `FileGraph`: the answer of `GET /workspace/graph`, `file_graph` and `find_usages` |
-| `app/graph/removed.py`, `guards.py`, `python_lost_uses.py`, `python_star_names.py` | What a file no longer offers, who goes on without it, and uses of it that no import names, see [Review](review.md#removed-but-still-imported) |
+| `app/graph/star_groups.py` | Which of many files behind an `import *` have a name, without asking each |
+| `app/graph/removed.py`, `guards.py`, `versions.py`, `python_lost_uses.py`, `python_star_names.py` | What a file no longer offers, who goes on without it, and uses of it that no import names, see [Review](review.md#removed-but-still-imported) |
 | `app/graph/python_made_names.py`, `typescript_made_exports.py` | Files with names that their text does not show |
 | `app/graph/rules.py` | Import rules, see [Review](review.md#import-rules) |
 | `eval/graph/` | The comparison with mypy and TypeScript |

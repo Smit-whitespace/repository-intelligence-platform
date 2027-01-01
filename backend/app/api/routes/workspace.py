@@ -269,7 +269,9 @@ def find_symbols(
         "JavaScript file, and the project files it uses. `name` narrows both "
         "lists to one definition of the file. The lists can miss a use. While "
         "the project is still being read, after 15 seconds, `reading` is "
-        "true: ask again. `files_missing` says how many files are left out."
+        "true: ask again. When the files are read again and that takes more "
+        "than 5 seconds, the answer is from before and `outdated` is true. "
+        "`files_missing` says how many files are left out."
     ),
     response_description="Both lists, and what was not read.",
     responses=_COMMON_RESPONSES,

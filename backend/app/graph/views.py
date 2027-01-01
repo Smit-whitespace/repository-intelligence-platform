@@ -3,6 +3,7 @@
 Not for the commit hook: this loads pydantic.
 """
 
+import time
 from collections.abc import Iterable, Sequence
 
 from pydantic import BaseModel, Field
@@ -21,6 +22,8 @@ MAX_NOT_READ = 20
 
 _Found = tuple[str, int, str]
 """A file, a line of it, and the definition used; "" for an import alone."""
+
+_MAY_BE_NEW = " The files could not be read again in time, so it may be new."
 
 # In the order of LANGUAGES, as ``FileSyntax.language`` has them.
 _LANGUAGE_NAMES = ("python", "typescript")
@@ -93,6 +96,12 @@ class FileGraph(BaseModel):
         description="RIP is still reading the project: ask again for more.",
     )
 
+    outdated: bool = Field(
+        description="The project's files could not be read again in time, and "
+        "this answer is from before, so the last edits may be missing. Asking "
+        "again at once does not help.",
+    )
+
     complete: bool = Field(
         description="Nothing is missing. If this and reading are both false, "
         "RIP stopped before it had read all files, and asking again at once "
@@ -122,17 +131,22 @@ def ask_file_graph(
     files: SourceFiles,
     path: str,
     name: str | None,
+    *,
+    newest: bool = False,
 ) -> FileGraph:
-    """``file_graph`` of a project as its files are now.
+    """``file_graph`` of a project, asked of the service.
 
-    The graph that is kept can be a moment old. What it does not know may
-    have been written since, so then the files are looked at once more.
+    ``newest`` is for a caller that may just have changed a file: an answer
+    from before the question is then ``outdated``. Without it the graph can
+    be a moment old. What it does not know may have been written since, so
+    the files are looked at once more, unless they were since the question.
     """
 
-    snapshot = service.snapshot(files)
+    asked = time.perf_counter()
+    snapshot = service.snapshot(files, since=asked if newest else None)
 
-    if not snapshot.reading and _is_unknown(snapshot, path, name):
-        snapshot = service.snapshot(files, recheck=True)
+    if not newest and not snapshot.reading and _is_unknown(snapshot, path, name):
+        snapshot = service.snapshot(files, since=asked)
 
     return file_graph(snapshot, path, name)
 
@@ -155,7 +169,8 @@ def file_graph(
     # Of a file that was not read nobody knows which names it has.
     if name is not None and name not in definitions and (syntax or not language):
         raise DefinitionNotFoundError(
-            f'There is no definition called "{name}" in {path}.',
+            f'There is no definition called "{name}" in {path}.'
+            + (_MAY_BE_NEW if snapshot.outdated else ""),
         )
 
     used_by, more_users = _places(
@@ -181,9 +196,10 @@ def file_graph(
         partly_read=language is not None
         and (
             path in snapshot.partly_read
-            or (syntax is None and not snapshot.reading)
+            or (syntax is None and not (snapshot.reading or snapshot.outdated))
         ),
         reading=snapshot.reading,
+        outdated=snapshot.outdated,
         complete=snapshot.missing == 0,
         files_missing=snapshot.missing,
         truncated=more_users
@@ -371,7 +387,7 @@ def _not_read(
 
     # An ignored file, for example, is in no list of the graph.
     if (
-        not snapshot.reading
+        not (snapshot.reading or snapshot.outdated)
         and _language(path) is not None
         and snapshot.syntax(path) is None
     ):

@@ -81,6 +81,9 @@ class Snapshot:
     reading: bool = False
     """The files are still being read, so a later graph will have more."""
 
+    outdated: bool = False
+    """The files were to be read again, and this graph is from before that."""
+
     def syntax(
         self,
         path: str,

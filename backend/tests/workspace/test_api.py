@@ -1,12 +1,17 @@
 """HTTP tests for the Workspace endpoints, using the real wiring."""
 
+import time
+from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
 
 from app.core.storage.locations import project_metadata_path
+from app.dependencies.providers import get_code_graph
+from app.graph.service import CodeGraphService
 from app.main import app
+from app.workspace.service import RepositoryWorkspace
 
 client = TestClient(
     app,
@@ -225,3 +230,36 @@ def test_the_graph_of_an_unknown_name_is_a_404_that_names_it(
     assert response.status_code == 404
 
     assert "App.stop" in response.json()["detail"]
+
+
+def test_the_graph_says_that_it_is_from_before_a_slow_second_reading(
+    project: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    service = CodeGraphService(recheck_seconds=0, newer_seconds=0.05)
+
+    monkeypatch.setitem(
+        app.dependency_overrides,
+        get_code_graph,
+        lambda: service,
+    )
+
+    first = _get("graph", project, path="main.py").json()
+
+    assert first["outdated"] is False
+
+    texts = RepositoryWorkspace.texts
+
+    def slowly(
+        self: RepositoryWorkspace,
+    ) -> Iterator[tuple[str, str | None]]:
+        time.sleep(0.5)
+        yield from texts(self)
+
+    monkeypatch.setattr(RepositoryWorkspace, "texts", slowly)
+
+    (project / "main.py").write_bytes(b"class Other: ...\n")
+
+    second = _get("graph", project, path="main.py").json()
+
+    assert second == first | {"outdated": True}

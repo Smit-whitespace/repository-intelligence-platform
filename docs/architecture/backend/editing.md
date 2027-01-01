@@ -87,7 +87,7 @@ the replacement lines
 >>>>>>> REPLACE
 ```
 
-**Validation** (`validation.py`) runs the project's commands from `.rip/validation.json` after an apply, without a shell (argv lists), in the repository root, each with a timeout that kills the whole process tree (so `npm test` cannot outlive it), keeping the last 8,000 characters of output. A proposal is marked applied (with its snapshot) before validation runs, so a validation failure or crash never hides that files were written. That file is in a protected directory, so no edit and no agent can change what gets executed; people set it in the RIP app or `PUT /editing/validation`.
+**Validation** (`validation.py`) runs the project's commands from `.rip/validation.json` after an apply, without a shell (argv lists; a program given by its bare name is looked for on `PATH` only, never in RIP's current folder), in the repository root, each with a timeout that kills the whole process tree (so `npm test` cannot outlive it), keeping the last 8,000 characters of output. A proposal is marked applied (with its snapshot) before validation runs, so a validation failure or crash never hides that files were written. That file is in a protected directory, so no edit and no agent can change what gets executed; people set it in the RIP app or `PUT /editing/validation`.
 
 **Agent access** is gated by the MCP server's `--editing` flag: `off`, `propose` (default; a person applies in the RIP app) or `apply` (the agent may apply and roll back; applying runs validation commands, which execute repository code).
 

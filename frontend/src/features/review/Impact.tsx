@@ -186,7 +186,12 @@ function allClear(impact: ImpactData): string {
   }
 
   const isWhole =
-    !impact.missing && !impact.untracked && !impact.not_read.length && !impact.not_compared.length;
+    !impact.missing &&
+    !impact.untracked &&
+    !impact.not_read.length &&
+    !impact.not_compared.length &&
+    !impact.partly_read.length &&
+    !impact.not_followed.length;
 
   return isWhole
     ? "Nothing removed is still used, and no call needs to change."

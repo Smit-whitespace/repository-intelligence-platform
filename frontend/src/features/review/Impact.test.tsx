@@ -150,6 +150,11 @@ describe("Impact without a place to check", () => {
     ["missing", { missing: 3 }, "Not looked at: 3 files for lack of time."],
     ["untracked", { untracked: 1 }, "Not looked at: 1 untracked file."],
     ["not read", { not_read: ["big.py"] }, "Not looked at: 1 file RIP could not read (big.py)."],
+    [
+      "read in part",
+      { partly_read: ["a.ts"] },
+      "Read only in part, or with an import RIP could not follow: 1 file",
+    ],
     ["not compared", { not_compared: ["bad.py"], not_read: ["bad.py"] }, "Changed files RIP could not compare: bad.py"],
   ])("speaks only of the files RIP looked at: %s", (_, data, said) => {
     show(data);

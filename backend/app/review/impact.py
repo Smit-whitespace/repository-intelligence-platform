@@ -365,7 +365,12 @@ def _all_clear(impact: StagedImpact) -> str:
         return f"not looked for, because {impact.not_looked_for}"
 
     is_whole = not (
-        impact.missing or impact.not_read or impact.not_compared or impact.untracked
+        impact.missing
+        or impact.not_read
+        or impact.not_compared
+        or impact.untracked
+        or impact.partly_read
+        or impact.not_followed
     )
     where = "" if is_whole else "in the files RIP looked at, "
 

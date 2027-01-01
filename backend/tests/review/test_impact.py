@@ -6,7 +6,9 @@ import subprocess
 import sys
 import time
 from collections.abc import Callable
+from dataclasses import replace
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -354,6 +356,19 @@ def test_the_output_when_there_is_nothing_to_check() -> None:
         "This list may be incomplete: RIP cannot follow every call.\n"
     )
     assert render_impact(NOTHING, show_all=False) == f"{CLEAN}\n{MAY_BE_INCOMPLETE}\n"
+
+
+@pytest.mark.parametrize(
+    "unsure",
+    [
+        {"partly_read": ("a.ts",)},
+        {"not_followed": (NotFollowed("a.py", "b", 1),)},
+    ],
+)
+def test_an_empty_list_claims_no_more_than_was_followed(unsure: dict[str, Any]) -> None:
+    text = render_impact(replace(NOTHING, **unsure), show_all=False)
+
+    assert text.startswith("Uses of the changed code: in the files RIP looked at, nothing")
     unused = Impact((), (item("f", "changed inside"),), 0, (), (), (), 0)
     assert "1 definition changed inside only. --impact=all" in render_impact(unused, show_all=False)
 

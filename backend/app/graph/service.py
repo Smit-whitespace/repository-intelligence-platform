@@ -10,11 +10,12 @@ import logging
 import threading
 import time
 from collections import OrderedDict
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field, replace
 from typing import Protocol
 
 from app.graph.snapshot import (
+    LANGUAGES,
     Readings,
     Snapshot,
     build_snapshot,
@@ -25,6 +26,14 @@ logger = logging.getLogger(__name__)
 
 # Of the time limit: the rest is for making a part out of what is there.
 _SHARE_FOR_WAITING = 0.7
+
+# A part is made again after this many times as long as making it took, so
+# that the whole graph is not much later for it.
+_RENEW_AFTER = 5
+
+_SUFFIXES = tuple(
+    suffix for language in LANGUAGES for suffix in language.suffixes
+)
 
 # Threads that may run at once. Only a source that hangs gets this far.
 _MOST_THREADS = 8
@@ -56,18 +65,91 @@ class _Build:
     not_read: list[str] = field(default_factory=list)
     has_more: bool = False
     is_collected: bool = False
+    # When the source last gave a file.
+    moved: float = 0.0
 
     done: threading.Event = field(default_factory=threading.Event)
     error: Exception | None = None
 
-    # The graph of what there was at the time limit, made once.
+    # The graph of what there is so far. A request makes the first one at
+    # the time limit, and after that only the thread makes newer ones.
     part: Snapshot | None = None
     part_lock: threading.Lock = field(default_factory=threading.Lock)
+    part_made: float = 0.0
+    part_took: float = 0.0
+
+    def hangs(
+        self,
+        seconds: float,
+    ) -> bool:
+        """Whether the source gave nothing for so long.
+
+        With all texts there, the rest is work that ends, however long it
+        takes.
+        """
+
+        return (
+            not self.is_collected
+            and time.monotonic() - max(self.start, self.moved) >= seconds
+        )
+
+    def make_part(
+        self,
+        readings: Readings,
+        deadline: float,
+    ) -> None:
+        """The first part: reads what it can in the time there is."""
+
+        began = time.monotonic()
+        self._keep_part(self.snapshot(readings, deadline), began)
+
+    def renew_part(
+        self,
+        readings: Readings,
+    ) -> None:
+        """A newer part of the files read by now, if one was asked for."""
+
+        began = time.monotonic()
+
+        if (
+            self.part is None
+            or began - self.part_made < self.part_took * _RENEW_AFTER
+        ):
+            return
+
+        unread = {
+            path
+            for path, text in self.texts.items()
+            if path.lower().endswith(_SUFFIXES)
+            and readings.get(path, text) is None
+        }
+        found = build_snapshot(
+            {
+                path: text
+                for path, text in self.texts.items()
+                if path not in unread
+            },
+            readings,
+            extra_paths=unread,
+            not_read=list(self.not_read),
+        )
+        missing = len(unread) + self.has_more
+        self._keep_part(replace(found, missing=found.missing + missing), began)
+
+    def _keep_part(
+        self,
+        part: Snapshot,
+        began: float,
+    ) -> None:
+        self.part_made = time.monotonic()
+        self.part_took = self.part_made - began
+        self.part = replace(part, reading=True)
 
     def snapshot(
         self,
         readings: Readings,
         deadline: float | None = None,
+        on_read: Callable[[], None] | None = None,
     ) -> Snapshot:
         """The graph of the files so far."""
 
@@ -78,6 +160,7 @@ class _Build:
             readings,
             not_read=list(self.not_read),
             deadline=deadline,
+            on_read=on_read,
         )
 
         if is_all:
@@ -126,11 +209,13 @@ class CodeGraphService:
         keep: int = 4,
         recheck_seconds: float = 2.0,
         give_up_seconds: float = 120.0,
+        newer_seconds: float = 2.0,
     ) -> None:
         self._seconds = seconds
         self._keep = keep
         self._recheck_seconds = recheck_seconds
         self._give_up_seconds = give_up_seconds
+        self._newer_seconds = min(newer_seconds, seconds)
         self._readings = Readings()
         # Held for moments only, never while files are read.
         self._lock = threading.Lock()
@@ -154,12 +239,13 @@ class CodeGraphService:
         """The graph of a project as its files are now.
 
         A change is seen after at most ``recheck_seconds``, or later if
-        reading the files takes longer than the time limit: until then
+        reading the files takes longer than ``newer_seconds``: until then
         the last whole graph is given. If there is none yet, ``missing``
         is not 0, and ``reading`` says whether to ask again. It is False
         for a project with more files than can be read, and after a
         reading that failed or hung, until one succeeds. ``recheck``
-        looks at the files now, however short ago they were looked at.
+        looks at the files now, however short ago they were looked at,
+        and waits for that up to the time limit.
         """
 
         with self._lock:
@@ -178,8 +264,12 @@ class CodeGraphService:
         if build is None:
             return whole or _nothing_yet()
 
-        share = _SHARE_FOR_WAITING if whole is None else 1.0
-        limit = build.start + self._seconds * share
+        if whole is None:
+            seconds = self._seconds * _SHARE_FOR_WAITING
+        else:
+            seconds = self._seconds if recheck else self._newer_seconds
+
+        limit = build.start + seconds
         build.done.wait(max(0.0, limit - time.monotonic()))
 
         # A whole graph that is ready by now is better than a part.
@@ -222,7 +312,7 @@ class CodeGraphService:
         current = project.build
 
         if current is not None:
-            if now - current.start < self._give_up_seconds:
+            if not current.hangs(self._give_up_seconds):
                 return current
 
             project.has_failed = True
@@ -235,8 +325,8 @@ class CodeGraphService:
 
         if current is not None:
             logger.warning(
-                "Reading the files of a code graph did not end in %d "
-                "seconds; trying again.",
+                "Reading the files of a code graph did not end: no new file "
+                "in %d seconds; trying again.",
                 self._give_up_seconds,
             )
 
@@ -259,24 +349,28 @@ class CodeGraphService:
         project: _Project,
         build: _Build,
     ) -> Snapshot:
-        """What can be said of a project at the time limit."""
+        """What can be said of a project before all of it is read."""
 
-        with build.part_lock:
-            if build.part is None:
-                build.part = build.snapshot(
-                    self._readings,
-                    deadline=build.start + self._seconds,
-                )
+        if build.part is None:
+            with build.part_lock:
+                if build.part is None:
+                    build.make_part(
+                        self._readings,
+                        deadline=build.start + self._seconds,
+                    )
 
-            if project.whole is not None:
-                return project.whole
+        part = build.part
 
-            reading = not (build.done.is_set() or project.has_failed)
+        if project.whole is not None or part is None:
+            return project.whole or _nothing_yet()
 
-            if build.part.reading != reading:
-                build.part = replace(build.part, reading=reading)
+        reading = not (build.done.is_set() or project.has_failed)
 
-            return build.part
+        return (
+            part
+            if part.reading == reading
+            else replace(part, reading=reading)
+        )
 
     def _run(
         self,
@@ -288,6 +382,8 @@ class CodeGraphService:
 
         try:
             for path, text in files.texts():
+                build.moved = time.monotonic()
+
                 if text is not None:
                     build.texts[path] = text
 
@@ -334,7 +430,10 @@ class CodeGraphService:
             whole = project.whole if project.contents == contents else None
 
         if whole is None:
-            whole = build.snapshot(self._readings)
+            whole = build.snapshot(
+                self._readings,
+                on_read=lambda: build.renew_part(self._readings),
+            )
 
         with self._lock:
             # An older reading may end after a newer one.

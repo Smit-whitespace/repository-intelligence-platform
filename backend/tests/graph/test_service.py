@@ -4,12 +4,13 @@ import logging
 import threading
 import time
 from collections.abc import Iterator
+from typing import Any
 
 import pytest
 
 from app.dependencies import providers
 from app.graph.service import CodeGraphService
-from app.graph.snapshot import Snapshot
+from app.graph.snapshot import Readings, Snapshot
 
 
 class Files:
@@ -471,3 +472,85 @@ def test_a_hanging_read_that_cannot_be_tried_again_does_not_go_on_either(
 
     assert not service.snapshot(hanging).reading
     assert hanging.walks == 1
+
+
+@pytest.fixture
+def slow_parser(monkeypatch: pytest.MonkeyPatch) -> None:
+    read = Readings.read
+
+    def slowly(self: Readings, *args: Any) -> Any:
+        if self.get(*args[:2]) is None:
+            time.sleep(0.03)
+
+        return read(self, *args)
+
+    monkeypatch.setattr(Readings, "read", slowly)
+
+
+def test_a_slow_source_that_moves_on_is_not_given_up() -> None:
+    files = Files(many(), pause=0.05)
+    service = CodeGraphService(seconds=0.02, give_up_seconds=0.2)
+    seen = [service.snapshot(files)]
+    end = time.monotonic() + 5
+
+    while seen[-1].missing and time.monotonic() < end:
+        assert seen[-1].reading
+        time.sleep(0.02)
+        seen.append(service.snapshot(files))
+
+    assert seen[-1].paths == set(files.files)
+    assert files.walks == 1
+
+
+def test_parsing_for_long_is_no_reason_to_give_up(slow_parser: None) -> None:
+    files = Files(many())
+    service = CodeGraphService(seconds=0.02, give_up_seconds=0.1)
+    seen = [service.snapshot(files)]
+    end = time.monotonic() + 5
+
+    while seen[-1].missing and time.monotonic() < end:
+        assert seen[-1].reading
+        time.sleep(0.02)
+        seen.append(service.snapshot(files))
+
+    assert not seen[-1].missing
+    assert files.walks == 1
+
+
+def test_a_part_grows_while_the_rest_is_read(slow_parser: None) -> None:
+    files = Files(
+        {"a.py": "def f(): ...", **{f"b{n:02}.py": "from a import f" for n in range(30)}},
+    )
+    service = CodeGraphService(seconds=0.1)
+    parts = [service.snapshot(files)]
+    end = time.monotonic() + 5
+
+    while parts[-1].missing and time.monotonic() < end:
+        time.sleep(0.02)
+        parts.append(service.snapshot(files))
+
+    missing = [part.missing for part in parts]
+    uses = [len(part.uses_of(("a.py", "f"))) for part in parts]
+
+    assert len(set(missing)) > 4
+    assert missing == sorted(missing, reverse=True)
+    assert uses == sorted(uses)
+    assert uses[-1] == 30
+    # Asking is what shows a part, not what makes it.
+    assert files.walks == 1
+
+
+def test_nobody_waits_long_for_a_newer_graph_when_there_is_one() -> None:
+    files = Files(many(5))
+    service = CodeGraphService(recheck_seconds=0, newer_seconds=0.05)
+    whole = service.snapshot(files)
+    files.pause = 0.1
+    files.files["new.py"] = "def g(): ..."
+    start = time.monotonic()
+
+    assert service.snapshot(files) is whole
+    assert time.monotonic() - start < 0.3
+
+    # Who must know waits for it.
+    assert "new.py" in service.snapshot(files, recheck=True).paths
+    assert files.walks == 2

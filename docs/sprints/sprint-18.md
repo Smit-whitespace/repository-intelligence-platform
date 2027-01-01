@@ -147,7 +147,7 @@ Full tables with both runs of each version: [Round 4](../architecture/backend/ch
 | Pytest | 1,226 passed, 2 skipped | The two Windows skips of earlier sprints. The last run, after the switch to wording 8, was in a shell that may not create symlinks: 1,220 passed, 8 skipped (the 6 symlink tests) |
 | Frontend | ✅ 298 tests | typecheck, ESLint, Vitest, build |
 | Rendered checks | 68 passed, locally | Four themes; the selection, the cited lines' bar, the diff signs, find highlights, caret and scrolling |
-| CI | Not yet | The pull request's CI is the first run of the rendered checks |
+| CI | ✅ Backend and Frontend (rendered checks included) on PR #24 | The first run failed one test on Linux only: `test_paths_are_posix` built a path with backslashes, which on Linux is one file name. The test now uses the platform's separator (`0f5db28`) |
 
 Checked by hand in the app with a real answer: a citation click opens the code panel with the cited lines highlighted, the "unverified" mark and the summary line show, all four themes are readable, nothing overflows at 800 px, and citations work with Tab and Enter.
 

@@ -1,5 +1,7 @@
 """``file_graph`` and ``find_usages``, asked about this repository itself."""
 
+import time
+from collections.abc import Iterator
 from pathlib import Path
 from unittest.mock import MagicMock
 
@@ -22,11 +24,14 @@ def anyio_backend() -> str:
     return "asyncio"
 
 
-def _client(graph: CodeGraphService | None) -> Client:
+def _client(
+    graph: CodeGraphService | None, workspace: RepositoryWorkspace | None = None
+) -> Client:
     return Client(
         build_server(
             # Not ``open``: that would need this checkout to be registered.
-            workspace=RepositoryWorkspace(
+            workspace=workspace
+            or RepositoryWorkspace(
                 REPOSITORY, MagicMock(), PythonSymbolExtractor()
             ),
             indexing_service=MagicMock(spec=IndexingService),
@@ -75,3 +80,28 @@ async def test_the_tools_are_absent_without_a_graph_service() -> None:
         names = {tool.name for tool in (await client.list_tools()).tools}
 
     assert names.isdisjoint({"file_graph", "find_usages"})
+
+
+@pytest.mark.anyio
+async def test_an_edit_is_in_the_next_answer(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    (tmp_path / "a.py").write_text("def f(): ...\n")
+    workspace = RepositoryWorkspace(tmp_path, MagicMock(), PythonSymbolExtractor())
+    texts = RepositoryWorkspace.texts
+
+    def slowly(self: RepositoryWorkspace) -> Iterator[tuple[str, str | None]]:
+        yield from texts(self)
+        time.sleep(0.3)
+
+    monkeypatch.setattr(RepositoryWorkspace, "texts", slowly)
+    # Reading again takes longer than the page waits, and the graph that is
+    # kept would be used for a minute.
+    graph = CodeGraphService(recheck_seconds=60, newer_seconds=0.05)
+
+    async with _client(graph, workspace) as client:
+        for name in ("f", "g", "h"):
+            (tmp_path / "b.py").write_text(f"from a import f\n\ndef {name}(): f()\n")
+            answer = await client.call_tool("file_graph", {"path": "b.py"})
+            assert answer.structured_content["definitions"] == [name]
+            assert answer.structured_content["outdated"] is False

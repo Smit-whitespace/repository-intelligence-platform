@@ -580,7 +580,8 @@ def _add_graph_tools(
         # First, so a wrong path does not wait for the graph.
         file = workspace.file_path(path)
 
-        return ask_file_graph(code_graph, workspace, file, name)
+        # The caller may just have edited a file, so not a graph from before.
+        return ask_file_graph(code_graph, workspace, file, name, newest=True)
 
     @server.tool(
         annotations=_READ_ONLY,
@@ -593,8 +594,9 @@ def _add_graph_tools(
         For Python, TypeScript and JavaScript; language is null for any
         other file. Both lists may be incomplete: an empty one does not
         prove that there is no use. When reading is true the project is
-        still being read, so ask again. not_read names files and imports
-        that could not be read or followed.
+        still being read, so ask again. When outdated is true the answer is
+        from before the last edits. not_read names files and imports that
+        could not be read or followed.
         """
 
         return await call(
@@ -615,7 +617,8 @@ def _add_graph_tools(
         in definitions). A class includes its methods. used_by has the
         lines to check before you change or delete it. The list
         may be incomplete: an empty one does not prove that there is no
-        use. When reading is true, ask again.
+        use. When reading is true, ask again. When outdated is true the
+        answer is from before the last edits.
         """
 
         return await call(

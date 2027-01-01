@@ -2,7 +2,7 @@
 
 > **Status:** Complete
 > **Sprint Introduced:** Sprint 4
-> **Last Updated:** Sprint 19
+> **Last Updated:** Sprint 20
 > **Reading Time:** Varies per ADR
 > **Prerequisites:** [Architecture Overview](../architecture/system-overview.md)
 
@@ -38,9 +38,10 @@ Architecture Decision Records document every significant architectural decision 
 | 0020 | [Local API Token](adr-0020-local-api-token.md) | Adopted | V1 |
 | 0021 | [`.rip` Storage and `RIP_` Settings](adr-0021-rip-storage-and-settings-names.md) | Adopted (amends 0010, 0018-0020) | 14 |
 | 0022 | [Index Freshness](adr-0022-index-freshness.md) | Adopted | 15 |
-| 0023 | [AI Code Checks Before Commit](adr-0023-ai-code-checks.md) | Adopted | 16 |
+| 0023 | [AI Code Checks Before Commit](adr-0023-ai-code-checks.md) | Adopted; amended by 0026 | 16 |
 | 0024 | [Line-Level Citations](adr-0024-line-citations.md) | Adopted | 18 |
 | 0025 | [Model Review of Staged Changes](adr-0025-model-review.md) | Adopted | 19 |
+| 0026 | [Code Graph, Import Rules and Keys](adr-0026-code-graph.md) | Adopted (amends 0023) | 20 |
 
 ## Template
 

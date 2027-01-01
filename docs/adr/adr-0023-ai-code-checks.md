@@ -1,5 +1,7 @@
 # ADR-0023: AI Code Checks Before Commit
 
+> **Amended by [ADR-0026](adr-0026-code-graph.md):** the commit checks now parse code for the import rules and for removed names, keys of a known shape are flagged in every text file, and agents see all findings through the MCP tool that [ADR-0025](adr-0025-model-review.md) added. The text below is the decision of Sprint 16.
+
 **Status:** Adopted
 
 **Context:**

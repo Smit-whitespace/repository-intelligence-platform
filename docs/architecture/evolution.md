@@ -2,7 +2,7 @@
 
 > **Status:** Complete
 > **Sprint Introduced:** Sprint 12.1
-> **Last Updated:** Sprint 19
+> **Last Updated:** Sprint 20
 > **Reading Time:** 3 minutes
 > **Audience:** All contributors
 > **Prerequisites:** [System Overview](system-overview.md)
@@ -269,6 +269,28 @@ This document traces how the architecture evolved across major milestones. Each 
 
 ---
 
+## Sprint 20 — Code Graph, Import Rules and Keys
+
+**Objective:** Show before the commit what a change may have broken, and let a program check the import rules.
+
+**Introduced:**
+- `app/graph`: readers for Python (`ast`) and TypeScript and JavaScript (`tree-sitter`), an import resolver, and a graph of what uses what, built on request and never saved
+- `rip-rules.toml` with the checks RIP-B1 to B3, and `rip boundaries`, which also runs in CI
+- RIP-S4 for keys of a known shape in every text file, and the warning RIP-G1 for something removed but still imported
+- `rip review --staged --impact`, also on the Review page and in the MCP tool `review_staged_changes`
+- The Graph tab in the code panel, `GET /workspace/graph`, and the MCP tools `file_graph` and `find_usages`
+- A staged secret file blocks whatever fails later, and a check that fails is reported as "Did not run"
+- `python -m eval.graph`, which compares the graph with mypy and the TypeScript compiler
+
+**Key Decisions:**
+- A wrong use is worse than a missed one, so a list of uses always says that it may be incomplete
+- The hook may parse code, for the import rules and removed names only ([ADR-0026](../adr/adr-0026-code-graph.md), which amends ADR-0023)
+- Used code is not added to chat answers: an early test did not reach the limit set for it
+
+**See:** [Sprint 20 report](../sprints/sprint-20.md), [Code Graph](backend/graph.md), [Review](backend/review.md)
+
+---
+
 ## Related Documents
 
 | Document | Link |
@@ -284,3 +306,4 @@ This document traces how the architecture evolved across major milestones. Each 
 | Sprint 17 | [sprints/sprint-17.md](../sprints/sprint-17.md) |
 | Sprint 18 | [sprints/sprint-18.md](../sprints/sprint-18.md) |
 | Sprint 19 | [sprints/sprint-19.md](../sprints/sprint-19.md) |
+| Sprint 20 | [sprints/sprint-20.md](../sprints/sprint-20.md) |

@@ -8,7 +8,7 @@ A developer who lets AI tools write code needs to know, before the commit, what 
 
 A fifth use, adding code from the graph to chat answers, depended on an early test. **It failed, so that part is not built** (see [Results](#results)).
 
-Design: [Code graph, import rules and keys](../superpowers/specs/2026-12-22-code-graph-design.md). Plan: [Code Graph, Import Rules and Keys](../superpowers/plans/2026-12-22-code-graph.md).
+Design: [Code graph, import rules and keys](../superpowers/specs/2026-12-22-code-graph-design.md). Plan: [Code Graph, Import Rules and Keys](../superpowers/plans/2026-12-22-code-graph.md). Decision record: [ADR-0026](../adr/adr-0026-code-graph.md).
 
 ## Architecture Changes
 
@@ -47,6 +47,7 @@ So far:
 | `backend/app/review/removed_names.py`, `source_files.py`, `engine.py`, `git.py`, `report.py`, `backend/app/graph/module_names.py`, `python_lost_uses.py`, `python_star_names.py`, `python_made_names.py`, `typescript_made_exports.py`, `backend/eval/review/planted.py` | Created / Modified | Task 14: RIP-G1, and its planted cases |
 | `backend/eval/review/timing.py` | Created | Times the whole command against an older version, on Python and TypeScript files |
 | `docs/architecture/backend/review.md`, `retrieval.md`, `chat.md`, this report | Modified / Created | Documentation |
+| `docs/adr/adr-0026-code-graph.md`, `docs/development/while-paused.md`, `docs/adr/README.md`, `adr-0023-ai-code-checks.md`, `docs/roadmap/README.md`, `docs/architecture/system-overview.md`, `evolution.md`, `docs/development/README.md`, `README.md` | Created / Modified | The decision record, the page for the pause, roadmap and overview |
 
 ## Vertical Slices
 
@@ -180,6 +181,23 @@ Measured on the 44 tuning questions (34 backend, 10 frontend), which expect 87 f
 **What this does not show.** It counts files shown, not better answers. A file counts even if only a few of its lines are shown. Whether more search results in the space left give better answers is not measured, and nothing in chat has changed.
 
 **Checks on the numbers.** No question got zero search results. The test's copy of the context code matches the real one on all 44 questions at both budgets. Today's files match those saved by an earlier trial on all 34 older questions. A second script counted the files again and got the same totals. The first run showed some lines twice in the graph version; correcting that left its result at 54.
+
+## Exit Criteria
+
+The ten criteria of the [design](../superpowers/specs/2026-12-22-code-graph-design.md#exit-criteria), with what was measured up to task 14. The last checks of the sprint are still to come.
+
+| Criterion | Result |
+|-----------|--------|
+| 1. With `.env` staged, the hook blocks when any later git call or step fails, printing included; when the parser is missing or ends the process; and with 1,000 secret files staged | **Met, mostly tested below the hook.** Tests of the review: each of 12 steps made to crash, every git call after the list of staged paths made to fail, the parser missing, 1,000 secret files. Tests of the command: the report can't be built or written, nobody reads the output, the parser ends the process. With a secret file staged the parser is never loaded, and import rules and RIP-G1 don't run. Through an installed hook and a real commit, the tests cover one crashing check, in both modes. 1,000 secret files were tried that way once by hand (2026-12-31): the commit was refused |
+| 2. At least 95% of listed uses are real, in each language | **Met:** Python 99.99%, TypeScript 99.94% |
+| 3. At least 90% of Python method uses outside tests are found, and at least 95% for functions, classes and TypeScript top-level names; published for each kind | **Met in this repository, missed in another.** Here: public methods 97.72%, all methods 98.70%, the rest 100%. In httpx, with an earlier version (2026-12-23), **86.2% of the uses of public methods**. No limit was set for two kinds that do worse: in TypeScript 14 of 15 constructor uses and none of 151 calls of interface members are found |
+| 4. Over the last 100 commits, the impact list is empty for at least 70% and never over 20 lines | **Met:** 99 empty, 9 lines at most. That says little about finding places, since the authors had updated them all. With each file put alone on the version before it, over 300 commits, 56 places were listed in Python, 55 of them right, and only **7 in TypeScript**, all right; the last 100 commits have none in TypeScript |
+| 5. Import rules: every form in the "counts" column is caught, no false alarm on the clean cases; this repository's rules pass and CI runs them; a rule whose target is renamed fails | **Met, but CI has not run yet.** Each form has a test in both languages; 8 of 8 planted problems found, 6 of 6 clean cases silent; 7 rules, 0 broken; a renamed target gives RIP-B3, and `rip boundaries` exits with 2. The step is in the CI file, but this branch is not pushed, so it has only run locally |
+| 6. Keys: every planted case caught, no false alarm in this history, at most 1 in the external diffs | **Met:** all caught, 0 findings in 249 commits and in 119 external diffs. Keys in those diffs were masked before, so this was not measured on real keys |
+| 7. RIP-G1: every planted case caught, no false alarm in this history | **Met:** all 114 planted cases of the review are as expected, 0 findings in 342 commits. The first version also passed the history; the review still found false alarms in it, since corrected |
+| 8. The hook takes at most 30 ms more with no rules file and nothing removed, otherwise at most 0.5 s more for 20 files; `--impact` takes under 5 s with files in the cache | **Met on a quiet computer, with little room for `--impact`.** Hook: -3 to +16 ms, and at most +396 ms. On a busy computer the first went up to +48 ms. `--impact`: 3.9 to 4.2 s in the last six runs. Two hours earlier, on nearly the same code, 4.5 to 5.1 s after a first run of 5.9 s, so **not every earlier run was under 5 s** |
+| 9. Better answers, if built | **Not built.** The early test showed 1 more expected file, and the rule asked for 3. No answer was judged |
+| 10. Ready to pause | **Open.** Done: without the parser everything else runs and the output says so; [one page](../development/while-paused.md) lists what can go wrong, the switches, and the open work with its commands. RIP-S4 and RIP-G1 are on because they passed, and have **no switch** of their own. To do: offer the owner the release and the hook for this repository |
 
 ## Validation Results
 

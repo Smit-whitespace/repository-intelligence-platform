@@ -79,6 +79,10 @@ _TYPESCRIPT_WORDS = frozenset(
 )
 
 
+def _is_python(path: str) -> bool:
+    return path.lower().endswith(".py")
+
+
 def _may_remove(line: str, *, is_python: bool) -> bool:
     """Whether a removed line may have been a definition or an import."""
 
@@ -131,7 +135,7 @@ def _may_lose_names(staged: list[StagedPath], files: list[FileDiff]) -> list[str
         or is_source(file.path)
         and any(
             line.side == "removed"
-            and _may_remove(line.text, is_python=file.path.endswith(".py"))
+            and _may_remove(line.text, is_python=_is_python(file.path))
             for hunk in file.hunks
             for line in hunk.lines
         )
@@ -143,8 +147,9 @@ def _may_lose_names(staged: list[StagedPath], files: list[FileDiff]) -> list[str
         # A copy leaves the file it came from as it was.
         if item.status[0] not in "AC"
         and is_source(path := item.old_path or item.path)
-        # A link in the place of a file ("T") can't be told from its lines.
-        and (item.status[0] in "DRT" or item.path in lines_lost)
+        # A link in the place of a file ("T") can't be told from its lines,
+        # and neither can the lines of a file that this clone lacks.
+        and (item.status[0] in "DRT" or not item.in_clone or item.path in lines_lost)
     ]
 
 
@@ -182,6 +187,8 @@ class _Mentions:
     def __init__(self, repo: Path, index: SourceFiles) -> None:
         self._repo = repo
         self._index = index
+        self.unread: set[str] = set()
+        """The blob ids of the files that could not be searched."""
         self.secret = sorted(
             path
             for path in self._index.paths
@@ -228,11 +235,10 @@ class _Mentions:
         return sorted(found | others)
 
     def _grep(self, words: Collection[str], in_python: Collection[bool]) -> set[str]:
-        return {
-            path
-            for path in grep_index(self._repo, sorted(words), leave_out=self.secret)
-            if path.endswith(".py") in in_python
-        }
+        found = grep_index(self._repo, sorted(words), leave_out=self.secret)
+        self.unread |= found.unread
+
+        return {path for path in found.paths if _is_python(path) in in_python}
 
     def _module_words(self, item: _Lost) -> set[str]:
         """What an import of a file may call it."""
@@ -310,7 +316,7 @@ class _Check:
 
         if lost:
             importers = self._mentions.files(lost)
-            self._note_secret({item.old.language == "python" for item in lost})
+            self._note_not_searched({item.old.language == "python" for item in lost})
 
             if len(importers) > MAX_FILES:
                 not_run.append(_TOO_MANY)
@@ -360,10 +366,11 @@ class _Check:
 
         return found
 
-    def _note_secret(self, in_python: Collection[bool]) -> None:
-        """Files that may import what is gone, and that nobody may open."""
+    def _note_not_searched(self, in_python: Collection[bool]) -> None:
+        """Files that may import what is gone, and that nobody may or can open."""
 
-        paths = [path for path in self._mentions.secret if path.endswith(".py") in in_python]
+        candidates = [*self._mentions.secret, *self._index.named_by(self._mentions.unread)]
+        paths = [path for path in candidates if _is_python(path) in in_python]
         self._index.load(paths)
 
         for path in paths:

@@ -66,7 +66,7 @@ def check_example_values(files: list[FileDiff]) -> list[Finding]:
     findings: list[Finding] = []
     for file in files:
         kind = classify_path(file.path)
-        if not kind.is_example or kind.is_excluded:
+        if not kind.is_example:
             continue
         for line in added_lines(file):
             message = _example_message(line.text)
@@ -102,7 +102,7 @@ def check_test_secrets(
     findings: list[Finding] = []
     for file in files:
         kind = classify_path(file.path)
-        if not kind.is_test or kind.is_excluded:
+        if not kind.is_test:
             continue
         for line in added_lines(file):
             message = _test_message(line.text, example_values)

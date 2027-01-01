@@ -32,6 +32,7 @@ _DIFF_FLAGS = [
     "--no-color",
     "--src-prefix=a/",
     "--dst-prefix=b/",
+    "--submodule=short",
 ]
 
 
@@ -150,7 +151,7 @@ def _review_commit(repo: Path, commit: str) -> CommitResult:
     started = time.perf_counter()
     files = parse_diff(text)
     report = require_complete(
-        review_parsed(files, entries, {}, block=False, accept_reviewed=False, seconds=0.0)
+        review_parsed(files, entries, {}, block=False, accept_reviewed=False, is_rip=True)
     )
     seconds = time.perf_counter() - started
 

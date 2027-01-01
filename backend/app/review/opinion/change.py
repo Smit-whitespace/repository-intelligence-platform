@@ -8,7 +8,7 @@ of a secret-like name is masked before a line is stored anywhere.
 
 import hashlib
 from collections.abc import Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from math import ceil
 from pathlib import Path, PurePosixPath
 
@@ -26,6 +26,7 @@ from app.review.opinion.models import (
     LeftOutReason,
 )
 from app.review.paths import classify_path, is_generated_path
+from app.review.report import displayed
 
 CONTEXT_LINES = 12
 MAX_EXCERPT_LINES = 12
@@ -200,11 +201,19 @@ def _gather(repo: Path) -> tuple[list[FileDiff], list[LeftOut]]:
     left_out: list[LeftOut] = []
     for item in staged:
         if is_secret_staged(item):
-            left_out.append(LeftOut(path=item.path, reason=LeftOutReason.SECRET))
+            left_out.append(LeftOut(path=displayed(item.path), reason=LeftOutReason.SECRET))
         elif _is_protected(item.path, item.old_path):
             protected.append(item)
-            left_out.append(LeftOut(path=item.path, reason=LeftOutReason.PROTECTED))
-    files = parse_diff(staged_diff(root, staged, CONTEXT_LINES, leave_out=protected))
+            left_out.append(LeftOut(path=displayed(item.path), reason=LeftOutReason.PROTECTED))
+    files = [
+        # The model and the page take text only, no bytes of a path that are not UTF-8.
+        replace(
+            file,
+            path=displayed(file.path),
+            old_path=None if file.old_path is None else displayed(file.old_path),
+        )
+        for file in parse_diff(staged_diff(root, staged, CONTEXT_LINES, leave_out=protected))
+    ]
     return files, left_out
 
 

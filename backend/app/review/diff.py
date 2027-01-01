@@ -7,8 +7,10 @@ look like a file header (``--- a/x``) is never mistaken for one.
 """
 
 import re
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Literal
+
+from app.review.git import NOT_UTF8
 
 Side = Literal["added", "removed", "context"]
 
@@ -98,7 +100,7 @@ def _unquote(raw: str) -> str:
     while i < len(body):
         ch = body[i]
         if ch != "\\" or i + 1 >= len(body):
-            out += ch.encode("utf-8")
+            out += ch.encode("utf-8", errors="surrogateescape")
             i += 1
             continue
         nxt = body[i + 1]
@@ -112,9 +114,9 @@ def _unquote(raw: str) -> str:
             out.append(int(body[i + 1 : i + 1 + j], 8) & 0xFF)
             i += 1 + j
         else:
-            out += ch.encode("utf-8")
+            out += ch.encode("utf-8", errors="surrogateescape")
             i += 1
-    return out.decode("utf-8", errors="replace")
+    return out.decode("utf-8", errors="surrogateescape")
 
 
 def _strip_prefix(path: str) -> str:
@@ -205,8 +207,27 @@ def _apply_header_line(entry: _Entry, line: str) -> None:
             entry.is_submodule = True
 
 
+def _readable(hunk: Hunk) -> Hunk:
+    """``hunk`` with replacement characters for the bytes that are not UTF-8."""
+
+    return Hunk(
+        tuple(
+            replace(
+                line,
+                text=line.text.encode("utf-8", "surrogateescape").decode("utf-8", "replace"),
+            )
+            for line in hunk.lines
+        )
+    )
+
+
 def parse_diff(text: str) -> list[FileDiff]:
-    """Parse staged-diff text into one ``FileDiff`` per changed file."""
+    """Parse staged-diff text into one ``FileDiff`` per changed file.
+
+    A path keeps its bytes that are not UTF-8, so that it is the same as in the
+    list of staged files. In the lines they are replaced.
+    """
+    has_other_bytes = NOT_UTF8.search(text) is not None
     lines = [ln[:-1] if ln.endswith("\r") else ln for ln in text.split("\n")]
     entries: list[_Entry] = []
     i = 0
@@ -227,7 +248,7 @@ def parse_diff(text: str) -> list[FileDiff]:
                 int(new_start),
                 1 if new_n is None else int(new_n),
             )
-            entries[-1].hunks.append(hunk)
+            entries[-1].hunks.append(_readable(hunk) if has_other_bytes else hunk)
             continue
         if entries:
             _apply_header_line(entries[-1], line)

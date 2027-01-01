@@ -178,10 +178,6 @@ def test_e2_quiet_when_handled() -> None:
     assert ids(diff_of("backend/app/x.py", added=lines)) == []
 
 
-def test_excluded_paths_skipped() -> None:
-    assert ids(diff_of("backend/tests/review/test_a.py", added=["x = 1  # noqa"])) == []
-
-
 @pytest.mark.parametrize(
     "lines",
     [

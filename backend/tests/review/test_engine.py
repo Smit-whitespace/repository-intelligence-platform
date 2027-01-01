@@ -1,4 +1,5 @@
 import subprocess
+import time
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -428,9 +429,9 @@ def _raise(error: Exception) -> Callable[..., Any]:
 @pytest.mark.parametrize(
     ("target", "check"),
     [
-        ("staged_diff", "reading the change"),
+        ("staged_change", "reading the change"),
         ("parse_diff", "reading the change"),
-        ("_example_values", "secrets in tests"),
+        ("_examples", "secrets in tests"),
         ("check_test_secrets", "secrets in tests"),
         ("check_example_values", "example files"),
         ("check_ordinary_keys", "keys in ordinary files"),
@@ -470,6 +471,8 @@ def test_secret_files_are_checked_before_any_content_is_read(
         raise PermissionError(13, "Permission denied")
 
     monkeypatch.setattr(review_git.subprocess, "run", only_names)
+    denied = _raise(review_git.GitError("git could not be started"))
+    monkeypatch.setattr(review_git, "start_git", denied)
 
     report = _review(repo)
 
@@ -513,7 +516,7 @@ def test_nothing_counts_as_checked_when_the_change_could_not_be_read(
     repo: Path, stage: Callable, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     stage({"a.py": "x = 1\n"})
-    monkeypatch.setattr(engine, "staged_diff", _raise(RuntimeError("boom")))
+    monkeypatch.setattr(engine, "staged_change", _raise(RuntimeError("boom")))
 
     report = _review(repo)
 
@@ -546,3 +549,20 @@ def test_many_staged_secret_files_block(repo: Path) -> None:
     assert _ids(report).count("RIP-S3") == 1000
     assert "RIP-E2" in _ids(report)
     assert report.not_run == ()
+
+
+def test_a_note_with_very_many_spaces_is_read_at_once(repo: Path, stage: Callable) -> None:
+    marker = "rip: " + "accepted"
+    stage(
+        {
+            "a.py": f"# {marker} {' ' * 60_000}x\n",
+            "b.ts": f"// {marker} {'} ' * 30_000}x\n",
+            "c.ts": f"// {marker} {'} ' * 30_000}\n",
+        }
+    )
+    started = time.perf_counter()
+
+    report = _review(repo)
+
+    assert time.perf_counter() - started < 5
+    assert [item.finding.check_id for item in report.findings] == ["RIP-NOTE"] * 3

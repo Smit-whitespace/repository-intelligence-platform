@@ -26,7 +26,7 @@ from app.review.git import (
     StagedPath,
     list_staged,
     repo_root,
-    staged_diff,
+    staged_change,
     untracked_files,
 )
 from app.review.index_files import (
@@ -39,7 +39,7 @@ from app.review.index_files import (
 )
 from app.review.report import safe_text, terminal_text
 from app.review.secrets import added_lines
-from app.review.source_files import is_configuration
+from app.review.source_files import is_configuration, is_source
 
 TIME_LIMIT = 30.0
 """Seconds until the search stops and says what it did not look at."""
@@ -226,17 +226,14 @@ def read_change(root: Path, staged: list[StagedPath]) -> StagedChange | None:
     return StagedChange(files, _old_texts(root, files), _staged_texts(root))
 
 
-def is_source(path: str) -> bool:
-    return path.lower().endswith((".py", *ENDINGS))
-
-
 def _changed_files(
     root: Path, staged: list[StagedPath], sources: list[StagedPath]
 ) -> list[ChangedFile]:
     others = [item for item in staged if item not in sources]
+    text, _ = staged_change(root, staged, 0, leave_out=others)
     added = {
         file.path: frozenset(line.number for line in added_lines(file))
-        for file in parse_diff(staged_diff(root, staged, 0, leave_out=others))
+        for file in parse_diff(text)
     }
 
     return [

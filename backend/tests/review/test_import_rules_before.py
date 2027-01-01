@@ -12,7 +12,7 @@ import pytest
 from app.review import git as review_git
 from app.review import old_imports
 from app.review.report import render_json, render_text
-from tests.review.conftest import git, stage_entry
+from tests.review.conftest import git, make_rip, stage_entry
 from tests.review.test_import_rules import (
     FORBIDDEN,
     PROJECT,
@@ -433,6 +433,8 @@ def test_a_move_into_a_forbidden_folder_counts_although_the_old_alias_was_broken
 def test_files_the_import_rules_judged_are_not_checked_for_keys_only(
     both: Path, stage: Stage
 ) -> None:
+    make_rip(stage)
+    git(both, "commit", "-qm", "rip")
     stage(
         {
             RULES: rule() + RULE + rule("RIP", ("backend/app/review/**",), ("index/**",)),
@@ -470,6 +472,8 @@ def test_files_the_import_rules_judged_are_not_checked_for_keys_only(
 
 
 def test_every_staged_file_is_counted_once(both: Path, stage: Stage) -> None:
+    make_rip(stage)
+    git(both, "commit", "-qm", "rip")
     own = "backend/app/review/"
     stage({own + "x.py": "", own + "y.md": "", own + "z.min.js": "", own + ".env.example": ""})
     stage({"a.py": "", "b.go": "", ".env.sample": "\0"})

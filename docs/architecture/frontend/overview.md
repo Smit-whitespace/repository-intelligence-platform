@@ -46,11 +46,12 @@ The panel has two tabs, **Code** and **Graph** (`uiStore.codePanelTab`); every `
 
 **Graph tab** (`GraphView.tsx`): what uses the file and what it uses, from `GET /workspace/graph` (`useFileGraph`).
 
-- **"Used by N places"** counts every line listed outside tests. Test files are folded below it and not counted. A line number opens that file at that line. **"Uses N project files"** lists each file with the names used and the lines where they begin. Test files are folded here too: a call to a base class can reach a fake in the tests.
+- **"Used by N places"** counts every line listed outside tests. Test files are folded below it and not counted. A line number opens that file at that line. **"Uses N project files"** lists each file with the names used and the lines where they begin. A file that is imported without a known use of its definitions, such as a barrel or an `__init__.py`, is listed and counted too, marked "only imports it" or "only imported". Test files are folded here too: a call to a base class can reach a fake in the tests.
 - **The "Show" picker** narrows both lists to one function or class. The choice survives a look at the code and ends with the file. If an edit removed the name, the error offers "Show whole file".
 - **Nothing says that there are no uses.** An empty list reads "No use found. That does not mean there is none.", or names the framework decorator that calls the code. The backend's note that the list may be incomplete always shows with the lists. A file not read, or not all of it, lists cut at 200 places ("at least N") and files or imports not followed are each named.
 - **While the backend still reads the project,** the tab shows what is known with "Reading the project: N files to go." and asks again every 2 seconds. It stops when the backend has finished (`reading` is false), after an error, and when the tab is not shown. RIP may stop before it has read every file (a project over the file limit, or a reading that failed); the tab then says that uses in the other files are missing.
-- **Loading, errors and progress** are announced by one status line. After "Try again" or "Show whole file" the focus waits at the graph, as those buttons go away.
+- **An answer from before the last edit** (`outdated`: the files are being read again) says so, with a "Look again" button. The tab does not ask again by itself.
+- **Loading, errors and progress** are announced by one status line. After "Try again", "Look again" or "Show whole file" the focus waits at the graph, as those buttons go away.
 
 ## Review
 

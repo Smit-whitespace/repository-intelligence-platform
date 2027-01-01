@@ -105,6 +105,7 @@ export type GraphPlace = {
   /** Repository-relative POSIX path. */
   path: string;
   lines: number[];
+  /** Empty: imported, with no definition known to be used. */
   names: string[];
   is_test: boolean;
 };
@@ -127,6 +128,8 @@ export type FileGraph = {
   complete: boolean;
   /** True while RIP still reads the project, so that asking again can give more. */
   reading: boolean;
+  /** True while the files are read again: this answer is from before that. */
+  outdated: boolean;
   files_missing: number;
   truncated: boolean;
   /** Says that the lists may be incomplete; shown with every list. */

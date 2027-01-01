@@ -62,6 +62,7 @@ const graph: FileGraph = {
   partly_read: false,
   complete: true,
   reading: false,
+  outdated: false,
   files_missing: 0,
   truncated: false,
   note: "This list may be incomplete: RIP cannot follow every call.",

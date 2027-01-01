@@ -186,11 +186,13 @@ const FILE_GRAPH: FileGraph = {
       names: ["ChatService"],
       is_test: false,
     },
+    { path: "chat/__init__.py", lines: [1], names: [], is_test: false },
     { path: "tests/test_chat.py", lines: [5, 9], names: ["ChatService"], is_test: true },
     { path: "tests/test_api.py", lines: [12], names: ["ChatService"], is_test: true },
   ],
   uses: [
     { path: "citations/checker.py", lines: [20], names: ["CitationChecker"], is_test: false },
+    { path: "lib/index.ts", lines: [1], names: [], is_test: false },
     {
       path: `uses/${LONG_PATH}`,
       lines: Array.from({ length: 30 }, (_, index) => 2000 + index),
@@ -202,6 +204,7 @@ const FILE_GRAPH: FileGraph = {
   partly_read: false,
   complete: true,
   reading: false,
+  outdated: false,
   files_missing: 0,
   truncated: false,
   note: "This list may be incomplete: RIP cannot follow every call.",
@@ -221,6 +224,7 @@ const GRAPH_STATES: Record<string, () => Promise<FileGraph>> = {
     not_read: ["big.py", LONG_PATH],
   }),
   "not-all-read": async () => ({ ...FILE_GRAPH, complete: false, files_missing: 1 }),
+  outdated: async () => ({ ...FILE_GRAPH, outdated: true }),
   "no-use": async () => ({ ...FILE_GRAPH, used_by: [], uses: [] }),
   framework: async () => ({ ...FILE_GRAPH, used_by: [], called_by: "@router.post" }),
   "not-covered": async () => ({

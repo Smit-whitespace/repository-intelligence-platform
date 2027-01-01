@@ -40,14 +40,34 @@ export function GraphView({ target, name, onPick, onOpen }: GraphViewProps) {
   // An error first: after a failed refresh the older answer is still there.
   const data = graph.isError ? undefined : graph.data;
 
-  const reading = data?.reading ? stillReading(data.files_missing) : null;
-  const loading = graph.isPending || (graph.isError && graph.isFetching);
+  // What the answer on the screen lacks for now. Only reading is asked about again by itself.
+  const unsettled = data?.reading
+    ? stillReading(data.files_missing)
+    : data?.outdated
+      ? "The files are being read again. This may be from before your last edit."
+      : null;
+  const loading = graph.isFetching && !(data && !data.outdated);
 
-  // The error's buttons go away with it: the focus waits here for the answer.
-  const leaveError = (action: () => void) => {
+  // The pressed button goes away with a new answer: the focus waits here for it.
+  const waitForAnswer = (action: () => void) => {
     viewRef.current?.focus();
     action();
   };
+
+  const askAgain = (label: string) => (
+    <Button
+      variant="secondary"
+      size="sm"
+      // Not `disabled`, which would drop the focus.
+      aria-disabled={graph.isFetching}
+      className="aria-disabled:opacity-50"
+      onClick={() => {
+        if (!graph.isFetching) waitForAnswer(() => void graph.refetch());
+      }}
+    >
+      {label}
+    </Button>
+  );
 
   return (
     <div
@@ -61,28 +81,18 @@ export function GraphView({ target, name, onPick, onOpen }: GraphViewProps) {
         <NamePicker definitions={definitions} name={name} onPick={onPick} />
       )}
       {/* Always there, so that a screen reader follows its text. Loading and errors are drawn below. */}
-      <p role="status" className={reading ? "text-warning" : "sr-only"}>
-        {loading ? "Loading the graph." : graph.isError ? errorText(graph.error) : reading}
+      <p role="status" className={unsettled ? "text-warning" : "sr-only"}>
+        {loading ? "Loading the graph." : graph.isError ? errorText(graph.error) : unsettled}
       </p>
+      {data?.outdated && !data.reading && askAgain("Look again")}
       {graph.isError ? (
         <div className="space-y-3">
           <ApiErrorState error={graph.error} />
           <div className="flex flex-wrap justify-center gap-2">
-            <Button
-              variant="secondary"
-              size="sm"
-              // Not `disabled`, which would drop the focus.
-              aria-disabled={graph.isFetching}
-              className="aria-disabled:opacity-50"
-              onClick={() => {
-                if (!graph.isFetching) leaveError(() => void graph.refetch());
-              }}
-            >
-              Try again
-            </Button>
+            {askAgain("Try again")}
             {/* After an edit the picked name may be gone for good. */}
             {name !== null && (
-              <Button variant="secondary" size="sm" onClick={() => leaveError(() => onPick(null))}>
+              <Button variant="secondary" size="sm" onClick={() => waitForAnswer(() => onPick(null))}>
                 Show whole file
               </Button>
             )}
@@ -173,7 +183,9 @@ function Answer({ graph, onOpen }: { graph: FileGraph; onOpen: OpenPlace }) {
       <UsedBy graph={graph} onOpen={onOpen} />
       <Uses graph={graph} onOpen={onOpen} />
       <div className="space-y-2 border-t border-border pt-3 text-xs text-muted-foreground">
-        {graph.truncated && <p>There are more: at most 200 places are listed each way.</p>}
+        {graph.truncated && (
+          <p>There is more than is listed: at most 200 places each way, and 1,000 names.</p>
+        )}
         <p>{graph.note}</p>
         {unread > 0 && (
           <Fold
@@ -225,11 +237,11 @@ function Uses({ graph, onOpen }: { graph: FileGraph; onOpen: OpenPlace }) {
     <Section heading={heading}>
       {code.length > 0 ? (
         // The lines are where the used definitions begin.
-        <PlaceList places={code} withNames onOpen={onOpen} />
+        <PlaceList places={code} ofUsed onOpen={onOpen} />
       ) : (
         <NoneFound what="use of other project code" besidesTests={tests.length > 0} />
       )}
-      <Tests graph={graph} places={tests} besidesCode={code.length > 0} withNames onOpen={onOpen} />
+      <Tests graph={graph} places={tests} besidesCode={code.length > 0} ofUsed onOpen={onOpen} />
     </Section>
   );
 }
@@ -252,20 +264,20 @@ function Tests({
   graph,
   places,
   besidesCode,
-  withNames,
+  ofUsed,
   onOpen,
 }: {
   graph: FileGraph;
   places: GraphPlace[];
   besidesCode: boolean;
-  withNames?: boolean;
+  ofUsed?: boolean;
   onOpen: OpenPlace;
 }) {
   if (places.length === 0) return null;
   const count = `${atLeast(graph)}${counted(places.length, "file", "files")}`;
   return (
     <Fold summary={`Tests: ${count}${besidesCode ? " (not counted above)" : ""}`}>
-      <PlaceList places={places} withNames={withNames} onOpen={onOpen} />
+      <PlaceList places={places} ofUsed={ofUsed} onOpen={onOpen} />
     </Fold>
   );
 }
@@ -275,14 +287,14 @@ function atLeast(graph: FileGraph): string {
   return graph.truncated ? "at least " : "";
 }
 
-/** Files, each with its lines and, with `withNames`, what is found there. */
+/** Files with their lines and, if `ofUsed`, the names that are used of them. */
 function PlaceList({
   places,
-  withNames = false,
+  ofUsed = false,
   onOpen,
 }: {
   places: GraphPlace[];
-  withNames?: boolean;
+  ofUsed?: boolean;
   onOpen: OpenPlace;
 }) {
   return (
@@ -301,15 +313,22 @@ function PlaceList({
               </span>
             </>
           )}
-          {withNames && (
-            <span className="w-full break-anywhere font-mono text-xs text-muted-foreground">
-              {names.join(", ")}
-            </span>
-          )}
+          <Names names={names} ofUsed={ofUsed} />
         </li>
       ))}
     </ul>
   );
+}
+
+/** Under a used file its names. In both lists, a file without names was only imported. */
+function Names({ names, ofUsed }: { names: string[]; ofUsed: boolean }) {
+  const style = "w-full text-xs text-muted-foreground";
+  if (names.length === 0) {
+    return <span className={style}>{ofUsed ? "only imported" : "only imports it"}</span>;
+  }
+  return ofUsed ? (
+    <span className={`${style} break-anywhere font-mono`}>{names.join(", ")}</span>
+  ) : null;
 }
 
 /** Opens a file: at a line, whose number it shows, or from the top. */

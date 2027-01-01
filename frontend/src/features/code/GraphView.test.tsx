@@ -39,6 +39,7 @@ const service: FileGraph = {
   partly_read: false,
   complete: true,
   reading: false,
+  outdated: false,
   files_missing: 0,
   truncated: false,
   note: NOTE,
@@ -129,6 +130,43 @@ describe("GraphView lists", () => {
     ).toBeInTheDocument();
   });
 
+  it("marks the files that only import it, and those it only imports", async () => {
+    fileGraph.mockResolvedValue({
+      ...service,
+      used_by: [...service.used_by, place("chat/__init__.py", [1], { names: [] })],
+      uses: [...service.uses, place("lib/index.ts", [1], { names: [] })],
+    });
+    renderGraph();
+
+    const usedBy = await screen.findByRole("region", {
+      name: "Used by 5 places (may be incomplete)",
+    });
+    const uses = screen.getByRole("region", { name: "Uses 3 project files" });
+    for (const [region, path, mark] of [
+      [usedBy, "chat/__init__.py", "only imports it"],
+      [uses, "lib/index.ts", "only imported"],
+    ] as const) {
+      const marked = within(region).getByText(mark).closest("li") as HTMLElement;
+      expect(within(marked).getByText(path)).toBeInTheDocument();
+      expect(within(marked).getByLabelText(`Open ${path} at line 1`)).toBeInTheDocument();
+    }
+  });
+
+  it("does not read as unused when a file is only imported", async () => {
+    fileGraph.mockResolvedValue({
+      ...service,
+      definitions: [],
+      used_by: [place("app/main.py", [3], { names: [] })],
+      uses: [place("app/errors.py", [1], { names: [] })],
+    });
+    renderGraph();
+
+    expect(await screen.findByText("Used by 1 place (may be incomplete)")).toBeInTheDocument();
+    expect(screen.getByText("only imports it")).toBeInTheDocument();
+    expect(screen.getByText("Uses 1 project file")).toBeInTheDocument();
+    expect(screen.queryByText(/No use/)).not.toBeInTheDocument();
+  });
+
   it("says when only tests were found", async () => {
     fileGraph.mockResolvedValue({
       ...service,
@@ -173,7 +211,7 @@ describe("GraphView lists", () => {
     ).toBeInTheDocument();
     expect(screen.getByText("Uses at least 2 project files")).toBeInTheDocument();
     expect(
-      screen.getByText("There are more: at most 200 places are listed each way."),
+      screen.getByText("There is more than is listed: at most 200 places each way, and 1,000 names."),
     ).toBeInTheDocument();
   });
 
@@ -356,6 +394,32 @@ describe("GraphView while the project is read", () => {
     expect(screen.queryByText(/to go/)).not.toBeInTheDocument();
     await wait(FILE_GRAPH_POLL_MS * 5);
     expect(fileGraph).toHaveBeenCalledTimes(1);
+  });
+
+  it("says that an answer may be from before an edit, and looks again only when asked", async () => {
+    fileGraph.mockResolvedValue({ ...service, outdated: true });
+    renderGraph();
+    await wait(0);
+    const sentence = "The files are being read again. This may be from before your last edit.";
+    expect(screen.getByRole("status")).toHaveTextContent(sentence);
+    expect(screen.getByText(/Used by 4 places/)).toBeInTheDocument();
+    await wait(FILE_GRAPH_POLL_MS * 5);
+    expect(fileGraph).toHaveBeenCalledTimes(1);
+
+    let answer: (graph: FileGraph) => void = () => {};
+    fileGraph.mockReturnValue(new Promise((resolve) => (answer = resolve)));
+    press("Look again");
+    await wait(0);
+    expect(screen.getByRole("status")).toHaveTextContent("Loading the graph.");
+    fireEvent.click(screen.getByRole("button", { name: "Look again" }));
+    await wait(0);
+    expect(fileGraph).toHaveBeenCalledTimes(2);
+
+    answer(service);
+    await wait(0);
+    expect(screen.queryByRole("button", { name: "Look again" })).not.toBeInTheDocument();
+    expect(screen.getByRole("status")).toBeEmptyDOMElement();
+    expect(screen.getByRole("group", { name: "Graph" })).toHaveFocus();
   });
 
   it("tries again with the focus kept when a refresh failed", async () => {

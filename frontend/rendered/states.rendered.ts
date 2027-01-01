@@ -544,16 +544,31 @@ for (const theme of THEMES) {
           editor.setPosition({ lineNumber, column: 10 });
           editor.focus();
         }, line);
-        await page.waitForTimeout(300);
-        const caret = await page.evaluate(() => {
-          const rect = document.querySelector(".monaco-editor .cursors-layer .cursor")?.getBoundingClientRect();
-          return rect ? { x: rect.left, y: rect.top + 3, width: Math.max(1, rect.width), height: rect.height - 6 } : null;
-        });
-        expect(caret, `line ${line} has a caret`).not.toBeNull();
-        const drawn = await pixelsNear(page, caret!, accent);
+        // The editor takes the focus and draws the caret a few frames later; on a busy
+        // machine the one of the line before is still there, so its line is checked too.
+        const caretOnLine = () =>
+          page.evaluate((lineNumber) => {
+            const editor = (
+              window as unknown as { __rendered: { editor: { getEditors(): PageEditor[] } } }
+            ).__rendered.editor.getEditors()[0];
+            const rect = document.querySelector(".monaco-editor .cursors-layer .cursor")?.getBoundingClientRect();
+            const node = editor.getDomNode();
+            const place = editor.getScrolledVisiblePosition({ lineNumber, column: 10 });
+            if (!rect || !node || !place) return null;
+            const top = node.getBoundingClientRect().top + place.top;
+            if (Math.abs(rect.top - top) > 3) return null;
+            return { x: rect.left, y: rect.top + 3, width: Math.max(1, rect.width), height: rect.height - 6 };
+          }, line);
+        await expect.poll(caretOnLine, { message: `line ${line} has a caret` }).not.toBeNull();
+        const caret = (await caretOnLine()) as Box;
+        let drawn = 0;
+        await expect
+          .poll(async () => (drawn = await pixelsNear(page, caret, accent)), {
+            message: `line ${line}: the caret is drawn in the accent`,
+          })
+          .toBeGreaterThan(0);
         info.annotations.push({ type: "measured", description: `line ${line}: caret pixels in the accent ${drawn}` });
         console.log(`MEASURED ${theme} | caret on line ${line}: ${drawn} accent pixels`);
-        expect(drawn, `line ${line}: the caret is drawn in the accent`).toBeGreaterThan(0);
       }
     });
 
@@ -761,25 +776,31 @@ for (const theme of THEMES) {
  */
 const GRAPH_STATES: Record<string, string[]> = {
   lists: [
-    "Used by 33 places (may be incomplete)",
+    "Used by 34 places (may be incomplete)",
     "api/routes/chat.py",
     "165",
     "Tests: 2 files (not counted above)",
-    "Uses 2 project files",
+    "Uses 3 project files",
     "citations/checker.py",
     "20",
     "CitationChecker",
+    "only imports it",
+    "only imported",
     "This list may be incomplete: RIP cannot follow every call.",
   ],
   incomplete: [
     "Reading the project: 120 files to go.",
     "RIP could not read all of this file, so uses may be missing from both lists.",
-    "Used by at least 33 places (may be incomplete)",
-    "There are more: at most 200 places are listed each way.",
+    "Used by at least 34 places (may be incomplete)",
+    "There is more than is listed: at most 200 places each way, and 1,000 names.",
     "Not read or not followed: 2",
   ],
   "not-all-read": [
     "RIP did not read all files of this project, so uses in the other files are missing here.",
+  ],
+  outdated: [
+    "The files are being read again. This may be from before your last edit.",
+    "Look again",
   ],
   "no-use": ["No use found. That does not mean there is none."],
   framework: ["Called by the framework (@router.post)."],

@@ -70,6 +70,13 @@ _VARIABLES = {
 
 # ``<Name`` or ``<>``, and the same for the end of an element.
 _OPENING_TAG = re.compile(rb"<([\w.:$-]+|(?=>))")
+
+# The rest of a tag that closes itself. It stops at the next ``<``, so reading
+# every tag of a file this way stays linear.
+_CLOSES_ITSELF = re.compile(
+    rb"""(?:[^<>{}"'/]|/(?!>)|"[^"<]*+"|'[^'<]*+'"""
+    rb"""|\{(?:[^<{}]|\{[^<{}]*+\})*+\})*+/>""",
+)
 _CLOSING_TAG = re.compile(rb"</\s*([\w.:$-]*)")
 _QUOTE = re.compile(rb"[\"'`]")
 # Code in which every space counts.
@@ -852,6 +859,12 @@ class _NearMistakes:
         self._closed_tags = set(_CLOSING_TAG.findall(self._text))
         self._added: list[ImportRef] = []
 
+        # Any backtick may be the one too many, which would make text of
+        # all the code since, and code of the text. So once there is one,
+        # only what was added before the first counts.
+        self._first_backtick = self._text.find(b"`")
+        self._before_backticks = 0
+
         # The last words read, the nearest first.
         self._words: deque[str] = deque([""] * 5, maxlen=5)
 
@@ -902,7 +915,7 @@ class _NearMistakes:
                 self._statement = None
 
             elif node.type == "`":
-                return self._before_templates()
+                return self._added[: self._before_backticks]
 
             else:
                 self._skip_unsure(node, start)
@@ -914,20 +927,6 @@ class _NearMistakes:
                     self._read_word(node, start)
 
         return self._added
-
-    def _before_templates(
-        self,
-    ) -> list[ImportRef]:
-        """What was added before the file's first backtick.
-
-        Any earlier one may be the one too many, which would make text of
-        all the code since, and code of the text.
-        """
-
-        first = self._text.find(b"`")
-        first_line = line_of(self._root) + self._text.count(b"\n", 0, first)
-
-        return [item for item in self._added if item.end_line < first_line]
 
     def _skip_unsure(
         self,
@@ -992,6 +991,9 @@ class _NearMistakes:
                 )
                 for name, alias, where in self._names
             )
+
+            if node.end_byte - self._root.start_byte <= self._first_backtick:
+                self._before_backticks = len(self._added)
 
         self._words.appendleft("")
 
@@ -1133,9 +1135,12 @@ def _element_end(
     depth = 0
 
     for tag in tags.finditer(text, start):
-        depth += -1 if tag[1] else 1
+        closing = opening[1] and not tag[1] and _CLOSES_ITSELF.match(text, tag.end())
+
+        if not closing:
+            depth += -1 if tag[1] else 1
 
         if depth == 0:
-            return tag.end()
+            return closing.end() if closing else tag.end()
 
     return len(text)

@@ -897,3 +897,32 @@ def test_text_longer_than_what_the_parser_asks_for_at_once() -> None:
         assert [(ref.module, ref.name) for ref in syntax.imports] == [
             ("./größe", name),
         ]
+
+
+@pytest.mark.parametrize("inner", ["<Foo />", "<Box />", "<Box a={() => b} c='/>' d={{ e: 1 }} />", "<Box></Box>"])
+def test_a_damaged_element_ends_where_its_own_tag_closes(inner: str) -> None:
+    text = f'if (a <Box>{inner}</Box>\nimport q from "./q"\nfunction ( {{\n'
+
+    syntax = read_typescript("a.tsx", text)
+
+    assert syntax.partly_read
+    assert [ref.module for ref in syntax.imports] == ["./q"]
+
+
+def test_many_tags_that_never_end_are_read_in_time_that_grows_evenly() -> None:
+    text = "if (a <Box>" + "<Box a={ '" * 50_000 + "</Box>\nfunction ( {\n"
+
+    started = time.process_time()
+    read_typescript("a.tsx", text)
+
+    assert time.process_time() - started < 20
+
+
+@pytest.mark.parametrize("between", ["; ", ";\n"])
+def test_an_import_before_the_first_backtick_counts(between: str) -> None:
+    text = f'let x = {{,\nexport * from "./a"{between}const s = `x`;\nexport * from "./b"\n'
+
+    syntax = read_typescript("a.ts", text)
+
+    assert syntax.partly_read
+    assert [ref.module for ref in syntax.imports] == ["./a"]

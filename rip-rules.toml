@@ -88,13 +88,15 @@ files = [
     "backend/app/graph/resolver.py",
     "backend/app/graph/rules.py",
     "backend/app/graph/snapshot.py",
+    "backend/app/graph/star_groups.py",
     "backend/app/graph/syntax.py",
     "backend/app/graph/tsconfig.py",
     "backend/app/graph/typescript_*.py",
     "backend/app/graph/uses.py",
+    "backend/app/graph/versions.py",
     "backend/app/graph/wording.py",
 ]
-cannot_import = ["backend/app/graph/service.py", "backend/app/repository/**"]
+cannot_import = ["backend/app/graph/service.py", "backend/app/graph/views.py", "backend/app/repository/**"]
 reason = "the commit hook loads them, and Repository loads pathspec and pydantic"
 
 [[rule]]

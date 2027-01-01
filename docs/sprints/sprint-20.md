@@ -246,6 +246,12 @@ The ten criteria of the [design](../superpowers/specs/2026-12-22-code-graph-desi
 
 - `--impact` reads every source file on each run, so its time grows with the repository. Keeping what was read between runs would help most; that is a design decision.
 - The graph misses more methods in code with few types (see [Results](#the-graph-against-mypy-and-typescript)).
+- What was read for the graph is kept in memory for up to 20,000 versions of files, in the worst case about 1.4 GB, and is not freed when a project is closed.
+- Each graph call over MCP walks the project again, 1.3 s here. About a quarter of that is needless work in `backend/app/repository/ignore.py`, which slows the other workspace tools too.
+- The MCP impact list limits places and names, but not the number of entries, tests and files that were not read.
+- The limit of 5 s for a TypeScript file holds for each check and each version of it. One damaged file took 7.5 s in the hook.
+- In a partial clone, a changed file that the clone does not have is not checked. The Review page shows only how many, the command names them.
+- The Graph tab was not tried with a screen reader.
 
 ## Deferred Work
 

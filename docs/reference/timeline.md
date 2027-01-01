@@ -1,7 +1,7 @@
 # Project Timeline
 
 > **Status:** Complete
-> **Last Updated:** Sprint 19
+> **Last Updated:** Sprint 20
 > **Reading Time:** 3 minutes
 > **Audience:** All contributors
 
@@ -241,6 +241,23 @@ gantt
 
 ---
 
+### Sprint 20 — Code Graph, Import Rules and Keys
+
+**Objective:** Before the commit, know what a change may have broken and whether it broke a rule.
+
+**Delivered:**
+- A graph of what uses what in Python and TypeScript, measured against mypy and the TypeScript compiler
+- `rip review --staged --impact`, the same list on the Review page and in MCP, the Graph tab, and the MCP tools `file_graph` and `find_usages`
+- Import rules in `rip-rules.toml` (RIP-B1 to B3, `rip boundaries`), keys in ordinary files (RIP-S4), and names that were removed but are still imported (RIP-G1)
+- A staged secret file blocks the commit whatever else fails, and RIP no longer runs a `git.exe` that lies in the repository
+- Not built: code from the graph in chat answers, because its early test failed
+
+**Key ADRs:** 0026
+
+**See:** [Sprint 20 report](../sprints/sprint-20.md)
+
+---
+
 ## Next Sprints
 
 See [Roadmap](../roadmap/) for planned sprints.
@@ -262,4 +279,5 @@ See [Roadmap](../roadmap/) for planned sprints.
 | Sprint 17 | [../sprints/sprint-17.md](../sprints/sprint-17.md) |
 | Sprint 18 | [../sprints/sprint-18.md](../sprints/sprint-18.md) |
 | Sprint 19 | [../sprints/sprint-19.md](../sprints/sprint-19.md) |
+| Sprint 20 | [../sprints/sprint-20.md](../sprints/sprint-20.md) |
 | ADR Index | [../adr/](../adr/README.md) |

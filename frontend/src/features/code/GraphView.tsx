@@ -1,9 +1,10 @@
-import { useId, useState, type ReactNode } from "react";
+import { useId, useRef, useState, type ReactNode } from "react";
 import { ApiErrorState } from "@/components/common/ApiErrorState";
 import { EmptyState } from "@/components/common/EmptyState";
 import { LoadingState } from "@/components/common/LoadingState";
 import { Button } from "@/components/ui/Button";
 import { Label, Select } from "@/components/ui/Field";
+import { ApiError } from "@/lib/api/errors";
 import { useFileGraph } from "@/lib/api/queries";
 import { cn } from "@/lib/utils/cn";
 import type { CodeTarget } from "@/stores/uiStore";
@@ -33,19 +34,35 @@ export function GraphView({ target, name, onPick, onOpen }: GraphViewProps) {
   if (graph.data && graph.data.definitions !== definitions) {
     setDefinitions(graph.data.definitions);
   }
+  // Opened with a picked name, it may not know the definitions yet when that name is dropped.
+  const [openedWithName] = useState(name !== null);
+  const viewRef = useRef<HTMLDivElement>(null);
   // An error first: after a failed refresh the older answer is still there.
   const data = graph.isError ? undefined : graph.data;
 
-  const reading = data && !data.complete ? stillReading(data.files_missing) : null;
+  const reading = data?.reading ? stillReading(data.files_missing) : null;
+  const loading = graph.isPending || (graph.isError && graph.isFetching);
+
+  // The error's buttons go away with it: the focus waits here for the answer.
+  const leaveError = (action: () => void) => {
+    viewRef.current?.focus();
+    action();
+  };
 
   return (
-    <div className="relative min-h-0 flex-1 space-y-5 overflow-y-auto p-3 text-sm text-foreground">
-      {(definitions.length > 0 || name !== null) && (
+    <div
+      ref={viewRef}
+      role="group"
+      aria-label="Graph"
+      tabIndex={-1}
+      className="relative min-h-0 flex-1 space-y-5 overflow-y-auto p-3 text-sm text-foreground focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus"
+    >
+      {(definitions.length > 0 || name !== null || openedWithName) && (
         <NamePicker definitions={definitions} name={name} onPick={onPick} />
       )}
-      {/* Always there, so that a screen reader follows its text. */}
+      {/* Always there, so that a screen reader follows its text. Loading and errors are drawn below. */}
       <p role="status" className={reading ? "text-warning" : "sr-only"}>
-        {reading}
+        {loading ? "Loading the graph." : graph.isError ? errorText(graph.error) : reading}
       </p>
       {graph.isError ? (
         <div className="space-y-3">
@@ -54,14 +71,18 @@ export function GraphView({ target, name, onPick, onOpen }: GraphViewProps) {
             <Button
               variant="secondary"
               size="sm"
-              disabled={graph.isFetching}
-              onClick={() => void graph.refetch()}
+              // Not `disabled`, which would drop the focus.
+              aria-disabled={graph.isFetching}
+              className="aria-disabled:opacity-50"
+              onClick={() => {
+                if (!graph.isFetching) leaveError(() => void graph.refetch());
+              }}
             >
               Try again
             </Button>
             {/* After an edit the picked name may be gone for good. */}
             {name !== null && (
-              <Button variant="secondary" size="sm" onClick={() => onPick(null)}>
+              <Button variant="secondary" size="sm" onClick={() => leaveError(() => onPick(null))}>
                 Show whole file
               </Button>
             )}
@@ -70,7 +91,9 @@ export function GraphView({ target, name, onPick, onOpen }: GraphViewProps) {
       ) : data ? (
         <Answer graph={data} onOpen={onOpen} />
       ) : (
-        <LoadingState label="Loading graph" />
+        <div aria-hidden="true">
+          <LoadingState label="Loading graph" />
+        </div>
       )}
     </div>
   );
@@ -84,6 +107,10 @@ function stillReading(filesMissing: number): string {
   // At the last step every file is read, but not yet joined.
   if (filesMissing === 0) return "Reading the project.";
   return `Reading the project: ${counted(filesMissing, "file", "files")} to go.`;
+}
+
+function errorText(error: unknown): string {
+  return `The graph could not be loaded.${error instanceof ApiError ? ` ${error.message}` : ""}`;
 }
 
 function NamePicker({
@@ -133,9 +160,14 @@ function Answer({ graph, onOpen }: { graph: FileGraph; onOpen: OpenPlace }) {
 
   return (
     <>
+      {!graph.complete && !graph.reading && (
+        <p className="text-warning">
+          This project has more files than RIP reads, so uses in the other files are missing here.
+        </p>
+      )}
       {graph.partly_read && (
         <p className="text-warning">
-          Only part of this file could be read, so uses may be missing from both lists.
+          RIP could not read all of this file, so uses may be missing from both lists.
         </p>
       )}
       <UsedBy graph={graph} onOpen={onOpen} />
@@ -173,7 +205,7 @@ function UsedBy({ graph, onOpen }: { graph: FileGraph; onOpen: OpenPlace }) {
     <Section heading={heading}>
       {graph.called_by !== null && <p>{`Called by the framework (${graph.called_by}).`}</p>}
       {places > 0 ? (
-        <UserList places={code} onOpen={onOpen} />
+        <PlaceList places={code} onOpen={onOpen} />
       ) : (
         graph.called_by === null && (
           <p>{`No use found${tests.length > 0 ? " outside tests" : ""}. That does not mean there is none.`}</p>
@@ -185,7 +217,7 @@ function UsedBy({ graph, onOpen }: { graph: FileGraph; onOpen: OpenPlace }) {
             places > 0 ? " (not counted above)" : ""
           }`}
         >
-          <UserList places={tests} onOpen={onOpen} />
+          <PlaceList places={tests} onOpen={onOpen} />
         </Fold>
       )}
     </Section>
@@ -203,16 +235,8 @@ function Uses({ graph, onOpen }: { graph: FileGraph; onOpen: OpenPlace }) {
   }
   return (
     <Section heading={`Uses ${atLeast(graph)}${counted(files, "project file", "project files")}`}>
-      <ul className="space-y-1.5">
-        {graph.uses.map((place) => (
-          <li key={place.path}>
-            <PlaceButton path={place.path} line={null} onOpen={onOpen} />
-            <p className="break-anywhere font-mono text-xs text-muted-foreground">
-              {place.names.join(", ")}
-            </p>
-          </li>
-        ))}
-      </ul>
+      {/* The lines are where the used definitions begin. */}
+      <PlaceList places={graph.uses} withNames onOpen={onOpen} />
     </Section>
   );
 }
@@ -222,11 +246,19 @@ function atLeast(graph: FileGraph): string {
   return graph.truncated ? "at least " : "";
 }
 
-/** The files that use something, each with the lines where they do. */
-function UserList({ places, onOpen }: { places: GraphPlace[]; onOpen: OpenPlace }) {
+/** Files, each with its lines and, with `withNames`, what is found there. */
+function PlaceList({
+  places,
+  withNames = false,
+  onOpen,
+}: {
+  places: GraphPlace[];
+  withNames?: boolean;
+  onOpen: OpenPlace;
+}) {
   return (
     <ul className="space-y-1.5">
-      {places.map(({ path, lines }) => (
+      {places.map(({ path, lines, names }) => (
         <li key={path} className="flex flex-wrap items-baseline gap-x-2">
           {lines.length === 0 ? (
             <PlaceButton path={path} line={null} onOpen={onOpen} />
@@ -239,6 +271,11 @@ function UserList({ places, onOpen }: { places: GraphPlace[]; onOpen: OpenPlace 
                 ))}
               </span>
             </>
+          )}
+          {withNames && (
+            <span className="w-full break-anywhere font-mono text-xs text-muted-foreground">
+              {names.join(", ")}
+            </span>
           )}
         </li>
       ))}

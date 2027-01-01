@@ -1,8 +1,9 @@
 import { act, fireEvent, render, screen } from "@testing-library/react";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { focusManager, QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { api } from "@/lib/api/endpoints";
 import { ApiError } from "@/lib/api/errors";
+import { FILE_GRAPH_POLL_MS } from "@/lib/api/queries";
 import { useUiStore, type CodeTarget } from "@/stores/uiStore";
 import type { FileContent, FileGraph } from "@/types/api";
 import { CodePanel } from "./CodePanel";
@@ -60,6 +61,7 @@ const graph: FileGraph = {
   called_by: null,
   partly_read: false,
   complete: true,
+  reading: false,
   files_missing: 0,
   truncated: false,
   note: "This list may be incomplete: RIP cannot follow every call.",
@@ -327,6 +329,38 @@ describe("CodePanel tabs", () => {
       expect(tab(name)).toHaveAttribute("tabindex", "0");
     }
     await screen.findByText(/Used by 1 place/);
+  });
+
+  it("leaves the keys of the browser and the system alone", async () => {
+    renderPanel(small);
+    await screen.findByText(/text 1/);
+
+    for (const held of [{ altKey: true }, { ctrlKey: true }, { metaKey: true }]) {
+      expect(fireEvent.keyDown(tab("Code"), { key: "ArrowLeft", ...held })).toBe(true);
+      expect(tab("Code")).toHaveAttribute("aria-selected", "true");
+    }
+  });
+
+  it("stops asking for a graph that is still read when the Code tab is shown", async () => {
+    vi.useFakeTimers();
+    // jsdom is not "visible", and polling pauses in a background tab.
+    focusManager.setFocused(true);
+    try {
+      const wait = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms + 10));
+      fileGraph.mockResolvedValue({ ...graph, complete: false, reading: true, files_missing: 9 });
+      renderPanel(small);
+      fireEvent.click(tab("Graph"));
+      await wait(0);
+      await wait(FILE_GRAPH_POLL_MS);
+      expect(fileGraph).toHaveBeenCalledTimes(2);
+
+      fireEvent.click(tab("Code"));
+      await wait(FILE_GRAPH_POLL_MS * 5);
+      expect(fileGraph).toHaveBeenCalledTimes(2);
+    } finally {
+      vi.useRealTimers();
+      focusManager.setFocused(undefined);
+    }
   });
 
   it("keeps what the Code tab shows while the Graph tab is open", async () => {

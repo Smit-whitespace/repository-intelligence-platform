@@ -331,7 +331,7 @@ export const FILE_GRAPH_POLL_MS = 2_000;
 /**
  * What uses a file, or one `name` of it, and what it uses; idle while
  * `target` is null. Never cached, as the files may have changed on disk. It
- * asks again while the graph is incomplete, until an error.
+ * asks again while the backend still reads the project, until an error.
  */
 export function useFileGraph(target: CodeTarget | null, name: string | null) {
   const rootDirectory = target?.rootDirectory ?? "";
@@ -344,6 +344,6 @@ export function useFileGraph(target: CodeTarget | null, name: string | null) {
     gcTime: 0,
     retry: retryServerErrorOnce,
     refetchInterval: ({ state }) =>
-      state.status === "success" && state.data?.complete === false ? FILE_GRAPH_POLL_MS : false,
+      state.status === "success" && state.data?.reading ? FILE_GRAPH_POLL_MS : false,
   });
 }

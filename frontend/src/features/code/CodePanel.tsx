@@ -211,6 +211,8 @@ function Tabs({ codeTabRef }: { codeTabRef: RefObject<HTMLButtonElement | null> 
   const refs = { code: codeTabRef, graph: graphTabRef };
 
   const onKeyDown = (event: KeyboardEvent) => {
+    // Alt and an arrow is the browser's back or forward.
+    if (event.altKey || event.ctrlKey || event.metaKey) return;
     let next: CodePanelTab;
     if (event.key === "Home") next = "code";
     else if (event.key === "End") next = "graph";

@@ -123,8 +123,10 @@ export type FileGraph = {
   /** The decorator through which a framework calls it, such as `@router.post`. */
   called_by: string | null;
   partly_read: boolean;
-  /** False while the project is still being read. */
+  /** False when files of the project are missing from the graph, for now or for good. */
   complete: boolean;
+  /** True while RIP still reads the project, so that asking again can give more. */
+  reading: boolean;
   files_missing: number;
   truncated: boolean;
   /** Says that the lists may be incomplete; shown with every list. */

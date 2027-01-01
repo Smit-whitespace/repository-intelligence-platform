@@ -38,6 +38,7 @@ const service: FileGraph = {
   called_by: null,
   partly_read: false,
   complete: true,
+  reading: false,
   files_missing: 0,
   truncated: false,
   note: NOTE,
@@ -46,8 +47,8 @@ const service: FileGraph = {
 
 const onOpen = vi.fn();
 
-function Picking() {
-  const [name, setName] = useState<string | null>(null);
+function Picking({ picked = null }: { picked?: string | null }) {
+  const [name, setName] = useState(picked);
   return (
     <GraphView
       target={{ rootDirectory: "A:/repo", path: "chat/service.py", line: 1 }}
@@ -58,13 +59,20 @@ function Picking() {
   );
 }
 
-function renderGraph() {
+function renderGraph(picked?: string) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return render(
     <QueryClientProvider client={client}>
-      <Picking />
+      <Picking picked={picked} />
     </QueryClientProvider>,
   );
+}
+
+/** Presses a button as the keyboard does: it has the focus. */
+function press(name: string) {
+  const button = screen.getByRole("button", { name });
+  button.focus();
+  fireEvent.click(button);
 }
 
 beforeEach(() => {
@@ -93,7 +101,7 @@ describe("GraphView lists", () => {
     expect(screen.getByText(NOTE)).toBeInTheDocument();
   });
 
-  it("opens a place at its line, and a used file", async () => {
+  it("opens a place at its line, and a used definition where it begins", async () => {
     fileGraph.mockResolvedValue(service);
     renderGraph();
 
@@ -102,8 +110,8 @@ describe("GraphView lists", () => {
     );
     expect(onOpen).toHaveBeenLastCalledWith("api/routes/chat.py", 165);
 
-    fireEvent.click(screen.getByRole("button", { name: "Open citations/checker.py" }));
-    expect(onOpen).toHaveBeenLastCalledWith("citations/checker.py", null);
+    fireEvent.click(screen.getByRole("button", { name: "Open citations/checker.py at line 20" }));
+    expect(onOpen).toHaveBeenLastCalledWith("citations/checker.py", 20);
   });
 
   it("says when only tests were found", async () => {
@@ -179,17 +187,24 @@ describe("GraphView states", () => {
     renderGraph();
 
     expect(screen.getByText("Loading graph")).toBeInTheDocument();
+    expect(screen.getByRole("status")).toHaveTextContent("Loading the graph.");
   });
 
   it("shows an error and tries again", async () => {
     fileGraph.mockRejectedValueOnce(new ApiError("The graph broke", 404));
     renderGraph();
     expect(await screen.findByText("The graph broke")).toBeInTheDocument();
+    expect(screen.getByRole("status")).toHaveTextContent(
+      "The graph could not be loaded. The graph broke",
+    );
 
     fileGraph.mockResolvedValue(service);
-    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    press("Try again");
 
     expect(await screen.findByText(/Used by 4 places/)).toBeInTheDocument();
+    expect(screen.getByRole("status")).toBeEmptyDOMElement();
+    // The button is gone; the focus waits at the graph.
+    expect(screen.getByRole("group", { name: "Graph" })).toHaveFocus();
   });
 
   it("says that a language is not covered, with no lists", async () => {
@@ -207,11 +222,11 @@ describe("GraphView states", () => {
     expect(screen.queryByLabelText("Show")).not.toBeInTheDocument();
   });
 
-  it("says that a file was only partly read", async () => {
+  it("says that a file was not read, or not all of it", async () => {
     fileGraph.mockResolvedValue({ ...service, partly_read: true });
     renderGraph();
 
-    expect(await screen.findByText(/^Only part of this file could be read/)).toBeInTheDocument();
+    expect(await screen.findByText(/^RIP could not read all of this file/)).toBeInTheDocument();
   });
 });
 
@@ -254,10 +269,26 @@ describe("GraphView picker", () => {
 
     expect(await screen.findByText("ChatService is not in chat/service.py")).toBeInTheDocument();
     expect(screen.getByLabelText("Show")).toHaveDisplayValue("ChatService");
-    fireEvent.click(screen.getByRole("button", { name: "Show whole file" }));
+    press("Show whole file");
+    expect(screen.getByRole("group", { name: "Graph" })).toHaveFocus();
 
     expect(await screen.findByText(/Used by 4 places/)).toBeInTheDocument();
     expect(screen.getByLabelText("Show")).toHaveDisplayValue("Whole file");
+  });
+});
+
+describe("GraphView opened again with a picked name", () => {
+  it("keeps the picker while the whole file loads", async () => {
+    fileGraph.mockRejectedValue(new ApiError("ChatService is not in chat/service.py", 404));
+    renderGraph("ChatService");
+    await screen.findByText("ChatService is not in chat/service.py");
+
+    fileGraph.mockReturnValue(new Promise(() => {}));
+    const picker = screen.getByLabelText("Show");
+    picker.focus();
+    fireEvent.change(picker, { target: { value: "" } });
+
+    expect(screen.getByLabelText("Show")).toHaveFocus();
   });
 });
 
@@ -275,7 +306,7 @@ describe("GraphView while the project is read", () => {
 
   // An answer is drawn a moment after it arrives.
   const wait = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms + 10));
-  const partial = { ...service, complete: false, files_missing: 120 };
+  const partial = { ...service, complete: false, reading: true, files_missing: 120 };
 
   it("says how many files are left, and asks again until it is complete", async () => {
     fileGraph.mockResolvedValue(partial);
@@ -294,6 +325,38 @@ describe("GraphView while the project is read", () => {
     expect(fileGraph).toHaveBeenCalledTimes(3);
 
     await wait(FILE_GRAPH_POLL_MS * 5);
+    expect(fileGraph).toHaveBeenCalledTimes(3);
+  });
+
+  it("asks once about a project with more files than RIP reads, and says what is missing", async () => {
+    fileGraph.mockResolvedValue({ ...service, complete: false, files_missing: 1 });
+    renderGraph();
+    await wait(0);
+
+    expect(
+      screen.getByText(
+        "This project has more files than RIP reads, so uses in the other files are missing here.",
+      ),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/to go/)).not.toBeInTheDocument();
+    await wait(FILE_GRAPH_POLL_MS * 5);
+    expect(fileGraph).toHaveBeenCalledTimes(1);
+  });
+
+  it("tries again with the focus kept when a refresh failed", async () => {
+    fileGraph.mockResolvedValue(partial);
+    renderGraph();
+    await wait(0);
+    fileGraph.mockRejectedValue(new ApiError("The folder is gone", 404));
+    await wait(FILE_GRAPH_POLL_MS);
+
+    fileGraph.mockReturnValue(new Promise(() => {}));
+    press("Try again");
+    await wait(0);
+    expect(document.body).not.toHaveFocus();
+    expect(screen.getByRole("status")).toHaveTextContent("Loading the graph.");
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    await wait(0);
     expect(fileGraph).toHaveBeenCalledTimes(3);
   });
 

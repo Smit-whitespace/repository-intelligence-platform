@@ -144,11 +144,17 @@ const FILE_GRAPH: FileGraph = {
   ],
   uses: [
     { path: "citations/checker.py", lines: [20], names: ["CitationChecker"], is_test: false },
-    { path: `uses/${LONG_PATH}`, lines: [31], names: ["RetrievalService"], is_test: false },
+    {
+      path: `uses/${LONG_PATH}`,
+      lines: Array.from({ length: 30 }, (_, index) => 2000 + index),
+      names: Array.from({ length: 30 }, (_, index) => `RetrievalService.method${index}`),
+      is_test: false,
+    },
   ],
   called_by: null,
   partly_read: false,
   complete: true,
+  reading: false,
   files_missing: 0,
   truncated: false,
   note: "This list may be incomplete: RIP cannot follow every call.",
@@ -161,11 +167,13 @@ const GRAPH_STATES: Record<string, () => Promise<FileGraph>> = {
   incomplete: async () => ({
     ...FILE_GRAPH,
     complete: false,
+    reading: true,
     files_missing: 120,
     partly_read: true,
     truncated: true,
     not_read: ["big.py", LONG_PATH],
   }),
+  "too-large": async () => ({ ...FILE_GRAPH, complete: false, files_missing: 1 }),
   "no-use": async () => ({ ...FILE_GRAPH, used_by: [], uses: [] }),
   framework: async () => ({ ...FILE_GRAPH, used_by: [], called_by: "@router.post" }),
   "not-covered": async () => ({
